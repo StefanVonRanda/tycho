@@ -675,3 +675,16 @@ fn nul_checks():
         Err(_): println("walk_missing=Other")
     rm_tree(wbase)
     println(f"walk_cleanup={b2i(not io.exists(wbase))}")
+    # symlink: a relative link to a directory reads through; a second link at
+    # the same path is refused; a link in a missing directory is NotFound
+    sbase := "/tmp/tycho_corelib_io_symlink"
+    rm_tree(sbase)
+    if io.make_dir_all(sbase + "/t") is Ok and io.write_text(sbase + "/t/f.txt", "through") is Ok:
+        println("symlink=" + vwhy(io.symlink("t", sbase + "/l")))
+        match io.read_text(sbase + "/l/f.txt"):
+            Ok(t): println("symlink_read=" + t)
+            Err(_): println("symlink_read=none")
+        println("symlink_again=" + vwhy(io.symlink("t", sbase + "/l")))
+        println("symlink_nodir=" + vwhy(io.symlink("t", sbase + "/absent/l")))
+    rm_tree(sbase)
+

@@ -1725,3 +1725,13 @@ did not. Now they do, and the vector-width lint is muted there BEFORE it marks t
 reported, so the caller's own `vector[4]float` is still told.
 
 > Pinned-by: grep -q "vec_width_corelib/main.ty:9: warning" tests/warn/pkg/vec_width_corelib.err
+
+### 273. `core:io` could not make a symbolic link — **FIXED 2026-11-30**
+
+Urani's `import`: a scene's dev layer names its maps under its own folder, and Bistro's
+textures are gigabytes of PNG beside the converted glTF -- a link, not a copy. `core:io` had
+`rename`, `copy` and `lstat` (which reports links) but no way to make one; the alternatives
+were copying or shelling out to `ln -s`. `io.symlink(target, link)`: symlink(2), and
+CreateSymbolicLinkA on Windows (unprivileged in developer mode).
+
+> Pinned-by: grep -q "^symlink_read=through$" corelib/test/io.out

@@ -726,6 +726,23 @@ void iox_write_bytes(const char *path, const unsigned char *data,
 /* Atomic same-filesystem replacement. A checkpoint replaces an existing store
  * without changing its access policy just because the sibling temp was created
  * under the process umask. */
+/* A symbolic link at linkp naming target (a file or a directory). */
+void iox_symlink(const char *target, const char *linkp, tycho_int *status) {
+    *status = TY_RF_ERR;
+    errno = 0;
+#ifdef _WIN32
+    DWORD a = GetFileAttributesA(target);
+    DWORD fl = (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
+    fl |= 0x2;     /* SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE (developer mode) */
+    if (CreateSymbolicLinkA(linkp, target, fl)) { *status = TY_RF_OK; return; }
+    DWORD e = GetLastError();
+    if (e == ERROR_PATH_NOT_FOUND) *status = TY_RF_MISS;
+#else
+    if (symlink(target, linkp) == 0) *status = TY_RF_OK;
+    else *status = ty_rf_errno(linkp);
+#endif
+}
+
 void iox_rename(const char *src, const char *dst, tycho_int *status) {
     *status = TY_RF_ERR;
     errno = 0;

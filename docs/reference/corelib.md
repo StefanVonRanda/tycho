@@ -809,6 +809,9 @@ expression-bodied; pass a named function where you need a multi-line body.
   directories are reported but not followed, and an unreadable directory fails
   the whole walk instead of silently dropping that subtree), `rename(src, dst) -> Result(void, IoErr)` (atomically
   replaces a destination on the same filesystem),
+  `symlink(target, link) -> Result(void, IoErr)` (a symbolic link to a file or a
+  directory, the target taken as written; on Windows an unprivileged link needs
+  developer mode),
   `lock_exclusive(p) -> Result(bool, IoErr)` is a nonblocking process-lifetime lock
   (`Ok(false)` means busy; the OS releases it when the process exits),
   `exists(p)` (one `stat`, not a listing of the parent; `false` means "`stat` could not

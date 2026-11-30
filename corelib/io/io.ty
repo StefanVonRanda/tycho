@@ -87,6 +87,18 @@ fn rename(src: string, dst: string) -> Result(void, IoErr):
     iox_rename(src, dst, &st)
     return _status(st)
 
+# A symbolic link at `link` naming `target` -- a file or a directory, the
+# target taken as written (a relative one resolves from the link's
+# directory). Ok, or Err(NotFound) when `link`'s directory is missing,
+# Err(Failed) otherwise (`link` already exists, no permission; on Windows
+# an unprivileged link needs developer mode).
+fn symlink(target: string, link: string) -> Result(void, IoErr):
+    if _has_nul(target) or _has_nul(link):
+        return Err(BadPath)
+    st := 0
+    iox_symlink(target, link, &st)
+    return _status(st)
+
 # Acquire a nonblocking exclusive lock held until process exit. This is for
 # single-store command processes; the OS releases the lock even after a crash.
 # Ok(false) means another process holds it; Err reports an inability to open it.
@@ -232,6 +244,7 @@ extern fn iox_read_stdin(status: inout int) -> bytes
 # error, never a short success.
 extern fn iox_write_bytes(path: string, data: bytes, status: inout int)
 extern fn iox_rename(src: string, dst: string, status: inout int)
+extern fn iox_symlink(target: string, linkp: string, status: inout int)
 extern fn iox_lock_exclusive(path: string) -> int
 extern fn iox_write_at(path: string, off: int, data: bytes, status: inout int)
 # Same status space again. Neither call brings the payload into a Tycho value:

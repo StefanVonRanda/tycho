@@ -9,6 +9,7 @@ builtins and corelib signatures.
 
 ### Language
 
+- **`core:io.symlink(target, link)`** (FRICTION 273).
 - **The type checker's warnings skip corelib too**, as the resolver's did: core:linalg's
   vector-width warning no longer reaches its callers (FRICTION 272).
 - **"is never called" stays inside the entry's project** (the nearest `.git` above it): another
