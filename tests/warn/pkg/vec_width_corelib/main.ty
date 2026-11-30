@@ -1,0 +1,12 @@
+package main
+# A corelib generic instantiated wide warns at the caller's own vector, not
+# inside corelib (core:linalg's cross at vector[4]float): corelib's warnings
+# are not the caller's to fix, and muting one there does not hide the
+# caller's own.
+import "core:linalg"
+
+fn main():
+    a: vector[4]float = 1.0
+    b: vector[4]float = 2.0
+    c := linalg.cross(a, b)
+    println(str(c.x))

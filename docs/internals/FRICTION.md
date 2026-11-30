@@ -1714,3 +1714,14 @@ drew white). `image.resize(img, w, h)` resamples RGBA to any size: a box filter 
 linear growing, separable, channels as stored.
 
 > Pinned-by: grep -q "^resize_down=2x1 50,50 100,100,255$" corelib/test/image.out
+
+### 272. core:linalg's own vector-width warning reached every program that used it — **FIXED 2026-11-30**
+
+Urani's build: `corelib/linalg/linalg.ty:51: warning: vector[4]? is 32 bytes ...` -- `cross`
+instantiated at `vector[4]float` by the caller, reported inside corelib, where the caller
+can do nothing. The resolver's warnings already skip files under corelib unless the entry is
+there (resolve.ty@_warn); the type checker's (`_cwarn`, the vector-width lint among them)
+did not. Now they do, and the vector-width lint is muted there BEFORE it marks the type as
+reported, so the caller's own `vector[4]float` is still told.
+
+> Pinned-by: grep -q "vec_width_corelib/main.ty:9: warning" tests/warn/pkg/vec_width_corelib.err

@@ -209,6 +209,10 @@ fn _vec_width(cs: inout C, n: string, el: string):
     w := lanes * esz
     if w <= reg or w > 64:
         return
+    # muted in corelib (tcheck.ty@_cwarn) BEFORE it counts as said: the
+    # caller's own vector of this type is still told
+    if len(cs.corelib_mute) > 0 and from_corelib(cs.corelib_mute, dir_of(cs.file)):
+        return
     key := n + "|" + el
     if key in cs.vseen:
         return

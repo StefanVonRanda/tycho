@@ -9,6 +9,8 @@ builtins and corelib signatures.
 
 ### Language
 
+- **The type checker's warnings skip corelib too**, as the resolver's did: core:linalg's
+  vector-width warning no longer reaches its callers (FRICTION 272).
 - **"is never called" stays inside the entry's project** (the nearest `.git` above it): another
   repository's imported sources are not warned about (FRICTION 269).
 - **`core:image.resize(img, w, h)`**: resample RGBA to any size -- a box filter shrinking,

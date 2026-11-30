@@ -1,0 +1,2 @@
+tests/warn/pkg/vec_width_corelib/main.ty:9: warning: `vector[4]float` is 32 bytes but the baseline vector register holds 16, so every operation on it splits -- use a narrower vector, or on x86-64 build with `--target x86-64-v3`
+     9 |     a: vector[4]float = 1.0

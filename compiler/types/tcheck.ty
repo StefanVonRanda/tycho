@@ -271,6 +271,7 @@ struct C:
     vmatch_ty: string                  # ... merges into this (`?` until an arm gives a type)
     vmatch_want: string
     arm_void_ok: bool                  # the Ok arm being bound may bind a void $T placeholder (FRICTION 253)
+    corelib_mute: string = ""         # the corelib root when the entry is not in it: its warnings are not the caller's
 
 fn _cexcerpt(cs: inout C, file: string, line: int) -> string:
     if line <= 0:
@@ -356,6 +357,12 @@ fn _tycands(cs: inout C) -> [string]:
     return out
 
 fn _cwarn(cs: inout C, msg: string):
+    # A dependency under corelib is not the caller's to fix, as the
+    # resolver's warnings (resolve.ty@_warn): a corelib generic instantiated
+    # wide (core:linalg's cross at vector[4]float) is the caller's choice,
+    # and its own instantiation site says so if anything should.
+    if len(cs.corelib_mute) > 0 and from_corelib(cs.corelib_mute, dir_of(cs.file)):
+        return
     push(cs.cwarns, cs.file + ":" + str(cs.line) + ": warning: " + msg +
         _cexcerpt(&cs, cs.file, cs.line))
 
@@ -4732,6 +4739,8 @@ fn check_on2(p: Program, syms: bool, tgt: string) -> C:
     cs := C([]string, -1, []string: bool, []string: bool, 0, []TDecl, []string: int, []FSig, []string: int, []string: string, []string: string, []string: string, []string: int, []string: ast.Expr, []string: bool, []string: string, []string: bool, []string: int, []string: string, []VBind, 0, []string, []string, []string: int, "", 0, "", "?", false, false, []ast.ImportD, []ast.ImportD, false, 0, 0, false, false, 0, []string: int, []string: bool, []string: bool, 0, 0, false, []string, []string, false, 0, false, "", []string: bool, []string: bool, []Pend, 0, "", []Tail, 0, 0, "", []string: bool, []int, 0, []int, 0, []string: bool, false, 0, []string: [string], false, []string, false, "?", "?", false)
     cs.symon = syms
     cs.vtgt = tgt
+    if not under_corelib(p.root, p.entry_dir):
+        cs.corelib_mute = p.root
     cs.trecon = len(getenv("TYCHO_TYPEAGREE")) > 0
     for f in p.files:
         cs.srclines[f.path] = split(f.src, "\n")
