@@ -224,3 +224,28 @@ fn main():
             println("bng_truncated=" + why(e))
         Ok(_):
             println("bng_truncated=Ok")
+    # resize: a 4 x 2 image -- shrunk to 2 x 1 each pixel is the mean of the
+    # 2 x 2 block it covers; grown to 8 x 4 the corners keep their values and
+    # the middle blends; non-square in, square out; bad sizes refused
+    rp := to_bytes([0, 0, 0, 255, 100, 100, 100, 255, 200, 0, 0, 255, 200, 0, 0, 255,
+                    0, 0, 0, 255, 100, 100, 100, 255, 0, 0, 200, 255, 0, 0, 200, 255])
+    src := image.make(4, 2, rp)
+    match image.resize(src, 2, 1):
+        Ok(r):
+            println("resize_down=" + str(r.width) + "x" + str(r.height) + " " + str(r.pixels[0]) + "," + str(r.pixels[1]) + " " +
+                    str(r.pixels[4]) + "," + str(r.pixels[6]) + "," + str(r.pixels[7]))
+        Err(e): println("resize_down=" + why(e))
+    match image.resize(src, 8, 4):
+        Ok(r):
+            println("resize_up=" + str(r.width) + "x" + str(r.height) + " " + str(r.pixels[0]) + " " + str(r.pixels[4 * 7]) +
+                    " " + str(len(r.pixels)))
+        Err(e): println("resize_up=" + why(e))
+    match image.resize(src, 2, 2):
+        Ok(r): println("resize_square=" + str(r.width) + "x" + str(r.height))
+        Err(e): println("resize_square=" + why(e))
+    match image.resize(src, 0, 2):
+        Ok(_): println("resize_zero=Ok")
+        Err(e): println("resize_zero=" + why(e))
+    match image.resize(image.make(4, 2, rp[0:8]), 2, 1):
+        Ok(_): println("resize_short=Ok")
+        Err(e): println("resize_short=" + why(e))

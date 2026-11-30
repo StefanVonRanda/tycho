@@ -1233,7 +1233,9 @@ above, and `compress`, `xz`, `image` and `tls` below. (`net`, `nbio`, `signal` a
   `decode_jpeg(bytes)` and `encode_jpeg(img)` are the explicit JPEG entry points,
   and `decode_bng`/`encode_bng` are the BNG entry points.
   `decode_bng_premultiplied`/`encode_bng_premultiplied` preserve the stored
-  premultiplied samples; `is_bng(data)` tests the signature. `ImgErr` names which
+  premultiplied samples; `is_bng(data)` tests the signature. `resize(img, w, h)`
+  resamples to any size (a box filter shrinking, linear growing; channels as
+  stored). `ImgErr` names which
   failure: `Empty`, `NotPng`, `Corrupt` on the decode side, `BadDims`,
   `ShortPixels` on the encode side, `Failed` for an allocation or codec failure.
   PNG has no 0-dimension image, so an `Ok` always carries `width >= 1`.

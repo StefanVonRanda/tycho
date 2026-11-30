@@ -1684,3 +1684,24 @@ it meets the escape; 0, a surrogate or past 10FFFF is refused.
 
 > Pinned-by: test -f tests/str_u_escape.out
 > Pinned-by: test -f tests/diag/str_u_escape_bad.err
+
+### 271. `core:image` could not resize, so a material's maps had to match by hand — **FIXED 2026-11-30**
+
+Urani, Bistro's materials: a material's maps share one texture-array layer, so one size,
+but Bistro ships a 16 x 16 flat Specular beside a 2048 base colour, and the arrays take
+power-of-two squares. There was no resample in `core:image`; the engine refused the material
+(it drew white). `image.resize(img, w, h)` resamples any RGBA image: a box filter shrinking
+(each pixel the mean of the area it covers, partial edges weighted), linear growing,
+separable, channels as stored.
+
+> Pinned-by: grep -q "^resize_down=2x1 50,50 100,100,255$" corelib/test/image.out
+
+### 271. `core:image` could not resize, so a material's maps had to match by hand — **FIXED 2026-11-30**
+
+Urani, Bistro's materials: a material's maps share one texture-array layer, so one size,
+but Bistro ships a 16 x 16 flat Specular beside a 2048 base colour, and the arrays take
+power-of-two squares. `core:image` had no resample, so the engine refused the material (it
+drew white). `image.resize(img, w, h)` resamples RGBA to any size: a box filter shrinking,
+linear growing, separable, channels as stored.
+
+> Pinned-by: grep -q "^resize_down=2x1 50,50 100,100,255$" corelib/test/image.out

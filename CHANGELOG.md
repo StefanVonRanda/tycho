@@ -9,6 +9,8 @@ builtins and corelib signatures.
 
 ### Language
 
+- **`core:image.resize(img, w, h)`**: resample RGBA to any size -- a box filter shrinking,
+  linear growing (FRICTION 271).
 - **`\u{H...}` in string literals**: a Unicode scalar value, written as its UTF-8 bytes
   (`"\u{F0150}"`, a Nerd Font icon); 0 and surrogates are refused (FRICTION 270).
 - **A positional construction may leave out the defaulted fields at the end** (FRICTION 266).
@@ -93,6 +95,8 @@ builtins and corelib signatures.
 
 ### Corelib
 
+- **`core:image.resize(img, w, h)`**: resample RGBA to any size -- a box filter shrinking,
+  linear growing (FRICTION 271).
 - **`core:font` opens icon fonts**: a glyph may have up to 65,535 points (the format's limit),
   not 4,096 -- a Nerd Font's symbols failed whole over one 4,668-point icon (FRICTION 265).
 

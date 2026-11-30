@@ -212,6 +212,67 @@ void imgx_encode(const unsigned char *pixels, tycho_int plen, tycho_int w, tycho
     *status = IMG_OK;
 }
 
+/* One axis of a resample: n source samples of `stride` bytes apart become m.
+   Shrinking, each output is the mean of the source span it covers (a box,
+   with partial weights at its ends); growing, a linear blend of the two
+   nearest source samples, centres aligned. RGBA, every channel alike. */
+static void rs_axis(const float *src, float *dst, tycho_int n, tycho_int m, tycho_int count,
+                    tycho_int sstride, tycho_int dstride, tycho_int sstep, tycho_int dstep) {
+    double scale = (double)n / (double)m;
+    for (tycho_int c = 0; c < count; c++) {
+        const float *s = src + c * sstep;
+        float *d = dst + c * dstep;
+        for (tycho_int o = 0; o < m; o++) {
+            double acc[4] = { 0, 0, 0, 0 }, wsum = 0;
+            if (m < n) {
+                double a = o * scale, b = a + scale;
+                for (tycho_int i = (tycho_int)a; i < n && i < b; i++) {
+                    double lo = i > a ? i : a, hi = i + 1 < b ? i + 1 : b, w = hi - lo;
+                    for (int k = 0; k < 4; k++) acc[k] += w * s[i * sstride + k];
+                    wsum += w;
+                }
+            } else {
+                double x = (o + 0.5) * scale - 0.5;
+                if (x < 0) x = 0;
+                tycho_int i = (tycho_int)x;
+                if (i > n - 1) i = n - 1;
+                tycho_int j = i + 1 < n ? i + 1 : n - 1;
+                double f = x - i;
+                for (int k = 0; k < 4; k++) acc[k] = (1 - f) * s[i * sstride + k] + f * s[j * sstride + k];
+                wsum = 1;
+            }
+            for (int k = 0; k < 4; k++) d[o * dstride + k] = (float)(acc[k] / wsum);
+        }
+    }
+}
+
+/* Resize w*h RGBA pixels to nw*nh: rs_axis along x, then along y. */
+void imgx_resize(const unsigned char *pixels, tycho_int plen, tycho_int w, tycho_int h, tycho_int nw, tycho_int nh,
+                 tycho_int *status, unsigned char **out, tycho_int *outlen) {
+    *out = NULL;
+    *outlen = 0;
+    *status = IMG_FAILED;
+    if (w <= 0 || h <= 0 || nw <= 0 || nh <= 0 || w > 100000 || h > 100000 || nw > 100000 || nh > 100000 ||
+        (double)nw * nh * 4 > 536870912.0) { *status = IMG_BADDIMS; return; }
+    if (plen < w * h * 4) { *status = IMG_SHORTPX; return; }
+    float *a = (float *)malloc((size_t)w * h * 4 * sizeof(float));
+    float *b = (float *)malloc((size_t)nw * h * 4 * sizeof(float));
+    float *c = (float *)malloc((size_t)nw * nh * 4 * sizeof(float));
+    unsigned char *o = (unsigned char *)malloc((size_t)nw * nh * 4);
+    if (!a || !b || !c || !o) { free(a); free(b); free(c); free(o); return; }
+    for (tycho_int i = 0; i < w * h * 4; i++) a[i] = pixels[i];
+    rs_axis(a, b, w, nw, h, 4, 4, w * 4, nw * 4);          /* each row: w samples -> nw */
+    rs_axis(b, c, h, nh, nw, nw * 4, nw * 4, 4, 4);        /* each column: h -> nh */
+    for (tycho_int i = 0; i < nw * nh * 4; i++) {
+        float v = c[i] + 0.5f;
+        o[i] = (unsigned char)(v < 0 ? 0 : (v > 255 ? 255 : v));
+    }
+    free(a); free(b); free(c);
+    *out = o;
+    *outlen = nw * nh * 4;
+    *status = IMG_OK;
+}
+
 /* Baseline JPEG decode through the vendored stb_image (JPEG only). */
 void *imgx_jpeg_decode(const unsigned char *data, tycho_int len, tycho_int *status) {
     *status = IMG_CORRUPT;
