@@ -9,6 +9,8 @@ builtins and corelib signatures.
 
 ### Language
 
+- **"is never called" stays inside the entry's project** (the nearest `.git` above it): another
+  repository's imported sources are not warned about (FRICTION 269).
 - **`core:image.resize(img, w, h)`**: resample RGBA to any size -- a box filter shrinking,
   linear growing (FRICTION 271).
 - **`\u{H...}` in string literals**: a Unicode scalar value, written as its UTF-8 bytes

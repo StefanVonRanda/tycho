@@ -175,6 +175,39 @@ fn _same_dir(a: string, b: string) -> bool:
 # sources, and `make corelib` -- which exports an absolute root -- failed to
 # compile them. Re-root the relative side onto the absolute one and confirm the
 # two name the same directory.
+# The project an entry belongs to: the nearest directory at or above it that
+# holds `.git`, as an absolute, normalised path; "" when there is none (then
+# every file counts as the project's). FRICTION 269: a program importing
+# another repository's sources (Urani its script compiler, from ../tycho)
+# was told, every build, about functions it cannot act on.
+fn project_root(entry_dir: string) -> string:
+    d := abs_norm(entry_dir)
+    for len(d) > 1:
+        if io.exists(d + "/.git"):
+            return d
+        k := len(d) - 1
+        for k > 0 and d[k] != 47:
+            k -= 1
+        d = d[0:k]
+    return ""
+
+# A path made absolute against the working directory and normalised
+# (`norm`), with its leading "/".
+fn abs_norm(p: string) -> string:
+    q := p
+    if len(q) == 0 or q[0] != 47:
+        match os.cwd():
+            Ok(c): q = c + "/" + q
+            Err(_): pass
+    return "/" + norm(q)
+
+# Is the file inside the project (project_root; "" takes everything)?
+fn in_project(root: string, file: string) -> bool:
+    if len(root) == 0:
+        return true
+    f := abs_norm(file)
+    return f == root or (len(f) > len(root) and f[0:len(root)] == root and f[len(root)] == 47)
+
 fn under_corelib(root: string, dir: string) -> bool:
     if len(root) == 0:
         return false

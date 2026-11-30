@@ -76,6 +76,7 @@ struct R:
     errs: [string]
     late: [string]
     srclines: [string: [string]]       # split once per file, not once per warning
+    project: string = ""               # the entry's project root (load.ty@project_root): dead-code reports stay inside it
 
 # src/tychoc.c@register_builtins plus the shape-directed builtins resolve_expr
 # handles by name (len/push/keys/get/pop/reserve/hash/zero/to_*). Written out
@@ -334,6 +335,10 @@ fn report_dead(rs: inout R):
             continue
         if strings.contains(sy.file, "corelib/"):
             continue
+        # another project's sources, imported (FRICTION 269): not this
+        # build's to act on
+        if not in_project(rs.project, sy.file):
+            continue
         # every spelling that RESOLVES the name counts as a use: a bare call,
         # a package-qualified one, and taking it as a value.
         if ("call:" + sy.name) in rs.counts or ("fnval:" + sy.name) in rs.counts or
@@ -443,6 +448,7 @@ fn build_table(p: Program) -> R:
     rs.bsigs = _builtin_sigs()
     rs.shadow = _shadowable()
     rs.entry_in_corelib = under_corelib(p.root, p.entry_dir)
+    rs.project = project_root(p.entry_dir)
     ctors := _builtin_ctors()
     for f in p.files:
         rs.file = f.path

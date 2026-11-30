@@ -1662,13 +1662,22 @@ for a `double*` and expects the build refused, then the right shim built and run
 
 > Pinned-by: test -f tests/shim_werror.sh
 
-### 269. Unused-function warnings from another repo's sources drown a build — **OPEN**
+### 269. Unused-function warnings from another repo's sources drown a build — **FIXED 2026-11-30**
 
 Urani's script VM imports Tycho's compiler (`../../../tycho/compiler/...`), so every Urani
 build prints "'dump' is never called", "'census' is never called", "'check_syms' is never
 called" and a dozen more about the compiler's functions -- nothing Urani can act on, and the
 noise FRICTION 268's warning hid in. Unused-function warnings could be limited to the
 packages under the entry's own root, or to packages that are not imported read-only.
+
+Fixed: `is never called` is reported only for functions in the entry's project -- the
+nearest directory at or above the entry that holds `.git` (`types/load.ty@project_root`);
+with none, every file counts, as before. Urani's build went from twenty-odd such
+warnings, most of them the compiler's, to its own ten. tests/dead_foreign.sh: a project's
+dead function reported, an imported other project's not, both with no `.git`.
+
+> Pinned-by: test -f tests/dead_foreign.sh
+
 
 ### 270. No Unicode escape in a string literal — **FIXED 2026-11-27**
 
