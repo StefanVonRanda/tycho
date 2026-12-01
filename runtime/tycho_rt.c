@@ -722,7 +722,7 @@ static int st_cmp(const void *x, const void *y) {   /* by peak, descending */
  * names/bytes, the row count returned. Always kept (a block records its holder
  * when an arena takes it), so a program can account its own memory by owner
  * -- corelib/prof's arena_held. FRICTION 275. */
-size_t tycho_arena_owners(const char **names, uint64_t *bytes, size_t cap) {
+size_t tycho_arena_owners(const char **names, uint64_t *bytes, uint64_t *used, uint64_t *blocks, size_t cap) {
     size_t k = 0;
     pthread_mutex_lock(&g_all_mu);
     for (HBlock *b = g_all_blocks; b; b = b->all_next) {
@@ -732,10 +732,12 @@ size_t tycho_arena_owners(const char **names, uint64_t *bytes, size_t cap) {
         if (i == k) {
             if (k == cap) continue;
             names[k] = o;
-            bytes[k] = 0;
+            bytes[k] = used[k] = blocks[k] = 0;
             k++;
         }
         bytes[i] += b->cap;
+        used[i] += b->owner ? b->off : 0;   /* bumped so far: an upper bound, freed slots inside count */
+        blocks[i] += 1;
     }
     pthread_mutex_unlock(&g_all_mu);
     return k;

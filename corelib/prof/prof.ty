@@ -125,18 +125,23 @@ extern fn prx_arena_held() -> string
 # these and catch a leak into a long-lived arena without a soak.
 struct Held:
     name: string
-    size: int                 # bytes
+    size: int                 # bytes: the blocks' capacity
+    used: int                 # bytes bumped in them so far (an upper bound: freed slots count); 0 for "(pool)"
+    blocks: int
+
+fn _num(s: string) -> int:
+    n := 0
+    for i := 0; i < len(s); i += 1:
+        n = n * 10 + (s[i] - 48)
+    return n
 
 fn arena_held() -> [Held]:
     out := []Held
     for ln in split(prx_arena_held(), "\n"):
-        t := find(ln, "\t")
-        if t <= 0:
+        f := split(ln, "\t")
+        if len(f) != 4:
             continue
-        n := 0
-        for i := t + 1; i < len(ln); i += 1:
-            n = n * 10 + (ln[i] - 48)
-        push(out, Held(ln[0:t], n))
+        push(out, Held(f[0], _num(f[1]), _num(f[2]), _num(f[3])))
     return out
 
 fn _w8(out: inout [int], v: int):

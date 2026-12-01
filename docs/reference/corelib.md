@@ -742,7 +742,8 @@ expression-bodied; pass a named function where you need a multi-line body.
   events}`. `ProfErr` is `BadInterval`, `BadMagic`, `UnsupportedVersion`,
   `Truncated`, `Corrupt` or `TooBig`. `arena_held() -> [Held]` is memory by owner: the
   runtime's OS blocks held now, summed by the arena that holds each (its owning
-  function's name; `(pool)` for blocks free for reuse), as `Held{name, size}`.
+  function's name; `(pool)` for blocks free for reuse), as `Held{name, size, used, blocks}`: the blocks'
+  capacity, the bytes bumped in them so far (an upper bound) and their count.
 
 - **`debug`** — diagnostics: `assert(cond, msg)` aborts with `debug: <msg>`,
   `trace(msg)` writes `[debug] ...` to stderr, `enabled()` reads `TYCHO_DEBUG`,
