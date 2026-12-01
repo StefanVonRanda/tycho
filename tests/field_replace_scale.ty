@@ -1,0 +1,39 @@
+# FRICTION 274: replacing what a long-lived owner holds, through an inout,
+# every iteration -- an array field re-made, a struct of arrays re-made, a
+# struct copied over another, all at sizes that vary. Each must recycle the
+# displaced value in the owner's arena; field_replace_scale.sh runs it at N and
+# 4N iterations and requires the same OS blocks.
+struct List:
+    verts: [float]
+    idx: [int]
+
+struct Session:
+    args: [int]
+    cur: List
+    other: List
+
+fn make(n: int) -> List:
+    l := List([]float, []int)
+    for i := 0; i < n; i += 1:
+        push(l.verts, to_float(i))
+        push(l.idx, i)
+    return l
+
+fn step(s: inout Session, k: int):
+    s.args = []int
+    for i := 0; i < 1 + k % 9; i += 1:
+        push(s.args, i)
+    s.cur = make(10 + k % 37)
+    s.other = s.cur
+
+fn main():
+    e := getenv("N")
+    n := 0
+    for i := 0; i < len(e); i += 1:
+        n = n * 10 + (e[i] - 48)
+    s := Session([]int, make(1), make(1))
+    t := 0
+    for k := 0; k < n; k += 1:
+        step(&s, k)
+        t += len(s.args) + len(s.other.idx)
+    println(str(t))

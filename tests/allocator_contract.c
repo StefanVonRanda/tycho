@@ -29,8 +29,8 @@ static void scopes(void) {
     /* Foreign leaves must never enter either owner's recycle list. */
     tycho_str_recycle(&parent, inner);
     tycho_str_recycle(&child, outer);
-    require(!parent.bkt && !parent.freelist, "parent recycles foreign storage");
-    require(!child.bkt && !child.freelist, "child recycles foreign storage");
+    require(!parent.bkt && !parent.lbkt, "parent recycles foreign storage");
+    require(!child.bkt && !child.lbkt, "child recycles foreign storage");
     char *result = tycho_str_copy(&parent, inner);
     tycho_str_recycle(&child, inner);
     char *again = filled(&child, 40, 'r');
@@ -53,7 +53,7 @@ static void scopes(void) {
         arena_reset(&child);
     }
     arena_free(&child);
-    require(!child.head && !child.bkt && !child.freelist, "release leaves live arena state");
+    require(!child.head && !child.bkt && !child.lbkt, "release leaves live arena state");
     arena_free(&child);  /* task finalization can release an already-waited root */
     contents(result, 40, 'c'); contents(late, 512, 'l');
     Arena sibling = arena_child(&parent);

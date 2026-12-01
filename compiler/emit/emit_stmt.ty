@@ -652,6 +652,24 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                     ind + _cty(&cs, lt) + " " + old3 + " = " + lc + ";\n" +
                     ind + lc + " = " + _copy(&cs, tmp3, lt, ow) + ";\n" +
                     ind + _recycle_call(&cs, ow, old3, lt) + "\n"
+            if _heap(&cs, lt) and not cs.ret_store and len(oldpre) == 0 and _plain_heap(&cs, lt, 0) and _store_fresh(rhs2, k[0]):
+                # FRICTION 274: the displaced value is recycled into the
+                # place's owner arena. Without this a field replaced in a
+                # long-lived owner (`s.list = make()`, `s.args = []int`, `s.a =
+                # s.b` through an inout) kept every old buffer until the owner
+                # died -- a game's session arena grew ~1 MB/s. Sound because a
+                # place's value is always copied into its owner (value
+                # semantics: unique), and the new value cannot share the old
+                # one's buffers: the RHS does not read the target, or reads
+                # only a disjoint place, which is deep-copied. Only for values
+                # with no string anywhere: a local read from a string place
+                # shares its bytes (`sa := cs.arena; cs.arena = x; cs.arena =
+                # sa`), and recycling it corrupted the compiler itself.
+                old4 := _fresh(&cs, "_po")
+                return pre + ind + _cty(&cs, lt) + " " + tmp3 + " = " + rc2 + ";\n" +
+                    ind + _cty(&cs, lt) + " " + old4 + " = " + lc + ";\n" +
+                    ind + lc + " = " + tmp3 + ";\n" +
+                    ind + _recycle_call(&cs, ow, old4, lt) + "\n"
             return pre + oldpre + ind + _cty(&cs, lt) + " " + tmp3 + " = " + rc2 + ";\n" +
                 ind + lc + " = " + tmp3 + ";\n"
         ast.ReturnS(l, k):
@@ -661,7 +679,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             fin := _finalizers(&cs, cs.fnbase, "")
             if len(k) == 0:
                 return ind + "{ " + _oneline(fin) + _scr_frees(&cs) +
-                    "if (_scope.head) arena_free(&_scope); return; }\n"
+                    "arena_free(&_scope); return; }\n"
             cs.in_ret = true
             cs.ret_ast = k[0]
             c := _retval(&cs, k[0])
@@ -671,7 +689,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             if rt == "void":
                 # `return v` of a void $T (FRICTION 253): v is evaluated and nothing is returned
                 return ind + "{ (void)(" + c + "); " + _oneline(fin) + _scr_frees(&cs) +
-                    "if (_scope.head) arena_free(&_scope); return; }\n"
+                    "arena_free(&_scope); return; }\n"
             v := "_ret"
             return ind + "{ " + _ctyz(&cs, rt) + "" + v + " = " + c + "; " +
                 _oneline(fin) + _scr_frees(&cs) + "arena_free(&_scope); return " + v + "; }\n"
@@ -1446,3 +1464,79 @@ fn _self_truncate(cs: inout C, n: string, rhs: ast.Expr, ind: string) -> string:
         _: return ""
     return ""
 
+
+# A place's path from its root, one leg each: a field by name, any index as
+# "[]" (two indices may be the same element), a tuple slot as ".N". Empty when
+# the expression is not a plain place.
+fn _ppath(e: ast.Expr) -> [string]:
+    match e:
+        ast.Name(l, n): return [n]
+        ast.Field(l, r, f):
+            p := _ppath(r[0])
+            if len(p) == 0:
+                return p
+            push(p, f)
+            return p
+        ast.Index(l, k):
+            p := _ppath(k[0])
+            if len(p) == 0:
+                return p
+            push(p, "[]")
+            return p
+        ast.TupIdx(l, k, i):
+            p := _ppath(k[0])
+            if len(p) == 0:
+                return p
+            push(p, "." + str(i))
+            return p
+        _: return []string
+    return []string
+
+# FRICTION 274: may a store of `rhs` into `target` recycle the target's old
+# value? Only when the new value cannot share its buffers: the RHS never reads
+# the target's root, or it is a place disjoint from the target (neither path a
+# prefix of the other), which the store deep-copies.
+fn _store_fresh(rhs: ast.Expr, target: ast.Expr) -> bool:
+    tp := _ppath(target)
+    if len(tp) == 0:
+        return false
+    if not _mentions(rhs, tp[0]):
+        return true
+    rp := _ppath(rhs)
+    if len(rp) == 0:
+        return false
+    n := len(tp)
+    if len(rp) < n:
+        n = len(rp)
+    for i := 0; i < n; i += 1:
+        if tp[i] != rp[i] or tp[i] == "[]":
+            return tp[i] != rp[i]
+    return false
+
+# FRICTION 274: a heap value whose recycle reaches only buffers nothing else can
+# share -- arrays of scalars, and structs and tuples built of those. A string
+# (or bytes) is shared by a local read from the place, and maps, enums, closures
+# and SoA are left out rather than proven.
+fn _plain_heap(cs: inout C, t: string, depth: int) -> bool:
+    if depth > 8:
+        return false
+    if not _heap(&cs, t):
+        return true
+    if t == "string" or t == "bytes" or _is_fn(t) or _is_map(t) or _is_enum(t) or _is_soa(t):
+        return false
+    if _is_arr(t):
+        return not _heap(&cs, _elem(t))
+    if _is_struct(t):
+        si := _sidx(&cs, _tname(t))
+        if si < 0:
+            return false
+        for ft in cs.sds[si].ftypes:
+            if not _plain_heap(&cs, ft, depth + 1):
+                return false
+        return true
+    if _is_tup(t):
+        for et in _telems(&cs, t):
+            if not _plain_heap(&cs, et, depth + 1):
+                return false
+        return true
+    return false

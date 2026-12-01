@@ -1178,7 +1178,7 @@ fn _orret(cs: inout C, b: string, k: [ast.Expr]) -> (string, string):
     return ("({ E_" + _tname(t) + " *" + v + " = " + c + "; if (" + v + "->tag == " +
         str(bad) + ") { E_" + rn + " *_orr = " + mk +
         "; " + _oneline(_finalizers(&cs, cs.fnbase, "")) + _scr_frees(&cs) +
-        "if (_scope.head) arena_free(&_scope); return _orr; } " +
+        "arena_free(&_scope); return _orr; } " +
         got + "; })", gt)
 
 fn _orelse(cs: inout C, b: string, h: ast.Expr, c: string, t: string, ei: int) -> (string, string):
@@ -1207,12 +1207,12 @@ fn _orelse(cs: inout C, b: string, h: ast.Expr, c: string, t: string, ei: int) -
         return ("({ E_" + _tname(t) + " *" + v + " = " + c + "; if (" + v + "->tag == " +
             str(bad) + ") { " + bind + "(void)(" + hc + "); " +
             _oneline(_finalizers(&cs, cs.fnbase, "")) + _scr_frees(&cs) +
-            "if (_scope.head) arena_free(&_scope); return; } " +
+            "arena_free(&_scope); return; } " +
             got + "; })", gt)
     return ("({ E_" + _tname(t) + " *" + v + " = " + c + "; if (" + v + "->tag == " +
         str(bad) + ") { " + bind + _ctyz(&cs, cs.cur_ret) + "_orr = " + hc + "; " +
         _oneline(_finalizers(&cs, cs.fnbase, "")) + _scr_frees(&cs) +
-        "if (_scope.head) arena_free(&_scope); return _orr; } " +
+        "arena_free(&_scope); return _orr; } " +
         got + "; })", gt)
 
 # `v: vector[4]float = [1.0, 2.0, 3.0, 4.0]` -- lane by lane into the vector

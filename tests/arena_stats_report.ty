@@ -1,0 +1,29 @@
+# FRICTION 275: an `or_return` that fires inside a loop leaves the function
+# through an early exit; with TYCHO_ARENA_STATS every arena it made must still
+# be counted torn down or empty, so the report adds up with no leak.
+fn alloc(n: int) -> [int]:
+    a := []int
+    for i := 0; i < n; i += 1:
+        push(a, i)
+    return a
+
+fn maybe(i: int) -> Result(int, string):
+    if i == 7:
+        return Err("seven")
+    return Ok(i)
+
+fn early(k: int) -> Result(int, string):
+    t := 0
+    for i := 0; i < 10; i += 1:
+        a := alloc(50)
+        v := maybe(i + k) or_return
+        t += v + len(a)
+    return Ok(t)
+
+fn main():
+    errs := 0
+    for r := 0; r < 1000; r += 1:
+        match early(3):
+            Ok(_): pass
+            Err(_): errs += 1
+    println(str(errs))

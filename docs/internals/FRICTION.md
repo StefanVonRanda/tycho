@@ -49,7 +49,55 @@ needs a fixture that reaches it, and some of them (`overlapping mutable access`,
 the `sink`-in-a-loop refusals) need a program that trips a rule nothing else in
 the corpus exercises.
 
+### 274. A long-lived arena grew without bound when a program kept replacing what it held — **PARTLY CLOSED 2026-12-01** (found in Urani)
+
+> Pinned-by: sh tests/field_replace_scale.sh
+
+A game engine holds its session in one function's arena and mutates it through
+`inout` every frame. Replacing a field (`s.args = []int`, `s.list = make()`),
+copying a struct of arrays over another (`s.a = s.b`) and a VM refilling freed
+slots with objects of other sizes grew that arena ~1 MB/s, freed only at exit.
+
+Two causes, both fixed:
+
+- **The emitter never recycled a field's displaced value.** A store through a
+  plain place was `lc = tmp`; only element and subscript stores recycled.
+  `emit_stmt.ty@_store_fresh` now recycles the old value into the place's owner
+  when the RHS cannot share its buffers (it does not read the target's root, or
+  is a disjoint place, which is deep-copied), and only for values with no
+  string anywhere (`emit_stmt.ty@_plain_heap`): a local read from a string
+  place shares its bytes, and recycling them corrupted the compiler itself
+  (`sa := cs.arena; cs.arena = x; cs.arena = sa`). Swept under ASAN after: the
+  self-compile, every `tests/*.ty`, every corelib test and Urani, no errors.
+- **The runtime dropped recycled large chunks.** Chunks of 128 B and up went to
+  one best-fit list capped at 32 nodes, and past the cap they were dropped. They
+  now go to `lbkt`: four classes per power of two, uncapped, best fit in the
+  request's own class over a bounded few, then the next classes up. Best fit,
+  not first fit: with sizes cycling upward, first fit let small requests take
+  the larger chunks, and the largest requests bumped every time.
+
+The probe (an array field re-made, a struct of arrays re-made and copied, sizes
+varying) went from 1 KB an iteration to flat: 361 against 1438 OS blocks for 20k
+against 80k iterations before, the same count after.
+
+**Still open:** a one-element array's 8-byte buffer is not recycled (a free-list
+node is 16). Lowering the floor to 8 corrupted the self-hosted compiler while it
+compiled Urani: something still reads such a buffer after it is handed back. Not
+found. A replaced field that holds strings is not recycled either (see
+`_plain_heap`): proving no local shares them needs liveness the emitter does
+not have. The language side is open too: nothing says that `a = b` and `x = []T` in
+a scope that lives for the program cost memory, and there is no
+`clear`/`truncate` builtin (`pop` is the only shrink).
+
 ## Closed
+
+### 275. ~~`TYCHO_ARENA_STATS` could not say who holds memory now, and its arena counts did not add up without a leak~~ — **CLOSED 2026-12-01**
+
+> Pinned-by: sh tests/arena_stats_report.sh
+
+### 276. ~~A runtime edit did not rebuild the compiler that embeds it~~ — **CLOSED 2026-12-01**
+
+> Pinned-by: grep -qF 'tychoc1: bootstrap-tychoc $(TYCHOC1_SRC) $(RUNTIME)' Makefile
 
 ### 1. ~~The one-shot digest is what the language makes natural~~ — **DOWNGRADED 2026-08-18: `core:sha256` streams now**
 

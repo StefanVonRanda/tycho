@@ -9,7 +9,7 @@ static void shared_ranges(void) {
     require(a.head->backing == b.head->backing, "test did not share physical backing");
     require(!arena_owns(&a, q - 8) && !arena_owns(&b, p - 8), "shared backing grants foreign ownership");
     tycho_str_recycle(&a, q);
-    require(!a.bkt && !a.freelist, "shared backing permits foreign recycling");
+    require(!a.bkt && !a.lbkt, "shared backing permits foreign recycling");
     /* Flush can release a's view but must not release b's backing. */
     arena_free(&a);
     tycho_pool_flush();

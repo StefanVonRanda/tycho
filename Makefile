@@ -90,7 +90,9 @@ TYCHOC1_CFLAGS ?= -flto=auto -fPIE -Wno-pass-failed -Wl,-w
 TOOL_CFLAGS ?= -fPIE
 endif
 TYCHOC1_CFLAGS ?= --param inline-unit-growth=150 -static-pie -flto=auto -fPIE
-tychoc1: bootstrap-tychoc $(TYCHOC1_SRC)
+# $(RUNTIME) too: the compiler embeds the runtime it was built with, and a
+# runtime edit left a stale ./tychoc that still crashed on what the edit fixed.
+tychoc1: bootstrap-tychoc $(TYCHOC1_SRC) $(RUNTIME)
 	@set -e; s=tychoc1-stage1.$$$$; t=tychoc1.$$$$; \
 	trap 'rm -f "$$s" "$$t"' EXIT; \
 	TYCHO_CFLAGS="-O0" ./bootstrap-tychoc compiler/main.ty -o "$$s"; \
@@ -253,10 +255,12 @@ test: tychoc
 	@sh tests/return_projection.sh
 	@sh tests/allocator_contract.sh
 	@sh tests/arena_stats_threads.sh
+	@sh tests/arena_stats_report.sh
 	@python3 bench/allocator/directory.py
 	@sh tests/loop_temp_recycle.sh
 	@sh tests/recv_loop_scale.sh
 	@sh tests/map_overwrite_scale.sh
+	@sh tests/field_replace_scale.sh
 	@sh tests/enum_recycle_size.sh
 	@sh tests/audit_runtime_guards.sh
 	@sh tests/http_header_guard.sh

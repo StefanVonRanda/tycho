@@ -284,7 +284,14 @@ __attribute__((constructor)) static void tycho_stack_guard_init(void) {
 
 typedef struct HBlock HBlock;
 /* Payload begins at b + 1: the header size must preserve 8-byte alignment on ILP32 too. */
-struct HBlock { _Alignas(8) HBlock *next; size_t cap; size_t off; };
+struct HBlock { _Alignas(8) HBlock *next; size_t cap; size_t off;
+                /* TYCHO_ARENA_STATS only (FRICTION 275): the arena that holds the
+                 * block (NULL while pooled), and every OS block on one list, so a
+                 * report can say who holds memory NOW, not only who peaked. */
+                const char *owner; HBlock *all_prev, *all_next; };
+static HBlock *g_all_blocks = NULL;
+static pthread_mutex_t g_all_mu = PTHREAD_MUTEX_INITIALIZER;
+static volatile sig_atomic_t g_stats_req = 0;   /* SIGUSR1: report at the next block_get */
 /* block payload lives immediately after the header */
 
 /* Per-arena object free-list for liveness-driven recycling. When the compiler
@@ -292,14 +299,25 @@ struct HBlock { _Alignas(8) HBlock *next; size_t cap; size_t off; };
  * local — value semantics guarantees no aliasing), it calls arena_recycle to
  * hand the buffer back; the next same-or-smaller arena_alloc reuses it instead
  * of bumping. This is FBIP-style in-place reuse derived from STATIC value
- * semantics, not runtime refcounts (cf. Perceus). Bounded by TYCHO_FREECAP nodes
- * so the alloc-path scan stays O(1)-ish. The list is per-arena, so arena_reset/
+ * semantics, not runtime refcounts (cf. Perceus). Size-classed, so the
+ * alloc-path lookup stays O(1)-ish. The list is per-arena, so arena_reset/
  * arena_free simply drop it (the chunks live in blocks that get pooled/rewound,
  * so a stale node could otherwise alias a fresh bump — clearing prevents that). */
 typedef struct FreeNode { struct FreeNode *next; size_t size; } FreeNode;
-#define TYCHO_FREECAP 32
 #define TYCHO_NBKT 16
-typedef struct { HBlock *head; size_t blocksz; FreeNode **bkt; FreeNode *freelist; int nfree; const char *name; } Arena;
+/* Large chunks (>= TYCHO_NBKT words) go in `lbkt`: four classes per power of
+ * two, each [lo, lo + lo/4), a chunk filed by its size. This replaced ONE
+ * best-fit list capped at 32 nodes (FRICTION 274): past the cap a recycled
+ * buffer was dropped, and a long-lived arena that kept replacing struct-of-
+ * array values of varied sizes grew without bound -- 320 MB per 300k
+ * replacements in the probe, ~1 MB/s in a game's session arena. Neither table
+ * is capped; a class spans under 25%, so its best-fit scan stays short. */
+#define TYCHO_NLCLS 228                     /* (63 - 7 + 1) octaves x 4 */
+static inline size_t tycho_lcls(size_t n) { /* n >= 128: the class whose range holds n */
+    size_t lg = (size_t)(63 - __builtin_clzll((unsigned long long)n));
+    return (lg - 7) * 4 + ((n >> (lg - 2)) & 3);
+}
+typedef struct { HBlock *head; size_t blocksz; FreeNode **bkt; FreeNode **lbkt; const char *name; } Arena;
 
 static __thread const char *tycho_trap_file;
 static __thread int tycho_trap_line;
@@ -707,6 +725,9 @@ static void stats_dump(void) {
     size_t reqs = atomic_load(&st_alloc_reqs), hits = atomic_load(&st_recycle_hits);
     size_t hitb = atomic_load(&st_recycle_bytes), allocb = atomic_load(&st_alloc_bytes);
     st_fmt(atomic_load(&st_peak_live), live, sizeof live);
+    char now[32];
+    long long lv = atomic_load(&st_live);
+    st_fmt(lv > 0 ? (size_t)lv : 0, now, sizeof now);
     st_fmt(atomic_load(&st_alloc_bytes), bump, sizeof bump);
     st_fmt(atomic_load(&st_os_bytes), os, sizeof os);
     st_fmt(hitb, rc_b, sizeof rc_b);
@@ -714,12 +735,13 @@ static void stats_dump(void) {
     fprintf(stderr,
         "\n[tycho arena stats]\n"
         "  peak live:   %s   (working-set high-water)\n"
+        "  live now:    %s\n"
         "  bump-alloc:  %s over %zu allocations\n"
-        "  recycle:     %zu of %zu allocs from free lists (%.1f%%), %s of %s bytes\n"
+        "  recycle:     %zu of %zu allocs from free lists (%.1f%%), %s reused, %s bumped\n"
         "  OS reserved: %s over %zu blocks\n"
         "  block reuse: %zu of %zu requests from pool (%.1f%%)\n"
         "  arenas:      %zu created, %zu torn down, %zu already empty\n",
-        live, bump, (size_t)atomic_load(&st_alloc_calls),
+        live, now, bump, (size_t)atomic_load(&st_alloc_calls),
         hits, reqs, reqs ? 100.0 * (double)hits / (double)reqs : 0.0, rc_b, rc_byte,
         os, osbl,
         reuse, gets, gets ? 100.0 * (double)reuse / (double)gets : 0.0,
@@ -767,17 +789,54 @@ static void stats_dump(void) {
         if (show < n)
             fprintf(stderr, "    ... %d more (TYCHO_ARENA_STATS=full lists every function)\n", n - show);
     }
+    {   /* who holds the OS blocks now: a slow leak into a long-lived arena
+         * shows here while every peak stays flat (FRICTION 275) */
+        const char *nm[64]; size_t kb[64], nb[64]; int k = 0; size_t pooled = 0;
+        pthread_mutex_lock(&g_all_mu);
+        for (HBlock *b = g_all_blocks; b; b = b->all_next) {
+            if (!b->owner) { pooled += b->cap; continue; }
+            int i = 0;
+            while (i < k && strcmp(nm[i], b->owner) != 0) i++;
+            if (i == k) { if (k == 64) continue; nm[k] = b->owner; kb[k] = 0; nb[k] = 0; k++; }
+            kb[i] += b->cap; nb[i]++;
+        }
+        pthread_mutex_unlock(&g_all_mu);
+        for (int i = 1; i < k; i++)          /* by bytes held, largest first */
+            for (int j = i; j > 0 && kb[j] > kb[j - 1]; j--) {
+                const char *tn = nm[j]; nm[j] = nm[j - 1]; nm[j - 1] = tn;
+                size_t t1 = kb[j]; kb[j] = kb[j - 1]; kb[j - 1] = t1;
+                size_t t2 = nb[j]; nb[j] = nb[j - 1]; nb[j - 1] = t2;
+            }
+        char pb[32];
+        st_fmt(pooled, pb, sizeof pb);
+        fprintf(stderr, "\n  blocks held now, by arena (%s pooled):\n", pb);
+        for (int i = 0; i < k && i < 12; i++) {
+            char hb[32];
+            st_fmt(kb[i], hb, sizeof hb);
+            fprintf(stderr, "    %-24s %10s in %zu blocks\n", nm[i], hb, nb[i]);
+        }
+    }
     size_t lost = atomic_load(&st_lbl_lost);
     if (lost)   /* say so rather than quietly under-report */
         fprintf(stderr, "  %zu allocations unattributed (label table full at %d entries)\n", lost, TYCHO_NLBL);
 }
+
+/* SIGUSR1 with TYCHO_ARENA_STATS: only a flag here (stderr is not
+ * async-signal-safe); the next block_get prints the report. A leaking program
+ * takes blocks, so it reports promptly. */
+static void stats_on_signal(int sig) { (void)sig; g_stats_req = 1; }
 
 /* Runs before main (gcc/clang, same family as the __thread pool below). Reads
  * the env once; when off, nothing else in this file does any work. */
 __attribute__((constructor)) static void stats_init(void) {
     const char *e = getenv("TYCHO_ARENA_STATS");
     /* 1 = summary + the top TYCHO_LBL_SHOW functions; "full"/"all" = every function. */
-    if (e && *e && *e != '0') { st_t0_ns = st_now_ns(); g_arena_stats = (*e == 'f' || *e == 'a') ? 2 : 1; atexit(stats_dump); }
+    if (e && *e && *e != '0') {
+        st_t0_ns = st_now_ns(); g_arena_stats = (*e == 'f' || *e == 'a') ? 2 : 1; atexit(stats_dump);
+#ifdef SIGUSR1
+        signal(SIGUSR1, stats_on_signal);   /* a report on demand, from a running program */
+#endif
+    }
     /* TYCHO_BLOCK: override the default block size (bytes); 0/absent = default.
      * Digits by hand: glibc redirects strtol to __isoc23_strtol@GLIBC_2.38. */
     const char *bs = getenv("TYCHO_BLOCK");
@@ -791,7 +850,10 @@ static __thread HBlock *g_block_pool = NULL;
 
 static HBlock *block_get(size_t cap) {
     if (cap > SIZE_MAX - sizeof(HBlock)) tycho_oom();
-    if (g_arena_stats) st_tl.block_gets++;
+    if (g_arena_stats) {
+        st_tl.block_gets++;
+        if (g_stats_req) { g_stats_req = 0; stats_dump(); }
+    }
     if (g_block_pool && g_block_pool->cap >= cap) {  /* fast path: head fits (uniform sizes) */
         HBlock *b = g_block_pool;
         g_block_pool = b->next;
@@ -822,11 +884,20 @@ static HBlock *block_get(size_t cap) {
     b->cap = cap;
     b->off = 0;
     b->next = NULL;
+    b->owner = NULL;
+    b->all_prev = b->all_next = NULL;
+    if (g_arena_stats) {
+        pthread_mutex_lock(&g_all_mu);
+        b->all_next = g_all_blocks;
+        if (g_all_blocks) g_all_blocks->all_prev = b;
+        g_all_blocks = b;
+        pthread_mutex_unlock(&g_all_mu);
+    }
     return b;
 }
 
 static void block_release_chain(HBlock *b) {     /* push a block chain onto the pool */
-    while (b) { HBlock *nx = b->next; b->next = g_block_pool; g_block_pool = b; b = nx; }
+    while (b) { HBlock *nx = b->next; b->owner = NULL; b->next = g_block_pool; g_block_pool = b; b = nx; }
 }
 
 Arena arena_new(size_t blocksz) {
@@ -835,8 +906,7 @@ Arena arena_new(size_t blocksz) {
     a.head = NULL;
     a.blocksz = blocksz ? blocksz : (g_block_override ? g_block_override : TYCHO_BLOCK_DEFAULT);
     a.bkt = NULL;                            /* lazily allocated on first tiny recycle */
-    a.freelist = NULL;
-    a.nfree = 0;
+    a.lbkt = NULL;
     a.name = NULL;                           /* a proc prologue stamps its own name; children inherit it */
     return a;
 }
@@ -853,11 +923,15 @@ void arena_recycle(Arena *a, void *p, size_t n) {
      * one. That keeps an INVARIANT arena_reset_i leans on: head == NULL implies
      * no bucket table and no free list (a dropped recycle is always safe -- the
      * buffer still frees with its own arena). */
+    /* Not below a full node, even for an exact class that needs only the
+     * link: recycling 8-byte chunks (one-element arrays) corrupted the
+     * self-hosted compiler compiling Urani -- something still reads such a
+     * buffer after it is handed back (FRICTION 274, left open: the 8 bytes a
+     * replaced one-element array costs). */
     if (!p || n < sizeof(FreeNode) || !a->head) return;
     n = (n + 7u) & ~(size_t)7u;             /* match arena_alloc's rounding so size classes line up */
     size_t k = n >> 3;                       /* 8-byte size class */
     FreeNode *fn = (FreeNode *)p;
-    fn->size = n;
     if (k < TYCHO_NBKT) {                      /* tiny object: O(1) per-class push, NO cap (this is what lets
                                               * an eviction window's dead records all be reused) */
         if (!a->bkt) {                        /* first tiny recycle for this arena: allocate the table */
@@ -868,10 +942,14 @@ void arena_recycle(Arena *a, void *p, size_t n) {
         a->bkt[k] = fn;
         return;
     }
-    if (a->nfree >= TYCHO_FREECAP) return;     /* large chunk: capped best-fit list, unchanged */
-    fn->next = a->freelist;
-    a->freelist = fn;
-    a->nfree++;
+    if (!a->lbkt) {                           /* first large recycle for this arena */
+        a->lbkt = (FreeNode **)calloc(TYCHO_NLCLS, sizeof(FreeNode *));
+        if (!a->lbkt) return;
+    }
+    size_t c = tycho_lcls(n);
+    fn->size = n;
+    fn->next = a->lbkt[c];
+    a->lbkt[c] = fn;
 }
 
 Arena arena_child(Arena *parent) {   /* inherit the label: a block/loop arena reports under its enclosing proc */
@@ -895,8 +973,7 @@ static inline Arena arena_child_i(Arena *parent) {
     a.head = NULL;
     a.blocksz = parent->blocksz;
     a.bkt = NULL;
-    a.freelist = NULL;
-    a.nfree = 0;
+    a.lbkt = NULL;
     a.name = parent->name;
     return a;
 }
@@ -905,7 +982,7 @@ static inline Arena arena_child_i(Arena *parent) {
 /* Does `p` point inside one of this arena's blocks? Used by element-overwrite
  * recycling (MM-9) to recycle ONLY buffers this arena owns -- an interned string
  * literal (malloc'd, immortal, possibly shared) or a buffer from another arena
- * must never be handed to a->freelist. O(blocks); the list is short for a
+ * must never be handed to a free list. O(blocks); the list is short for a
  * recycling arena (it stays bounded precisely because recycling works). */
 static int arena_owns(Arena *a, const void *p) {
     for (HBlock *b = a->head; b; b = b->next) {
@@ -920,8 +997,8 @@ static void *arena_alloc_slow(Arena *a, size_t n) {
     size_t k = n >> 3;                       /* 8-byte size class */
     if (g_arena_stats) st_tl.alloc_reqs++;
     /* reuse a recycled buffer first. Tiny objects: O(1) exact-class pop from the
-     * segregated list -- no scan, no cap. Larger objects: best-fit in [n, 2n] over
-     * the capped `freelist` (a huge recycled buffer is never wasted on a tiny
+     * segregated list -- no scan, no cap. Larger objects: best fit in the size class over
+     * the large-class table `lbkt` (a huge recycled buffer is never wasted on a tiny
      * request -- which would defeat reuse for a geometrically-grown array). Both
      * lists are empty for any arena that never recycles, so this is one predictable
      * branch on the hot path. */
@@ -931,14 +1008,22 @@ static void *arena_alloc_slow(Arena *a, size_t n) {
             if (g_arena_stats) { st_tl.recycle_hits++; st_tl.recycle_bytes += n; }
             return (void *)fn;
         }
-    } else if (a->freelist) {
-        FreeNode **link = &a->freelist, **best = NULL; size_t bestsz = (size_t)-1;
-        for (; *link; link = &(*link)->next)
-            if ((*link)->size >= n && (*link)->size <= 2u * n && (*link)->size < bestsz) {
-                best = link; bestsz = (*link)->size;
+    } else if (a->lbkt) {
+        /* n's own class by best fit over a bounded few (first fit let a small
+         * request take the larger chunk its class also held, so the largest
+         * requests found theirs taken and bumped again); then the next classes
+         * up to one octave, whose every chunk holds more than n. */
+        size_t c = tycho_lcls(n);
+        FreeNode **best = NULL, **link = &a->lbkt[c];
+        for (int i = 0; *link && i < 32; i++, link = &(*link)->next)
+            if ((*link)->size >= n && (!best || (*link)->size < (*best)->size)) {
+                best = link;
+                if ((*link)->size == n) break;
             }
+        for (size_t u = c + 1; !best && u < c + 5 && u < TYCHO_NLCLS; u++)
+            if (a->lbkt[u]) best = &a->lbkt[u];
         if (best) {
-            FreeNode *fn = *best; *best = fn->next; a->nfree--;
+            FreeNode *fn = *best; *best = fn->next;
             if (g_arena_stats) { st_tl.recycle_hits++; st_tl.recycle_bytes += n; }
             return (void *)fn;
         }
@@ -946,6 +1031,7 @@ static void *arena_alloc_slow(Arena *a, size_t n) {
     if (!a->head || a->head->off + n > a->head->cap) {
         size_t cap = n > a->blocksz ? n : a->blocksz;
         HBlock *b = block_get(cap);
+        if (g_arena_stats) b->owner = a->name ? a->name : "(unlabeled)";
         b->next = a->head;
         a->head = b;
     }
@@ -978,7 +1064,7 @@ static void *arena_alloc_slow(Arena *a, size_t n) {
 static void *arena_alloc_refill(Arena *a, size_t n) {
     size_t k = n >> 3;
     int reusable = (k < TYCHO_NBKT) ? (a->bkt != NULL && a->bkt[k] != NULL)
-                                    : (a->freelist != NULL);
+                                    : (a->lbkt != NULL);
     if (__builtin_expect(!reusable && !g_arena_stats, 1)) {
         size_t cap = n > a->blocksz ? n : a->blocksz;
         HBlock *b = block_get(cap);
@@ -1000,7 +1086,7 @@ static inline void *arena_alloc_i(Arena *a, size_t n) {
      * down the slow path, and an arena gets that table the first time anything
      * in it recycles -- which is any arena that has ever grown an array. */
     int reusable = (k < TYCHO_NBKT) ? (a->bkt != NULL && a->bkt[k] != NULL)
-                                    : (a->freelist != NULL);
+                                    : (a->lbkt != NULL);
     if (__builtin_expect(h != NULL && h->off + n <= h->cap
                          && !reusable && !g_arena_stats, 1)) {
         void *p = (char *)(h + 1) + h->off;
@@ -1032,14 +1118,14 @@ static inline void arena_reset_i(Arena *a) {
     if (!b)
         return;
     if (__builtin_expect(!g_arena_stats && b && b->off == 0 && !b->next &&
-                         !a->bkt && !a->freelist, 1))
+                         !a->bkt && !a->lbkt, 1))
         return;
     /* chunks live in blocks we're about to rewind/pool, so drop every free-list.
      * Keep the bucket table itself (the arena is being reused) -- just clear its
      * entries; only recycling arenas ever allocated one, so this is skipped wholesale
      * for the common non-recycling scratch arena. */
     if (a->bkt) for (int i = 0; i < TYCHO_NBKT; i++) a->bkt[i] = NULL;
-    a->freelist = NULL; a->nfree = 0;
+    if (a->lbkt) for (int i = 0; i < TYCHO_NLCLS; i++) a->lbkt[i] = NULL;
     if (!b) return;
     if (g_arena_stats) st_drop_live(a);   /* head rewound + overflow pooled: whole chain's live goes to 0 */
     block_release_chain(b->next);   /* overflow blocks -> pool */
@@ -1058,8 +1144,8 @@ void arena_reset(Arena *a) { arena_reset_i(a); }
  * body is enough to change how this function is compiled into its callers. The
  * pointer work lives in arena_free_hot; the clock lives only in the cold half. */
 static inline void arena_free_hot(Arena *a) {
-    if (a->bkt) { free(a->bkt); a->bkt = NULL; }   /* release the lazily-allocated table */
-    a->freelist = NULL; a->nfree = 0;
+    if (a->bkt) { free(a->bkt); a->bkt = NULL; }   /* release the lazily-allocated tables */
+    if (a->lbkt) { free(a->lbkt); a->lbkt = NULL; }
     block_release_chain(a->head);
     a->head = NULL;
 }
@@ -1068,16 +1154,15 @@ __attribute__((noinline)) static void arena_free_stats(Arena *a) {
     /* An arena with nothing to release (most per-statement scratch arenas) is
      * counted but not timed: two clock reads per empty scope were most of what
      * stats mode cost a single thread (FRICTION 234). */
-    if (!a->head && !a->bkt && !a->freelist) {
+    if (!a->head && !a->bkt && !a->lbkt) {
         st_tl.arena_free_noop++;
-        a->nfree = 0;
         return;
     }
     uint64_t t_td = st_now_ns();
     /* Count a TEARDOWN, not a call. A waited task's root is freed twice by
      * design -- eagerly at the wait, then again by the scope-exit
      * tycho_task_finish, which the runtime documents as a no-op because
-     * head/bkt/freelist are already NULL. Counting the call made "arenas
+     * head/bkt/lbkt are already NULL. Counting the call made "arenas
      * created" and "arenas freed" disagree by one per waited task: a two-task
      * program reported 11 created and 13 freed, which reads as a leak in the
      * one report whose job is to show there is not one.
@@ -1106,10 +1191,8 @@ void arena_free(Arena *a) {
  * overhead. With no head block there are no chunks, hence no free lists -- they
  * are cleared anyway so the struct is left exactly as arena_free_hot leaves it. */
 static inline void arena_free_i(Arena *a) {
-    if (__builtin_expect(a->head == NULL && a->bkt == NULL && !g_arena_stats, 1)) {
-        a->freelist = NULL; a->nfree = 0;
+    if (__builtin_expect(a->head == NULL && a->bkt == NULL && a->lbkt == NULL && !g_arena_stats, 1))
         return;
-    }
     arena_free(a);
 }
 #define arena_free(a) arena_free_i((a))
@@ -1141,7 +1224,16 @@ static HTask *tycho_task_new(void) {
  * freed later by wait() on the waiting thread, into that thread's pool. */
 static void tycho_pool_flush(void) {   /* a task's thread is ending */
     st_tl_flush();
-    while (g_block_pool) { HBlock *b = g_block_pool; g_block_pool = b->next; free(b); }
+    while (g_block_pool) {
+        HBlock *b = g_block_pool; g_block_pool = b->next;
+        if (g_arena_stats) {           /* off the holders list before it is freed */
+            pthread_mutex_lock(&g_all_mu);
+            if (b->all_prev) b->all_prev->all_next = b->all_next; else if (g_all_blocks == b) g_all_blocks = b->all_next;
+            if (b->all_next) b->all_next->all_prev = b->all_prev;
+            pthread_mutex_unlock(&g_all_mu);
+        }
+        free(b);
+    }
 }
 
 /* Bounded concurrency: `spawn` (and each parallel-for chunk) is a 1:1 OS thread,
@@ -1207,7 +1299,7 @@ static void tycho_task_free(HTask *t) { arena_free(&t->root); free(t); }
 /* CC-2 implicit join, emitted by the compiler at every scope exit (block end,
  * break/continue, early return, proc end) for each task variable dying there:
  * join if never waited, then release everything. arena_free on an already-
- * freed root is a no-op (head/bkt/freelist are NULLed), so a waited task --
+ * freed root is a no-op (head/bkt/lbkt are NULLed), so a waited task --
  * whose tree was reclaimed eagerly at the wait -- just frees its handle. */
 static void tycho_task_finish(HTask *t) {
     if (!t->done) { pthread_join(t->th, NULL); t->done = 1; atomic_fetch_sub(&g_live_tasks, 1); }   /* reap an un-waited task: free its cap slot */
@@ -2823,9 +2915,10 @@ static int tycho_dir_build_add(TychoDirBuild *b, const char *name) {
         need = (need + 7u) & ~(size_t)7u;
         if (!a->head || need > a->head->cap - a->head->off) {
             /* Prefer ordinary recycling over acquiring a special fresh tail. */
-            if (a->bkt || a->freelist) return 0;
+            if (a->bkt || a->lbkt) return 0;
             size_t cap = need > a->blocksz ? need : a->blocksz;
             HBlock *h = block_get(cap);
+            if (g_arena_stats) h->owner = a->name ? a->name : "(unlabeled)";
             h->next = a->head; a->head = h;
         }
         b->block = a->head; b->begin = a->head->off;

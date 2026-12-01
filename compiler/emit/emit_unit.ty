@@ -440,9 +440,9 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
             "    Arena _scope = arena_child(_parent); _scope.name = \"" + nm + "\";\n" + b
         if not _ends_ret(body):
             if rt == "void":
-                out = out + "    if (_scope.head) arena_free(&_scope);\n"
+                out = out + "    arena_free(&_scope);\n"
             else:
-                out = out + "    if (_scope.head) arena_free(&_scope); return (" + _ctyz(&cs, rt) + "){0};\n"
+                out = out + "    arena_free(&_scope); return (" + _ctyz(&cs, rt) + "){0};\n"
         return (sig + ";\n", out + "}\n\n")
     out0 := sig + " {\n" + bare
     if not _ends_ret(body) and rt != "void":
