@@ -922,8 +922,40 @@ static HBlock *block_get(size_t cap) {
     return b;
 }
 
+static void block_put(HBlock *b) {     /* a block back on the pool for reuse */
+    b->owner = NULL;
+    b->next = g_block_pool;
+    g_block_pool = b;
+}
+
+/* Off the holders list and back to the OS. Kept out of line: arena_free is on
+ * every scope exit and a freed block is the rare path. */
+__attribute__((noinline)) static void block_free_os(HBlock *b) {
+    pthread_mutex_lock(&g_all_mu);
+    if (b->all_prev) b->all_prev->all_next = b->all_next;
+    else if (g_all_blocks == b) g_all_blocks = b->all_next;
+    if (b->all_next) b->all_next->all_prev = b->all_prev;
+    pthread_mutex_unlock(&g_all_mu);
+    free(b);
+}
+
 static void block_release_chain(HBlock *b) {     /* push a block chain onto the pool */
-    while (b) { HBlock *nx = b->next; b->owner = NULL; b->next = g_block_pool; g_block_pool = b; b = nx; }
+    while (b) { HBlock *nx = b->next; block_put(b); b = nx; }
+}
+
+/* A dying arena's blocks. One bigger than the arena's block size exists only
+ * because a single allocation outgrew it -- a level's lightmap, a big array's
+ * growth -- and is a one-off: pooled, the next small arena takes it and keeps
+ * it (Bistro's `window_frames:1` held 128 MB for 184 B, `mem__report_cpu` 64 MB
+ * for 64 B). Return those to the OS; pool the block-sized rest. Reset still
+ * pools everything: the same loop's next iteration may ask again. */
+static void block_release_chain_os(HBlock *b, size_t blocksz) {
+    while (b) {
+        HBlock *nx = b->next;
+        if (b->cap > blocksz) block_free_os(b);
+        else block_put(b);
+        b = nx;
+    }
 }
 
 Arena arena_new(size_t blocksz) {
@@ -1173,7 +1205,7 @@ void arena_reset(Arena *a) { arena_reset_i(a); }
 static inline void arena_free_hot(Arena *a) {
     if (a->bkt) { free(a->bkt); a->bkt = NULL; }   /* release the lazily-allocated tables */
     if (a->lbkt) { free(a->lbkt); a->lbkt = NULL; }
-    block_release_chain(a->head);
+    block_release_chain_os(a->head, a->blocksz);
     a->head = NULL;
 }
 
@@ -1253,13 +1285,7 @@ static void tycho_pool_flush(void) {   /* a task's thread is ending */
     st_tl_flush();
     while (g_block_pool) {
         HBlock *b = g_block_pool; g_block_pool = b->next;
-        {                              /* off the holders list before it is freed */
-            pthread_mutex_lock(&g_all_mu);
-            if (b->all_prev) b->all_prev->all_next = b->all_next; else if (g_all_blocks == b) g_all_blocks = b->all_next;
-            if (b->all_next) b->all_next->all_prev = b->all_prev;
-            pthread_mutex_unlock(&g_all_mu);
-        }
-        free(b);
+        block_free_os(b);
     }
 }
 

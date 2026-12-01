@@ -79,8 +79,25 @@ static void scopes(void) {
     contents(outer, 24, 'p');
     arena_free(&parent);
 }
+/* A block bigger than its arena's block size was made for one allocation that
+ * outgrew it, so the arena's death returns it to the OS instead of pooling it
+ * for the next small arena to pin (ROADMAP phase 9: a load's 128 MB block held
+ * by a 184 B frame arena). A block-sized block still pools. */
+static void oversized_blocks(void) {
+    tycho_pool_flush();
+    Arena big = arena_new(256);
+    (void)filled(&big, 4096, 'o');
+    arena_free(&big);
+    require(!g_block_pool, "an oversized block was pooled past its arena");
+    Arena small = arena_new(256);
+    (void)filled(&small, 100, 's');
+    arena_free(&small);
+    require(g_block_pool != NULL, "a block-sized block was not pooled");
+    tycho_pool_flush();
+}
 int main(void) {
     scopes();
+    oversized_blocks();
     tycho_pool_flush();
     puts("allocator-contract: ownership, recycling, survivors, reset and append state hold");
     return 0;
