@@ -412,9 +412,14 @@ def selfcheck():
     # clean tree is indistinguishable from one that stopped matching, so the
     # correct citation must NOT be flagged and the moved one MUST be. Both cite
     # a real file: `tycho_idiv` is defined at one line of runtime/tycho_rt.c and
-    # is nowhere near line 161.
+    # is nowhere near line 161. The holding range is found, not written down:
+    # a literal one went stale the first time the runtime grew above it, and
+    # the selfcheck then failed on a correct checker.
+    with open(os.path.join(ROOT, "runtime/tycho_rt.c")) as rf:
+        idiv = next(i for i, l in enumerate(rf.read().split("\n"), 1)
+                    if re.search(r"\btycho_int tycho_idiv\(", l))
     prov = [
-        ("> Provenance: `tycho_idiv` `runtime/tycho_rt.c:342-346`.", False,
+        ("> Provenance: `tycho_idiv` `runtime/tycho_rt.c:%d-%d`." % (idiv - 2, idiv + 2), False,
          "range that holds its symbol"),
         ("> Provenance: `tycho_idiv` `runtime/tycho_rt.c:164-176`.", True,
          "range the symbol has moved out of"),

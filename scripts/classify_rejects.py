@@ -295,6 +295,16 @@ FALLBACK = [
     ("names lane", "SEMANTIC"),                            # swizzle lane bounds, needs the vector type
     ("to_float(n) takes an int, a bool", "TYPE"),          # conversion operand type
     ("to_int(x) takes a float", "TYPE"),                   # conversion operand type
+    # Added 2026-11-26..27 with no frozen site; each class measured 2026-12-01 as
+    # above (./tychoc1 --parse / --resolve / --typecheck rc), and the three
+    # tests/reject escape fixtures agree with compiler/reject_class.tsv.
+    ("a field default is not allowed in a generic struct", "SYNTAX"),   # --parse rc=1
+    ("must be a literal, a negated literal, an empty container", "NAME"),  # --parse 0, --resolve 1
+    ("but the field is", "TYPE"),                          # field default type, --typecheck only
+    ("which hides the", "TYPE"),                           # '.f' on a shadowed non-struct, --typecheck only
+    ("no builtin and no function", "TYPE"),                # unknown method on a receiver type, --typecheck only
+    ("a \\u escape is \\u{H} to \\u{HHHHHH}", "SYNTAX"),  # lexer
+    ("unsupported escape", "SYNTAX"),                      # lexer; reworded to name \u{H}
 ]
 
 

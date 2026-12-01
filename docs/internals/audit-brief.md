@@ -15,7 +15,7 @@ Tycho is a compiled language whose self-hosted compiler (`compiler/`, about
 implementation. There is no VM and no runtime interpreter. Programs get value
 semantics, arena allocation freed at scope exit, and an affine `handle` type
 whose destructor runs at scope exit.
-The standard library (`corelib/`, 89 packages) is written in Tycho except where
+The standard library (`corelib/`, 90 packages) is written in Tycho except where
 it binds a system library, and those bindings are the subject below.
 
 **The security-relevant consequence of the design:** a Tycho program's memory
