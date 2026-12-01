@@ -717,6 +717,30 @@ static int st_cmp(const void *x, const void *y) {   /* by peak, descending */
     return pa < pb ? 1 : pa > pb ? -1 : 0;
 }
 
+/* The OS blocks held now, summed by the arena that holds each (its owning
+ * function's name; "(pool)" for blocks free in a pool): up to `cap` rows into
+ * names/bytes, the row count returned. Always kept (a block records its holder
+ * when an arena takes it), so a program can account its own memory by owner
+ * -- corelib/prof's arena_held. FRICTION 275. */
+size_t tycho_arena_owners(const char **names, uint64_t *bytes, size_t cap) {
+    size_t k = 0;
+    pthread_mutex_lock(&g_all_mu);
+    for (HBlock *b = g_all_blocks; b; b = b->all_next) {
+        const char *o = b->owner ? b->owner : "(pool)";
+        size_t i = 0;
+        while (i < k && strcmp(names[i], o) != 0) i++;
+        if (i == k) {
+            if (k == cap) continue;
+            names[k] = o;
+            bytes[k] = 0;
+            k++;
+        }
+        bytes[i] += b->cap;
+    }
+    pthread_mutex_unlock(&g_all_mu);
+    return k;
+}
+
 static void stats_dump(void) {
     st_tl_flush();   /* the dumping thread's own counts; every task flushed at its end */
     char live[32], bump[32], os[32], rc_b[32], rc_byte[32];
@@ -886,7 +910,7 @@ static HBlock *block_get(size_t cap) {
     b->next = NULL;
     b->owner = NULL;
     b->all_prev = b->all_next = NULL;
-    if (g_arena_stats) {
+    {   /* always: a block from the OS is rare, and tycho_arena_owners needs every one */
         pthread_mutex_lock(&g_all_mu);
         b->all_next = g_all_blocks;
         if (g_all_blocks) g_all_blocks->all_prev = b;
@@ -1031,7 +1055,7 @@ static void *arena_alloc_slow(Arena *a, size_t n) {
     if (!a->head || a->head->off + n > a->head->cap) {
         size_t cap = n > a->blocksz ? n : a->blocksz;
         HBlock *b = block_get(cap);
-        if (g_arena_stats) b->owner = a->name ? a->name : "(unlabeled)";
+        b->owner = a->name ? a->name : "(unlabeled)";
         b->next = a->head;
         a->head = b;
     }
@@ -1068,6 +1092,7 @@ static void *arena_alloc_refill(Arena *a, size_t n) {
     if (__builtin_expect(!reusable && !g_arena_stats, 1)) {
         size_t cap = n > a->blocksz ? n : a->blocksz;
         HBlock *b = block_get(cap);
+        b->owner = a->name ? a->name : "(unlabeled)";   /* who holds it: tycho_arena_owners */
         b->next = a->head;
         a->head = b;
         void *p = (char *)(a->head + 1) + a->head->off;
@@ -1226,7 +1251,7 @@ static void tycho_pool_flush(void) {   /* a task's thread is ending */
     st_tl_flush();
     while (g_block_pool) {
         HBlock *b = g_block_pool; g_block_pool = b->next;
-        if (g_arena_stats) {           /* off the holders list before it is freed */
+        {                              /* off the holders list before it is freed */
             pthread_mutex_lock(&g_all_mu);
             if (b->all_prev) b->all_prev->all_next = b->all_next; else if (g_all_blocks == b) g_all_blocks = b->all_next;
             if (b->all_next) b->all_next->all_prev = b->all_prev;
@@ -2918,7 +2943,7 @@ static int tycho_dir_build_add(TychoDirBuild *b, const char *name) {
             if (a->bkt || a->lbkt) return 0;
             size_t cap = need > a->blocksz ? need : a->blocksz;
             HBlock *h = block_get(cap);
-            if (g_arena_stats) h->owner = a->name ? a->name : "(unlabeled)";
+            h->owner = a->name ? a->name : "(unlabeled)";
             h->next = a->head; a->head = h;
         }
         b->block = a->head; b->begin = a->head->off;

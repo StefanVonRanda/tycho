@@ -1050,6 +1050,7 @@
   "pool.remove_typed": "(p: inout Pool($T), id: Id($T))",
   "pool.set": "(p: inout Pool($T), h: Handle, v: $T)",
   "pool.set_typed": "(p: inout Pool($T), id: Id($T), v: $T)",
+  "prof.arena_held": "()-> [Held]",
   "prof.decode_trace": "(data: bytes)-> Result(Trace, ProfErr)",
   "prof.elapsed_ns": "(s: Span)-> int",
   "prof.encode_trace": "(spans: [Span], tid: int, pid: int)-> bytes",

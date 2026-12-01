@@ -116,6 +116,28 @@ struct Trace:
 
 extern fn prx_f64_bits(v: float) -> u64
 extern fn prx_f64_from_bits(u: u64) -> float
+extern fn prx_arena_held() -> string
+
+# Memory by owner: the runtime's OS blocks held now, summed by the arena that
+# holds each -- named for the function that owns it ("run", a loop's
+# "load_level:0", "(unlabeled)" for task roots and temporaries) -- and
+# "(pool)" for blocks free for reuse. A program's own accountant can report
+# these and catch a leak into a long-lived arena without a soak.
+struct Held:
+    name: string
+    size: int                 # bytes
+
+fn arena_held() -> [Held]:
+    out := []Held
+    for ln in split(prx_arena_held(), "\n"):
+        t := find(ln, "\t")
+        if t <= 0:
+            continue
+        n := 0
+        for i := t + 1; i < len(ln); i += 1:
+            n = n * 10 + (ln[i] - 48)
+        push(out, Held(ln[0:t], n))
+    return out
 
 fn _w8(out: inout [int], v: int):
     push(out, v & 255)

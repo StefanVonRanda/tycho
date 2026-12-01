@@ -740,7 +740,10 @@ expression-bodied; pass a named function where you need a multi-line body.
   manual stream with nanosecond timestamps, and `decode_trace(data)` returns
   `Trace{timestamp_scale, buffers}` with `TraceBuffer{tid, pid, first_ts,
   events}`. `ProfErr` is `BadInterval`, `BadMagic`, `UnsupportedVersion`,
-  `Truncated`, `Corrupt` or `TooBig`.
+  `Truncated`, `Corrupt` or `TooBig`. `arena_held() -> [Held]` is memory by owner: the
+  runtime's OS blocks held now, summed by the arena that holds each (its owning
+  function's name; `(pool)` for blocks free for reuse), as `Held{name, size}`.
+
 - **`debug`** — diagnostics: `assert(cond, msg)` aborts with `debug: <msg>`,
   `trace(msg)` writes `[debug] ...` to stderr, `enabled()` reads `TYCHO_DEBUG`,
   and `stack_trace()` returns the platform's symbolized frames (addresses are

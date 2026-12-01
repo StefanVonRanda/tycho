@@ -12,3 +12,4 @@ trace_buffer=7:8:100:6
 trace_events=true
 trace_short=Truncated
 trace_magic=BadMagic
+arena_held_main=true

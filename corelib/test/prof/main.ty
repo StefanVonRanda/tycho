@@ -59,3 +59,12 @@ fn main():
             println("trace_magic=other")
         Ok(_):
             println("trace_magic=Ok")
+    # arena_held: the OS blocks by holder; a growing array in main is main's
+    keep := []int
+    for i := 0; i < 100000; i += 1:
+        push(keep, i)
+    mine := 0
+    for h in prof.arena_held():
+        if h.name == "main":
+            mine = h.size
+    println("arena_held_main=" + str(mine >= 800000 and len(keep) == 100000))
