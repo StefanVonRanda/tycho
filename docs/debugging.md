@@ -189,7 +189,8 @@ flag) and a residency summary prints to stderr at exit:
 Reading it:
 
 - **peak live** is the working-set high-water — the number that decides whether
-  the program fits in memory. **bump-alloc** is everything ever handed out;
+  the program fits in memory. **live now** is what is still live when the report
+  prints (the sample above predates that row). **bump-alloc** is everything ever handed out;
   a large gap between the two is arenas doing their job.
 - **A function's row counts the memory its arena OWNS**, which is the correct
   attribution: a value returned up into the caller's arena is the *caller's*

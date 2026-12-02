@@ -90,6 +90,7 @@ EXPECT_ROWS = {
     "block reuse",
     "bump-alloc",
     "peak live",
+    "live now",     # live bytes at report time, beside the peak (806e171c, 2026-12-01)
     "recycle",      # free-list hit count + bytes (2026-08-04, arena-observability phase)
     "OS reserved",
     "time",         # wall, OS-malloc and teardown nanoseconds (2026-08-17). The bump
