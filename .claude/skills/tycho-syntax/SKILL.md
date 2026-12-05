@@ -176,6 +176,29 @@ does; `path.dir("C:\\a\\x.exe")` is `.` on Windows and still compiles.
 you length 2 and no trap. Use `strings.slice_bytes` / `slice_str` when the
 bounds must be checked.
 
+**A reslice stored back into a field is a deep copy, and a replaced `[string]`
+field is not recycled.** `o.lines = o.lines[n:]` reads like a Go reslice; it
+copies the whole array, and the displaced `[string]` is one of the few stores
+the emitter cannot recycle (`_plain_heap`, FRICTION 274), so a window trimmed
+every frame grows its arena without bound: Urani's console scrollback went
+221 -> 602 MB in a 600 s soak. Slide with element writes and pop the tail --
+element overwrite recycles the evicted string, and `pop` is the only shrink
+(`core:arrays` has no `truncate`):
+
+```tycho
+# drop n from the front of xs, keeping the tail in place
+fn trim_tail(xs: inout [string], n: int):
+    keep := len(xs) - n
+    for k := 0; k < keep; k += 1:
+        xs[k] = xs[k + n]       # element overwrite: the evicted value is recycled
+    for k := 0; k < n; k += 1:
+        pop(xs)
+```
+
+A buffer rebuilt every frame has the same shape: keep it caller-owned and empty
+it with `for len(x) > 0: pop(x)` rather than returning a fresh array (the bytes
+come back, but the allocation and the deep copy are paid every frame).
+
 ## Finding a corelib answer
 
 **Check the package list before you hand-roll a helper, call corelib "missing",
