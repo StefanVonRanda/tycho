@@ -89,6 +89,15 @@ not have. The language side is open too: nothing says that `a = b` and `x = []T`
 a scope that lives for the program cost memory, and there is no
 `clear`/`truncate` builtin (`pop` is the only shrink).
 
+**Reproduced 2026-12-06, in Urani's frame loop.** Its console scrollback is one
+`[string]` field trimmed with `o.lines = o.lines[n:]` once the 512-line cap
+fills; the 16-NPC scene logs a skin line almost every frame, and the frame arena
+went 221 -> 602 MB over a 600 s soak. Sliding the same window with element
+writes (`o.lines[k] = o.lines[k + n]` -- recycled element overwrite) and popping
+the tail holds it flat at 221.8 -> 223.1 MB. So the string-field residual is not
+only a copy cost: it is this entry's unbounded case, hit by a real program, and
+the `pop` loop is the workaround the missing `clear`/`truncate` still forces.
+
 ## Closed
 
 ### 275. ~~`TYCHO_ARENA_STATS` could not say who holds memory now, and its arena counts did not add up without a leak~~ — **CLOSED 2026-12-01**
