@@ -1188,14 +1188,14 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
         if dr and et == "string":
             # the plain pop deep-copies the element out before recycling its
             # slot; a discarded copy needs no copy at all (FRICTION 274)
-            return ("tycho_arr_str_pop_drop(" + ow + ", &(" + rc + "))", "void")
+            return ("tycho_arr_str_pop_drop(" + ow + ", &(" + rc + "))", et)
         if dr and _heap(&cs, et):
             # the composite pop returns the popped value shallow: recycling it
             # frees the heap parts, and the slot itself is already gone
             v := _fresh(&cs, "_pd")
             pc := _arrf(&cs, et, "_pop") + "(" + ow + ", &(" + rc + "))"
             return ("({ " + _ctyz(&cs, et) + v + " = " + pc + "; " +
-                _recycle_call(&cs, ow, v, et) + " })", "void")
+                _recycle_call(&cs, ow, v, et) + " })", et)
         return (_arrf(&cs, et, "_pop") + "(" + ow + ", &(" + rc + "))", et)
     if n == "keys" and len(args) == 1:
         c, t := _ex(&cs, args[0])
