@@ -1,3 +1,4 @@
+# expect: is generic, so it has no single function value
 package main
 import "genx"
 

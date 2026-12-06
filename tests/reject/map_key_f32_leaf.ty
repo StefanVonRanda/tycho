@@ -1,3 +1,4 @@
+# expect: map keys must be string, int (directly or through a newtype), a fieldless enum, or a hashable struct/tuple/array
 struct K:
     value: f32
 

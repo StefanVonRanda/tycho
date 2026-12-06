@@ -1,3 +1,4 @@
+# expect: cannot return bytes or a scalar array
 package main
 
 handle File:

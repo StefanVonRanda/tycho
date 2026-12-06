@@ -1,3 +1,4 @@
+# expect: is package-private: a leading-underscore name is not accessible from another package
 # Exporting consts did not export the private ones. A leading underscore is the
 # visibility rule the language already had, and it applies unchanged -- which is
 # why the feature needed no export keyword and no new syntax.

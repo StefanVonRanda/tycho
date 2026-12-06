@@ -1,3 +1,4 @@
+# expect: arithmetic requires two ints or two floats (got bool, bool)
 package main
 
 fn main():

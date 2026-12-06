@@ -1,3 +1,4 @@
+# expect: arithmetic on two different newtypes
 package main
 import "coin"
 

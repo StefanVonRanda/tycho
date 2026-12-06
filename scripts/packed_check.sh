@@ -9,8 +9,8 @@
 # compares the two sizes -- with the attribute STRIPPED as the control, which is
 # what proves the comparison can fail.
 #
-# Runs both compilers: a feature landing in one and not the other is the hole
-# `scripts/diag_coverage.py` exists to keep shut.
+# Runs both compilers: stage1 and stage2 are built from the same source, so a
+# divergence is a bootstrap defect, not a feature landing in one of them.
 set -e
 cd "$(dirname "$0")/.."
 D=$(mktemp -d)

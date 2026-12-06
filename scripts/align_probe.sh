@@ -10,8 +10,8 @@
 # It is also where the >8 REFUSAL is grounded: leg [3] measures that the arena
 # does NOT deliver 16-byte alignment, which is why align(16) is a diagnostic.
 #
-# Runs both compilers: a feature landing in one and not the other is the hole
-# scripts/diag_coverage.py exists to keep shut.
+# Runs both compilers: stage1 and stage2 are built from the same source, so a
+# divergence is a bootstrap defect, not a feature landing in one of them.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 CC="${CC:-cc}"

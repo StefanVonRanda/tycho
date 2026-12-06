@@ -1,0 +1,7 @@
+# A closure has no C-side environment slot, so it cannot be a C callback.
+# expect: a C callback argument must be a named Tycho function; closures and function variables are not supported
+extern fn apply(f: fn(int, int) -> int, a: int, b: int) -> int
+
+fn main():
+    f := fn(a: int, b: int) -> int: a + b
+    println(str(apply(f, 1, 2)))

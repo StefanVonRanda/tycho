@@ -1,3 +1,4 @@
+# expect: must be written qualified -- write 'io.NotFound'
 package main
 
 import "core:io"

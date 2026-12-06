@@ -1,0 +1,5 @@
+# m.get(k, default) checks the default against the map's value type.
+# expect: map default must be int, got string
+fn main():
+    m := []string: int
+    println(str(m.get("missing", "x")))

@@ -1,2 +1,3 @@
+# expect: comparison needs concrete operand types; give None/Ok/Err an expected type
 fn main():
     print(str(Some(1) == None))

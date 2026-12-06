@@ -1,3 +1,4 @@
+# expect: comparison needs concrete operand types; give None/Ok/Err an expected type
 fn main():
     opt: Option(int) = Some(1)
     print(str(opt == None))

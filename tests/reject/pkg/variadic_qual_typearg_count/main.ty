@@ -1,3 +1,4 @@
+# expect: has 2 type parameter(s), but 1 explicit type argument(s) were given
 package main
 import "vp"
 

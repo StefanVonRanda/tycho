@@ -1,0 +1,9 @@
+# A variadic function has no fixed C-ABI signature to trampoline.
+# expect: a C callback cannot be a variadic Tycho function
+extern fn apply(f: fn(int, int) -> int, x: int) -> int
+
+fn cb(x: int, rest: ...int) -> int:
+    return x
+
+fn main():
+    println(str(apply(cb, 1)))

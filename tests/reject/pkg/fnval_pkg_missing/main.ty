@@ -1,3 +1,4 @@
+# expect: has no variant, const or function 'bumpp'
 package main
 import "opsy"
 

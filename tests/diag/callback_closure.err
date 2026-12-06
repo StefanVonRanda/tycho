@@ -1,0 +1,1 @@
+tychoc: a C callback argument must be a named Tycho function; closures and function variables are not supported

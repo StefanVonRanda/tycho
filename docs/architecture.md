@@ -10,7 +10,7 @@ and what's a decided non-goal. The argument for the model is in
 built as `tychoc1` and installed as `tychoc`. Six packages: `lex`, `parse`,
 `ast`, `types`, `emit`, `driver`. The [spec](spec/) is normative; the compiler
 is the reference implementation in practice, and every suite here defaults to
-it (`tests/run.sh:180@TYCHOC`).
+it (`tests/run.sh:183@TYCHOC`).
 
 `bootstrap/tycho_compiler.c` is a generated cold-start artifact: the compiler
 source emitted as C by the last known-good compiler. It is not a second

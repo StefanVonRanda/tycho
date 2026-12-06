@@ -35,19 +35,45 @@ was not measured that way is an observation, not a measurement. Not
 investigated: the cause. Finding it needs pinned frequency, a dropped page cache
 and an idle box.
 
-### 97. 34 of the compiler's 335 diagnostics have no pinned wording — **PARTLY CLOSED 2026-09-19**
+### 97. 34 of the compiler's 335 diagnostics have no pinned wording — **CLOSED 2026-12-06**
 
-> Pinned-by: grep -q "^# expect: is package-private" tests/reject/pkg/privacy_cross/main.ty
+> Pinned-by: python3 scripts/diag_pins.py
 
 Reject fixtures assert that a program fails, but an `# expect:` line pinning
 *why* is optional. `tests/diag/` pins messages byte-exact. Measured 2026-09-19,
 the two together covered 301 of the 335 distinct prose diagnostics the compiler
 could build. The method: any 18-character run of the message found in the
 pinned corpus. Prefix matching undercounts, because messages are built by
-concatenation. The package-private refusal is now pinned. **33 remain.** Each
-needs a fixture that reaches it, and some of them (`overlapping mutable access`,
-the `sink`-in-a-loop refusals) need a program that trips a rule nothing else in
-the corpus exercises.
+concatenation. The package-private refusal was the first gap closed.
+
+Deleting the archived C compiler orphaned the measuring tool with it, so the
+first act of closing was to re-base the method on the live sources.
+`scripts/diag_pins.py` enumerates every `_bad`/`_cerr`/`_err` message under
+`compiler/` and applies the same 18-character runs. The live tree has **383
+distinct diagnostics; 316 are pinned by the corpus**. Of the 67 that are not,
+63 are `compiler/emit/` invariant guards: `types/` refuses the program first
+with its own pinned wording, measured for push, keys, `is`, `delete`, `soa`,
+`or_return`, `parallel` and struct cycles. The other 4 are pinned by a shorter
+run or by `tests/expression_scale.sh`. Both groups are excused in the script,
+which fails on anything else and on a stale excuse.
+
+The reachable gaps the re-measurement found are now pinned:
+
+- eight flat rejects and eleven package rejects produced a diagnostic and
+  carried no `# expect:` line at all; the eight plus `map_get_default_type`
+  move `tests/run.sh`'s flat count 686 -> 695;
+- `Some(1) == None` and `opt == None` pin "comparison needs concrete operand
+  types" (three fixtures);
+- `m.get(k, default)` with the wrong default type pins "map default must be...";
+- a closure and a variadic function passed as C callbacks are pinned byte-exact
+  in `tests/diag/` (`callback_closure`, `callback_variadic`) -- `types/` does
+  not model the C ABI, so `--typecheck` accepts them and they cannot enter the
+  reject corpus;
+- the handle destructor returning bytes or a scalar array pins its refusal in
+  the two `tests/reject/pkg/handle_free_*` fixtures.
+
+A new user-facing diagnostic in `compiler/types/` without a fixture now fails
+the pin; so does an excuse that no longer matches.
 
 ### 274. A long-lived arena grew without bound when a program kept replacing what it held — **PARTLY CLOSED 2026-12-06** (found in Urani)
 

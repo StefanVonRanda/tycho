@@ -1,3 +1,4 @@
+# expect: unexpected token after expression in an interpolated-string hole
 fn main():
     price := 3.14
     println(f"{price:.2f}")

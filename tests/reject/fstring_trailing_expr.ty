@@ -1,3 +1,4 @@
+# expect: unexpected token after expression in an interpolated-string hole
 fn main():
     n := 7
     println(f"{n, 99}")

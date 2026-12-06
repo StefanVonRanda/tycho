@@ -270,6 +270,9 @@ FALLBACK = [
     # was frozen: there is no C site to anchor them, so the message decides the
     # class. Both are checks that need a concrete type.
     ("comparison needs concrete operand types", "TYPE"),
+    ("map default must be ", "TYPE"),                      # map default value, --typecheck only (FRICTION 97)
+    ("a C callback argument must be a named Tycho function", "SEMANTIC"),  # emit-phase C ABI (FRICTION 97)
+    ("a C callback cannot be a variadic Tycho function", "SEMANTIC"),      # emit-phase C ABI (FRICTION 97)
     ("consumed by a `sink` parameter inside a loop, where", "SEMANTIC"),
     # V2b array-capable wordings, post-freeze: no frozen C site states them.
     ("to_bytes(x) takes a string, [int], a packed struct", "SEMANTIC"),

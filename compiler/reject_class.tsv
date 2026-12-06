@@ -339,6 +339,7 @@ tests/reject/map_compound_value_type.ty	SEMANTIC	9887	cannot compound-assign flo
 tests/reject/map_del_removed.ty	SYNTAX	3474	map_del was removed; use `delete m[k]`
 tests/reject/map_for_in.ty	TYPE	7148	a map is not directly iterable -- `for k in m` indexes it by position. Loop over `keys(m)` instead: `for k in keys(m):` (the keys come back as string, wrapped)
 tests/reject/map_get_arity.ty	SEMANTIC	7386	m.get(key) or m.get(key, default) takes one or two arguments (got 3)
+tests/reject/map_get_default_type.ty	TYPE	0	map default must be int, got string
 tests/reject/map_get_removed.ty	SYNTAX	3475	map_get was removed; use `m.get(k, default)`
 tests/reject/map_has_removed.ty	SYNTAX	3473	map_has was removed; use `k in m`
 tests/reject/map_key_bytes_top.ty	TYPE	2968	map keys must be string, int (directly or through a newtype), a fieldless enum, or a hashable struct/tuple/array

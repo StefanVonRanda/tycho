@@ -1,3 +1,4 @@
+# expect: is a builtin, not a member of package 'strings'
 package main
 
 import "core:strings"
