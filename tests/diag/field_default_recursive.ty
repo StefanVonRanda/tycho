@@ -1,0 +1,6 @@
+# FRICTION 267: a default that constructs its own struct would expand forever.
+struct A:
+    a: A = A()
+
+fn main():
+    println("")

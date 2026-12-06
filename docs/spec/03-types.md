@@ -279,11 +279,16 @@ when every field has one; a *positional* construction may leave out the fields
 at the end that have defaults (`S(a)` for `S(a, <b's default>)`), and gives
 every other field.
 The value must be **closed** — a literal, a negated literal, an empty
-container, or an array or tuple of those — because it is copied to each
-construction site, where a name would mean what it means there. It is typed
-against the field at its declaration. A generic struct's fields take no
-default. A container default is a fresh value at every construction, never
-shared.
+container, an array or tuple of those, or a construction of a struct whose
+given arguments are closed and whose omitted fields have closed defaults —
+because it is copied to each construction site, where a name would mean what it
+means there. A copied construction is resolved where it was written, then
+qualified for the file it lands in (and that file gains the import when it has
+none), so it cannot capture a same-named struct of that file's package. A
+construction that would expand forever, directly or through another default, is
+refused. The value is typed against the field at its declaration. A generic
+struct's fields take no default. A container default is a fresh value at every
+construction, never shared.
 
 ### 5.3.5 Maps `[K: V]`
 

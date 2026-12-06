@@ -8,3 +8,11 @@ struct Pt:
 fn label(p: Pt) -> string:
     q := Pt(x: p.x, w: 3)
     return str(q.w) + "/" + str(p.w)
+
+# FRICTION 267: a struct value as a field default -- Inner() fills x, and
+# Wrap's i default is that call, copied into app and main.
+struct Inner:
+    x: int = 1
+
+struct Wrap:
+    i: Inner = Inner()

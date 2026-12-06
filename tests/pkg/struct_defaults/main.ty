@@ -8,3 +8,4 @@ fn main():
     p := geo.Pt(x: 2.0)
     q := g2.Pt(x: 1.0, w: 5)
     println(str(p.x) + " " + str(p.y) + " " + str(p.w) + " " + str(q.w) + " " + geo.label(geo.Pt(x: 0.5)))
+    println("267 " + str(cap()))

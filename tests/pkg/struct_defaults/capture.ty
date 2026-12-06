@@ -1,0 +1,13 @@
+package main
+
+# FRICTION 267: app.Outer's default is geo's Wrap(), whose own default is
+# geo's Inner(). That call is copied into THIS file, which does not import
+# geo -- the copy brings the import. main's own Inner is x = 99: a copy left
+# unqualified would resolve to it and print 99.
+import "app"
+
+struct Inner:
+    x: int = 99
+
+fn cap() -> int:
+    return app.Outer().w.i.x

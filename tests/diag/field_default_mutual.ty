@@ -1,0 +1,9 @@
+# FRICTION 267: A's default constructs B, B's constructs A -- also forever.
+struct A:
+    b: B = B()
+
+struct B:
+    a: A = A()
+
+fn main():
+    println("")

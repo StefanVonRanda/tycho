@@ -1,0 +1,12 @@
+# FRICTION 267: a construction is a closed default only when its given
+# arguments are closed too -- W is a const, a name.
+const W = 2
+
+struct Inner:
+    x: int = 1
+
+struct Outer:
+    i: Inner = Inner(x: W)
+
+fn main():
+    println(str(Outer().i.x))

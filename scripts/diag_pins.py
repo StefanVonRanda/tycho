@@ -12,16 +12,22 @@ principle, so it is not a rule here.
 actually reach has its refusal in the types layer with its own pinned wording
 (push, keys, `is`, `delete`, soa, or_return, parallel and struct cycles were
 each measured that way). The C-callback ABI rules are the exception -- types/
-does not model the C ABI -- and tests/reject/callback_*.ty pin those. So an
-uncovered emit message is reported, not failed; an uncovered message anywhere
-else fails.
+does not model the C ABI -- and tests/diag/ pins those. So an uncovered emit
+message is reported, not failed; an uncovered message anywhere else fails.
+
+`die` is a second refusal channel: compiler/types/ runs before a checker state
+exists, so its source rules use `die(path + "...: error: ...")`. Those count. A
+`die` whose text never carries `: error: ` is the compiler talking about itself
+-- CLI usage, a file it cannot read, the corelib it cannot find -- and is not a
+diagnostic a well-formed program can build, so it is skipped rather than
+excused by name.
 """
 import glob
 import os
 import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CALLS = ("_bad", "_cerr", "_err")
+CALLS = ("_bad", "_cerr", "_err", "die")
 LIT = re.compile(r'"((?:[^"\\]|\\.)*)"')
 MIN_RUN = 18
 
@@ -59,6 +65,8 @@ def _calls(path):
                     break
             j += 1
         lits = [s for s in LIT.findall(src[i:j + 1]) if len(s) >= MIN_RUN]
+        if m.group(0).startswith("die") and not any(": error: " in s for s in lits):
+            continue
         if lits:
             out.append((path, src.count("\n", 0, m.start()) + 1, lits))
     return out

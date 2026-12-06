@@ -19,6 +19,16 @@ struct Box:
     cfg: Cfg
     n: int = 2
 
+# FRICTION 267: a struct value as a field default. Inner() is closed because
+# every omitted field has a closed default; Outer's i default is that call.
+struct Inner:
+    x: int = 1
+    y: int = 2
+
+struct Outer:
+    i: Inner = Inner()
+    n: int = 3
+
 fn make(w: int) -> Cfg:
     return Cfg(name: "m", width: w)
 
@@ -41,3 +51,7 @@ fn main():
     p2 := Cfg("pos2", 800)
     push(p1.tags, "only p1")
     println(p1.name + " " + str(p1.width) + " " + str(len(p1.tags)) + " " + p2.name + " " + str(p2.width) + " " + str(p2.scale) + " " + str(len(p2.tags)))
+    # a construction default: taken as written, filled, and typed at its field
+    o := Outer()
+    o2 := Outer(i: Inner(x: 5))
+    println("friction267 " + str(o.i.x) + " " + str(o.i.y) + " " + str(o.n) + " " + str(o2.i.x) + " " + str(Inner(7).y))

@@ -11,55 +11,154 @@ import "../ast"
 # end that have defaults (FRICTION 266): `P(1)` is `P(1, <y's default>)`.
 #
 # A default is a closed value: a literal, a negated literal, an empty
-# container, or an array or tuple of those. It is copied to each construction
-# site, where a name in it would mean whatever that name means THERE.
-
-fn _closed(e: ast.Expr) -> bool:
-    match e:
-        ast.IntLit(l, v): return true
-        ast.FloatLit(l, v): return true
-        ast.StrLit(l, v): return true
-        ast.CharLit(l, v): return true
-        ast.BoolLit(l, v): return true
-        ast.EmptyArr(l, t): return true
-        ast.EmptyMap(l, t): return true
-        ast.NoneE(l): return true
-        ast.Unop(l, o, k): return o == "-" and _closed(k[0])
-        ast.ArrLit(l, k):
-            for x in k:
-                if not _closed(x):
-                    return false
-            return true
-        ast.Tuple(l, k):
-            for x in k:
-                if not _closed(x):
-                    return false
-            return true
-        _: return false
-    return false
+# container, an array or tuple of those, or a construction of a struct whose
+# given arguments are closed and whose omitted fields have closed defaults
+# (FRICTION 267). It is copied to each construction site, where a name in it
+# would mean whatever that name means THERE. So a copied construction call is
+# requalified for the file it lands in -- unqualified inside the callee's own
+# package, through that file's alias otherwise, and with an import added to
+# that file when it has none. A call left unqualified would capture a struct
+# of the same name in the target package.
 
 struct Dfl:
-    tab: [string: int]            # a struct with a default, by its mangled name ...
-    fields: [[ast.FieldD]]        # ... and its fields
-    prefix: string                # the file being rewritten: its package prefix
-    imports: [ast.ImportD]        # ... and its imports
+    tab: [string: int]             # a struct by its mangled name ...
+    fields: [[ast.FieldD]]         # ... its fields ...
+    pfx: [string]                  # ... and the package prefix of its file
+    imps: [[ast.ImportD]]          # ... and that file's imports
+    any: bool                      # some struct has a default
+    prefix: string                 # the file being rewritten: its package prefix
+    imports: [ast.ImportD]         # ... and its imports
 
-fn _dkey(d: Dfl, q: string, n: string) -> string:
+fn _dkey(pfx: string, imps: [ast.ImportD], q: string, n: string) -> string:
     if len(q) == 0:
-        return d.prefix + n
-    for im in d.imports:
+        return pfx + n
+    for im in imps:
         if len(im.alias) > 0 and im.alias == q:
             return pkg_basename(im.path) + "__" + n
     return q + "__" + n
 
-fn _dexpr(d: Dfl, e: ast.Expr) -> ast.Expr:
+# 0 = not closed, 1 = closed, 2 = would expand forever. `ctx` is the table
+# entry of the struct whose declaration the expression was written in, so a
+# name resolves there and not at the site it is copied to; `seen` is the chain
+# of structs whose defaults this one is inside.
+fn _closed(d: Dfl, e: ast.Expr, ctx: int, seen: [string]) -> int:
+    match e:
+        ast.IntLit(l, v): return 1
+        ast.FloatLit(l, v): return 1
+        ast.StrLit(l, v): return 1
+        ast.CharLit(l, v): return 1
+        ast.BoolLit(l, v): return 1
+        ast.EmptyArr(l, t): return 1
+        ast.EmptyMap(l, t): return 1
+        ast.NoneE(l): return 1
+        ast.Unop(l, o, k):
+            if o != "-":
+                return 0
+            return _closed(d, k[0], ctx, seen)
+        ast.ArrLit(l, k): return _ckids(d, k, ctx, seen)
+        ast.Tuple(l, k): return _ckids(d, k, ctx, seen)
+        ast.Call(l, q, n, ts, args):
+            key := _dkey(d.pfx[ctx], d.imps[ctx], q, n)
+            if not (key in d.tab):
+                return 0                # not a struct construction
+            for s in seen:
+                if s == key:
+                    return 2
+            seen2 := seen
+            push(seen2, key)
+            ci := d.tab[key]
+            fs := d.fields[ci]
+            given := []string: bool
+            named := 0
+            for a in args:
+                match a:
+                    ast.Named(l2, nm, k2):
+                        given[nm] = true
+                        named += 1
+                    _: pass
+            if named != 0 and named != len(args):
+                return 0                # mixed: the checker says so
+            if named == 0 and len(args) > len(fs):
+                return 0
+            for a in args:
+                ax := a
+                match a:
+                    ast.Named(l2, nm, k2): ax = k2[0]
+                    _: pass
+                c := _closed(d, ax, ctx, seen2)   # written in the declaring file
+                if c == 0:
+                    return 0
+                if c == 2:
+                    return 2
+            for i := 0; i < len(fs); i += 1:
+                if named > 0:
+                    if fs[i].name in given:
+                        continue
+                elif i < len(args):
+                    continue
+                if len(fs[i].dflt) == 0:
+                    return 0            # omitted, and there is nothing to put there
+                c := _closed(d, fs[i].dflt[0], ci, seen2)
+                if c == 0:
+                    return 0
+                if c == 2:
+                    return 2
+            return 1
+        _: return 0
+    return 0
+
+fn _ckids(d: Dfl, ks: [ast.Expr], ctx: int, seen: [string]) -> int:
+    r := 1
+    for k in ks:
+        c := _closed(d, k, ctx, seen)
+        if c == 0:
+            return 0
+        if c == 2:
+            r = 2
+    return r
+
+# The same expression with every construction call's qualifier rewritten to
+# resolve in the file `d.prefix`/`d.imports`, where the callee is `ctx`'s
+# struct. A package the target does not import is recorded in `need`.
+fn _requal(d: Dfl, e: ast.Expr, ctx: int, need: inout [string]) -> ast.Expr:
     ks := []ast.Expr
     for k in ast.kids(e):
-        push(ks, _dexpr(d, k))
+        push(ks, _requal(d, k, ctx, &need))
     e2 := ast.with_kids(e, ks)
     match e2:
         ast.Call(l, q, n, ts, args):
-            key := _dkey(d, q, n)
+            key := _dkey(d.pfx[ctx], d.imps[ctx], q, n)
+            if not (key in d.tab):
+                return e2
+            ci := d.tab[key]
+            cpfx := d.pfx[ci]
+            if cpfx == d.prefix:
+                return ast.Call(l, "", n, ts, args)
+            if len(cpfx) < 3:
+                die("tychoc: internal: a default naming a struct of the entry package cannot be copied into package '" +
+                    d.prefix[0:len(d.prefix) - 2] + "'")
+            base := cpfx[0:len(cpfx) - 2]
+            for im in d.imports:
+                if pkg_basename(im.path) == base:
+                    if len(im.alias) > 0:
+                        return ast.Call(l, im.alias, n, ts, args)
+                    return ast.Call(l, base, n, ts, args)
+            for b in need:
+                if b == base:
+                    return ast.Call(l, base, n, ts, args)
+            push(need, base)
+            return ast.Call(l, base, n, ts, args)
+        _: return e2
+    return e2
+
+fn _dexpr(d: Dfl, e: ast.Expr, need: inout [string]) -> ast.Expr:
+    ks := []ast.Expr
+    for k in ast.kids(e):
+        push(ks, _dexpr(d, k, &need))
+    e2 := ast.with_kids(e, ks)
+    match e2:
+        ast.Call(l, q, n, ts, args):
+            key := _dkey(d.prefix, d.imports, q, n)
             if not (key in d.tab):
                 return e2
             fs := d.fields[d.tab[key]]
@@ -82,7 +181,8 @@ fn _dexpr(d: Dfl, e: ast.Expr) -> ast.Expr:
                         return e2
                 out0 := args
                 for i := len(args); i < len(fs); i += 1:
-                    push(out0, fs[i].dflt[0])
+                    ins := _requal(d, fs[i].dflt[0], d.tab[key], &need)
+                    push(out0, _dexpr(d, ins, &need))
                 return ast.Call(l, q, n, ts, out0)
             if named != len(args):
                 return e2                           # mixed: the checker says so
@@ -93,74 +193,122 @@ fn _dexpr(d: Dfl, e: ast.Expr) -> ast.Expr:
             out := args
             for f in fs:
                 if len(f.dflt) > 0 and not (f.name in given):
-                    push(out, ast.Named(l, f.name, [f.dflt[0]]))
+                    ins := _requal(d, f.dflt[0], d.tab[key], &need)
+                    push(out, ast.Named(l, f.name, [_dexpr(d, ins, &need)]))
             return ast.Call(l, q, n, ts, out)
         _: return e2
     return e2
 
-fn _dexprs(d: Dfl, es: [ast.Expr]) -> [ast.Expr]:
+fn _dexprs(d: Dfl, es: [ast.Expr], need: inout [string]) -> [ast.Expr]:
     out := []ast.Expr
     for e in es:
-        push(out, _dexpr(d, e))
+        push(out, _dexpr(d, e, &need))
     return out
 
-fn _dstmts(d: Dfl, body: [ast.Stmt]) -> [ast.Stmt]:
+fn _dstmts(d: Dfl, body: [ast.Stmt], need: inout [string]) -> [ast.Stmt]:
     out := []ast.Stmt
     for s in body:
         match s:
-            ast.ExprStmt(l, k): push(out, ast.ExprStmt(l, _dexprs(d, k)))
-            ast.Decl(l, n, t, r, v): push(out, ast.Decl(l, n, t, _dexprs(d, r), _dstmts(d, v)))
-            ast.MDecl(l, b, ns, r): push(out, ast.MDecl(l, b, ns, _dexprs(d, r)))
-            ast.Assign(l, n, r): push(out, ast.Assign(l, n, _dexprs(d, r)))
-            ast.PlaceSet(l, k): push(out, ast.PlaceSet(l, _dexprs(d, k)))
-            ast.ConstS(l, n, k): push(out, ast.ConstS(l, n, _dexprs(d, k)))
-            ast.ReturnS(l, k): push(out, ast.ReturnS(l, _dexprs(d, k)))
+            ast.ExprStmt(l, k): push(out, ast.ExprStmt(l, _dexprs(d, k, &need)))
+            ast.Decl(l, n, t, r, v): push(out, ast.Decl(l, n, t, _dexprs(d, r, &need), _dstmts(d, v, &need)))
+            ast.MDecl(l, b, ns, r): push(out, ast.MDecl(l, b, ns, _dexprs(d, r, &need)))
+            ast.Assign(l, n, r): push(out, ast.Assign(l, n, _dexprs(d, r, &need)))
+            ast.PlaceSet(l, k): push(out, ast.PlaceSet(l, _dexprs(d, k, &need)))
+            ast.ConstS(l, n, k): push(out, ast.ConstS(l, n, _dexprs(d, k, &need)))
+            ast.ReturnS(l, k): push(out, ast.ReturnS(l, _dexprs(d, k, &need)))
             ast.IfS(l, arms, e):
                 na := []ast.IfArm
                 for a in arms:
-                    push(na, ast.IfArm(_dexprs(d, a.cond), _dstmts(d, a.body), a.line))
-                push(out, ast.IfS(l, na, _dstmts(d, e)))
-            ast.WhileS(l, c, b): push(out, ast.WhileS(l, _dexprs(d, c), _dstmts(d, b)))
-            ast.For3(l, ip, c, b): push(out, ast.For3(l, _dstmts(d, ip), _dexprs(d, c), _dstmts(d, b)))
-            ast.ForIn(l, n, c, b, par): push(out, ast.ForIn(l, n, _dexprs(d, c), _dstmts(d, b), par))
-            ast.ForRange(l, n, k, b): push(out, ast.ForRange(l, n, _dexprs(d, k), _dstmts(d, b)))
-            ast.ParallelS(l, w, b): push(out, ast.ParallelS(l, _dexprs(d, w), _dstmts(d, b)))
-            ast.MatchS(l, c, arms): push(out, ast.MatchS(l, _dexprs(d, c), _darms(d, arms)))
-            ast.SelectS(l, arms): push(out, ast.SelectS(l, _darms(d, arms)))
-            ast.DeleteS(l, k): push(out, ast.DeleteS(l, _dexprs(d, k)))
+                    push(na, ast.IfArm(_dexprs(d, a.cond, &need), _dstmts(d, a.body, &need), a.line))
+                push(out, ast.IfS(l, na, _dstmts(d, e, &need)))
+            ast.WhileS(l, c, b): push(out, ast.WhileS(l, _dexprs(d, c, &need), _dstmts(d, b, &need)))
+            ast.For3(l, ip, c, b): push(out, ast.For3(l, _dstmts(d, ip, &need), _dexprs(d, c, &need), _dstmts(d, b, &need)))
+            ast.ForIn(l, n, c, b, par): push(out, ast.ForIn(l, n, _dexprs(d, c, &need), _dstmts(d, b, &need), par))
+            ast.ForRange(l, n, k, b): push(out, ast.ForRange(l, n, _dexprs(d, k, &need), _dstmts(d, b, &need)))
+            ast.ParallelS(l, w, b): push(out, ast.ParallelS(l, _dexprs(d, w, &need), _dstmts(d, b, &need)))
+            ast.MatchS(l, c, arms): push(out, ast.MatchS(l, _dexprs(d, c, &need), _darms(d, arms, &need)))
+            ast.SelectS(l, arms): push(out, ast.SelectS(l, _darms(d, arms, &need)))
+            ast.DeleteS(l, k): push(out, ast.DeleteS(l, _dexprs(d, k, &need)))
             _: push(out, s)
     return out
 
-fn _darms(d: Dfl, arms: [ast.Arm]) -> [ast.Arm]:
+fn _darms(d: Dfl, arms: [ast.Arm], need: inout [string]) -> [ast.Arm]:
     out := []ast.Arm
     for a in arms:
         b := a
-        b.ch = _dexprs(d, a.ch)
-        b.body = _dstmts(d, a.body)
+        b.ch = _dexprs(d, a.ch, &need)
+        b.body = _dstmts(d, a.body, &need)
         push(out, b)
     return out
 
 fn fill_defaults(p: inout Program):
-    d := Dfl([]string: int, [][ast.FieldD], "", []ast.ImportD)
-    for f in p.files:
-        for sd in f.unit.structs:
-            has := false
+    # Pass 1: every struct, with the file it is declared in. Closedness needs
+    # the whole table: a default may construct a struct declared later.
+    d := Dfl([]string: int, [][ast.FieldD], []string, [][ast.ImportD], false, "", []ast.ImportD)
+    for i := 0; i < len(p.files); i += 1:
+        sts := p.files[i].unit.structs
+        for k := 0; k < len(sts); k += 1:
+            sd := sts[k]
+            d.tab[p.files[i].prefix + sd.name] = len(d.fields)
+            push(d.fields, sd.fields)
+            push(d.pfx, p.files[i].prefix)
+            push(d.imps, p.files[i].unit.imports)
             for fd in sd.fields:
                 if len(fd.dflt) > 0:
-                    has = true
-                    if not _closed(fd.dflt[0]):
-                        die(f.path + ":" + str(fd.line) + ": error: the default of field '" + fd.name + "' must be a literal, " +
-                            "a negated literal, an empty container, or an array or tuple of those -- it is copied to every " +
-                            "construction, where a name would mean what it means there")
-            if has:
-                d.tab[f.prefix + sd.name] = len(d.fields)
-                push(d.fields, sd.fields)
-    if len(d.fields) == 0:
+                    d.any = true
+    if not d.any:
         return
+    # Pass 2: none of the defaults may be a name that would resolve somewhere
+    # else, and none may expand forever.
+    for i := 0; i < len(p.files); i += 1:
+        sts := p.files[i].unit.structs
+        for k := 0; k < len(sts); k += 1:
+            sd := sts[k]
+            ci := d.tab[p.files[i].prefix + sd.name]
+            for fd in sd.fields:
+                if len(fd.dflt) == 0:
+                    continue
+                seen := []string
+                push(seen, p.files[i].prefix + sd.name)
+                c := _closed(d, fd.dflt[0], ci, seen)
+                if c == 2:
+                    die(p.files[i].path + ":" + str(fd.line) + ": error: the default of field '" + fd.name +
+                        "' is a construction of its own struct, directly or through another default -- it would " +
+                        "expand forever; give it a literal, or give the field at each construction")
+                if c == 0:
+                    die(p.files[i].path + ":" + str(fd.line) + ": error: the default of field '" + fd.name +
+                        "' must be closed: a literal, a negated literal, an empty container, an array or tuple of " +
+                        "those, or a construction whose given arguments are closed and whose omitted fields have " +
+                        "closed defaults -- it is copied to every construction, where a name would mean what it " +
+                        "means there")
+    # Pass 3: fill, file by file, requalifying every copied construction for
+    # that file and adding the imports the copy needs.
     for i := 0; i < len(p.files); i += 1:
         d.prefix = p.files[i].prefix
         d.imports = p.files[i].unit.imports
+        need := []string
+        sts := p.files[i].unit.structs
+        for k := 0; k < len(sts); k += 1:
+            sd := sts[k]
+            for j := 0; j < len(sd.fields); j += 1:
+                fd := sd.fields[j]
+                if len(fd.dflt) > 0:
+                    fd.dflt[0] = _dexpr(d, fd.dflt[0], &need)
+                    sd.fields[j] = fd
+            sts[k] = sd
+        p.files[i].unit.structs = sts
         for k := 0; k < len(p.files[i].unit.fns); k += 1:
-            p.files[i].unit.fns[k].body = _dstmts(d, p.files[i].unit.fns[k].body)
+            p.files[i].unit.fns[k].body = _dstmts(d, p.files[i].unit.fns[k].body, &need)
         for k := 0; k < len(p.files[i].unit.consts); k += 1:
-            p.files[i].unit.consts[k].value = _dexpr(d, p.files[i].unit.consts[k].value)
+            p.files[i].unit.consts[k].value = _dexpr(d, p.files[i].unit.consts[k].value, &need)
+        if len(need) == 0:
+            continue
+        ims := p.files[i].unit.imports
+        for b in need:
+            have := false
+            for im in ims:
+                if pkg_basename(im.path) == b:
+                    have = true
+            if not have:
+                push(ims, ast.ImportD("", b, 0))
+        p.files[i].unit.imports = ims

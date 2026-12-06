@@ -48,14 +48,16 @@ concatenation. The package-private refusal was the first gap closed.
 
 Deleting the archived C compiler orphaned the measuring tool with it, so the
 first act of closing was to re-base the method on the live sources.
-`scripts/diag_pins.py` enumerates every `_bad`/`_cerr`/`_err` message under
-`compiler/` and applies the same 18-character runs. The live tree has **383
-distinct diagnostics; 316 are pinned by the corpus**. Of the 67 that are not,
-63 are `compiler/emit/` invariant guards: `types/` refuses the program first
-with its own pinned wording, measured for push, keys, `is`, `delete`, `soa`,
-`or_return`, `parallel` and struct cycles. The other 4 are pinned by a shorter
-run or by `tests/expression_scale.sh`. Both groups are excused in the script,
-which fails on anything else and on a stale excuse.
+`scripts/diag_pins.py` enumerates every `_bad`/`_cerr`/`_err` message and
+every `die` whose text carries `: error: ` (a source diagnostic; a `tychoc: `
+die is CLI or I/O, not one) under `compiler/`, and applies the same
+18-character runs. The live tree has **386 distinct diagnostics; 319 are pinned
+by the corpus**. Of the 67 that are not, 63 are `compiler/emit/` invariant
+guards: `types/` refuses the program first with its own pinned wording,
+measured for push, keys, `is`, `delete`, `soa`, `or_return`, `parallel` and
+struct cycles. The other 4 are pinned by a shorter run or by
+`tests/expression_scale.sh`. Both groups are excused in the script, which fails
+on anything else and on a stale excuse.
 
 The reachable gaps the re-measurement found are now pinned:
 
@@ -1749,9 +1751,10 @@ field by field, in any order -- and ends the swapped-neighbour risk. The other h
 that it had to give every field. Fields take defaults now: `width: int = 640`, and
 `Cfg(name: "x")` gets the rest; `P()` takes every default when every field has one;
 positional construction still gives every field. A default is closed -- a literal, a
-negated literal, an empty container, or an array or tuple of those -- because it is
-filled into each construction before checking (types/defaults.ty), where a name would
-resolve in the wrong scope; it is typed at its field. A missing field without a default
+negated literal, an empty container, an array or tuple of those, or a construction whose
+arguments and omitted defaults are closed (FRICTION 267) -- because it is filled into
+each construction before checking (types/defaults.ty), where a name would resolve in the
+wrong scope; it is typed at its field. A missing field without a default
 is named: `P: named construction must give all 2 field(s), got 1 -- 'y' has no
 default`.
 
@@ -1828,13 +1831,33 @@ refused as before.
 
 > Pinned-by: grep -q "^pos 640 1 pos2 800 1.5 0$" tests/struct_defaults.out
 
-### 267. A struct value cannot be a field default — **OPEN**
+### 267. A struct value cannot be a field default — **FIXED 2026-12-06**
 
-`rw: netcode.Rewind = netcode.Rewind()` is refused: a default must be closed (a literal, a
-negated literal, an empty container, or an array or tuple of those), since it is copied to
-each construction site. `Rewind()` here is itself every-field-defaulted, so it is as closed
-as `[]`. A constructor call whose omitted fields all have closed defaults (and whose given
-ones are closed) could count as closed too.
+`rw: netcode.Rewind = netcode.Rewind()` was refused: a default had to be closed (a literal,
+a negated literal, an empty container, or an array or tuple of those), since it is copied
+to each construction site. `Rewind()` is itself every-field-defaulted, so it is as closed
+as `[]`.
+
+Fixed: a construction of a struct counts as closed when every given argument is closed and
+every omitted field has a closed default. The call is resolved in the file that DECLARED
+the default, through the same `_dkey` mapping the fill uses, and its target must be a
+struct -- a function, generic or enum call is still not closed, and a non-closed argument
+or an omitted field with no default still refuses the declaration. A construction that
+expands forever (`struct A: a: A = A()`, or A/B mutual) is refused by name instead of
+hanging. When the default is copied into another package's file, each call's qualifier is
+rewritten for that file: unqualified inside the callee's package, through the target file's
+own alias when it has one, and with an `import` added to that file when it has none. That
+last step is what keeps the rule sound: an unqualified copied `Inner()` would capture the
+target package's own `Inner` and silently read a different struct's fields. Literal and
+empty-container defaults keep their meaning exactly.
+
+> Pinned-by: grep -q "^friction267 1 2 3 5 2$" tests/struct_defaults.out
+> Pinned-by: grep -q "^267 1$" tests/pkg/struct_defaults.out
+> Pinned-by: test -f tests/diag/field_default_not_closed.err
+> Pinned-by: test -f tests/diag/field_default_call_arg_not_closed.err
+> Pinned-by: test -f tests/diag/field_default_call_omits_nodefault.err
+> Pinned-by: test -f tests/diag/field_default_recursive.err
+> Pinned-by: test -f tests/diag/field_default_mutual.err
 
 ### 268. An incompatible pointer in a shim was a warning lost in the build log — **FIXED 2026-11-27**
 

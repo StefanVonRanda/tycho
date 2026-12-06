@@ -1,0 +1,8 @@
+package app
+
+# FRICTION 267: a struct value as a field default, declared here and
+# constructed from package main.
+import "../geo"
+
+struct Outer:
+    w: geo.Wrap = geo.Wrap()

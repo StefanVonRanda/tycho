@@ -1,0 +1,10 @@
+# FRICTION 267: a construction default that leaves out a field with no
+# default cannot be closed -- there is nothing to put at the site.
+struct Inner:
+    x: int
+
+struct Outer:
+    i: Inner = Inner()
+
+fn main():
+    println(str(Outer().i.x))

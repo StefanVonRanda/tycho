@@ -1,0 +1,1 @@
+tests/diag/field_default_mutual.ty:3: error: the default of field 'b' is a construction of its own struct, directly or through another default -- it would expand forever; give it a literal, or give the field at each construction

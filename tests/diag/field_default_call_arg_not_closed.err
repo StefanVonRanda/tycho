@@ -1,0 +1,1 @@
+tests/diag/field_default_call_arg_not_closed.ty:9: error: the default of field 'i' must be closed: a literal, a negated literal, an empty container, an array or tuple of those, or a construction whose given arguments are closed and whose omitted fields have closed defaults -- it is copied to every construction, where a name would mean what it means there
