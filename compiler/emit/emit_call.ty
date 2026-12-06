@@ -194,6 +194,10 @@ fn _call(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], args: [ast.Ex
     return _call_with_types(&cs, l, q, n, tas, args, [])
 
 fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], args: [ast.Expr], hints: [string]) -> (string, string):
+    # Only the OUTER call of a bare ExprStmt discards: clear before any argument
+    # is evaluated, so `f(pop(xs))` still copies pop's element for `f`.
+    dr := cs.discard
+    cs.discard = false
     if len(q) > 0:
         # `m.get(k)` lexes as a qualifier-dot-name call; a local of map type
         # named `m` is the map-read, not a package.
@@ -600,7 +604,7 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
             return ("({ " + packed_pre + _cty(&cs, cs.fds[fi].ret) + " " + result + " = " +
                 call2 + "; " + packed_post + result + "; })", cs.fds[fi].ret)
         return (call2, cs.fds[fi].ret)
-    return _builtin(&cs, n, args)
+    return _builtin(&cs, n, args, dr)
 
 # An `inout` argument is written `&place` at the call and is a pointer in the
 # ABI, so the place is taken as an lvalue rather than read.
@@ -974,7 +978,7 @@ fn _with_pre(pre: string, c: string) -> string:
         return c
     return "({ " + pre + c + "; })"
 
-fn _builtin(cs: inout C, n: string, args: [ast.Expr]) -> (string, string):
+fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, string):
     if n == "str" and len(args) == 1:
         c, t := _ex(&cs, args[0])
         return (_tostr(&cs, c, t), "string")
@@ -1163,7 +1167,19 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr]) -> (string, string):
         if not _is_arr(rt):
             _bad("pop() on a non-array")
         et := _elem(rt)
-        return (_arrf(&cs, et, "_pop") + "(" + _ownerof(&cs, args[0]) + ", &(" + rc + "))", et)
+        ow := _ownerof(&cs, args[0])
+        if dr and et == "string":
+            # the plain pop deep-copies the element out before recycling its
+            # slot; a discarded copy needs no copy at all (FRICTION 274)
+            return ("tycho_arr_str_pop_drop(" + ow + ", &(" + rc + "))", "void")
+        if dr and _heap(&cs, et):
+            # the composite pop returns the popped value shallow: recycling it
+            # frees the heap parts, and the slot itself is already gone
+            v := _fresh(&cs, "_pd")
+            pc := _arrf(&cs, et, "_pop") + "(" + ow + ", &(" + rc + "))"
+            return ("({ " + _ctyz(&cs, et) + v + " = " + pc + "; " +
+                _recycle_call(&cs, ow, v, et) + " })", "void")
+        return (_arrf(&cs, et, "_pop") + "(" + ow + ", &(" + rc + "))", et)
     if n == "keys" and len(args) == 1:
         c, t := _ex(&cs, args[0])
         if not _is_map(t):

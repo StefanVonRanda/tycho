@@ -149,6 +149,7 @@ struct C:
     projection: [string]               # active constructor field path, never a general owner override
     ret_update: int                    # final replacement or counted-loop index, or -1
     ret_store: bool
+    discard: bool                      # this call's value is thrown away (an ExprStmt's bare call)
     ret_loop_inner: int                # final write or guaranteed-writing if/else in a loop, or -1
     ret_loop_iv: string
     ret_loop_bound: string             # stable integer bound's C expression, or empty
@@ -193,7 +194,7 @@ struct C:
     ro_borrow: bool                    # the binding being emitted may share its source (_ro_borrow)
 
 fn _new() -> C:
-    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false)
+    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false)
 
 fn _bad(msg: string):
     die("tychoc: " + msg)

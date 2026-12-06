@@ -177,12 +177,18 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             # an or_return (which leaves the block).
             sav := cs.arena
             sw := cs.want
+            od := cs.discard
             cs.want = ""
+            # A bare call statement throws its result away: `pop(xs)` must free
+            # the element it returns, not deep-copy it into a leak.
+            if es[0] is ast.Call:
+                cs.discard = true
             if sav == "&_scope" and not _hasorr(es[0]):
                 cs.arena = "&_t"
                 c2, t2 := _ex(&cs, es[0])
                 cs.arena = sav
                 cs.want = sw
+                cs.discard = od
                 c2 = _discard(c2, t2)
                 # no transient landed in it -- do not pay arena_new/arena_free
                 if not _uses_t(c2):
@@ -190,6 +196,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 return ind + "{ Arena _t = arena_new(0); " + c2 + "; arena_free(&_t); }\n"
             c, t := _ex(&cs, es[0])
             cs.want = sw
+            cs.discard = od
             return ind + _discard(c, t) + ";\n"
         ast.Decl(l, n, ann, rhs, vv):
             if len(vv) > 0:

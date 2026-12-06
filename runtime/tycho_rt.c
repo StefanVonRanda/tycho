@@ -2805,6 +2805,13 @@ char *tycho_arr_str_pop_at(Arena *a, TychoArrStr *xs, const char *tycho_sf, int 
 }
 char *tycho_arr_str_pop(Arena *a, TychoArrStr *xs) { return tycho_arr_str_pop_at(a, xs, 0, 0); }
 
+/* A discarded pop: the element is released in place, with no copy of it that
+ * would leak (a `for len(xs) > 0: pop(xs)` drain of a [string]). */
+void tycho_arr_str_pop_drop(Arena *a, TychoArrStr *xs) {
+    if (xs->len == 0) { fprintf(stderr, "tycho: pop from an empty array\n"); TYCHO_EXIT(); }
+    tycho_str_recycle(a, xs->data[--xs->len]);
+}
+
 char *tycho_arr_str_get_at(TychoArrStr xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
     if (i < 0 || i >= xs.len) {
         fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len);
