@@ -49,9 +49,11 @@ needs a fixture that reaches it, and some of them (`overlapping mutable access`,
 the `sink`-in-a-loop refusals) need a program that trips a rule nothing else in
 the corpus exercises.
 
-### 274. A long-lived arena grew without bound when a program kept replacing what it held — **PARTLY CLOSED 2026-12-01** (found in Urani)
+### 274. A long-lived arena grew without bound when a program kept replacing what it held — **PARTLY CLOSED 2026-12-06** (found in Urani)
 
 > Pinned-by: sh tests/field_replace_scale.sh
+> Pinned-by: sh tests/arrays_truncate_scale.sh
+> Pinned-by: sh tests/field_string_recycle_scale.sh
 
 A game engine holds its session in one function's arena and mutates it through
 `inout` every frame. Replacing a field (`s.args = []int`, `s.list = make()`),
@@ -64,8 +66,8 @@ Two causes, both fixed:
   plain place was `lc = tmp`; only element and subscript stores recycled.
   `emit_stmt.ty@_store_fresh` now recycles the old value into the place's owner
   when the RHS cannot share its buffers (it does not read the target's root, or
-  is a disjoint place, which is deep-copied), and only for values with no
-  string anywhere (`emit_stmt.ty@_plain_heap`): a local read from a string
+  is a disjoint place, which is deep-copied), and initially only for values with
+  no string anywhere (`emit_stmt.ty@_plain_heap`): a local read from a string
   place shares its bytes, and recycling them corrupted the compiler itself
   (`sa := cs.arena; cs.arena = x; cs.arena = sa`). Swept under ASAN after: the
   self-compile, every `tests/*.ty`, every corelib test and Urani, no errors.
@@ -80,23 +82,77 @@ The probe (an array field re-made, a struct of arrays re-made and copied, sizes
 varying) went from 1 KB an iteration to flat: 361 against 1438 OS blocks for 20k
 against 80k iterations before, the same count after.
 
-**Still open:** a one-element array's 8-byte buffer is not recycled (a free-list
-node is 16). Lowering the floor to 8 corrupted the self-hosted compiler while it
-compiled Urani: something still reads such a buffer after it is handed back. Not
-found. A replaced field that holds strings is not recycled either (see
-`_plain_heap`): proving no local shares them needs liveness the emitter does
-not have. The language side is open too: nothing says that `a = b` and `x = []T` in
-a scope that lives for the program cost memory, and there is no
-`clear`/`truncate` builtin (`pop` is the only shrink).
+**Closed 2026-12-06, both residuals.** A replaced field that holds strings now
+recycles: `_plain_heap` admits `string`, `[string]` and composites of those.
+Making that sound took three alias holes, each reachable only once a string
+buffer was actually freed:
+
+- **A same-arena string bind shared the bytes.** `x := y` retained `y`'s buffer,
+  so a later store to `y` freed it under `x`. `emit_scope.ty@_shares` now retains
+  only enums (immutable); the self-inflicted shape was
+  `sa := cs.arena; cs.arena = x; cs.arena = sa`.
+- **A move trusted a READ count.** `x := y`, `push(xs, y)` and a sink argument
+  hand `y`'s buffer on, but `_creads_b` ignores an assignment's LHS, so
+  `x := y; y = ...` recycled the buffer `x` had just been given. `_canmove`,
+  `_canmove_sink` and `_canmove_push` now also require the body to write the
+  moved-from name nowhere (`emit_elide.ty@_cwrites_b`).
+- **A value heap parameter is a borrow.** The caller may pass the very field the
+  callee replaces -- the compiler calls `_veclit(cs, k, cs.want)`, which stores
+  `cs.want` -- so recycling freed the buffer the `vt` parameter still read, and
+  its reclaimed length header made the return type empty ("no C type for ''").
+  A string-bearing store now recycles only through a caller-owned (`_ina_`)
+  place and only in a function with no value heap parameter
+  (`emit_stmt.ty@_val_heap_param`); non-string values keep their previous reach.
+
+A slice RHS counts as fresh in `_store_fresh`, so `o.lines = o.lines[n:]`
+recycles the displaced window; that path was also copying an array slice TWICE
+and leaking the inner copy (`emit_elide.ty@_rhs3`). Two runtime defects sat
+underneath: `arena_recycle`
+compared the caller's logical size with the 16-byte free-list node before
+rounding, so every string of six bytes or fewer (`8 + len + 1` = 9..15 in a
+16-byte chunk) was dropped -- it now rounds first, still refusing an 8-byte
+chunk; and a discarded `pop(xs)` deep-copied the element out before recycling
+its slot -- it now releases a `[string]` slot in place
+(`tycho_arr_str_pop_drop`) and recycles a heap composite. The language side has
+`core:arrays.truncate(xs, n)` and `clear(xs)`, built on that discarded pop, so a
+`[string]` window shrinks in place without the hand-written loop.
+
+Measured: `arrays_truncate_scale.sh` and `field_string_recycle_scale.sh` each
+hold 2 OS blocks at 20k and at 80k under both compilers. The field probe
+replaces a `string` field twice, a `[string]` field, and reslices that field
+every iteration, checking the aliased locals byte-for-byte;
+`field_replace_scale.sh` still passes.
+
+**Still open:** a one-element array's 8-byte buffer is still refused (the
+free-list node is 16; lowering the floor to 8 corrupted the self-host, above).
+An inline temporary in a push is a separate leak (entry 277). The cost of
+`a = b` and `x = []T` is now documented operationally -- the displaced value is
+recycled when it is string-plain -- but the copy on assignment is still paid,
+and there is no cost-model statement of it.
 
 **Reproduced 2026-12-06, in Urani's frame loop.** Its console scrollback is one
 `[string]` field trimmed with `o.lines = o.lines[n:]` once the 512-line cap
 fills; the 16-NPC scene logs a skin line almost every frame, and the frame arena
 went 221 -> 602 MB over a 600 s soak. Sliding the same window with element
 writes (`o.lines[k] = o.lines[k + n]` -- recycled element overwrite) and popping
-the tail holds it flat at 221.8 -> 223.1 MB. So the string-field residual is not
-only a copy cost: it is this entry's unbounded case, hit by a real program, and
-the `pop` loop is the workaround the missing `clear`/`truncate` still forces.
+the tail holds it flat at 221.8 -> 223.1 MB. The reslice store no longer grows
+the arena (the displaced array is recycled, pinned above), though it still
+copies the window: element writes plus `arrays.truncate` avoid that copy and
+remain the preferred shape.
+
+### 277. An inline temporary in a push leaks its intermediate allocation — **OPEN** (found pinning 274)
+
+`push(xs, "line " + str(k))` evaluates the value in the array's OWN arena (the
+push emitter moves it there so the value cannot dangle), and the final string is
+adopted by `push_move`. The intermediates in that expression -- the `str(k)`
+string and the concat input -- are dead the moment the concat returns, but
+nothing recycles them: a `[string]` field pushed once per iteration and resliced
+to a bounded window grew 6 OS blocks at 20k steps and 21 at 80k. Binding the
+line first (`line := "line " + str(k)`; `push(xs, line)`) builds it in the
+loop's reset-per-iteration scratch and is flat (2 blocks at both sizes, both
+compilers), which is the workaround. A fix has to track the push expression's
+temporaries and release them after the store without moving the final value out
+of the array's arena.
 
 ## Closed
 

@@ -176,13 +176,12 @@ does; `path.dir("C:\\a\\x.exe")` is `.` on Windows and still compiles.
 you length 2 and no trap. Use `strings.slice_bytes` / `slice_str` when the
 bounds must be checked.
 
-**A reslice stored back into a field is a deep copy, and a replaced `[string]`
-field is not recycled.** `o.lines = o.lines[n:]` reads like a Go reslice; it
-copies the whole array, and the displaced `[string]` is one of the few stores
-the emitter cannot recycle (`_plain_heap`, FRICTION 274), so a window trimmed
-every frame grows its arena without bound: Urani's console scrollback went
-221 -> 602 MB in a 600 s soak. Slide with element writes and shrink with
-`arrays.truncate` / `arrays.clear`, which reclaim the dropped strings:
+**A reslice stored back into a field is a deep copy, but the displaced array is
+recycled.** `o.lines = o.lines[n:]` reads like a Go reslice; it copies the whole
+window, and the old array is reclaimed (FRICTION 274), so a window trimmed every
+frame no longer grows the arena -- but the O(n) copy is paid every frame. Prefer
+element writes plus `arrays.truncate` / `arrays.clear`, which avoid the copy and
+reclaim the dropped strings:
 
 ```tycho
 import "core:arrays"
