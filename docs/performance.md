@@ -37,19 +37,41 @@ Probe (`sh bench/compact_array/run.sh`, median of 5, `probe.c` unchanged):
 | workload | layout | peak MB | ms | checksum |
 | --- | --- | ---: | ---: | --- |
 | struct3 | wide | 199.3 | 107 | 2549033425 |
-| struct3 | compact | 125.0 | 86 | 2549033425 |
-| adj | wide | 41.1 | 79 | 104109079620331 |
-| adj | compact | 35.1 | 69 | 104109079620331 |
-| orders | wide | 167.3 | 78 | 149860480935 |
-| orders | compact | 148.4 | 77 | 149860480935 |
+| struct3 | compact | 124.8 | 112 | 2549033425 |
+| adj | wide | 41.1 | 92 | 104109079620331 |
+| adj | compact | 35.4 | 77 | 104109079620331 |
+| orders | wide | 167.6 | 89 | 149860480935 |
+| orders | compact | 148.4 | 74 | 149860480935 |
 
 `wide` and `compact` are the two hand-written layouts in the same probe; the
-compiler now emits the compact one. Peak RSS falls 11–37% and time 1–20% in the
-same run.
+compiler now emits the compact one. Peak RSS falls 11–37%. `struct3` pays 5%
+for the extra `len` load; `adj` and `orders` are 16–17% faster because the
+elements share a cache line with the header.
 
-Suite timings are recorded by the phase's performance step (design section 10,
-step 7) on this tree; earlier suite numbers came from a different base and are
-not carried here.
+Suite (`bench/suite.py` sources, sizes and flags at `medium`; both trees on
+this host, one pinned core, twelve interleaved runs per tree, best time; every
+row printed identical output):
+
+| row | main ms | branch ms | delta | main MB | branch MB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| arr/default | 16 | 16 | 0% | 3.1 | 3.1 |
+| json/default | 743 | 784 | +5.5% | 67.8 | 68.4 |
+| string/default | 2 | 2 | 0% | 1.9 | 1.9 |
+| dbquery/default | 232 | 231 | -0.4% | 4.5 | 4.5 |
+| lru/default | 116 | 119 | +2.6% | 14.1 | 14.1 |
+| invindex/side-growth | 247 | 296 | +19.8% | 74.4 | 74.1 |
+| invindex/side-count-fill | 339 | 397 | +17.1% | 59.7 | 59.9 |
+| invindex/map-growth | 178 | 187 | +5.1% | 52.6 | 52.4 |
+| invindex/map-count-fill | 330 | 355 | +7.6% | 79.4 | 79.9 |
+
+Suite RSS is flat: these workloads hold one live array per document or term,
+not the struct-of-arrays shape the probe models, so the header shrink moves
+peak by less than a percent either way. The two `[int]` posting-list forms
+(`invindex` side-*) are 17–20% slower: every `len` and element address behind
+the handle is one more dependent load, and these lists are walked per query.
+The design's stop condition — a `struct3` time regression above 10% — is not
+triggered, so part 1 ships with the invindex cost recorded; hoisting `len` and
+`data` out of read loops is the mitigation named in design section 11.
 
 ## A real program at flat memory
 
