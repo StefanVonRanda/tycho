@@ -986,8 +986,13 @@ void arena_recycle(Arena *a, void *p, size_t n) {
      * self-hosted compiler compiling Urani -- something still reads such a
      * buffer after it is handed back (FRICTION 274, left open: the 8 bytes a
      * replaced one-element array costs). */
-    if (!p || n < sizeof(FreeNode) || !a->head) return;
+    /* Round BEFORE the node-size test: a caller passes the LOGICAL size (a
+     * short string is 8 + len + 1, so 9..15 for a 16-byte allocation), and
+     * testing that unrounded dropped every short string ever recycled. An
+     * 8-byte chunk still rounds to 8 and is still refused below. */
+    if (!p || !a->head) return;
     n = (n + 7u) & ~(size_t)7u;             /* match arena_alloc's rounding so size classes line up */
+    if (n < sizeof(FreeNode)) return;
     size_t k = n >> 3;                       /* 8-byte size class */
     FreeNode *fn = (FreeNode *)p;
     if (k < TYCHO_NBKT) {                      /* tiny object: O(1) per-class push, NO cap (this is what lets

@@ -327,6 +327,32 @@ fn _creads_b(b: [ast.Stmt], nm: string) -> int:
         c += _creads_s(b[i], nm)
     return c
 
+# Does the body write the binding `nm`? A MOVE (`_canmove`) turns `x := y` into a
+# raw alias, so a later `y = ...` recycles the buffer x now owns -- a use after
+# free once FRICTION 274 made string recycling reachable. _creads_s ignores an
+# assignment's LHS, so the read count alone cannot see this.
+fn _cwrites_s(s: ast.Stmt, nm: string) -> int:
+    match s:
+        ast.Assign(l, n, r):
+            if n == nm:
+                return 1
+            return 0
+        ast.PlaceSet(l, k):
+            if len(k) > 0 and _rootname(k[0]) == nm:
+                return 1
+            return 0
+        _: pass
+    c := 0
+    for sb in _stmt_bs(s):
+        c += _cwrites_b(sb, nm)
+    return c
+
+fn _cwrites_b(b: [ast.Stmt], nm: string) -> int:
+    c := 0
+    for s in b:
+        c += _cwrites_s(s, nm)
+    return c
+
 # O6: a write through a place is not a value read. Used for return moves and
 # for the return-only escape set, so a map built by `m[k] = ...` and returned
 # can hand off its buffers.
@@ -489,7 +515,7 @@ fn _canmove(cs: inout C, e: ast.Expr, owner: string) -> bool:
                 return false          # a local from outside this loop is reused each iteration
             if cs.vown[i] != owner:
                 return false
-            if _creads_b(cs.pbody, n) == 1:
+            if _creads_b(cs.pbody, n) == 1 and _cwrites_b(cs.pbody, n) == 0:
                 return true
             # A return is terminal; writes before it are not observations.
             return cs.in_ret and _cvreads_b(cs.pbody, n) == 1
@@ -515,7 +541,7 @@ fn _canmove_sink(cs: inout C, e: ast.Expr) -> bool:
                 return false          # parameters/pattern bindings may borrow
             if cs.loopdepth != 0 and cs.vloop[i] != cs.loopdepth:
                 return false          # a local from outside this loop is reused each iteration
-            return _creads_b(cs.pbody, n) == 1
+            return _creads_b(cs.pbody, n) == 1 and _cwrites_b(cs.pbody, n) == 0
     return false
 
 fn _borrows_heap_arg(cs: inout C, e: ast.Expr, dst: string) -> bool:
@@ -567,7 +593,7 @@ fn _canmove_push(cs: inout C, arr: ast.Expr, val: ast.Expr, et: string) -> bool:
                 if cs.vnames[j] == root:
                     if j < cs.fnbase or not cs.vlocal[j] or cs.vown[j] != src:
                         return false
-                    return _creads_b(cs.pbody, n) == 1
+                    return _creads_b(cs.pbody, n) == 1 and _cwrites_b(cs.pbody, n) == 0
             return false
     return false
 
@@ -639,9 +665,10 @@ fn _rhs2(cs: inout C, e: ast.Expr, want: string, arena: string) -> (string, stri
 fn _rhs3(cs: inout C, e: ast.Expr, want: string, arena: string, mv: bool) -> (string, string):
     sw := cs.want
     cs.want = want
-    # A string or bytes slice lowers to tycho_str_substr, a FRESH allocation
-    # that aliases nothing -- so aimed at the destination arena it needs no
-    # copy-on-bind, and the lexer stopped allocating each identifier twice.
+    # Every slice lowers to a FRESH allocation that aliases nothing: a string
+    # or bytes slice is tycho_str_substr, an array slice is _copy, a SoA slice
+    # is _spfx_copy. Aimed at the destination arena it needs no copy-on-bind
+    # (and an array slice used to be copied TWICE, leaking the first copy).
     sa9 := cs.arena
     sl9 := false
     match e:
@@ -653,7 +680,7 @@ fn _rhs3(cs: inout C, e: ast.Expr, want: string, arena: string, mv: bool) -> (st
     c, t := _ex(&cs, e)
     cs.arena = sa9
     cs.want = sw
-    if sl9 and (t == "string" or t == "bytes"):
+    if sl9:
         return (c, t)
     if _place(e) and _heap(&cs, t):
         if cs.ro_borrow:

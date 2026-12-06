@@ -262,6 +262,7 @@ test: tychoc
 	@sh tests/map_overwrite_scale.sh
 	@sh tests/field_replace_scale.sh
 	@sh tests/arrays_truncate_scale.sh
+	@sh tests/field_string_recycle_scale.sh
 	@sh tests/enum_recycle_size.sh
 	@sh tests/audit_runtime_guards.sh
 	@sh tests/http_header_guard.sh

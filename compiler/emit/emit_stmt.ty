@@ -659,8 +659,8 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                     ind + _cty(&cs, lt) + " " + old3 + " = " + lc + ";\n" +
                     ind + lc + " = " + _copy(&cs, tmp3, lt, ow) + ";\n" +
                     ind + _recycle_call(&cs, ow, old3, lt) + "\n"
-            if _heap(&cs, lt) and not cs.ret_store and len(oldpre) == 0 and _plain_heap(&cs, lt, 0) and _store_fresh(rhs2, k[0]):
-                # FRICTION 274: the displaced value is recycled into the
+            if _heap(&cs, lt) and not cs.ret_store and len(oldpre) == 0 and (not _has_str(&cs, lt, 0) or (strings.starts_with(ow, "_ina_") and not _val_heap_param(&cs))) and _plain_heap(&cs, lt, 0) and _store_fresh(rhs2, k[0]):
+                # 274: the displaced value is recycled into the
                 # place's owner arena. Without this a field replaced in a
                 # long-lived owner (`s.list = make()`, `s.args = []int`, `s.a =
                 # s.b` through an inout) kept every old buffer until the owner
@@ -668,10 +668,8 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 # place's value is always copied into its owner (value
                 # semantics: unique), and the new value cannot share the old
                 # one's buffers: the RHS does not read the target, or reads
-                # only a disjoint place, which is deep-copied. Only for values
-                # with no string anywhere: a local read from a string place
-                # shares its bytes (`sa := cs.arena; cs.arena = x; cs.arena =
-                # sa`), and recycling it corrupted the compiler itself.
+                # only a disjoint place, which is deep-copied, and no string is
+                # ever shared at a bind (`_shares`, so a string RHS is a copy).
                 old4 := _fresh(&cs, "_po")
                 return pre + ind + _cty(&cs, lt) + " " + tmp3 + " = " + rc2 + ";\n" +
                     ind + _cty(&cs, lt) + " " + old4 + " = " + lc + ";\n" +
@@ -1504,6 +1502,12 @@ fn _ppath(e: ast.Expr) -> [string]:
 # the target's root, or it is a place disjoint from the target (neither path a
 # prefix of the other), which the store deep-copies.
 fn _store_fresh(rhs: ast.Expr, target: ast.Expr) -> bool:
+    # A slice is a FRESH allocation in the destination arena (an array slice is
+    # a deep copy, a string slice is tycho_str_substr), so it cannot share the
+    # displaced value even when it reads it: `xs = xs[n:]` recycles xs.
+    match rhs:
+        ast.Slice(l, a, b, k): return true
+        _: pass
     tp := _ppath(target)
     if len(tp) == 0:
         return false
@@ -1520,19 +1524,66 @@ fn _store_fresh(rhs: ast.Expr, target: ast.Expr) -> bool:
             return tp[i] != rp[i]
     return false
 
+# Does this type, or anything inside it, hold a string buffer? Only string-bearing
+# values need the borrow guard below; an array of scalars recycles as before.
+fn _has_str(cs: inout C, t: string, depth: int) -> bool:
+    if depth > 8:
+        return true
+    if t == "string" or t == "bytes":
+        return true
+    if _is_arr(t):
+        return _has_str(&cs, _elem(t), depth + 1)
+    if _is_struct(t):
+        si := _sidx(&cs, _tname(t))
+        if si < 0:
+            return true
+        for ft in cs.sds[si].ftypes:
+            if _has_str(&cs, ft, depth + 1):
+                return true
+        return false
+    if _is_tup(t):
+        for et in _telems(&cs, t):
+            if _has_str(&cs, et, depth + 1):
+                return true
+        return false
+    return false
+
+# A value (non-inout, non-sink) heap parameter is a BORROW of the caller's
+# place: the caller may pass the very field this store displaces -- the compiler
+# itself calls `_veclit(cs, k, cs.want)`, and `_veclit` stores `cs.want`: so
+# recycling there freed the buffer the `vt` parameter still reads. There is no
+# equivalent guard in src/tychoc.c because it never recycled a string.
+fn _val_heap_param(cs: inout C) -> bool:
+    if cs.cf < 0 or cs.cf >= len(cs.fds):
+        return false
+    fd := cs.fds[cs.cf]
+    for i := 0; i < len(fd.ptypes); i += 1:
+        if fd.pinout[i] or fd.psink[i]:
+            continue
+        if _heap(&cs, fd.ptypes[i]):
+            return true
+    return false
+
 # FRICTION 274: a heap value whose recycle reaches only buffers nothing else can
-# share -- arrays of scalars, and structs and tuples built of those. A string
-# (or bytes) is shared by a local read from the place, and maps, enums, closures
-# and SoA are left out rather than proven.
+# share -- strings, arrays of scalars or strings, and structs and tuples built of
+# those. The store deep-copies every RHS that is a place (arrays, structs and
+# tuples always; strings because _shares never shares one), so the displaced
+# value's buffers are unique. bytes, maps, enums, closures and SoA are left out
+# rather than proven.
 fn _plain_heap(cs: inout C, t: string, depth: int) -> bool:
     if depth > 8:
         return false
     if not _heap(&cs, t):
         return true
-    if t == "string" or t == "bytes" or _is_fn(t) or _is_map(t) or _is_enum(t) or _is_soa(t):
+    if t == "string":
+        return true
+    if t == "bytes" or _is_fn(t) or _is_map(t) or _is_enum(t) or _is_soa(t):
         return false
     if _is_arr(t):
-        return not _heap(&cs, _elem(t))
+        e := _elem(t)
+        if e == "string":
+            return true
+        return not _heap(&cs, e)
     if _is_struct(t):
         si := _sidx(&cs, _tname(t))
         if si < 0:

@@ -1,0 +1,41 @@
+# FRICTION 274, compiler side: replacing a field that holds strings reclaims
+# the displaced buffers, and a local aliased into the old value survives the
+# recycle. A reslice stored back into the field is a fresh array, so the
+# displaced one is reclaimed too -- the shape Urani's console grew on.
+package main
+
+struct S:
+    name: string
+    lines: [string]
+
+fn step(s: inout S, k: int):
+    x := "x" + str(k)
+    s.name = x
+    y := "y" + str(k)
+    s.name = y                    # recycle the old field; x must survive
+    if x != "x" + str(k):
+        println("BAD-NAME")
+
+    a := "a" + str(k)
+    b := "b" + str(k)
+    s.lines = [a, b]              # replace a [string] field
+    line := "line " + str(k)      # bind first: an inline temp in a push leaks
+    push(s.lines, line)
+    if len(s.lines) > 2:
+        s.lines = s.lines[len(s.lines) - 2:]   # displaced array is reclaimed
+    if a != "a" + str(k) or b != "b" + str(k):
+        println("BAD-LINES")
+
+fn main():
+    e := getenv("N")
+    n := 100
+    if len(e) > 0:
+        n = 0
+    for i := 0; i < len(e); i += 1:
+        n = n * 10 + (e[i] - 48)
+    s := S("", []string)
+    t := 0
+    for k := 0; k < n; k += 1:
+        step(&s, k)
+        t += len(s.name) + len(s.lines)
+    println(str(t))
