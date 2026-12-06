@@ -1,0 +1,6 @@
+# Owner-approved per-row exceptions to the 5% rule in bench/ab.py.
+# A row applies only to the base it was reviewed against; a different BASE
+# falls back to the default rule until it is re-measured and re-approved.
+# row  base  ceiling  date  reason
+winagg/winagg_count      ab525d27  1.20  2026-12-06  compact array handle: one extra indirection in the count pass; 03fc1d09 emits byte-identical C
+invindex/invindex_exact  ab525d27  1.25  2026-12-06  compact array handle: map/string passes dominate; projection cursor is hoisted and 03fc1d09 is neutral

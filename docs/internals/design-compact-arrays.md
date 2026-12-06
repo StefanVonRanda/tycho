@@ -557,7 +557,14 @@ workloads, and `struct3`) in `docs/performance.md`.
   the view type that would remove it.
 - **One extra indirection.** `len(xs)` is a load of the handle then a load of
   `len`, with a NULL branch, against a direct field load today. The probe
-  measured that cost; hoisting in the emitter is the mitigation.
+  measured that cost. The emitter's read-only cursor pass hoists `TY_ADATA` and
+  `TY_ALEN` for a plain array name, and for a `base[i].field` projection whose
+  root already has a cursor, inside a three-clause `for` when neither the root
+  nor the index is written and the array is not grown. The `while` sugar passes
+  no post, so its projections keep the checked get. The pass changes no program
+  output and is pinned by `tests/projection_cursor.sh`. The residual `invindex`
+  cost is in the map/string passes, not the posting-list read;
+  `docs/performance.md` records the measurement and the bounded waiver.
 
 ## Appendix A: the 16-byte view ABI (follow-up, not phase 3.1)
 

@@ -70,8 +70,37 @@ peak by less than a percent either way. The two `[int]` posting-list forms
 (`invindex` side-*) are 17–20% slower: every `len` and element address behind
 the handle is one more dependent load, and these lists are walked per query.
 The design's stop condition — a `struct3` time regression above 10% — is not
-triggered, so part 1 ships with the invindex cost recorded; hoisting `len` and
-`data` out of read loops is the mitigation named in design section 11.
+triggered, so part 1 ships with the invindex cost recorded. The mitigation
+named in design section 11 — hoisting `len` and `data` out of read loops — is
+implemented; the measured result follows.
+
+The emitter's read-only cursor pass hoists `TY_ADATA` and `TY_ALEN` for a plain
+array name, and for a `base[i].field` projection whose root already has a
+cursor, inside a three-clause `for` when neither the root nor the index is
+written and the array is not grown. Interleaved A/B against `ab525d27`
+(`MEMCAP_MB=0 RUNS=11 make bench-ab BASE=origin/main`, same host, 11 pairs):
+
+| row | main ms | branch ms | ratio | verdict |
+| --- | ---: | ---: | ---: | --- |
+| winagg/winagg_count | 105.2 | 120.4 | 1.145 | waived, ceiling 1.20 |
+| invindex/invindex_exact | 339.3 | 394.2 | 1.162 | waived, ceiling 1.25 |
+
+The other fourteen rows are unchanged beyond noise; the largest non-waived
+ratio was `window` 1.087, which does not beat the second-fastest test. A
+parent-only A/B (`BASE=2d6e55e6`, the commit before the projection hoist) is
+16/16 ok: `winagg` 116.1 → 115.7 ms (0.996), `invindex` 396.8 → 400.0 ms
+(1.008). The hoist changes `invindex`'s C by the intended cursor lines plus one
+fresh-id renumbering, and leaves `winagg`/`window` byte-identical, so the
+residual cost is part 1's handle indirection in the map/string passes, not the
+posting-list read. Substituting the second projected field would need a bounds
+proof the loop does not have: `j < len(freqs)` does not bound `docs`, which
+stays on the checked get.
+
+`bench/ab.py` keeps the 1.05 rule. The two rows are bounded exceptions in
+`bench/waivers.txt`, keyed to base `ab525d27`, with the owner's approval; a
+different base or a ratio above the ceiling still fails. `make ci` and the push
+hook compare the pushed tip with its parent, so they do not measure this
+cumulative cost; `BASE=origin/main` is the run that does.
 
 ## A real program at flat memory
 
