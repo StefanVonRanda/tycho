@@ -460,18 +460,24 @@ fn _defs_b(b: [ast.Stmt], nm: string) -> bool:
             return true
     return false
 
+fn _fuse_add(out: inout [string], nm: string):
+    for x in out:
+        if x == nm:
+            return
+    push(out, nm)
+
 fn _fuse_names_e(e: ast.Expr, out: inout [string]):
     match e:
         ast.Call(l, q, n, ts, args):
             if n == "push" and len(q) == 0 and len(args) >= 1:
                 match args[0]:
-                    ast.Name(l2, n2):
-                        seen := false
-                        for x in out:
-                            if x == n2:
-                                seen = true
-                        if not seen:
-                            push(out, n2)
+                    ast.Name(l2, n2): _fuse_add(&out, n2)
+                    _: pass
+        ast.Index(l, k):
+            # a read-only cursor candidate; _fuse_open keeps only real arrays
+            if len(k) == 2:
+                match k[0]:
+                    ast.Name(l2, n2): _fuse_add(&out, n2)
                     _: pass
         _: pass
     for c in ast.kids(e):
@@ -655,7 +661,7 @@ fn _unroll_hint(cs: inout C, ind: string, b: [ast.Stmt]) -> string:
 
 # Emits the cursor declarations for every fusible array in `b`; returns the code
 # and how many were opened, which _fuse_close pops.
-fn _fuse_open(cs: inout C, b: [ast.Stmt], ind: string, guard: [ast.Expr]) -> (string, int):
+fn _fuse_open(cs: inout C, b: [ast.Stmt], ind: string, guard: [ast.Expr], post: [ast.Stmt]) -> (string, int):
     cand := []string
     _fuse_names(b, &cand)
     out := ""
@@ -667,32 +673,52 @@ fn _fuse_open(cs: inout C, b: [ast.Stmt], ind: string, guard: [ast.Expr]) -> (st
         nmx := ast.Name(0, nm)
         if not _is_arr(t) or _cap_of_target(&cs, nmx) > 0:
             continue                       # bounded has no growable spine
-        # An inout array's cached spine is written back after the loop, so the
-        # loop must not be able to leave the function: an early return would
-        # skip the write-back and lose every push (the caller's array kept
-        # none). Without one, an inout array fuses like a local -- per-element
-        # pushes through the pointer made arrays.extend 4x slower than an
-        # inline loop (FRICTION 230).
-        if strings.starts_with(_ownerof(&cs, nmx), "_ina_") and _exits_b(b):
-            continue
         if _defs_b(b, nm):
             continue
-        if _creads_b(b, nm) != _pushn_b(b, nm):
-            continue                       # read for anything but a push: stale view
-        gr := 0
-        for ge in guard:
-            gr = gr + _creads_e(ge, nm)
-        if gr > 0:
-            continue                       # the loop condition would read a stale len
+        wr := _pushn_b(b, nm) > 0
+        if wr:
+            # An inout array's cached spine is written back after the loop, so
+            # the loop must not be able to leave the function: an early return
+            # would skip the write-back and lose every push (the caller's array
+            # kept none). Without one, an inout array fuses like a local --
+            # per-element pushes through the pointer made arrays.extend 4x
+            # slower than an inline loop (FRICTION 230).
+            if strings.starts_with(_ownerof(&cs, nmx), "_ina_") and _exits_b(b):
+                continue
+            if _creads_b(b, nm) != _pushn_b(b, nm):
+                continue                   # read for anything but a push: stale view
+            gr := 0
+            for ge in guard:
+                gr = gr + _creads_e(ge, nm)
+            if gr > 0:
+                continue                   # the loop condition would read a stale len
+        else:
+            # No push: a read-only cursor needs the array to stay put for the
+            # whole loop, so every read must be an index base or len and nothing
+            # may grow it, replace it, store through it, return or delete it.
+            # `post` runs inside the loop scope too (a for's increment), so it
+            # has to pass the same test: a push there has no cap cursor.
+            if _creads_b(b, nm) == 0 or not _read_ok_b(b, nm) or not _read_ok_b(post, nm):
+                continue
+            okr := true
+            for ge in guard:
+                if not _read_ok_e(ge, nm):
+                    okr = false
+            if not okr:
+                continue
         et := _elem(t)
         id := _fresh(&cs, "_fd")
         cn := _vcname(&cs, nm)
         ect := _cty(&cs, et)
+        capd := ""
+        if wr:
+            capd = ", " + id + "c = TY_ACAP(" + cn + ")"
         out = out + ind + ect + " *" + id + " = TY_ADATA(" + ect + ", " + cn + "); tycho_int " +
-            id + "l = TY_ALEN(" + cn + "), " + id + "c = TY_ACAP(" + cn + ");\n"
+            id + "l = TY_ALEN(" + cn + ")" + capd + ";\n"
         push(cs.fua, nm)
         push(cs.fuid, id)
         push(cs.fuel, et)
+        push(cs.fuw, wr)
         opened = opened + 1
     return (out, opened)
 
@@ -702,10 +728,12 @@ fn _fuse_close(cs: inout C, opened: int, ind: string) -> string:
         j := len(cs.fua) - 1
         cn := _vcname(&cs, cs.fua[j])
         id := cs.fuid[j]
-        out = out + ind + "if (" + cn + ") " + cn + "->len = " + id + "l;\n"
+        if cs.fuw[j]:
+            out = out + ind + "if (" + cn + ") " + cn + "->len = " + id + "l;\n"
         pop(cs.fua)
         pop(cs.fuid)
         pop(cs.fuel)
+        pop(cs.fuw)
     return out
 
 fn _curown(cs: inout C) -> string:

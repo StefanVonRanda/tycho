@@ -393,6 +393,14 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
             et := _elem(rt)
             if _in_range(&cs, k[0], k[1]):   # monotone loop index: skip the bounds check
                 _bnote(&cs, l, "elided monotone")
+                # a hoisted cursor already holds the element pointer; the
+                # bounds-checked _get path keeps its own semantics
+                match k[0]:
+                    ast.Name(l2, n2):
+                        fi := _fuse_idx(&cs, n2)
+                        if fi >= 0:
+                            return (cs.fuid[fi] + "[" + ic + "]", et)
+                    _: pass
                 return ("TY_ADATA(" + _cty(&cs, et) + ", " + rc + ")[" + ic + "]", et)
             _bnote(&cs, l, "kept get")
             return (_arrf(&cs, et, "_get") + "(" + rc + ", " + ic + ")", et)

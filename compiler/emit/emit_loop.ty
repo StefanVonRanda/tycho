@@ -676,7 +676,7 @@ fn _split_view(cs: inout C, n: string, c: [ast.Expr], b: [ast.Stmt], ind: string
     push(cs.lpost, -1)
     push(cs.lmark, _mark(&cs))
     cs.arena = "&" + ids
-    fos, fns := _fuse_open(&cs, b, ind + "    ", c)
+    fos, fns := _fuse_open(&cs, b, ind + "    ", c, []ast.Stmt)
     bds := _block(&cs, b, ind + "        ")
     pop(cs.lpost)
     pop(cs.lmark)
@@ -762,6 +762,16 @@ fn _read_ok_b(b: [ast.Stmt], name: string) -> bool:
                 for x in r:
                     if not _read_ok_e(x, name):
                         return false
+            ast.Decl(l, n, t, r, v):
+                # an initializer can call an inout function that grows the
+                # array; the declaration itself shadows the name if it reuses it
+                if n == name:
+                    return false
+                for x in r:
+                    if not _read_ok_e(x, name):
+                        return false
+                if not _read_ok_b(v, name):
+                    return false
             ast.ExprStmt(l, k):
                 for x in k:
                     if not _read_ok_e(x, name):
@@ -804,6 +814,25 @@ fn _read_ok_b(b: [ast.Stmt], name: string) -> bool:
                     if not _read_ok_e(x, name):
                         return false
                 for arm in a:
+                    if not _read_ok_b(arm.body, name):
+                        return false
+            ast.ConstS(l, n, k):
+                if n == name:
+                    return false
+                for x in k:
+                    if not _read_ok_e(x, name):
+                        return false
+            ast.ParallelS(l, w, b):
+                for x in w:
+                    if not _read_ok_e(x, name):
+                        return false
+                if not _read_ok_b(b, name):
+                    return false
+            ast.SelectS(l, a):
+                for arm in a:
+                    for x in arm.ch:
+                        if not _read_ok_e(x, name):
+                            return false
                     if not _read_ok_b(arm.body, name):
                         return false
             ast.DeleteS(l, k):

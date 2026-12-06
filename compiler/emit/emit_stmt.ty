@@ -766,6 +766,9 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             idw := _fresh(&cs, "_scr")
             lw := cs.lbl
             cs.lbl += 1
+            # opened BEFORE the condition runs: a guard `len(xs)` may then use
+            # the cursor, and the declaration text still goes before the loop
+            fow, fnw := _fuse_open(&cs, b, ind + "    ", c, []ast.Stmt)
             cc := "1"
             if len(c) > 0:
                 c2, ct2 := _ex(&cs, c[0])
@@ -775,7 +778,6 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             push(cs.lpost, -1)
             push(cs.lmark, _mark(&cs))
             cs.arena = "&" + idw
-            fow, fnw := _fuse_open(&cs, b, ind + "    ", c)
             bdw := _block(&cs, b, ind + "        ")
             pop(cs.lpost)
             pop(cs.lmark)
@@ -808,6 +810,8 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             init := _stmt(&cs, ip[0], "")
             l3 := cs.lbl
             cs.lbl += 1
+            # opened before the condition so a guard `len(xs)` uses the cursor
+            fo3, fn3 := _fuse_open(&cs, b, ind + "    ", c, [ip[1]])
             cc0, ct := _ex(&cs, c[0])
             cc := _cunwrap(cc0)
             push(cs.ascope, "&" + id3)
@@ -820,9 +824,6 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             if len(ea3) > 0:
                 push(cs.elv, ev3)
                 push(cs.ela, ea3)
-            # The post and continue target are in the loop scope, outside the
-            # body's C block, so body-local shadows cannot capture post reads.
-            fo3, fn3 := _fuse_open(&cs, b, ind + "    ", c)
             projected_loop := cs.ret_store and cs.ret_loop_inner >= 0
             bd3 := _block_projection(&cs, b, ind + "            ", projected_loop, cs.ret_loop_inner)
             if projected_loop:
@@ -878,7 +879,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 push(cs.lpost, -1)
                 push(cs.lmark, _mark(&cs))
                 cs.arena = "&" + ids
-                fos, fns := _fuse_open(&cs, b, ind + "    ", c)
+                fos, fns := _fuse_open(&cs, b, ind + "    ", c, []ast.Stmt)
                 bds := _block(&cs, b, ind + "        ")
                 pop(cs.lpost)
                 pop(cs.lmark)
@@ -919,7 +920,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 push(cs.lpost, -1)
                 push(cs.lmark, _mark(&cs))
                 cs.arena = "&" + ida
-                foa, fna := _fuse_open(&cs, b, ind + "    ", c)
+                foa, fna := _fuse_open(&cs, b, ind + "    ", c, []ast.Stmt)
                 bda := _block(&cs, b, ind + "        ")
                 pop(cs.lpost)
                 pop(cs.lmark)
@@ -975,7 +976,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             push(cs.lpost, -1)
             push(cs.lmark, _mark(&cs))
             cs.arena = "&" + ida
-            foa, fna := _fuse_open(&cs, b, ind + "    ", c)
+            foa, fna := _fuse_open(&cs, b, ind + "    ", c, []ast.Stmt)
             bda := _block(&cs, b, ind + "        ")
             pop(cs.lpost)
             pop(cs.lmark)
