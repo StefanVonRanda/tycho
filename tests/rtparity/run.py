@@ -72,7 +72,7 @@ RUNTIME = os.path.join(ROOT, "runtime", "tycho_rt.c")
 # wrote down.
 
 # runtime/tycho_rt.c:858@TYCHO_ARENA_STATS, runtime/tycho_rt.c:866@TYCHO_BLOCK,
-# runtime/tycho_rt.c:1319@TYCHO_MAX_TASKS, runtime/tycho_rt.c:1604@TYCHO_THREADS --
+# runtime/tycho_rt.c:1324@TYCHO_MAX_TASKS, runtime/tycho_rt.c:1604@TYCHO_THREADS --
 # the only literal getenv() names in the
 # runtime. The wrapper Tycho code calls takes a runtime string (getenv(name)), so
 # a user program's own env reads cannot land here.
@@ -107,11 +107,11 @@ EXPECT_MSG_RUNTIME = {
     r"tycho: [string:float] map exceeds 2^31 entries\n",
     r"tycho: [string:int] map exceeds 2^31 entries\n",
     # Both from `51dcb45b` (packed): from_bytes() validates the layout at RUN
-    # time rather than reinterpreting the bytes. runtime/tycho_rt.c:2433@width, runtime/tycho_rt.c:2437@sum.
+    # time rather than reinterpreting the bytes. runtime/tycho_rt.c:2438@width, runtime/tycho_rt.c:2442@sum.
     r"tycho: a packed field width is not 1, 2, 4 or 8",
     r"tycho: a packed struct's field widths do not sum to its size",
     # The bytes bridge: an append length and a packed array's byte size cannot
-    # wrap int64. runtime/tycho_rt.c:2553@overflow, runtime/tycho_rt.c:2490@range.
+    # wrap int64. runtime/tycho_rt.c:2558@overflow, runtime/tycho_rt.c:2495@range.
     r"tycho: array length overflow",
     r"tycho: packed array size out of range",
     r"tycho: channel already closed\n",
