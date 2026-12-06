@@ -380,14 +380,31 @@ functions take or return them. The changes:
   `tycho_bytes_from_intarr`, `tycho_arr_int_append_bytes` — use the accessors
   and the new signatures; their element-level behaviour does not change.
 
-**No hand-written C consumer outside the runtime touches these typedefs.**
-A tree-wide grep for `TychoArr`/`tycho_arr_` in `corelib/`, `tools/`, `bench/`
-and `examples/` finds only `bench/compact_array/probe.c`, which is the layout
-model for the probe and is not compiled into anything. Shims never see the
-structs: an FFI array crosses as `(pointer, length)` (section 8), so
-`corelib/tycho.h` gains no array type. `tycho_pack_arr` already takes
-`(data, len)` and needs no signature change; only the call site's accessors
-change.
+**Hand-written C outside the emitted program does touch the typedefs.** Five
+real consumers must change in the same commit:
+
+- `tests/dir_packing.c` includes `runtime/tycho_rt.c` and reads `TychoArrStr`
+  fields directly (`:17-22`, `:34-35`, `:41-42`, `:57-59`, `:62`, `:74-76`,
+  `:85-86`, `:102-104`); it moves to the accessors and `_push`/`_reserve`, and
+  `bench/allocator/callers.py:147` / `directory.py:43` splice this file into
+  their generated harness, so it must keep compiling.
+- `tests/return_projection.sh` embeds C that asserts `value.len` and
+  `saved[n].data[i]` (`:89`, `:94-96`) and the exact arena occupancy
+  (`:139`, `:180`); the fields move to accessors and the constant becomes
+  `64 * (2048 * sizeof(tycho_int) + sizeof(TychoArrHdr))`.
+- `bench/guard.sh:44` greps emitted C for `.data[h_i]` to prove bounds-check
+  elision; the pattern moves to the compact form.
+- `bench/allocator/callers.py:167` and `bench/allocator/peaks.py:235` generate C
+  that reads `.len`/`.data[j]`; they move to the accessors and the typed
+  `_get` (the element is a struct, not an index expression).
+- `scripts/align_probe.sh:167` scans emitted typedefs; it gains the
+  `typedef ... *NAME;` form, since owned arrays are pointer typedefs.
+
+`tests/ffi/demo.c` mentions the typedefs only in a comment; shims never see the
+structs (section 8), so `corelib/tycho.h` gains no array type.
+`bench/compact_array/probe.c` is the layout model and is not a consumer.
+`tycho_pack_arr` already takes `(data, len)` and needs no signature change;
+only the call site's accessors change.
 
 ## 8. FFI
 
@@ -440,40 +457,57 @@ second runtime and a second emitter, removed before merge — is permitted only
 as a local branch aid; it is not a shipped control and does not change the
 gate.
 
-The regeneration sequence:
+The regeneration sequence. The checked-in bootstrap carries its own old-ABI
+array body, and it copies `runtime/tycho_rt.c` from disk into what it emits
+(`compiler/driver/driver.ty:26-31`, generated at
+`bootstrap/tycho_compiler.c:90939`). It therefore cannot emit a stage 1
+against the new runtime: the stage-1 compiler body would use the old field
+accesses and the new header type at once. The working sequence is:
 
-1. Land the runtime, the emitter and the corelib/runtime-adjacent changes in
-   one series. `make tychoc1` must build: the old bootstrap emits stage 1
-   against the **new** `runtime/tycho_rt.c` (the self-hosted compiler reads the
-   runtime file at emit time, `Makefile:58-60`), and stage 1 emits stage 2.
-2. Run one hand fixture that exercises a whole-array argument, a slice
-   argument, a push, a return and an FFI `[int]` parameter on the stage-2
-   compiler.
-3. Regenerate the bootstrap:
-   `./tychoc1 compiler/main.ty --emit-c -o bootstrap/tycho_compiler.c`.
-4. `make bootstrap-check` (the checked-in C builds and emits itself
+1. Save the pre-change runtime before editing:
+   `cp runtime/tycho_rt.c /tmp/compact/old_rt.c`.
+2. Land the runtime, the emitter, the five consumers of section 7 and the
+   regenerated bootstrap in one commit.
+3. Build `bootstrap-tychoc`, then build stage 1 against the saved old runtime:
+   `make bootstrap-tychoc`, then
+   `./bootstrap-tychoc compiler/main.ty --runtime /tmp/compact/old_rt.c
+   -o /tmp/compact/stage1`. Stage 1 is the new emitter with an old-ABI body,
+   which is consistent.
+4. Stage 1 compiles stage 2 against the new runtime:
+   `/tmp/compact/stage1 compiler/main.ty --runtime runtime/tycho_rt.c
+   -o /tmp/compact/stage2`. Stage 2 is the first fully new compiler.
+5. Stage 2 runs the hand fixture, then regenerates the bootstrap:
+   `/tmp/compact/stage2 compiler/main.ty --runtime runtime/tycho_rt.c
+   --emit-c -o bootstrap/tycho_compiler.c`.
+6. `make bootstrap-check` (the checked-in C builds and emits itself
    byte-for-byte, `scripts/bootstrap_check.sh`) and `make fixpoint-check`
-   (`scripts/fixpoint_check.sh`).
-5. Only then the full gate in section 10.
+   (`scripts/fixpoint_check.sh`), then `make tychoc1` and the full gate in
+   section 10.
 
-The bootstrap is a generated artifact: never hand-edit it, and regenerate it
-once, after the emitter is final.
+The bootstrap is a generated artifact: never hand-edit it. Regenerate it in the
+same commit as every emitter change — `make bootstrap-check` compares the
+checked-in C against what the checked-in bootstrap emits, so a stale bootstrap
+turns that lane red.
 
 ## 10. Migration order and gates
 
 Each commit is independently reviewable and carries the single quickest check
 the plan allows; the full gate is deferred to the batch-end sweep. Files are
 disjoint enough that a commit can be reverted alone, except the runtime and the
-emitter, which must land together.
+emitter, which must land together. Any commit here that changes emitted C
+regenerates the bootstrap in the same commit (section 9); the steps are
+review-sized, not red-build checkpoints.
 
 1. **Docs** — this note, the probe erratum, the plan sub-bullet, the two
    reference corrections. Check: `make check-links`. (This commit.)
-2. **Runtime + emitter, one commit** — `TychoArrHdr`, the three accessors, the
-   built-in array functions, the generated helper bodies, the `_grow` signature,
-   the type definition at `emit_support.ty:121`, the accessors at every owned
-   site. Check: `make tychoc1`, then a hand fixture with a push loop, a slice
-   argument and a return. This is the atomic step; it cannot be split without a
-   dual ABI.
+2. **Runtime + emitter + consumers + bootstrap, one commit** — `TychoArrHdr`,
+   the three accessors, the built-in array functions, the generated helper
+   bodies, the `_grow` signature, the type definition at `emit_support.ty:121`,
+   the accessors at every owned site, the five hand-written consumers in
+   section 7, and the regenerated bootstrap (section 9). Check: `make tychoc1`,
+   then a hand fixture with a push loop, a slice argument and a return. This is
+   the atomic step; it cannot be split without a dual ABI, and it cannot build
+   with the old bootstrap.
 3. **Fusion and stores** — `emit_scope.ty:688-703`, `_fuse_sync`, the
    self-truncate at `emit_stmt.ty:1494-1495`, the displaced-value recycle at
    `emit_stmt.ty:545-551`. Check: the fusion fixture (`bench/loops` or the
@@ -484,13 +518,15 @@ emitter, which must land together.
 5. **Hand-built runtime descriptors** — `tycho_dir_build_finish`,
    `tycho_list_dir`, `tycho_args`, `tycho_str_split*`, `tycho_map_*_keys`.
    Check: `make corelib`, or the `core:os` fixture that lists a directory.
-6. **Bootstrap regeneration** — the generated artifact only. Check:
+6. **Bootstrap and fixpoint verification** — if steps 3–5 changed emitted C
+   after step 2, regenerate once more with section 9's recipe. Check:
    `make bootstrap-check && make fixpoint-check`.
 7. **Performance record** — the RSS/time table in `docs/performance.md`, then
    tick phase 3.1. Check: the final gate.
 
 Final gate, in this order: `make test`, `make corelib`, `make ffi`,
-`make conc`, `make ilp32`, `make fixpoint-check`, `make bootstrap-check`, and
+`make conc`, `make ilp32`, `make bench-guard`, `make fixpoint-check`,
+`make bootstrap-check`, and
 the before/after RSS and time table (bench suite memory rows, the three probe
 workloads, and `struct3`) in `docs/performance.md`.
 
