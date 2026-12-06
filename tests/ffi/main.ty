@@ -72,6 +72,14 @@ fn b2i(b: bool) -> int:
         return 1
     return 0
 
+fn counted_arr(k: inout int) -> [int]:
+    k += 1
+    return [10, 20, 30]
+
+fn counted_bytes(k: inout int) -> bytes:
+    k += 1
+    return to_bytes("abc")
+
 fn brev_fn(b: bytes) -> bytes:        # FFI: a bytes RETURNED from a function. A returned bytes must
     return ffi_brev(b)                # land in the caller's arena, not the freed callee _scope -- that
 
@@ -116,6 +124,14 @@ fn main():
     println(f"nulparam={len(nz)}/{ffi_clen(nz)} nulret={len(ffi_nulstr())} nularr={ffi_sfold([nz])} ctl={ffi_clen("hi")}")
     # Stage R1c -- [int]/[float] cross as (const T*, long), empty array -> len 0
     println(f"isum={ffi_isum([10, 20, 30, 42])} isum0={ffi_isum([]int)} favg={ffi_favg([2.0, 4.0, 6.0])}")   # 102 0 4.0
+    # An array/bytes extern argument is evaluated ONCE: the data and length
+    # halves used to bind it separately, running a side-effecting producer
+    # twice (and letting the halves describe different buffers).
+    ca := 0
+    ov := ffi_isum(counted_arr(&ca))
+    cb := 0
+    ob := ffi_bsum(counted_bytes(&cb))
+    println(f"once={ca}/{ov} onceb={cb}/{ob}")   # 1/60 1/294
     # Stage R1d -- array RETURN via the out-param shim (and param+return together)
     io := ffi_iota(4)
     println(f"iota=[{io[0]},{io[1]},{io[2]},{io[3]}] iolen={len(io)} empty={len(ffi_iota(0))}")   # [0,1,2,3] 4 0

@@ -9,6 +9,7 @@ wrapfn=zyx wraplen=3
 wrapnullen=3
 nulparam=3/1 nulret=1 nularr=114 ctl=2
 isum=102 isum0=0 favg=4.0
+once=1/60 onceb=1/294
 iota=[0,1,2,3] iolen=4 empty=0
 sfold=374 sfold0=0 spick=be soob=<oob>
 dscale=[10.0,20.0,30.0] dslen=3

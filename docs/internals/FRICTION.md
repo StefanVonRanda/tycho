@@ -227,6 +227,20 @@ current FILE index, so it inspected whatever function sat at that slot.
 `C.cfi` now carries the fds index of the function being emitted (commit
 `9d5d8086`).
 
+### 279. An extern `bytes`/array argument was evaluated twice — **FIXED 2026-12-06** (found in the Talos probe)
+
+Passing a `bytes` or a `[T]` to an `extern` crossed the ABI's two halves as two
+separate statement expressions, each binding the argument expression: one
+`({ TychoArrInt _xa1 = mk(); ...TY_ADATA(...); })` and one
+`({ TychoArrInt _xa1b = mk(); TY_ALEN(...); })`. A side-effecting producer ran
+twice, so the pointer and length could describe different buffers.
+`emit_call.ty@_call_with_types` binds the value once in the call's prologue and
+reads both halves from that binding. The FFI fixture passes a counting producer
+through the real C shim and asserts exactly one call, so the test fails on the
+old compiler with `once=2/60`.
+
+> Pinned-by: sh tests/ffi/run.sh
+
 ## Closed
 
 ### 275. ~~`TYCHO_ARENA_STATS` could not say who holds memory now, and its arena counts did not add up without a leak~~ — **CLOSED 2026-12-01**
