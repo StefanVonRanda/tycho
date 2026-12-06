@@ -1554,9 +1554,9 @@ fn _has_str(cs: inout C, t: string, depth: int) -> bool:
 # recycling there freed the buffer the `vt` parameter still reads. There is no
 # equivalent guard in src/tychoc.c because it never recycled a string.
 fn _val_heap_param(cs: inout C) -> bool:
-    if cs.cf < 0 or cs.cf >= len(cs.fds):
+    if cs.cfi < 0 or cs.cfi >= len(cs.fds):
         return false
-    fd := cs.fds[cs.cf]
+    fd := cs.fds[cs.cfi]
     for i := 0; i < len(fd.ptypes); i += 1:
         if fd.pinout[i] or fd.psink[i]:
             continue

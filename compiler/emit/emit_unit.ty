@@ -264,6 +264,7 @@ fn _vlane_body(cs: inout C, fi: int, k: string) -> (string, string):
     return (sig + ";\n", b + "    return _r;\n}\n\n")
 
 fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
+    cs.cfi = fi
     nm := cs.fds[fi].name
     rt := cs.fds[fi].ret
     # O5: is this one of the generated owned variants?
