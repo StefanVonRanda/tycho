@@ -1649,6 +1649,12 @@ math.max(...)`. The fuzzy suggestion won and hid it, so each package grew its ow
 the functions a bare call can reach -- the calling package's own -- so the `core:math`
 hint shows (resolve.ty@_bare_fn_cands).
 
+Two corelib candidates can still tie on spelling: `imax` is one edit from both
+`arrays.max` and `math.max`, and the tie fell to directory scan order -- so the hint
+named `arrays.max`, whose one parameter cannot take `imax(1, 2)`. An equal-distance
+tie now prefers the candidate whose parameter count matches the call
+(`resolve.ty@_call_bare` passes the count into `zzchan.ty@corelib_hint`).
+
 > Pinned-by: test -f tests/reject/pkg/dym_unreachable/main.ty
 
 ### 260. The "a map's type is not a value" hint misses a nested value type — **FIXED 2026-11-27**

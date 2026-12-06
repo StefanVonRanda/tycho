@@ -790,7 +790,7 @@ fn _expr(rs: inout R, bi: [string: bool], ctors: [string: bool], e: ast.Expr):
                         not _repo_internal(rs.file):
                     rs.line = l
                     _warn(&rs, "read_file is fail-open: a missing, unreadable or empty file all return \"\"; use core:io.read_text when the difference matters")
-                _call_bare(&rs, bi, ctors, n)
+                _call_bare(&rs, bi, ctors, n, len(args))
             elif _enum_qual(&rs, q, n):
                 _note(&rs, "enumqual")
             elif _qual_is_pkg(&rs, q, false):
@@ -919,7 +919,7 @@ fn _dwarnq(rs: inout R, mangled: string, spelt: string):
 fn _dwarn(rs: inout R, mangled: string):
     _dwarnq(&rs, mangled, _short(mangled))
 
-fn _call_bare(rs: inout R, bi: [string: bool], ctors: [string: bool], n: string):
+fn _call_bare(rs: inout R, bi: [string: bool], ctors: [string: bool], n: string, argc: int):
     # Like src/tychoc.c@resolve_exp, a package-local declaration wins inside
     # its own package. The builtin precedence applies to the entry package, which
     # has no mangled prefix and cannot qualify its local declaration.
@@ -941,7 +941,7 @@ fn _call_bare(rs: inout R, bi: [string: bool], ctors: [string: bool], n: string)
         _note(&rs, "callval")
         return
     # A high-confidence corelib match beats a weak local typo (src/tychoc.c:8120).
-    cl, strong := corelib_hint(rs.root, n)
+    cl, strong := corelib_hint(rs.root, n, argc)
     if len(cl) > 0 and strong:
         _err(&rs, "unknown procedure '" + n + "' -- " + cl)
         return

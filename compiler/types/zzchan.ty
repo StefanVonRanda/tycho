@@ -430,6 +430,57 @@ fn _cl_fn(ln: string) -> string:
         return ""
     return ln[s:p]
 
+# How many parameters does this one-line `fn` declaration take? -1 when the
+# signature does not close on the line (a wrapped parameter list): unknown, not
+# zero, so it never wins the arity tie-break below.
+fn _cl_arity(ln: string) -> int:
+    if not strings.starts_with(ln, "fn "):
+        return -1
+    p := 3
+    for p < len(ln) and ln[p] == 32:
+        p += 1
+    for p < len(ln):
+        c := ln[p]
+        if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95:
+            p += 1
+        else:
+            break
+    if p >= len(ln) or ln[p] != 40:
+        return -1
+    depth := 0
+    n := 0
+    seen := false
+    for q := p; q < len(ln); q += 1:
+        c := ln[q]
+        if c == 40 or c == 91 or c == 123:
+            depth += 1
+        elif c == 41 or c == 93 or c == 125:
+            depth -= 1
+            if depth == 0:
+                if not seen:
+                    return 0
+                return n + 1
+        elif depth == 1:
+            if c == 44:
+                n += 1
+                seen = true
+            elif c != 32:
+                seen = true
+    return -1
+
+# `_cl_fns` entries are `name<TAB>arity`; these split them back apart.
+fn _cl_name(ent: string) -> string:
+    t := find(ent, "\t")
+    if t < 0:
+        return ent
+    return ent[0:t]
+
+fn _cl_ar(ent: string) -> string:
+    t := find(ent, "\t")
+    if t < 0:
+        return ""
+    return ent[t + 1:len(ent)]
+
 fn _cl_fns(dir: string) -> [string]:
     out := []string
     for f in list_dir(dir):
@@ -440,11 +491,11 @@ fn _cl_fns(dir: string) -> [string]:
                 for ln in split(txt, "\n"):
                     nm := _cl_fn(ln)
                     if len(nm) > 0 and nm[0] != 95:
-                        push(out, nm)
+                        push(out, nm + "\t" + str(_cl_arity(ln)))
             Err(e): pass
     return out
 
-fn corelib_hint(root: string, name: string) -> (string, bool):
+fn corelib_hint(root: string, name: string, argc: int) -> (string, bool):
     if len(root) == 0:
         return ("", false)
     pkg_match := ""
@@ -454,6 +505,7 @@ fn corelib_hint(root: string, name: string) -> (string, bool):
     lv_best := ""
     lv_pkg := ""
     lv_d := 99
+    lv_ar := ""
     for pk in list_dir(root):
         if len(pk) == 0 or pk[0] == 46:
             continue
@@ -463,7 +515,9 @@ fn corelib_hint(root: string, name: string) -> (string, bool):
             continue
         if pk == name:
             pkg_match = pk
-        for fnm in fns:
+        for ent in fns:
+            fnm := _cl_name(ent)
+            far := _cl_ar(ent)
             rank := 99
             if fnm == name:
                 rank = 0
@@ -479,6 +533,14 @@ fn corelib_hint(root: string, name: string) -> (string, bool):
                 lv_d = ed
                 lv_best = fnm
                 lv_pkg = pk
+                lv_ar = far
+            elif ed == lv_d and far == str(argc) and lv_ar != str(argc):
+                # Equal spelling distance is a tie; prefer the candidate whose
+                # parameter count fits the call. `imax(1, 2)` used to suggest
+                # arrays.max (1 arg) over math.max (2) by directory order.
+                lv_best = fnm
+                lv_pkg = pk
+                lv_ar = far
     if len(fn_best) > 0 and fn_rank <= 1:
         return ("core:" + fn_pkg + " provides `" + fn_best + "` -- add `import \"core:" + fn_pkg +
             "\"` and call `" + fn_pkg + "." + fn_best + "(...)`", true)
@@ -486,7 +548,7 @@ fn corelib_hint(root: string, name: string) -> (string, bool):
         ex := _cl_fns(root + "/" + pkg_match)
         if len(ex) > 0:
             return ("`" + pkg_match + "` is a corelib package -- add `import \"core:" + pkg_match +
-                "\"` and call e.g. `" + pkg_match + "." + ex[0] + "(...)`", true)
+                "\"` and call e.g. `" + pkg_match + "." + _cl_name(ex[0]) + "(...)`", true)
         return ("`" + pkg_match + "` is a corelib package -- add `import \"core:" + pkg_match +
             "\"` and qualify its functions as `" + pkg_match + ".NAME(...)`", true)
     lim := 2
