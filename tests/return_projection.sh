@@ -86,14 +86,15 @@ int main(void) {
     for (int i = 1; i < 64; i++) saved[i] = h_projected(&owner);
     size_t occupied = 0;
     for (HBlock *b = owner.head; b; b = b->next) occupied += b->off;
-    assert(value.len == 2048);
+    assert(TY_ALEN(value) == 2048);
+    assert(occupied == 64 * (2048 * sizeof(tycho_int) + sizeof(TychoArrHdr)));
     Arena churn = arena_child(&owner);
     memset(arena_alloc(&churn, 65536), 0x5a, 65536);
     arena_free(&churn);
     for (int n = 0; n < 64; n++)
-        for (tycho_int i = 0; i < saved[n].len; i++) assert(saved[n].data[i] == i);
-    saved[0].data[0] = 999;
-    assert(saved[1].data[0] == 0);
+        for (tycho_int i = 0; i < TY_ALEN(saved[n]); i++) assert(TY_ADATA(tycho_int, saved[n])[i] == i);
+    TY_ADATA(tycho_int, saved[0])[0] = 999;
+    assert(TY_ADATA(tycho_int, saved[1])[0] == 0);
     printf("caller occupied: %zu\n", occupied);
     arena_free(&owner);
     return 0;
@@ -136,7 +137,7 @@ for compiler in ('tychoc', 'tychoc1'):
             minimum = 7.5 if label == 'loop-control' else 3.5
             assert bump >= minimum * 1024**2, f'{compiler} {label}: fallback not exercised'
         else:
-            assert occupied == 1024**2, f'{compiler} {label}: retained siblings ({occupied} B)'
+            assert occupied == 64 * (2048 * 8 + 16), f'{compiler} {label}: retained siblings ({occupied} B)'
             assert bump < bound, f'{compiler} {label}: extra copy ({bump} B)'
         print(f'return-projection: {compiler} {label}: {occupied / 1024**2:.1f} MiB caller occupied; {bump / 1024**2:.1f} MiB bump')
     # Runtime value-parameter bounds: only the final write may occupy caller
@@ -177,7 +178,7 @@ for compiler in ('tychoc', 'tychoc1'):
         cfile = stem.with_suffix('.c')
         cfile.write_text(cfile.read_text().replace('int main(', 'int original_main(', 1) + run_harness)
         occupied, bump = metrics(run(stem))
-        assert occupied == 1024**2, f'{compiler} {label}: retained versions ({occupied} B)'
+        assert occupied == 64 * (2048 * 8 + 16), f'{compiler} {label}: retained versions ({occupied} B)'
         if bound:
             assert bump < bound * 1024**2, f'{compiler} {label}: extra copy ({bump} B)'
         else:

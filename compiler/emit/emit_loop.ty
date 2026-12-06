@@ -520,7 +520,7 @@ fn _presize_pair(cs: inout C, prev: ast.Stmt, s: ast.Stmt) -> string:
                     if len(ea) > 0 and ea != n and _is_arr(_vtype(&cs, ea)):
                         return _arrf(&cs, _elem(dt), "_reserve") + "(" +
                             _ownerof(&cs, ast.Name(l, n)) + ", &(" + _vcname(&cs, n) +
-                            "), (tycho_int)" + _vcname(&cs, ea) + ".len);"
+                            "), (tycho_int)TY_ALEN(" + _vcname(&cs, ea) + "));"
                     lim := _count_bound(&cs, ip, c, b)
                     if len(lim) > 0:
                         return _arrf(&cs, _elem(dt), "_reserve") + "(" +

@@ -25,6 +25,32 @@ absolute times move with machine and toolchain.
   into C. It verifies the compile succeeds before timing it and reports the
   minimum of N runs.
 
+## Compact array descriptor (2026-11-18)
+
+Plan 3.1, part 1. A `[T]` value changed from a 24-byte `{data,len,cap}` value to
+one 8-byte pointer to an arena block `[TychoArrHdr{len,cap}][elements…]`, with
+`NULL` for the empty array. Slice semantics are unchanged in this part; the
+zero-copy slice view is Part 2, not implemented here.
+
+Probe (`sh bench/compact_array/run.sh`, median of 5, `probe.c` unchanged):
+
+| workload | layout | peak MB | ms | checksum |
+| --- | --- | ---: | ---: | --- |
+| struct3 | wide | 199.3 | 107 | 2549033425 |
+| struct3 | compact | 125.0 | 86 | 2549033425 |
+| adj | wide | 41.1 | 79 | 104109079620331 |
+| adj | compact | 35.1 | 69 | 104109079620331 |
+| orders | wide | 167.3 | 78 | 149860480935 |
+| orders | compact | 148.4 | 77 | 149860480935 |
+
+`wide` and `compact` are the two hand-written layouts in the same probe; the
+compiler now emits the compact one. Peak RSS falls 11–37% and time 1–20% in the
+same run.
+
+Suite timings are recorded by the phase's performance step (design section 10,
+step 7) on this tree; earlier suite numbers came from a different base and are
+not carried here.
+
 ## A real program at flat memory
 
 [`examples/json.ty`](../examples/json.ty) is a ~200-line recursive-descent JSON

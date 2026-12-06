@@ -487,7 +487,7 @@ fn _pararr(cs: inout C, cc: string, ct: string, v: string, body: [ast.Stmt], ind
         "tycho_pool_flush(); return 0; }\n")
     out := ind + "{\n" +
         ind + "    " + _ctyz(&cs, ct) + "_parr = " + cc + ";\n" +
-        ind + "    tycho_int _plo = 0, _phi = (_parr).len;\n" +
+        ind + "    tycho_int _plo = 0, _phi = TY_ALEN(_parr);\n" +
         ind + "    tycho_int _pk = " + pkw + ";\n" + ind + pkg +
         ind + "    if (_pk > _phi - _plo) _pk = _phi - _plo;\n" +
         ind + "    if (_pk < 1) _pk = 1; if (_pk > 64) _pk = 64;\n" +

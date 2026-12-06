@@ -192,6 +192,8 @@ fn _zero(cs: inout C, t: string) -> string:
         return "0.0"
     if t == "int" or t == "char" or t == "bool":
         return "0LL"
+    if _is_arr(t):
+        return "0"
     return "(" + _ctyz(&cs, t) + "){0}"
 
 fn _eq(cs: inout C, a: string, b: string, t: string) -> string:

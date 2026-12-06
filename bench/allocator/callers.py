@@ -164,8 +164,8 @@ TychoArrStr tycho_list_dir(Arena *a, const char *path) {
     size_t before_cap = prof_owned, before_bump = atomic_load(&st_live);
     TychoArrStr r = caller_list_impl(a, path);
     size_t bytes = 0;
-    for (tycho_int i = 0; i < r.len; i++) bytes += (size_t)tycho_str_len(r.data[i]);
-    fprintf(stderr, "directory: %lld %zu %zu %zu\\n", (long long)r.len, bytes,
+    for (tycho_int i = 0; i < TY_ALEN(r); i++) bytes += (size_t)tycho_str_len(TY_ADATA(char *, r)[i]);
+    fprintf(stderr, "directory: %lld %zu %zu %zu\\n", (long long)TY_ALEN(r), bytes,
         prof_owned - before_cap, (size_t)atomic_load(&st_live) - before_bump);
     return r;
 }

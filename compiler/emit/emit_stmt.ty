@@ -61,7 +61,7 @@ fn _lvalue(cs: inout C, e: ast.Expr) -> (string, string):
             et := _elem(rt)
             if _in_range(&cs, k[0], k[1]):   # monotone loop index: project without the check
                 _bnote(&cs, l, "elided monotone")
-                return ("((" + rc + ").data[" + ic + "])", et)
+                return ("TY_ADATA(" + _cty(&cs, et) + ", " + rc + ")[" + ic + "]", et)
             _bnote(&cs, l, "kept set")
             return ("(*" + _arrf(&cs, et, "_ptr") + "(&(" + rc + "), " + ic + "))", et)
         ast.Call(l, q, n, tas, args):
@@ -542,13 +542,13 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 # uses: only when the RHS cannot read the old value.
                 if _plain_heap(&cs, t, 0) and _store_fresh(k[0], ast.Name(l, n)):
                     return ind + _cty(&cs, t) + " " + rid + " = " + rc + ";\n" +
-                        ind + "if (" + cn4 + ".data && " + cn4 + ".data != " + rid +
-                        ".data) " + _recycle_call(&cs, ow4, cn4, t) + "\n" +
+                        ind + "if (" + cn4 + " && " + cn4 + " != " + rid +
+                        ") " + _recycle_call(&cs, ow4, cn4, t) + "\n" +
                         ind + cn4 + " = " + rid + ";\n"
                 return ind + _cty(&cs, t) + " " + rid + " = " + rc + ";\n" +
-                    ind + "if (" + cn4 + ".data && " + cn4 + ".data != " + rid +
-                    ".data) arena_recycle(" + ow4 + ", " + cn4 + ".data, (size_t)" +
-                    cn4 + ".cap * sizeof(*" + cn4 + ".data));\n" +
+                    ind + "if (" + cn4 + " && " + cn4 + " != " + rid +
+                    ") arena_recycle(" + ow4 + ", " + cn4 + ", tycho_arr_bytes(TY_ACAP(" +
+                    cn4 + "), sizeof(" + _cty(&cs, _elem(t)) + ")));\n" +
                     ind + cn4 + " = " + rid + ";\n"
             return ind + _vcname(&cs, n) + " = " + rc + ";\n"
         ast.PlaceSet(l, k):
@@ -993,8 +993,8 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             elif fida:
                 bda = _replace(bda, "arena_free(&" + ida + "); ", "")
             fct := _ctyz(&cs, "[" + et + "]")
-            fbound := fc + ".len"
-            fslot := fc + ".data[" + fi + "]"
+            fbound := "TY_ALEN(" + fc + ")"
+            fslot := "TY_ADATA(" + _cty(&cs, et) + ", " + fc + ")[" + fi + "]"
             if _is_vec(ct):
                 # a vector has its count in the TYPE and its lanes inline
                 fct = _ctyz(&cs, ct)
@@ -1490,9 +1490,9 @@ fn _self_truncate(cs: inout C, n: string, rhs: ast.Expr, ind: string) -> string:
             hc, ht := _ex(&cs, kk[j])
             th := _fresh(&cs, "_th")
             x := _vcname(&cs, n)
-            return ind + "{ tycho_int " + th + " = (tycho_int)(" + hc + "); if (" + th + " < 0 || " + th + " > (" + x +
-                ").len) { fprintf(stderr, \"tycho: slice [%\" TY_PRId \":%\" TY_PRId \"] out of bounds (len %\" TY_PRId \")\\n\", " +
-                "(tycho_int)0, " + th + ", (" + x + ").len); TYCHO_EXIT_HERE(); } (" + x + ").len = " + th + "; }\n"
+            return ind + "{ tycho_int " + th + " = (tycho_int)(" + hc + "); if (" + th + " < 0 || " + th + " > TY_ALEN(" + x +
+                ")) { fprintf(stderr, \"tycho: slice [%\" TY_PRId \":%\" TY_PRId \"] out of bounds (len %\" TY_PRId \")\\n\", " +
+                "(tycho_int)0, " + th + ", TY_ALEN(" + x + ")); TYCHO_EXIT_HERE(); } TY_SETLEN(" + x + ", " + th + "); }\n"
         _: return ""
     return ""
 

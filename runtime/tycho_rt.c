@@ -2392,29 +2392,53 @@ tycho_int tycho_test_float_roundtrip(double x) {
 #endif
 }
 
-/* --- [int] arrays ---------------------------------------------------------
- * A TychoArrInt is a value (passed/copied by value, 3 words). Its backing
- * buffer lives in the arena that owns the variable holding it; growth
- * allocates a fresh, larger buffer in that arena (old one wasted but
- * bounded by geometric growth, reclaimed when the arena ends). */
+/* Compact array descriptor: one pointer to [len, cap][elements...], NULL = empty.
+ * sizeof(TychoArrHdr) is 16 on lp64 and ilp32; the arena block is 8-aligned, so
+ * elements at hdr + 1 stay 8-aligned for double/int64 elements. */
+typedef struct { tycho_int len; tycho_int cap; } TychoArrHdr;
 
-typedef struct { tycho_int *data; tycho_int len; tycho_int cap; } TychoArrInt;
+#define TY_ALEN(a)  ({ TychoArrHdr *_ah = (a); _ah ? _ah->len : 0; })
+#define TY_ACAP(a)  ({ TychoArrHdr *_ah = (a); _ah ? _ah->cap : 0; })
+#define TY_ADATA(T, a) ({ TychoArrHdr *_ah = (a); (T *)(_ah ? (void *)(_ah + 1) : NULL); })
+#define TY_SETLEN(a, n) do { TychoArrHdr *_ah = (a); if (_ah) _ah->len = (n); } while (0)
+
+/* Bytes of a cap-element array: header + payload. Overflow-checked. */
+static size_t tycho_arr_bytes(tycho_int cap, size_t elem) {
+    return sizeof(TychoArrHdr) + (size_t)cap * elem;
+}
+
+/* One allocation: header + payload. cap <= 0 is the empty array (NULL). */
+static TychoArrHdr *tycho_arr_new(Arena *a, tycho_int cap, size_t elem) {
+    if (cap <= 0) return NULL;
+    tycho_cap_check(cap, elem);
+    if ((uint64_t)cap > ((size_t)-1 - sizeof(TychoArrHdr)) / elem)
+        tycho_die("tycho: array capacity out of range");
+    TychoArrHdr *h = (TychoArrHdr *)arena_alloc(a, tycho_arr_bytes(cap, elem));
+    h->len = 0; h->cap = cap;
+    return h;
+}
+
+/* --- [int] arrays ---------------------------------------------------------
+ * A TychoArrInt is a pointer descriptor (one word; empty is NULL) to an arena
+ * block [TychoArrHdr][elements...]. Its backing block lives in the arena that
+ * owns the variable holding it; growth allocates a fresh, larger block in that
+ * arena (old one wasted but bounded by geometric growth, reclaimed when the
+ * arena ends). */
+
+typedef TychoArrHdr *TychoArrInt;
 
 TychoArrInt tycho_arr_int_with_cap(Arena *a, tycho_int cap) {
-    TychoArrInt r;
-    r.len = 0;
-    r.cap = cap;
-    r.data = cap > 0 ? (tycho_int *)arena_alloc(a, (size_t)cap * sizeof(tycho_int)) : NULL;
-    return r;
+    return tycho_arr_new(a, cap, sizeof(tycho_int));
 }
 
 /* Build a bytes value from an [int] array, each element truncated to a byte
  * (`& 0xFF`). The dual of `s[i]` reads: lets pure Tycho assemble a binary buffer
  * -- interior 0x00 included -- that a string can't hold. `to_bytes([int])`. */
 char *tycho_bytes_from_intarr(Arena *a, TychoArrInt arr) {
-    tycho_int n = arr.len; if (n < 0) n = 0;
+    tycho_int n = TY_ALEN(arr); if (n < 0) n = 0;
     char *r = tycho_str_alloc(a, n);
-    for (tycho_int i = 0; i < n; i++) r[i] = (char)(arr.data[i] & 0xFF);
+    tycho_int *d = TY_ADATA(tycho_int, arr);
+    for (tycho_int i = 0; i < n; i++) r[i] = (char)(d[i] & 0xFF);
     return r;
 }
 
@@ -2506,8 +2530,8 @@ char *tycho_pack_arr(Arena *a, const void *data, tycho_int n, const int *w, int 
 /* from_bytes$( [T] )(b): len(b) must be a WHOLE number of records. A remainder
  * is refused by name, exactly like the one-record read above -- a truncated
  * last record is not silently dropped. */
-void *tycho_unpack_arr(Arena *a, const char *b, const int *w, int nw, tycho_int size,
-                       const char *tname, tycho_int *out_len) {
+TychoArrHdr *tycho_unpack_arr(Arena *a, const char *b, const int *w, int nw,
+                              tycho_int size, const char *tname) {
     tycho_int nb = tycho_str_len(b);
     tycho_pk_check(w, nw, size);
     if (size <= 0 || nb % size != 0) {
@@ -2517,17 +2541,15 @@ void *tycho_unpack_arr(Arena *a, const char *b, const int *w, int nw, tycho_int 
         tycho_die(m);
     }
     tycho_int n = nb / size;
-    void *r = 0;
-    if (nb > 0) {
-        r = arena_alloc(a, (size_t)nb);
-        memcpy(r, b, (size_t)nb);
-        if (!tycho_pk_is_le()) {
-            for (tycho_int i = 0; i < n; i++)
-                tycho_pk_swap((unsigned char *)r + i * size, w, nw);
-        }
+    if (n == 0) return NULL;
+    TychoArrHdr *h = tycho_arr_new(a, n, (size_t)size);
+    memcpy(h + 1, b, (size_t)nb);
+    if (!tycho_pk_is_le()) {
+        for (tycho_int i = 0; i < n; i++)
+            tycho_pk_swap((unsigned char *)(h + 1) + i * size, w, nw);
     }
-    *out_len = n;
-    return r;
+    h->len = n; h->cap = n;
+    return h;
 }
 
 /* FFI: copy a C-owned (ptr, len) tycho_int buffer (from an extern `-> [int]`, out-param
@@ -2536,17 +2558,22 @@ void *tycho_unpack_arr(Arena *a, const char *b, const int *w, int nw, tycho_int 
 TychoArrInt tycho_arr_int_from_c(Arena *a, tycho_int *p, tycho_int n) {
     if (n < 0) n = 0;
     TychoArrInt r = tycho_arr_int_with_cap(a, p ? n : 0);
-    if (p) { if (n > 0) memcpy(r.data, p, (size_t)n * sizeof(tycho_int)); r.len = n; free(p); }
+    if (p) {
+        if (n > 0) { memcpy(TY_ADATA(tycho_int, r), p, (size_t)n * sizeof(tycho_int)); r->len = n; }
+        free(p);
+    }
     return r;
 }
 
 void tycho_arr_int_reserve(Arena *a, TychoArrInt *xs, tycho_int n) {
     tycho_cap_check(n, sizeof(tycho_int));
-    if (n <= xs->cap) return;
-    tycho_int *nd = (tycho_int *)arena_alloc(a, (size_t)n * sizeof(tycho_int));
-    if (xs->len) memcpy(nd, xs->data, (size_t)xs->len * sizeof(tycho_int));
-    if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(tycho_int));
-    xs->data = nd; xs->cap = n;
+    if (n <= TY_ACAP(*xs)) return;
+    tycho_int oldcap = TY_ACAP(*xs), len = TY_ALEN(*xs);
+    TychoArrHdr *nh = tycho_arr_new(a, n, sizeof(tycho_int));
+    if (len) memcpy(TY_ADATA(tycho_int, nh), TY_ADATA(tycho_int, *xs), (size_t)len * sizeof(tycho_int));
+    if (oldcap) arena_recycle(a, *xs, tycho_arr_bytes(oldcap, sizeof(tycho_int)));
+    nh->len = len;
+    *xs = nh;
 }
 
 /* push([int], bytes): widen each byte into one element with ONE growth step.
@@ -2554,33 +2581,36 @@ void tycho_arr_int_reserve(Arena *a, TychoArrInt *xs, tycho_int n) {
  * to reach a multi-megabyte buffer; here the final length is known up front. */
 void tycho_arr_int_append_bytes(Arena *a, TychoArrInt *xs, const char *s, tycho_int n) {
     if (n <= 0) return;
-    tycho_int need = xs->len + n;
-    if (need < xs->len) tycho_die("tycho: array length overflow");
-    if (need > xs->cap) {
-        tycho_int ncap = xs->cap > 0 ? xs->cap : 4;
+    tycho_int len = TY_ALEN(*xs);
+    tycho_int need = len + n;
+    if (need < len) tycho_die("tycho: array length overflow");
+    if (need > TY_ACAP(*xs)) {
+        tycho_int ncap = TY_ACAP(*xs) > 0 ? TY_ACAP(*xs) : 4;
         while (ncap < need) {
             if (ncap > 1152921504606846976LL) { ncap = need; break; }  /* 1 << 60 */
             ncap *= 2;
         }
         tycho_arr_int_reserve(a, xs, ncap);
     }
-    tycho_int *d = xs->data + xs->len;
+    tycho_int *d = TY_ADATA(tycho_int, *xs) + len;
     for (tycho_int i = 0; i < n; i++) d[i] = (unsigned char)s[i];
-    xs->len = need;
+    TY_SETLEN(*xs, need);
 }
 
 static void tycho_arr_int_push_slow(Arena *a, TychoArrInt *xs, tycho_int v) {
-    tycho_int ncap = xs->cap ? xs->cap * 2 : 4;
-    tycho_int *nd = (tycho_int *)arena_alloc(a, (size_t)ncap * sizeof(tycho_int));
-    if (xs->len) memcpy(nd, xs->data, (size_t)xs->len * sizeof(tycho_int));
-    if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(tycho_int));  /* old buffer is dead+unique */
-    xs->data = nd;
-    xs->cap = ncap;
-    xs->data[xs->len++] = v;
+    tycho_int oldcap = TY_ACAP(*xs), len = TY_ALEN(*xs);
+    tycho_int ncap = oldcap ? oldcap * 2 : 4;
+    TychoArrHdr *nh = tycho_arr_new(a, ncap, sizeof(tycho_int));
+    if (len) memcpy(TY_ADATA(tycho_int, nh), TY_ADATA(tycho_int, *xs), (size_t)len * sizeof(tycho_int));
+    if (oldcap) arena_recycle(a, *xs, tycho_arr_bytes(oldcap, sizeof(tycho_int)));  /* old buffer is dead+unique */
+    TY_ADATA(tycho_int, nh)[len] = v;
+    nh->len = len + 1;
+    *xs = nh;
 }
 /* The common case is inlined at the call site; only growth calls out. */
 static inline void tycho_arr_int_push(Arena *a, TychoArrInt *xs, tycho_int v) {
-    if (xs->len < xs->cap) { xs->data[xs->len++] = v; return; }
+    TychoArrHdr *h = *xs;
+    if (h && h->len < h->cap) { TY_ADATA(tycho_int, h)[h->len++] = v; return; }
     tycho_arr_int_push_slow(a, xs, v);
 }
 
@@ -2588,26 +2618,28 @@ static inline void tycho_arr_int_push(Arena *a, TychoArrInt *xs, tycho_int v) {
  * arena is unused. Dies on an empty array (a value must always be returned). */
 tycho_int tycho_arr_int_pop_at(Arena *a, TychoArrInt *xs, const char *tycho_sf, int tycho_sl) {
     (void)a;
-    if (xs->len == 0) { fprintf(stderr, "tycho: pop from an empty array\n"); TYCHO_EXIT(); }
-    return xs->data[--xs->len];
+    TychoArrHdr *h = *xs;
+    if (!h || h->len == 0) { fprintf(stderr, "tycho: pop from an empty array\n"); TYCHO_EXIT(); }
+    h->len--;
+    return TY_ADATA(tycho_int, h)[h->len];
 }
 tycho_int tycho_arr_int_pop(Arena *a, TychoArrInt *xs) { return tycho_arr_int_pop_at(a, xs, 0, 0); }
 
 tycho_int tycho_arr_int_get_at(TychoArrInt xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) {
-        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len);
+    if (i < 0 || i >= TY_ALEN(xs)) {
+        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, TY_ALEN(xs));
         TYCHO_EXIT();
     }
-    return xs.data[i];
+    return TY_ADATA(tycho_int, xs)[i];
 }
 tycho_int tycho_arr_int_get(TychoArrInt xs, tycho_int i) { return tycho_arr_int_get_at(xs, i, 0, 0); }
 
 void tycho_arr_int_set_at(TychoArrInt *xs, tycho_int i, tycho_int v, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) {
-        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len);
+    if (i < 0 || i >= TY_ALEN(*xs)) {
+        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, TY_ALEN(*xs));
         TYCHO_EXIT();
     }
-    xs->data[i] = v;
+    TY_ADATA(tycho_int, *xs)[i] = v;
 }
 void tycho_arr_int_set(TychoArrInt *xs, tycho_int i, tycho_int v) { tycho_arr_int_set_at(xs, i, v, 0, 0); }
 
@@ -2617,27 +2649,33 @@ void tycho_arr_int_set(TychoArrInt *xs, tycho_int i, tycho_int v) { tycho_arr_in
  * slow path, called only when the cached cursor is full; it reallocs in `a` and
  * updates the caller's cached *data and *cap (geometric, recycling the old buffer --
  * same policy as tycho_arr_int_push). */
-void tycho_arr_int_grow(Arena *a, tycho_int **data, tycho_int *cap, tycho_int len) {
-    tycho_int nc = *cap ? *cap * 2 : 4;
-    tycho_int *nd = (tycho_int *)arena_alloc(a, (size_t)nc * sizeof(tycho_int));
-    if (len) memcpy(nd, *data, (size_t)len * sizeof(tycho_int));
-    if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(tycho_int));
-    *data = nd; *cap = nc;
+void tycho_arr_int_grow(Arena *a, TychoArrHdr **xp, tycho_int **data,
+                        tycho_int *cap, tycho_int len) {
+    tycho_int oldcap = *cap, nc = oldcap ? oldcap * 2 : 4;
+    TychoArrHdr *nh = tycho_arr_new(a, nc, sizeof(tycho_int));
+    if (len) memcpy(TY_ADATA(tycho_int, nh), *data, (size_t)len * sizeof(tycho_int));
+    if (oldcap) arena_recycle(a, *xp, tycho_arr_bytes(oldcap, sizeof(tycho_int)));
+    nh->len = len;
+    *xp = nh;
+    *data = TY_ADATA(tycho_int, nh);
+    *cap = nc;
 }
 
 /* value-semantic copy: independent buffer in arena `a` */
 TychoArrInt tycho_arr_int_copy(Arena *a, TychoArrInt src) {
-    TychoArrInt r = tycho_arr_int_with_cap(a, src.len);
-    r.len = src.len;
-    if (src.len) memcpy(r.data, src.data, (size_t)src.len * sizeof(tycho_int));
+    tycho_int n = TY_ALEN(src);
+    TychoArrInt r = tycho_arr_int_with_cap(a, n);
+    if (n) memcpy(TY_ADATA(tycho_int, r), TY_ADATA(tycho_int, src), (size_t)n * sizeof(tycho_int));
+    TY_SETLEN(r, n);
     return r;
 }
 
 /* structural equality: same length and equal elements (value semantics) */
 int tycho_arr_int_eq(TychoArrInt x, TychoArrInt y) {
-    if (x.len != y.len) return 0;
-    for (tycho_int i = 0; i < x.len; i++)
-        if (x.data[i] != y.data[i]) return 0;
+    if (TY_ALEN(x) != TY_ALEN(y)) return 0;
+    tycho_int *xd = TY_ADATA(tycho_int, x), *yd = TY_ADATA(tycho_int, y);
+    for (tycho_int i = 0; i < TY_ALEN(x); i++)
+        if (xd[i] != yd[i]) return 0;
     return 1;
 }
 
@@ -2646,14 +2684,10 @@ int tycho_arr_int_eq(TychoArrInt x, TychoArrInt y) {
  * every op mirrors the int array. Equality is bitwise via ==, with the usual
  * float caveats. */
 
-typedef struct { double *data; tycho_int len; tycho_int cap; } TychoArrFloat;
+typedef TychoArrHdr *TychoArrFloat;
 
 TychoArrFloat tycho_arr_float_with_cap(Arena *a, tycho_int cap) {
-    TychoArrFloat r;
-    r.len = 0;
-    r.cap = cap;
-    r.data = cap > 0 ? (double *)arena_alloc(a, (size_t)cap * sizeof(double)) : NULL;
-    return r;
+    return tycho_arr_new(a, cap, sizeof(double));
 }
 
 /* FFI: copy a C-owned (ptr, len) double buffer (from an extern `-> [float]`) into
@@ -2661,76 +2695,91 @@ TychoArrFloat tycho_arr_float_with_cap(Arena *a, tycho_int cap) {
 TychoArrFloat tycho_arr_float_from_c(Arena *a, double *p, tycho_int n) {
     if (n < 0) n = 0;
     TychoArrFloat r = tycho_arr_float_with_cap(a, p ? n : 0);
-    if (p) { if (n > 0) memcpy(r.data, p, (size_t)n * sizeof(double)); r.len = n; free(p); }
+    if (p) {
+        if (n > 0) { memcpy(TY_ADATA(double, r), p, (size_t)n * sizeof(double)); r->len = n; }
+        free(p);
+    }
     return r;
 }
 
 void tycho_arr_float_reserve(Arena *a, TychoArrFloat *xs, tycho_int n) {
     tycho_cap_check(n, sizeof(double));
-    if (n <= xs->cap) return;
-    double *nd = (double *)arena_alloc(a, (size_t)n * sizeof(double));
-    if (xs->len) memcpy(nd, xs->data, (size_t)xs->len * sizeof(double));
-    if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(double));
-    xs->data = nd; xs->cap = n;
+    if (n <= TY_ACAP(*xs)) return;
+    tycho_int oldcap = TY_ACAP(*xs), len = TY_ALEN(*xs);
+    TychoArrHdr *nh = tycho_arr_new(a, n, sizeof(double));
+    if (len) memcpy(TY_ADATA(double, nh), TY_ADATA(double, *xs), (size_t)len * sizeof(double));
+    if (oldcap) arena_recycle(a, *xs, tycho_arr_bytes(oldcap, sizeof(double)));
+    nh->len = len;
+    *xs = nh;
 }
 
 void tycho_arr_float_push(Arena *a, TychoArrFloat *xs, double v) {
-    if (xs->len == xs->cap) {
-        tycho_int ncap = xs->cap ? xs->cap * 2 : 4;
-        double *nd = (double *)arena_alloc(a, (size_t)ncap * sizeof(double));
-        if (xs->len) memcpy(nd, xs->data, (size_t)xs->len * sizeof(double));
-        if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(double));  /* old buffer is dead+unique */
-        xs->data = nd;
-        xs->cap = ncap;
+    TychoArrHdr *h = *xs;
+    if (!h || h->len == h->cap) {
+        tycho_int oldcap = TY_ACAP(h), len = TY_ALEN(h);
+        tycho_int ncap = oldcap ? oldcap * 2 : 4;
+        TychoArrHdr *nh = tycho_arr_new(a, ncap, sizeof(double));
+        if (len) memcpy(TY_ADATA(double, nh), TY_ADATA(double, h), (size_t)len * sizeof(double));
+        if (oldcap) arena_recycle(a, h, tycho_arr_bytes(oldcap, sizeof(double)));  /* old buffer is dead+unique */
+        nh->len = len;
+        *xs = h = nh;
     }
-    xs->data[xs->len++] = v;
+    TY_ADATA(double, h)[h->len++] = v;
 }
 
 /* push-loop fusion grow hook (see tycho_arr_int_grow) */
-void tycho_arr_float_grow(Arena *a, double **data, tycho_int *cap, tycho_int len) {
-    tycho_int nc = *cap ? *cap * 2 : 4;
-    double *nd = (double *)arena_alloc(a, (size_t)nc * sizeof(double));
-    if (len) memcpy(nd, *data, (size_t)len * sizeof(double));
-    if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(double));
-    *data = nd; *cap = nc;
+void tycho_arr_float_grow(Arena *a, TychoArrHdr **xp, double **data,
+                          tycho_int *cap, tycho_int len) {
+    tycho_int oldcap = *cap, nc = oldcap ? oldcap * 2 : 4;
+    TychoArrHdr *nh = tycho_arr_new(a, nc, sizeof(double));
+    if (len) memcpy(TY_ADATA(double, nh), *data, (size_t)len * sizeof(double));
+    if (oldcap) arena_recycle(a, *xp, tycho_arr_bytes(oldcap, sizeof(double)));
+    nh->len = len;
+    *xp = nh;
+    *data = TY_ADATA(double, nh);
+    *cap = nc;
 }
 
 double tycho_arr_float_pop_at(Arena *a, TychoArrFloat *xs, const char *tycho_sf, int tycho_sl) {
     (void)a;
-    if (xs->len == 0) { fprintf(stderr, "tycho: pop from an empty array\n"); TYCHO_EXIT(); }
-    return xs->data[--xs->len];
+    TychoArrHdr *h = *xs;
+    if (!h || h->len == 0) { fprintf(stderr, "tycho: pop from an empty array\n"); TYCHO_EXIT(); }
+    h->len--;
+    return TY_ADATA(double, h)[h->len];
 }
 double tycho_arr_float_pop(Arena *a, TychoArrFloat *xs) { return tycho_arr_float_pop_at(a, xs, 0, 0); }
 
 double tycho_arr_float_get_at(TychoArrFloat xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) {
-        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len);
+    if (i < 0 || i >= TY_ALEN(xs)) {
+        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, TY_ALEN(xs));
         TYCHO_EXIT();
     }
-    return xs.data[i];
+    return TY_ADATA(double, xs)[i];
 }
 double tycho_arr_float_get(TychoArrFloat xs, tycho_int i) { return tycho_arr_float_get_at(xs, i, 0, 0); }
 
 void tycho_arr_float_set_at(TychoArrFloat *xs, tycho_int i, double v, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) {
-        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len);
+    if (i < 0 || i >= TY_ALEN(*xs)) {
+        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, TY_ALEN(*xs));
         TYCHO_EXIT();
     }
-    xs->data[i] = v;
+    TY_ADATA(double, *xs)[i] = v;
 }
 void tycho_arr_float_set(TychoArrFloat *xs, tycho_int i, double v) { tycho_arr_float_set_at(xs, i, v, 0, 0); }
 
 TychoArrFloat tycho_arr_float_copy(Arena *a, TychoArrFloat src) {
-    TychoArrFloat r = tycho_arr_float_with_cap(a, src.len);
-    r.len = src.len;
-    if (src.len) memcpy(r.data, src.data, (size_t)src.len * sizeof(double));
+    tycho_int n = TY_ALEN(src);
+    TychoArrFloat r = tycho_arr_float_with_cap(a, n);
+    if (n) memcpy(TY_ADATA(double, r), TY_ADATA(double, src), (size_t)n * sizeof(double));
+    TY_SETLEN(r, n);
     return r;
 }
 
 int tycho_arr_float_eq(TychoArrFloat x, TychoArrFloat y) {
-    if (x.len != y.len) return 0;
-    for (tycho_int i = 0; i < x.len; i++)
-        if (x.data[i] != y.data[i]) return 0;
+    if (TY_ALEN(x) != TY_ALEN(y)) return 0;
+    double *xd = TY_ADATA(double, x), *yd = TY_ADATA(double, y);
+    for (tycho_int i = 0; i < TY_ALEN(x); i++)
+        if (xd[i] != yd[i]) return 0;
     return 1;
 }
 
@@ -2742,68 +2791,69 @@ int tycho_arr_float_eq(TychoArrFloat x, TychoArrFloat y) {
  * each element too — otherwise a promoted array keeps pointers into a freed
  * scope. */
 
-typedef struct { char **data; tycho_int len; tycho_int cap; } TychoArrStr;
+typedef TychoArrHdr *TychoArrStr;
 
 TychoArrStr tycho_arr_str_with_cap(Arena *a, tycho_int cap) {
-    TychoArrStr r;
-    r.len = 0;
-    r.cap = cap;
-    r.data = cap > 0 ? (char **)arena_alloc(a, (size_t)cap * sizeof(char *)) : NULL;
-    return r;
+    return tycho_arr_new(a, cap, sizeof(char *));
 }
 
 void tycho_arr_str_reserve(Arena *a, TychoArrStr *xs, tycho_int n) {
     tycho_cap_check(n, sizeof(char *));
-    if (n <= xs->cap) return;
-    char **nd = (char **)arena_alloc(a, (size_t)n * sizeof(char *));
-    if (xs->len) memcpy(nd, xs->data, (size_t)xs->len * sizeof(char *));
-    if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(char *));
-    xs->data = nd; xs->cap = n;
+    if (n <= TY_ACAP(*xs)) return;
+    tycho_int oldcap = TY_ACAP(*xs), len = TY_ALEN(*xs);
+    TychoArrHdr *nh = tycho_arr_new(a, n, sizeof(char *));
+    if (len) memcpy(TY_ADATA(char *, nh), TY_ADATA(char *, *xs), (size_t)len * sizeof(char *));
+    if (oldcap) arena_recycle(a, *xs, tycho_arr_bytes(oldcap, sizeof(char *)));
+    nh->len = len;
+    *xs = nh;
+}
+
+static void tycho_arr_str_spine_grow(Arena *a, TychoArrStr *xs) {
+    tycho_int oldcap = TY_ACAP(*xs), len = TY_ALEN(*xs);
+    tycho_int ncap = oldcap ? oldcap * 2 : 4;
+    TychoArrHdr *nh = tycho_arr_new(a, ncap, sizeof(char *));
+    if (len) memcpy(TY_ADATA(char *, nh), TY_ADATA(char *, *xs), (size_t)len * sizeof(char *));
+    if (oldcap) arena_recycle(a, *xs, tycho_arr_bytes(oldcap, sizeof(char *)));  /* dead spine; strings live on via nh */
+    nh->len = len;
+    *xs = nh;
 }
 
 void tycho_arr_str_push(Arena *a, TychoArrStr *xs, const char *v) {
-    if (xs->len == xs->cap) {
-        tycho_int ncap = xs->cap ? xs->cap * 2 : 4;
-        char **nd = (char **)arena_alloc(a, (size_t)ncap * sizeof(char *));
-        if (xs->len) memcpy(nd, xs->data, (size_t)xs->len * sizeof(char *));
-        if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(char *));  /* dead spine; strings live on via nd */
-        xs->data = nd;
-        xs->cap = ncap;
-    }
-    xs->data[xs->len++] = tycho_str_copy(a, v);   /* copy bytes into owner arena */
+    TychoArrHdr *h = *xs;
+    if (!h || h->len == h->cap) { tycho_arr_str_spine_grow(a, xs); h = *xs; }
+    TY_ADATA(char *, h)[h->len++] = tycho_str_copy(a, v);   /* copy bytes into owner arena */
 }
 
 /* O3: the source is a dead local in the array's own arena, so the array can
  * adopt its bytes instead of copying them. The compiler proves uniqueness and
  * same-arena lifetime before emitting this call. */
 void tycho_arr_str_push_move(Arena *a, TychoArrStr *xs, const char *v) {
-    if (xs->len == xs->cap) {
-        tycho_int ncap = xs->cap ? xs->cap * 2 : 4;
-        char **nd = (char **)arena_alloc(a, (size_t)ncap * sizeof(char *));
-        if (xs->len) memcpy(nd, xs->data, (size_t)xs->len * sizeof(char *));
-        if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(char *));
-        xs->data = nd;
-        xs->cap = ncap;
-    }
-    xs->data[xs->len++] = (char *)v;
+    TychoArrHdr *h = *xs;
+    if (!h || h->len == h->cap) { tycho_arr_str_spine_grow(a, xs); h = *xs; }
+    TY_ADATA(char *, h)[h->len++] = (char *)v;
 }
 
 /* push-loop fusion grow hook (see tycho_arr_int_grow): regrows the SPINE (the
  * char* pointer buffer) in `a`; the strings it points to were already copied
  * into `a` at each fused store, so the shallow pointer memcpy keeps them. */
-void tycho_arr_str_grow(Arena *a, char ***data, tycho_int *cap, tycho_int len) {
-    tycho_int nc = *cap ? *cap * 2 : 4;
-    char **nd = (char **)arena_alloc(a, (size_t)nc * sizeof(char *));
-    if (len) memcpy(nd, *data, (size_t)len * sizeof(char *));
-    if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(char *));
-    *data = nd; *cap = nc;
+void tycho_arr_str_grow(Arena *a, TychoArrHdr **xp, char ***data,
+                        tycho_int *cap, tycho_int len) {
+    tycho_int oldcap = *cap, nc = oldcap ? oldcap * 2 : 4;
+    TychoArrHdr *nh = tycho_arr_new(a, nc, sizeof(char *));
+    if (len) memcpy(TY_ADATA(char *, nh), *data, (size_t)len * sizeof(char *));
+    if (oldcap) arena_recycle(a, *xp, tycho_arr_bytes(oldcap, sizeof(char *)));
+    nh->len = len;
+    *xp = nh;
+    *data = TY_ADATA(char *, nh);
+    *cap = nc;
 }
 
 void tycho_str_recycle(Arena *a, const char *s);
 char *tycho_arr_str_pop_at(Arena *a, TychoArrStr *xs, const char *tycho_sf, int tycho_sl) {
-    if (xs->len == 0) { fprintf(stderr, "tycho: pop from an empty array\n"); TYCHO_EXIT(); }
-    xs->len--;
-    char *old = xs->data[xs->len];
+    TychoArrHdr *h = *xs;
+    if (!h || h->len == 0) { fprintf(stderr, "tycho: pop from an empty array\n"); TYCHO_EXIT(); }
+    h->len--;
+    char *old = TY_ADATA(char *, h)[h->len];
     char *out = tycho_str_copy(a, old);   /* deep-copy out before releasing the owned slot */
     tycho_str_recycle(a, old);
     return out;
@@ -2813,16 +2863,17 @@ char *tycho_arr_str_pop(Arena *a, TychoArrStr *xs) { return tycho_arr_str_pop_at
 /* A discarded pop: the element is released in place, with no copy of it that
  * would leak (a `for len(xs) > 0: pop(xs)` drain of a [string]). */
 void tycho_arr_str_pop_drop(Arena *a, TychoArrStr *xs) {
-    if (xs->len == 0) { fprintf(stderr, "tycho: pop from an empty array\n"); TYCHO_EXIT(); }
-    tycho_str_recycle(a, xs->data[--xs->len]);
+    TychoArrHdr *h = *xs;
+    if (!h || h->len == 0) { fprintf(stderr, "tycho: pop from an empty array\n"); TYCHO_EXIT(); }
+    tycho_str_recycle(a, TY_ADATA(char *, h)[--h->len]);
 }
 
 char *tycho_arr_str_get_at(TychoArrStr xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) {
-        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len);
+    if (i < 0 || i >= TY_ALEN(xs)) {
+        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, TY_ALEN(xs));
         TYCHO_EXIT();
     }
-    return xs.data[i];
+    return TY_ADATA(char *, xs)[i];
 }
 char *tycho_arr_str_get(TychoArrStr xs, tycho_int i) { return tycho_arr_str_get_at(xs, i, 0, 0); }
 
@@ -2832,18 +2883,18 @@ char *tycho_arr_str_get(TychoArrStr xs, tycho_int i) { return tycho_arr_str_get_
  * int/float/str arrays had none, so gen_lvalue emitted a bogus tycho_arr_C<garbage>
  * _ptr and the C failed to compile. Mirrors the composite _ptr contract. */
 tycho_int *tycho_arr_int_ptr_at(TychoArrInt *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
-    return &xs->data[i];
+    if (i < 0 || i >= TY_ALEN(*xs)) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, TY_ALEN(*xs)); TYCHO_EXIT(); }
+    return &TY_ADATA(tycho_int, *xs)[i];
 }
 tycho_int *tycho_arr_int_ptr(TychoArrInt *xs, tycho_int i) { return tycho_arr_int_ptr_at(xs, i, 0, 0); }
 double *tycho_arr_float_ptr_at(TychoArrFloat *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
-    return &xs->data[i];
+    if (i < 0 || i >= TY_ALEN(*xs)) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, TY_ALEN(*xs)); TYCHO_EXIT(); }
+    return &TY_ADATA(double, *xs)[i];
 }
 double *tycho_arr_float_ptr(TychoArrFloat *xs, tycho_int i) { return tycho_arr_float_ptr_at(xs, i, 0, 0); }
 char **tycho_arr_str_ptr_at(TychoArrStr *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
-    return &xs->data[i];
+    if (i < 0 || i >= TY_ALEN(*xs)) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, TY_ALEN(*xs)); TYCHO_EXIT(); }
+    return &TY_ADATA(char *, *xs)[i];
 }
 char **tycho_arr_str_ptr(TychoArrStr *xs, tycho_int i) { return tycho_arr_str_ptr_at(xs, i, 0, 0); }
 
@@ -2865,41 +2916,45 @@ void tycho_str_slot_set(Arena *a, char **slot, const char *v) {
 }
 
 void tycho_arr_str_set_at(Arena *a, TychoArrStr *xs, tycho_int i, const char *v, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) {
-        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len);
+    if (i < 0 || i >= TY_ALEN(*xs)) {
+        fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, TY_ALEN(*xs));
         TYCHO_EXIT();
     }
     /* MM-9: the overwritten element is dead by value semantics. The shared
      * string-slot helper copies before recycling, including self-assignment. */
-    tycho_str_slot_set(a, &xs->data[i], v);
+    tycho_str_slot_set(a, &TY_ADATA(char *, *xs)[i], v);
 }
 void tycho_arr_str_set(Arena *a, TychoArrStr *xs, tycho_int i, const char *v) { tycho_arr_str_set_at(a, xs, i, v, 0, 0); }
 
 /* value-semantic copy: independent buffer AND independent element bytes in a */
 TychoArrStr tycho_arr_str_copy(Arena *a, TychoArrStr src) {
-    TychoArrStr r = tycho_arr_str_with_cap(a, src.len);
-    r.len = src.len;
-    for (tycho_int i = 0; i < src.len; i++) r.data[i] = tycho_str_copy(a, src.data[i]);
+    tycho_int n = TY_ALEN(src);
+    TychoArrStr r = tycho_arr_str_with_cap(a, n);
+    char **rd = TY_ADATA(char *, r), **sd = TY_ADATA(char *, src);
+    for (tycho_int i = 0; i < n; i++) rd[i] = tycho_str_copy(a, sd[i]);
+    TY_SETLEN(r, n);
     return r;
 }
 
 /* structural equality: same length and byte-equal elements (value semantics) */
 int tycho_arr_str_eq(TychoArrStr x, TychoArrStr y) {
-    if (x.len != y.len) return 0;
-    for (tycho_int i = 0; i < x.len; i++)
-        if (tycho_str_cmp(x.data[i], y.data[i]) != 0) return 0;
+    if (TY_ALEN(x) != TY_ALEN(y)) return 0;
+    char **xd = TY_ADATA(char *, x), **yd = TY_ADATA(char *, y);
+    for (tycho_int i = 0; i < TY_ALEN(x); i++)
+        if (tycho_str_cmp(xd[i], yd[i]) != 0) return 0;
     return 1;
 }
 
 void tycho_arr_int_recycle(Arena *a, TychoArrInt xs) {
-    if (xs.cap > 0) arena_recycle(a, xs.data, (size_t)xs.cap * sizeof(*xs.data));
+    if (TY_ACAP(xs) > 0) arena_recycle(a, xs, tycho_arr_bytes(TY_ACAP(xs), sizeof(tycho_int)));
 }
 void tycho_arr_float_recycle(Arena *a, TychoArrFloat xs) {
-    if (xs.cap > 0) arena_recycle(a, xs.data, (size_t)xs.cap * sizeof(*xs.data));
+    if (TY_ACAP(xs) > 0) arena_recycle(a, xs, tycho_arr_bytes(TY_ACAP(xs), sizeof(double)));
 }
 void tycho_arr_str_recycle(Arena *a, TychoArrStr xs) {
-    for (tycho_int i = 0; i < xs.len; i++) tycho_str_recycle(a, xs.data[i]);
-    if (xs.cap > 0) arena_recycle(a, xs.data, (size_t)xs.cap * sizeof(*xs.data));
+    char **d = TY_ADATA(char *, xs);
+    for (tycho_int i = 0; i < TY_ALEN(xs); i++) tycho_str_recycle(a, d[i]);
+    if (TY_ACAP(xs) > 0) arena_recycle(a, xs, tycho_arr_bytes(TY_ACAP(xs), sizeof(char *)));
 }
 
 /* split s on a (non-empty) separator into a fresh [string] in arena a.
@@ -2975,7 +3030,7 @@ static int tycho_dir_build_add(TychoDirBuild *b, const char *name) {
     size_t span = (n + 16u) & ~(size_t)7u;   /* header + bytes + NUL, rounded to 8 */
     if (!b->block) {
         Arena *a = b->arena;
-        size_t need = span + sizeof(char *);
+        size_t need = sizeof(TychoArrHdr) + span + sizeof(char *);
         if (need < span || need > SIZE_MAX - 7u) return 0;
         need = (need + 7u) & ~(size_t)7u;
         if (!a->head || need > a->head->cap - a->head->off) {
@@ -2986,7 +3041,7 @@ static int tycho_dir_build_add(TychoDirBuild *b, const char *name) {
             h->owner = a->name ? a->name : "(unlabeled)";
             h->next = a->head; a->head = h;
         }
-        b->block = a->head; b->begin = a->head->off;
+        b->block = a->head; b->begin = a->head->off + sizeof(TychoArrHdr);
         b->limit = (a->head->cap - b->begin) & ~(size_t)7u;
         b->end = b->limit < 256u ? b->limit : 256u;
         b->high = b->end;
@@ -3016,28 +3071,34 @@ static int tycho_dir_build_add(TychoDirBuild *b, const char *name) {
 }
 
 static TychoArrStr tycho_dir_build_finish(TychoDirBuild *b) {
-    TychoArrStr r = {NULL, b->len, b->len};
-    if (!b->len) return r;
+    if (!b->len) return NULL;
     char *base = (char *)(b->block + 1) + b->begin;
-    char **index = (char **)(base + b->high);
-    for (tycho_int i = 0; i < b->len / 2; i++) {
-        char *p = index[i]; index[i] = index[b->len - 1 - i]; index[b->len - 1 - i] = p;
-    }
     size_t bytes = (size_t)b->len * sizeof(char *);
-    memmove(base + b->low, index, bytes);
-    /* Use the real allocation path for bump accounting AND recycled chunks.
-     * A recycle hit can publish elsewhere; relocate the fresh pointers then.
-     * Nothing is exposed until this commit, and the temporary index is dead. */
-    char *out = arena_alloc(b->arena, b->low + bytes);
-    if (out != base) memcpy(out, base, b->low + bytes);
-    r.data = (char **)(out + b->low);
-    if (out != base) for (tycho_int i = 0; i < r.len; i++)
-        r.data[i] = out + (r.data[i] - base);
-    return r;
+    /* The compact descriptor puts the element array at h + 1, so the packed
+     * block must read [hdr][ptrs][names]. Pad the spine to 8 bytes before the
+     * names: on ILP32 the pointer stride is 4, and every length-headered string
+     * must keep its header word 8-aligned. Move the names up by `bytes` (they
+     * may overlap the build-time index, which finish no longer needs) and
+     * rebuild the spine from the length prefixes in add order. Doing the move
+     * with memmove also covers a recycle hit that publishes elsewhere. */
+    bytes = (bytes + 7u) & ~(size_t)7u;
+    char *out = arena_alloc(b->arena, sizeof(TychoArrHdr) + bytes + b->low);
+    char *nb = out + sizeof(TychoArrHdr);
+    memmove(nb + bytes, base, b->low);
+    char **data = (char **)nb;
+    char *p = nb + bytes;
+    for (tycho_int j = 0; j < b->len; j++) {
+        data[j] = p + 8;
+        tycho_int n = *(tycho_int *)p;
+        p += (size_t)((n + 16) & ~(tycho_int)7);
+    }
+    TychoArrHdr *h = (TychoArrHdr *)out;
+    h->len = h->cap = b->len;
+    return h;
 }
 
 TychoArrStr tycho_list_dir(Arena *a, const char *path) {
-    TychoArrStr r = {NULL, 0, 0};
+    TychoArrStr r = NULL;
     TychoDirBuild build = {0}; build.arena = a;
     DIR *d = opendir(path);
     if (!d) return r;
@@ -3050,19 +3111,26 @@ TychoArrStr tycho_list_dir(Arena *a, const char *path) {
     }
     r = tycho_dir_build_finish(&build);
     /* The first colliding entry has NOT been consumed. Finish packing before
-     * entering this ordinary growing loop; no tail reservation remains live. */
+     * entering this ordinary growing loop; no tail reservation remains live.
+     * The packed block owns the name bytes, so growing copies the pointer
+     * spine out and leaves that block to the arena instead of recycling a
+     * prefix of it. */
     for (; de; de = readdir(d)) {
         if (de->d_name[0] == '.' &&
             (de->d_name[1] == '\0' || (de->d_name[1] == '.' && de->d_name[2] == '\0')))
             continue;
-        if (r.len == r.cap) {
+        if (TY_ALEN(r) == TY_ACAP(r)) {
             tycho_int cap = 8;
-            while (cap <= r.len) { tycho_cap_check(cap, 2u * sizeof(char *)); cap *= 2; }
-            tycho_arr_str_reserve(a, &r, cap);
+            while (cap <= TY_ALEN(r)) { tycho_cap_check(cap, 2u * sizeof(char *)); cap *= 2; }
+            TychoArrHdr *nh = tycho_arr_new(a, cap, sizeof(char *));
+            tycho_int n = TY_ALEN(r);
+            if (n) memcpy(TY_ADATA(char *, nh), TY_ADATA(char *, r), (size_t)n * sizeof(char *));
+            nh->len = n;
+            r = nh;
         }
         /* This fresh libc name has no Tycho snapshot to detach from. Copy it
          * directly into its final owner once, including on the growing path. */
-        r.data[r.len++] = tycho_str_from_c(a, de->d_name);
+        TY_ADATA(char *, r)[r->len++] = tycho_str_from_c(a, de->d_name);
     }
     closedir(d);
     return r;
@@ -3562,32 +3630,38 @@ static tycho_int tycho_float_hashbits(double x) {
  * so equal-by-== arrays hash equal. Composite-element arrays get a generated hash. */
 uint64_t tycho_arr_int_hash(TychoArrInt x) {
     uint64_t h = tycho_hash_k0;
-    for (tycho_int i = 0; i < x.len; i++) h = h * UINT64_C(1099511628211) ^ tycho_ik_hash(x.data[i]);
+    tycho_int *d = TY_ADATA(tycho_int, x);
+    for (tycho_int i = 0; i < TY_ALEN(x); i++) h = h * UINT64_C(1099511628211) ^ tycho_ik_hash(d[i]);
     return h;
 }
 uint64_t tycho_arr_int_hash_det(TychoArrInt x) {
     uint64_t h = TYCHO_HASH_DET_K0;
-    for (tycho_int i = 0; i < x.len; i++) h = h * UINT64_C(1099511628211) ^ tycho_ik_hash_det(x.data[i]);
+    tycho_int *d = TY_ADATA(tycho_int, x);
+    for (tycho_int i = 0; i < TY_ALEN(x); i++) h = h * UINT64_C(1099511628211) ^ tycho_ik_hash_det(d[i]);
     return h;
 }
 uint64_t tycho_arr_float_hash(TychoArrFloat x) {
     uint64_t h = tycho_hash_k0;
-    for (tycho_int i = 0; i < x.len; i++) h = h * UINT64_C(1099511628211) ^ tycho_ik_hash(tycho_float_hashbits(x.data[i]));
+    double *d = TY_ADATA(double, x);
+    for (tycho_int i = 0; i < TY_ALEN(x); i++) h = h * UINT64_C(1099511628211) ^ tycho_ik_hash(tycho_float_hashbits(d[i]));
     return h;
 }
 uint64_t tycho_arr_float_hash_det(TychoArrFloat x) {
     uint64_t h = TYCHO_HASH_DET_K0;
-    for (tycho_int i = 0; i < x.len; i++) h = h * UINT64_C(1099511628211) ^ tycho_ik_hash_det(tycho_float_hashbits(x.data[i]));
+    double *d = TY_ADATA(double, x);
+    for (tycho_int i = 0; i < TY_ALEN(x); i++) h = h * UINT64_C(1099511628211) ^ tycho_ik_hash_det(tycho_float_hashbits(d[i]));
     return h;
 }
 uint64_t tycho_arr_str_hash(TychoArrStr x) {
     uint64_t h = tycho_hash_k0;
-    for (tycho_int i = 0; i < x.len; i++) h = h * UINT64_C(1099511628211) ^ tycho_si_hash(x.data[i]);
+    char **d = TY_ADATA(char *, x);
+    for (tycho_int i = 0; i < TY_ALEN(x); i++) h = h * UINT64_C(1099511628211) ^ tycho_si_hash(d[i]);
     return h;
 }
 uint64_t tycho_arr_str_hash_det(TychoArrStr x) {
     uint64_t h = TYCHO_HASH_DET_K0;
-    for (tycho_int i = 0; i < x.len; i++) h = h * UINT64_C(1099511628211) ^ tycho_si_hash_det(x.data[i]);
+    char **d = TY_ADATA(char *, x);
+    for (tycho_int i = 0; i < TY_ALEN(x); i++) h = h * UINT64_C(1099511628211) ^ tycho_si_hash_det(d[i]);
     return h;
 }
 
@@ -3951,25 +4025,28 @@ void tycho_map_if_recycle(Arena *a, TychoMapIF m) {
  * by folding tycho_str_concat -- O(n^2) in piece count, fine for a debug print. */
 char *tycho_arr_int_str(Arena *a, TychoArrInt xs) {
     char *r = tycho_str_from_c(a, "[");
-    for (tycho_int i = 0; i < xs.len; i++) {
+    tycho_int *d = TY_ADATA(tycho_int, xs);
+    for (tycho_int i = 0; i < TY_ALEN(xs); i++) {
         if (i) r = tycho_str_concat(a, r, tycho_str_from_c(a, ", "));
-        r = tycho_str_concat(a, r, tycho_int_to_str(a, xs.data[i]));
+        r = tycho_str_concat(a, r, tycho_int_to_str(a, d[i]));
     }
     return tycho_str_concat(a, r, tycho_str_from_c(a, "]"));
 }
 char *tycho_arr_float_str(Arena *a, TychoArrFloat xs) {
     char *r = tycho_str_from_c(a, "[");
-    for (tycho_int i = 0; i < xs.len; i++) {
+    double *d = TY_ADATA(double, xs);
+    for (tycho_int i = 0; i < TY_ALEN(xs); i++) {
         if (i) r = tycho_str_concat(a, r, tycho_str_from_c(a, ", "));
-        r = tycho_str_concat(a, r, tycho_float_to_str(a, xs.data[i]));
+        r = tycho_str_concat(a, r, tycho_float_to_str(a, d[i]));
     }
     return tycho_str_concat(a, r, tycho_str_from_c(a, "]"));
 }
 char *tycho_arr_str_str(Arena *a, TychoArrStr xs) {
     char *r = tycho_str_from_c(a, "[");
-    for (tycho_int i = 0; i < xs.len; i++) {
+    char **d = TY_ADATA(char *, xs);
+    for (tycho_int i = 0; i < TY_ALEN(xs); i++) {
         if (i) r = tycho_str_concat(a, r, tycho_str_from_c(a, ", "));
-        r = tycho_str_concat(a, r, xs.data[i]);   /* string element: raw (str is identity) */
+        r = tycho_str_concat(a, r, d[i]);   /* string element: raw (str is identity) */
     }
     return tycho_str_concat(a, r, tycho_str_from_c(a, "]"));
 }

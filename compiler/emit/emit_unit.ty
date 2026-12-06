@@ -360,7 +360,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
         if len(sn) > 0 and _cidx(&cs, sn) < 0:
             push(cs.cnames, sn)
             push(cs.ctypes, "int")
-            push(cs.ccode, "((" + _vcname(&cs, cs.fds[fi].pnames[j]) + ").len)")
+            push(cs.ccode, "TY_ALEN(" + _vcname(&cs, cs.fds[fi].pnames[j]) + ")")
     sfb := cs.fnbase
     cs.ascope = []string
     cs.loopdepth = 0

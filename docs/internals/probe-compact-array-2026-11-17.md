@@ -163,3 +163,34 @@ before/after model.
 
 Not measured here: the bench suite memory rows (`bench/suite.py`) need the real
 emitter.
+
+## Part 2 design (not implemented)
+
+Zero-copy array slice views, to satisfy probe condition 1. Part 1 shipped the
+compact descriptor with today's slice-copy semantics; nothing below is written
+yet.
+
+- Per-kind **view type**: `typedef struct { T *data; tycho_int len; } TychoArrViewK;`
+  (16 bytes, data first so `{}`/`{0}` is NULL/0).
+- **Read-only array parameters** (`fn f(xs: [T])`) and function-pointer/callback
+  parameter types use the view type, not the owning descriptor. An owning value
+  converts at the call site: `(TychoArrViewK){ TY_ADATA(T, xs), TY_ALEN(xs) }`.
+- **`inout` parameters** and all **returns** stay owning (`TychoArrHdr *`).
+- A `vview` flag on parameter/type records drives `_cty`, call-site conversion,
+  and `_copy`.
+- A **slice expression** yields a view `{data + lo, hi - lo}` (bounds-checked),
+  with no allocation. Binding it to a `let`/field/return/push site performs
+  `_copy` view -> owning (the existing `_copy` call sites become the conversion
+  points).
+- `len`, index (elided and checked), for-in, `_eq`, `_hash`, `_str`, `_recycle`,
+  FFI array parameters, and `to_bytes`/`from_bytes` must accept both shapes:
+  owning values pass through `TY_ALEN`/`TY_ADATA`; views are a distinct C type,
+  so the emitter picks the right expression at each site.
+- `TYCHOC_NO_ARRAY_VIEW` is optional: only if it can be done without a second
+  runtime build; otherwise gate by measurement + full tests, like Part 1.
+- Update `docs/reference/arrays-slices.md` only in Part 2, restoring the
+  documented zero-copy guarantee.
+- Acceptance: `make check-fast`, `make test`, `make corelib`, `make ffi`,
+  `make conc`, `make ilp32`, `make fixpoint-check`, `make bootstrap-check`, plus
+  slice-heavy RSS/time rows showing the temporary copy is gone and
+  `docs/reference/arrays-slices.md` matching behaviour.

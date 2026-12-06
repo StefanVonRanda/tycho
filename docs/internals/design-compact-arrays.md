@@ -478,7 +478,9 @@ accesses and the new header type at once. The working sequence is:
    -o /tmp/compact/stage2`. Stage 2 is the first fully new compiler.
 5. Stage 2 runs the hand fixture, then regenerates the bootstrap:
    `/tmp/compact/stage2 compiler/main.ty --runtime runtime/tycho_rt.c
-   --emit-c -o bootstrap/tycho_compiler.c`.
+   --emit-c -o bootstrap/tycho_compiler` (the driver appends `.c`; naming the
+   output `bootstrap/tycho_compiler.c` writes `tycho_compiler.c.c` and leaves
+   the checked-in file untouched).
 6. `make bootstrap-check` (the checked-in C builds and emits itself
    byte-for-byte, `scripts/bootstrap_check.sh`) and `make fixpoint-check`
    (`scripts/fixpoint_check.sh`), then `make tychoc1` and the full gate in
