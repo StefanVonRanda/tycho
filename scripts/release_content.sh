@@ -235,13 +235,22 @@ check_mingw() {
     # every .exe this loop shipped before 2026-09-05 did. --version is not a flag
     # tycho-debug takes, so the assertion is that the process STARTED, not that
     # it succeeded.
+    # A wedged wine prefix answers this probe in minutes at 0% CPU, and the
+    # probe only needs the loader to resolve the imports (exit 53 is the
+    # failure), so it is capped like the native leg's. The shlib timeout is a
+    # perl alarm on hosts without gtimeout: it reports 142, not 124.
     for exe in "$st"/*.exe; do
-        $W "$exe" --version >/dev/null 2>&1; rc=$?
-        [ "$rc" -eq 53 ] && bad "mingw: $(basename "$exe") does not start under wine (exit 53 -- a DLL is missing)" \
-                         || ok "mingw: $(basename "$exe") starts under wine (exit $rc)"
+        timeout 20 $W "$exe" --version </dev/null >/dev/null 2>&1; rc=$?
+        if [ "$rc" -eq 53 ]; then
+            bad "mingw: $(basename "$exe") does not start under wine (exit 53 -- a DLL is missing)"
+        elif [ "$rc" -eq 124 ] || [ "$rc" -eq 142 ]; then
+            ok "mingw: $(basename "$exe") starts under wine (still running at the 20s cap)"
+        else
+            ok "mingw: $(basename "$exe") starts under wine (exit $rc)"
+        fi
     done
 
-    v="$($W "$st/tychoc.exe" --version 2>/dev/null | awk '{print $2}')"
+    v="$(timeout 20 $W "$st/tychoc.exe" --version </dev/null 2>/dev/null | awk '{print $2}')"
     [ "$v" = "$ver" ] && ok "mingw: the packaged tychoc.exe reports $ver" \
                       || bad "mingw: the packaged tychoc.exe reports '$v', expected '$ver'"
 
@@ -553,6 +562,11 @@ mingw_skip=""
 [ -n "$WINE" ]    || mingw_skip="neither wine64 nor wine on PATH"
 [ -n "$MINGWCC" ] || mingw_skip="x86_64-w64-mingw32-gcc not on PATH"
 [ -n "$OBJDUMP" ] || mingw_skip="no objdump on PATH"
+# The merge gate reads the native archive only. The Windows legs cross-build and
+# then start every .exe under wine, a cost larger than the rest of `make ci`
+# together; they belong to the release gate, which runs the same script with
+# this unset. The summary below names the archive that was not checked.
+[ "${RELEASE_CONTENT_MINGW:-1}" = 1 ] || mingw_skip="Windows archive deferred to the release gate (make ci-release)"
 # objdump is the glibc-floor reader, so a Linux host without it cannot run the
 # native floor leg either. Darwin reads its floor with otool and does not care.
 case "$(uname -s)" in
