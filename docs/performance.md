@@ -82,11 +82,13 @@ written and the array is not grown. Interleaved A/B against `ab525d27`
 
 | row | main ms | branch ms | ratio | verdict |
 | --- | ---: | ---: | ---: | --- |
-| winagg/winagg_count | 105.2 | 120.4 | 1.145 | waived, ceiling 1.20 |
-| invindex/invindex_exact | 339.3 | 394.2 | 1.162 | waived, ceiling 1.25 |
+| winagg/winagg_count | 105.2 | 120.4 | 1.145 | regression, recorded below |
+| invindex/invindex_exact | 339.3 | 394.2 | 1.162 | regression, recorded below |
 
-The other fourteen rows are unchanged beyond noise; the largest non-waived
+The other fourteen rows are unchanged beyond noise; the largest remaining
 ratio was `window` 1.087, which does not beat the second-fastest test. A
+second run of the same command at the merge gate measured 1.150 and 1.189 for
+the two rows, with the other fourteen still under the rule. A
 parent-only A/B (`BASE=2d6e55e6`, the commit before the projection hoist) is
 16/16 ok: `winagg` 116.1 → 115.7 ms (0.996), `invindex` 396.8 → 400.0 ms
 (1.008). The hoist changes `invindex`'s C by the intended cursor lines plus one
@@ -96,11 +98,26 @@ posting-list read. Substituting the second projected field would need a bounds
 proof the loop does not have: `j < len(freqs)` does not bound `docs`, which
 stays on the checked get.
 
-`bench/ab.py` keeps the 1.05 rule. The two rows are bounded exceptions in
-`bench/waivers.txt`, keyed to base `ab525d27`, with the owner's approval; a
-different base or a ratio above the ceiling still fails. `make ci` and the push
-hook compare the pushed tip with its parent, so they do not measure this
-cumulative cost; `BASE=origin/main` is the run that does.
+The profile says that cost is memory latency, not extra work. On `winagg_count`
+the branch retires 1.1% fewer instructions (2.133B against 2.157B) but 16.7%
+more cycles (574M against 492M) and takes 18% more L1-dcache load misses (73.8M
+against 62.5M); dTLB misses fall from 21.9k to 4.4k. Cycle attribution is
+unchanged — `main` ~55%, `mapM0_find` ~33%, `mapM1_find` ~8% — so no helper is
+at fault. Every array access behind the 8-byte handle is one more dependent
+load than the old inline descriptor's fields, and this benchmark does 10M
+pushes through map-projected arrays. No peephole removes that load; buying it
+back means inlining `len`/`cap` into the value, which is the 24-byte descriptor
+phase 3.1 replaced.
+
+So there is no waiver. `bench/ab.py` applies the 1.05 rule to every row, and
+`BASE=origin/main` fails these two until this branch merges. The regression is
+recorded as the price of the uniform 8-byte array value the FFI track is built
+on, with suite RSS flat (above) and the other fourteen rows unmoved. The merge
+moves the baseline: once `origin/main` carries the descriptor, the same A/B
+compares it against itself, and any later change that pushes either row above
+1.05 fails against the new base. `make ci` and the push hook compare the pushed
+tip with its parent, so they do not measure this cumulative cost;
+`BASE=origin/main` is the run that does.
 
 ## A real program at flat memory
 

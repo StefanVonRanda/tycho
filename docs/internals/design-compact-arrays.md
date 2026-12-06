@@ -563,8 +563,13 @@ workloads, and `struct3`) in `docs/performance.md`.
   nor the index is written and the array is not grown. The `while` sugar passes
   no post, so its projections keep the checked get. The pass changes no program
   output and is pinned by `tests/projection_cursor.sh`. The residual `invindex`
-  cost is in the map/string passes, not the posting-list read;
-  `docs/performance.md` records the measurement and the bounded waiver.
+  cost is in the map/string passes, not the posting-list read. `perf stat`
+  against `ab525d27` shows the branch retiring 1.1% fewer instructions but 16.7%
+  more cycles and taking 18% more L1 load misses on `winagg_count`: the extra
+  dependent load behind the handle, not added work. Buying it back means
+  inlining `len`/`cap` into the value, which is the representation this phase
+  replaces, so the cost is recorded and not waived; `docs/performance.md`
+  carries the table and the trade.
 
 ## Appendix A: the 16-byte view ABI (follow-up, not phase 3.1)
 

@@ -4,8 +4,8 @@
 # worktree and cached as build/ab/<sha>/. NEW_TYCHOC=/BASE_TYCHOC= compare two
 # prebuilt compilers. RUNS= pairs (default 7, min 3). FAIL: median NEW/BASE > 1.05 AND
 # 2nd-fastest NEW / 2nd-slowest BASE > 1.05 too: the slowdown beats the noise even
-# with one outlier allowed on each side. Owner-reviewed exceptions live in
-# bench/waivers.txt, keyed to the base they were measured against.
+# with one outlier allowed on each side. There are no exceptions: a recorded
+# regression still prints FAIL.
 import os, shutil, statistics, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 
@@ -16,25 +16,8 @@ BENCHES = ["prongB/arr_pipeline", "prongB/iter_transform", "prongB/dispatch",
            "invindex/invindex_exact", "conc/mandelbrot", "lru/lru", "gcscan/gcscan",
            "latency/latency", "interp/interp", "conc/parreduce"]
 RUNS = int(os.environ.get("RUNS", "7"))
-WAIVERS = Path(__file__).resolve().parent / "waivers.txt"
 git = lambda *a: sp.run(["git", "-C", str(ROOT), *a], check=True,
                         capture_output=True, text=True).stdout.strip()
-
-def waivers(base_sha):
-    out = {}
-    if not WAIVERS.exists():
-        return out
-    for n, line in enumerate(WAIVERS.read_text().splitlines(), 1):
-        line = line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        f = line.split(None, 4)
-        if len(f) != 5:
-            raise SystemExit(f"bench-ab: waivers.txt:{n}: need row base ceiling date reason")
-        row, base, ceiling, _date, _reason = f
-        if base_sha and base_sha.startswith(base):
-            out[row] = float(ceiling)
-    return out
 
 def base_compiler():
     if os.environ.get("BASE_TYCHOC"):
@@ -79,11 +62,7 @@ if sys.platform.startswith(("win", "msys", "cygwin")):
     sys.exit(0)
 new = Path(os.environ.get("NEW_TYCHOC") or ROOT / "tychoc1").resolve()
 base = base_compiler()
-waived = waivers(base.parent.name)
 print(f"bench-ab: NEW {new}\n          BASE {base}\n          {RUNS} interleaved pairs per bench")
-if waived:
-    print("bench-ab: owner-reviewed waivers for this base: " +
-          ", ".join(f"{k} <= {v:.2f}" for k, v in waived.items()), flush=True)
 print(f"{'bench':26s} {'base ms':>9s} {'new ms':>9s} {'ratio':>6s}  verdict")
 bad = 0
 with tempfile.TemporaryDirectory() as T:
@@ -100,8 +79,6 @@ with tempfile.TemporaryDirectory() as T:
         r = mn / mb
         v = ("FAIL output differs" if ob != on else
              "FAIL" if r > 1.05 and sorted(tn)[1] / sorted(tb)[-2] > 1.05 else "ok")
-        if v == "FAIL" and name in waived and r <= waived[name]:
-            v = f"WAIVED <= {waived[name]:.2f}"
         bad += v.startswith("FAIL")
         print(f"{name:26s} {mb*1000:9.1f} {mn*1000:9.1f} {r:6.3f}  {v}", flush=True)
 print(f"bench-ab: {'FAILED' if bad else 'ok'} ({bad} of {len(BENCHES)} slower beyond noise)")
