@@ -2,6 +2,8 @@
 # the displaced buffers, and a local aliased into the old value survives the
 # recycle. A reslice stored back into the field is a fresh array, so the
 # displaced one is reclaimed too -- the shape Urani's console grew on.
+# FRICTION 277: an inline temporary pushed into a [string] field builds in the
+# statement scratch, so 4x the iterations take no more OS blocks.
 package main
 
 struct S:
@@ -19,8 +21,13 @@ fn step(s: inout S, k: int):
     a := "a" + str(k)
     b := "b" + str(k)
     s.lines = [a, b]              # replace a [string] field
-    line := "line " + str(k)      # bind first: an inline temp in a push leaks
-    push(s.lines, line)
+    # Inline temporaries in a push: the array COPIES its element, so the value
+    # and every transient it allocates belong in the statement scratch, not the
+    # array's owner (FRICTION 277).
+    push(s.lines, "line " + str(k))
+    push(s.lines, f"fstr {k}")
+    if s.lines[len(s.lines) - 2] != "line " + str(k) or s.lines[len(s.lines) - 1] != f"fstr {k}":
+        println("BAD-PUSH")
     if len(s.lines) > 2:
         s.lines = s.lines[len(s.lines) - 2:]   # displaced array is reclaimed
     if a != "a" + str(k) or b != "b" + str(k):

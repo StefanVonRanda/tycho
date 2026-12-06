@@ -1021,21 +1021,25 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
             cs.want = _elem(rt)
         elif _is_soa(rt):
             cs.want = _selem(&cs, rt)
-        # Only when the ARRAY itself lives in the innermost scratch: pushing a
-        # scratch-built value into a longer-lived array leaves it dangling at
-        # the next arena_reset, and _shares cannot see that (examples/json.ty
-        # read ["arena","arena"] for ["systems","arena"]).
-        # Build the pushed value in the ARRAY'S OWN arena, not in &_scope. The
-        # two die together, so it cannot dangle at a reset the way a
-        # scratch-built value pushed into a longer-lived array did
-        # (examples/json.ty read ["arena","arena"] for ["systems","arena"]),
-        # and it is strictly tighter than the function arena: prongB dispatch
-        # built 2000x2000 closure envs in &_scope and freed none until main
-        # returned.
+        # A scratch-built value pushed into a longer-lived array dangles at the
+        # next arena_reset, and _shares cannot see that (examples/json.ty read
+        # ["arena","arena"] for ["systems","arena"]). So build the pushed value
+        # in the ARRAY'S OWN arena, not in &_scope: the two die together, and it
+        # is strictly tighter than the function arena -- prongB dispatch built
+        # 2000x2000 closure envs in &_scope and freed none until main returned.
+        #
+        # EXCEPT a `[string]` element: tycho_arr_str_push COPIES it into the
+        # owner, so building it there buys no elision while every intermediate
+        # it allocates lands there too -- `push(xs, "line " + str(k))` kept each
+        # str(k) buffer until the owner died, and an f-string or `f(str(k))` did
+        # the same (FRICTION 277). Build it, intermediates and all, in the
+        # innermost scratch, which the statement or loop iteration frees, and
+        # let the helper copy the finished string out.
         va := _ownerof(&cs, args[0])
+        strscr := va != _curown(&cs) and _is_arr(rt) and _elem(rt) == "string"
         vc := ""
         vt := ""
-        if va == _curown(&cs):
+        if va == _curown(&cs) or strscr:
             vc, vt = _ex_cur(&cs, args[1])
         else:
             sav3 := cs.arena
@@ -1091,6 +1095,9 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
                 _arrf(&cs, et, "_reserve") + "(" + ow + ", " + pa + ", " + pcap + "); } memcpy(" + pa + "->data + " +
                 pa + "->len, " + pb + ", (size_t)" + pn + "); " + pa + "->len = " + pneed + "; } " + fsy1 + "}))"), "void")
         mv := _canmove_push(&cs, args[0], args[1], et)
+        if strscr:
+            # the value sits in the scratch, not the owner: it must be copied
+            mv = false
         # A CONSTRUCTED value needs the copy as much as a place does: its
         # interior strings/arrays were allocated in the caller's temporary
         # scope, and pushing the struct by value leaves them dangling once that

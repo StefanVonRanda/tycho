@@ -103,6 +103,9 @@ buffer was actually freed:
   A string-bearing store now recycles only through a caller-owned (`_ina_`)
   place and only in a function with no value heap parameter
   (`emit_stmt.ty@_val_heap_param`); non-string values keep their previous reach.
+  That guard indexed `cs.fds` with `cs.cf`, which is the current FILE index, so
+  a file whose `fds[file]` took a heap parameter disabled recycling for every
+  store in it; it now reads `C.cfi` (measured in entry 277).
 
 A slice RHS counts as fresh in `_store_fresh`, so `o.lines = o.lines[n:]`
 recycles the displaced window; that path was also copying an array slice TWICE
@@ -125,7 +128,8 @@ every iteration, checking the aliased locals byte-for-byte;
 
 **Still open:** a one-element array's 8-byte buffer is still refused (the
 free-list node is 16; lowering the floor to 8 corrupted the self-host, above).
-An inline temporary in a push is a separate leak (entry 277). The cost of
+An inline temporary in a `[string]` push is closed in entry 277; a composite
+element's inline member still leaks there. The cost of
 `a = b` and `x = []T` is now documented operationally -- the displaced value is
 recycled when it is string-plain -- but the copy on assignment is still paid,
 and there is no cost-model statement of it.
@@ -140,19 +144,45 @@ the arena (the displaced array is recycled, pinned above), though it still
 copies the window: element writes plus `arrays.truncate` avoid that copy and
 remain the preferred shape.
 
-### 277. An inline temporary in a push leaks its intermediate allocation — **OPEN** (found pinning 274)
+### 277. An inline temporary in a push leaks its intermediate allocation — **PARTLY CLOSED 2026-12-06** (found pinning 274)
 
-`push(xs, "line " + str(k))` evaluates the value in the array's OWN arena (the
-push emitter moves it there so the value cannot dangle), and the final string is
-adopted by `push_move`. The intermediates in that expression -- the `str(k)`
-string and the concat input -- are dead the moment the concat returns, but
-nothing recycles them: a `[string]` field pushed once per iteration and resliced
-to a bounded window grew 6 OS blocks at 20k steps and 21 at 80k. Binding the
-line first (`line := "line " + str(k)`; `push(xs, line)`) builds it in the
-loop's reset-per-iteration scratch and is flat (2 blocks at both sizes, both
-compilers), which is the workaround. A fix has to track the push expression's
-temporaries and release them after the store without moving the final value out
-of the array's arena.
+> Pinned-by: sh tests/field_string_recycle_scale.sh
+
+`push(xs, "line " + str(k))` evaluated the whole value in the array's OWN
+arena (the push emitter moved it there so the value cannot dangle), and the
+final string was adopted by `push_move`. The intermediates that expression
+allocates -- the `str(k)` string and the concat input -- are dead the moment
+the concat returns, but nothing recycled them: a `[string]` field pushed once
+per iteration and resliced to a bounded window grew 6 OS blocks at 20k steps
+and 21 at 80k. Binding the line first (`line := "line " + str(k)`;
+`push(xs, line)`) builds it in the loop's reset-per-iteration scratch and is
+flat, which was the workaround this entry used to prescribe.
+
+A `[string]` element is COPIED into the array by `tycho_arr_str_push`, so
+evaluating it in the owner bought no elision at all. The push emitter now
+builds a `[string]` value -- and every intermediate it allocates -- in the
+innermost scratch (`emit_call.ty@_builtin`, the `strscr` branch) and refuses the
+move, so the helper copies the finished string into the owner and the scratch
+dies with the statement or loop iteration. Three shapes hold 2 OS blocks at
+20k and at 80k under both compilers: `"line " + str(k)` (6/21 before),
+`f"line {k}"` (6/21) and `tag(str(k))` returning a concat (50/197).
+
+Isolating this leak exposed a defect in the committed 274 guard.
+`_val_heap_param` read `cs.fds[cs.cf]`, but `cs.cf` is the current FILE index,
+so it inspected whatever function sat at that slot; a file whose `fds[file]`
+took a `string` parameter by value disabled string-field recycling for every
+store in it. Adding `fn tag(x: string) -> string` made `push(xs, tag("lit"))`
+-- no str(k), no concat -- grow 45 OS blocks at 20k and 177 at 80k. `C.cfi`
+now carries the fds index of the function being emitted, set in `_fnbody`;
+that shape is 2 blocks at both sizes (commit `9d5d8086`).
+
+**Still open: a composite element.** `push(rs, R("a" + str(k)))` into a `[R]`
+field builds the struct literal in the array's owner and leaks the same way --
+36 OS blocks at 20k against 138 at 80k. It cannot reuse the `[string]` fix as
+it stands: the generated `_push` stores the struct by value without copying its
+heap members, so a member built in the scratch would dangle at the reset.
+Closing it needs an owning push that copies the element's buffers into the
+array's arena first.
 
 ## Closed
 

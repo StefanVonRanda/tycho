@@ -1,7 +1,8 @@
 #!/bin/sh
 # FRICTION 274, compiler side: replacing a string field, a [string] field and
 # a field with a reslice of itself every iteration reclaims the displaced
-# buffers -- 4x the iterations take no more OS blocks.
+# buffers -- 4x the iterations take no more OS blocks. Includes the FRICTION
+# 277 shapes: inline `"line " + str(k)` and f-string pushes.
 set -eu
 cd "$(dirname "$0")/.."
 t="$(mktemp -d)"
