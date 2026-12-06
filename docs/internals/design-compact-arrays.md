@@ -426,8 +426,9 @@ buffer, which is exactly what the pair ABI already promises.
 `bootstrap/tycho_compiler.c` is generated C, and the runtime is embedded in
 every generated file (`Makefile:37-44`). The checked-in bootstrap mentions
 `TychoArr` on **5,974 lines** (measured with `grep -c`; the probe's "over
-1,400" undercounts), of which 2,024 are `TychoArrK0` and 1,784 are
-`TychoArrStr`. The bootstrap's own arrays use the old ABI until it is
+1,400" undercounts), and the identifiers occur 2,024 times as `TychoArrK0`
+and 1,784 times as `TychoArrStr` (measured with `grep -o | wc -l`). The
+bootstrap's own arrays use the old ABI until it is
 regenerated.
 
 `TYCHOC_NO_COMPACT_ARRAY` is not practical, for the reason the probe gives:
