@@ -140,7 +140,7 @@ fn _uns_b(b: [ast.Stmt], iv: string, arr: string) -> bool:
 # src/tychoc.c@for3_elidable_arr -- the loop variable and the array it indexes,
 # or two empty strings. init `i := 0` with no value-if tail, cond `i < len(A)`,
 # post exactly `i += 1`, and a body that survives _uns_b.
-fn _for3_elide(ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (string, string):
+fn _for3_elide(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (string, string):
     no := ("", "")
     if not _elision_on() or len(b) == 0:
         return no
@@ -172,6 +172,13 @@ fn _for3_elide(ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (string, string)
                         return no
                     match args[0]:
                         ast.Name(l4, an): arr = an
+                        ast.Field(l4, kf, f4):
+                            # a projection cursor is opened only after the full
+                            # read-only proof in _fuse_open, so its presence
+                            # licenses the elision
+                            arr = _path_key(args[0])
+                            if len(arr) == 0 or _fuse_idx(&cs, arr) < 0:
+                                return no
                         _: return no
                 _: return no
         _: return no
@@ -236,12 +243,40 @@ fn _brep_text(cs: inout C) -> string:
         out = out + "fn " + f + ":\n" + rows[f] + "  " + f + ": " + str(nk[f]) + " kept, " + str(ne[f]) + " elided\n"
     return out
 
+# A projection place `base[i].field` with a plain array name and a plain
+# index name. `$` cannot occur in an identifier, so a projection key never
+# collides with a plain array name.
+fn _path_parts(e: ast.Expr) -> (string, string, string):
+    match e:
+        ast.Field(l, k, f):
+            if len(k) == 1:
+                match k[0]:
+                    ast.Index(l2, ix):
+                        if len(ix) == 2:
+                            match ix[0]:
+                                ast.Name(l3, r):
+                                    match ix[1]:
+                                        ast.Name(l4, i): return (r, i, f)
+                                        _: pass
+                                _: pass
+                    _: pass
+        _: pass
+    return ("", "", "")
+
+fn _path_key(e: ast.Expr) -> string:
+    match e:
+        ast.Name(l0, n0): return n0
+        _: pass
+    r, i, f := _path_parts(e)
+    if len(r) == 0:
+        return ""
+    return "$" + r + "[" + i + "]." + f
+
 fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
-    bn := ""
+    bn := _path_key(base)
+    if len(bn) == 0:
+        return false
     ix := ""
-    match base:
-        ast.Name(l, n): bn = n
-        _: return false
     match idx:
         ast.Name(l, n): ix = n
         _: return false

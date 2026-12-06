@@ -983,12 +983,11 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
         c, t := _ex(&cs, args[0])
         return (_tostr(&cs, c, t), "string")
     if n == "len" and len(args) == 1:
-        match args[0]:
-            ast.Name(l0, n0):
-                fi0 := _fuse_idx(&cs, n0)
-                if fi0 >= 0:
-                    return (cs.fuid[fi0] + "l", "int")
-            _: pass
+        k0 := _path_key(args[0])
+        if len(k0) > 0:
+            fi0 := _fuse_idx(&cs, k0)
+            if fi0 >= 0:
+                return (cs.fuid[fi0] + "l", "int")
         c, t := _ex_view(&cs, args[0])
         if t == "string" or t == "bytes":
             return ("tycho_str_len(" + c + ")", "int")

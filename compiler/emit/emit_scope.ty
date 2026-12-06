@@ -490,6 +490,27 @@ fn _fuse_names(b: [ast.Stmt], out: inout [string]):
         for sb in _stmt_bs(st):
             _fuse_names(sb, &out)
 
+fn _fuse_add_path(out: inout [ast.Expr], e: ast.Expr):
+    k := _path_key(e)
+    if len(k) == 0:
+        return
+    for x in out:
+        if _path_key(x) == k:
+            return
+    push(out, e)
+
+fn _fuse_paths_e(e: ast.Expr, out: inout [ast.Expr]):
+    _fuse_add_path(&out, e)
+    for c in ast.kids(e):
+        _fuse_paths_e(c, &out)
+
+fn _fuse_paths_b(b: [ast.Stmt], out: inout [ast.Expr]):
+    for st in b:
+        for e in _stmt_es(st):
+            _fuse_paths_e(e, &out)
+        for sb in _stmt_bs(st):
+            _fuse_paths_b(sb, &out)
+
 fn _stmt_es(s: ast.Stmt) -> [ast.Expr]:
     match s:
         ast.ExprStmt(l, k2): return k2
@@ -720,6 +741,63 @@ fn _fuse_open(cs: inout C, b: [ast.Stmt], ind: string, guard: [ast.Expr], post: 
         push(cs.fuel, et)
         push(cs.fuw, wr)
         opened = opened + 1
+    # A read-only projection uses the same escape proof as a plain name: the
+    # root keeps its fused cursor and neither the root nor the index name is
+    # written anywhere in the loop, so the index stays loop-invariant. Only a
+    # for's post can prove that for the loop's own index; other shapes pass [].
+    if len(post) > 0:
+        pc := []ast.Expr
+        for ge in guard:
+            _fuse_paths_e(ge, &pc)
+        _fuse_paths_b(b, &pc)
+        for pe in pc:
+            key := _path_key(pe)
+            if len(key) == 0 or _fuse_idx(&cs, key) >= 0:
+                continue                   # an enclosing loop already cached it
+            root, ix, fld := _path_parts(pe)
+            ri := _fuse_idx(&cs, root)
+            if ri < 0:
+                continue                   # root was refused: do not weaken its proof
+            if not _read_ok_b(b, root) or not _read_ok_b(post, root):
+                continue
+            if not _read_ok_b(b, ix) or not _read_ok_b(post, ix):
+                continue
+            okg := true
+            for ge in guard:
+                if not _read_ok_e(ge, root) or not _read_ok_e(ge, ix):
+                    okg = false
+            if not okg:
+                continue
+            rt := _vtype(&cs, root)
+            if not _is_arr(rt) or not _is_struct(_elem(rt)):
+                continue
+            si := _sidx(&cs, _tname(_elem(rt)))
+            if si < 0:
+                continue
+            fj := -1
+            for j := 0; j < len(cs.sds[si].fnames); j += 1:
+                if cs.sds[si].fnames[j] == fld:
+                    fj = j
+            if fj < 0 or fj >= len(cs.sds[si].ftypes) or fj >= len(cs.sds[si].fcaps):
+                continue
+            ft := cs.sds[si].ftypes[fj]
+            if not _is_arr(ft) or cs.sds[si].fcaps[fj] > 0:
+                continue                   # only a growable spine has a cursor ABI
+            rc := cs.fuid[ri]
+            ic := _vcname(&cs, ix)
+            if len(rc) == 0 or len(ic) == 0:
+                continue
+            et := _elem(ft)
+            id := _fresh(&cs, "_fd")
+            ect := _cty(&cs, et)
+            at := "(" + rc + "[" + ic + "]).f_" + fld
+            out = out + ind + ect + " *" + id + " = TY_ADATA(" + ect + ", " + at +
+                "); tycho_int " + id + "l = TY_ALEN(" + at + ");\n"
+            push(cs.fua, key)
+            push(cs.fuid, id)
+            push(cs.fuel, et)
+            push(cs.fuw, false)
+            opened = opened + 1
     return (out, opened)
 
 fn _fuse_close(cs: inout C, opened: int, ind: string) -> string:

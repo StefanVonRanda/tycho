@@ -516,7 +516,7 @@ fn _presize_pair(cs: inout C, prev: ast.Stmt, s: ast.Stmt) -> string:
                 ast.For3(l3, ip, c, b):
                     if _pushn_b(b, n) == 0:
                         return ""
-                    ev, ea := _for3_elide(ip, c, b)
+                    ev, ea := _for3_elide(&cs, ip, c, b)
                     if len(ea) > 0 and ea != n and _is_arr(_vtype(&cs, ea)):
                         return _arrf(&cs, _elem(dt), "_reserve") + "(" +
                             _ownerof(&cs, ast.Name(l, n)) + ", &(" + _vcname(&cs, n) +

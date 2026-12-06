@@ -820,7 +820,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             push(cs.lmark, _mark(&cs))
             cs.arena = "&" + id3
             # `for i := 0; i < len(A); i += 1:` proves A[i] in range for the body
-            ev3, ea3 := _for3_elide(ip, c, b)
+            ev3, ea3 := _for3_elide(&cs, ip, c, b)
             if len(ea3) > 0:
                 push(cs.elv, ev3)
                 push(cs.ela, ea3)
