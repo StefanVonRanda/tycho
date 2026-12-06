@@ -287,18 +287,22 @@ ordinary array value, so its cost depends entirely on what you do with it:
 import "core:arrays"
 
 xs := [10, 20, 30, 40, 50]
-print(str(arrays.sum(xs[1:4])))   # passed to a read-only param: a ZERO-COPY view -> 90
-_mid := xs[1:4]                    # stored: a deep copy, owning its own buffer
+print(str(arrays.sum(xs[1:4])))   # a slice argument: the elements are copied, then read -> 90
+_mid := xs[1:4]                    # stored: also a deep copy, owning its own buffer
 ```
 
-Passing a slice to a function that only reads its parameter **costs nothing** — it
-reads directly from `xs`'s storage, the same borrow an ordinary
-array argument already is. But the moment you **store** a slice, **return** it, or **push**
-it somewhere, it deep-copies into an owning array, so value semantics still holds: mutating
-`xs` afterward never touches the stored copy. A slice can never outlive the array it
-came from. Slices work on
-every array type and compose (`xs[1:5][1:3]`). One rule to remember: you cannot pass a slice
-of `xs` and a `inout` of `xs` to the same call, since the `inout` could reallocate the viewed buffer.
+Passing a **whole** array to a function that only reads its parameter **costs
+nothing** — the callee borrows `xs`'s buffer. A **slice** argument is different:
+`xs[a:b]` builds an owning sub-array and copies its elements, both when it is
+passed to a read-only parameter and when it is stored. The zero-copy slice view
+that earlier revisions of this page described is not implemented;
+[design-compact-arrays.md](../internals/design-compact-arrays.md) records the
+emitted-C evidence and tracks the view as a follow-up (its Appendix A). Value
+semantics is unaffected either way: a stored or passed slice owns its buffer, so
+mutating `xs` afterward never touches it, and a slice cannot dangle. Slices work
+on every array type and compose (`xs[1:5][1:3]`, which copies twice). One rule
+to remember: you cannot pass a slice of `xs` and a `inout` of `xs` to the same
+call, since the `inout` could reallocate `xs`'s buffer.
 A string slice `s[a:b]` takes the same forms — but its bounds **clamp** instead of
 aborting — and follows the same view rule: passed straight to a function it is a zero-copy view of `s`, and stored,
 returned, pushed or bound to a name it copies into a fresh substring. `for part in split(s, sep)`

@@ -159,7 +159,7 @@ fn main():
 | build in loop, return | value escapes scope | deep copy up, or build-in-parent (opt.) |
 | push scratch value into outer array | element outlives iteration | safe: push *copies* into outer arena |
 | `a[i] = someString` | old element becomes garbage | sound; wasted-in-arena, bounded by `a`'s life |
-| array slice `xs[a:b]` | view aliases parent buffer | safe: a view only as a read-only arg (zero-copy borrow, like any array param); storing/returning/pushing it deep-copies, so it is non-storable. A slice + a `inout` of the same var in one call is rejected. |
+| array slice `xs[a:b]` | owning copy; aliases nothing | safe: passing a slice to a read-only parameter copies its elements today, and storing/returning/pushing it is the same copy, so value semantics holds. The zero-copy view is a follow-up ([design-compact-arrays.md](design-compact-arrays.md), Appendix A). A slice + a `inout` of the same var in one call is still rejected. |
 | substring | view would alias parent buffer | **substr is a copy** (owns its bytes); no aliasing string views (a string slice can't be NUL-terminated) |
 | recursive/graph types | would need pointers | not allowed; use array + indices |
 | return a reference to a local | classic dangling | **inexpressible** — no reference type exists |

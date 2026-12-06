@@ -109,6 +109,16 @@ it. There are two ways out:
 
 Option 1 is the right one, and it is most of the design work.
 
+**Erratum (2026-12-06): the premise above is wrong for array slices.** The
+emitted C for `first(xs[1:4])` is
+`h_first(_parent, tycho_arr_int_copy(&_t, ({ ... (TychoArrInt){ _sv1.data + _lo1, _hi1 - _lo1, 0 }; })))`,
+not a view: the slice expression builds `{data + lo, hi - lo, 0}` and the next
+line copies it (`compiler/emit/emit_expr.ty:459-464`). Compact arrays can
+therefore preserve current behaviour with no view type, by copying the slice
+argument. The erratum and the resulting decision are in
+[design-compact-arrays.md](design-compact-arrays.md) §1; the view is a separate
+follow-up there (Appendix A).
+
 **FFI POD-array crossing.** This is easy. A `[T]` of a scalar or POD struct
 already crosses as `(const T*, length)` ([ffi.md](../reference/ffi.md)). The
 marshal becomes `(xs ? (T *)(xs + 1) : NULL, xs ? xs->len : 0)`. C callers
@@ -142,6 +152,9 @@ before/after model.
 
 1. The slice-view ABI (option 1 above) is designed first. It decides whether
    this is a one-week or a one-month change.
+   - Design done: [design-compact-arrays.md](design-compact-arrays.md). It
+     records the erratum above: a slice argument already copies, so the view
+     is not a prerequisite; it is the follow-up in the design's Appendix A.
 2. All array access goes through `TY_ALEN`/`TY_ADATA`, so the layout is in one
    place.
 3. The `struct3` time cost is measured again on emitted code with `len`/`data`

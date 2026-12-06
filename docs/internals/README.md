@@ -10,6 +10,9 @@ measurements, and they assume you already know the codebase.
 - [`design-aggregate-ref.md`](design-aggregate-ref.md) — aggregate references.
 - [`design-aggregates.md`](design-aggregates.md) — how arrays and structs behave
   under value semantics with implicit arenas, and why no borrow checker is needed.
+- [`design-compact-arrays.md`](design-compact-arrays.md) — the 8-byte compact
+  array layout, its parameter/runtime/FFI ABI, the slice-copy erratum, and the
+  deferred 16-byte view.
 - [`design-maps.md`](design-maps.md) — map values and in-place mutation.
 - [`design-generics.md`](design-generics.md) — generics monomorphization.
 - [`design-concurrency.md`](design-concurrency.md) — concurrency runtime, channel core, and measurement.
