@@ -1028,18 +1028,24 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
         # is strictly tighter than the function arena -- prongB dispatch built
         # 2000x2000 closure envs in &_scope and freed none until main returned.
         #
-        # EXCEPT a `[string]` element: tycho_arr_str_push COPIES it into the
-        # owner, so building it there buys no elision while every intermediate
-        # it allocates lands there too -- `push(xs, "line " + str(k))` kept each
-        # str(k) buffer until the owner died, and an f-string or `f(str(k))` did
-        # the same (FRICTION 277). Build it, intermediates and all, in the
-        # innermost scratch, which the statement or loop iteration frees, and
-        # let the helper copy the finished string out.
+        # EXCEPT a value that is COPIED into the array anyway: every [string]
+        # element (tycho_arr_str_push copies) and every heap element the
+        # emitter deep-copies below. Building one of those in the owner buys no
+        # elision while every intermediate it allocates lands there too --
+        # `push(xs, "line " + str(k))` kept each str(k) buffer until the owner
+        # died, and `push(rs, R("a" + str(k)))` did the same (FRICTION 277).
+        # Build it, intermediates and all, in the innermost scratch, which the
+        # statement or loop iteration frees, and let the copy keep the result.
         va := _ownerof(&cs, args[0])
-        strscr := va != _curown(&cs) and _is_arr(rt) and _elem(rt) == "string"
+        et0 := ""
+        if _is_arr(rt):
+            et0 = _elem(rt)
+        elif _is_soa(rt):
+            et0 = _selem(&cs, rt)
+        elscr := va != _curown(&cs) and len(et0) > 0 and _heap(&cs, et0) and not _place(args[1])
         vc := ""
         vt := ""
-        if va == _curown(&cs) or strscr:
+        if va == _curown(&cs) or elscr:
             vc, vt = _ex_cur(&cs, args[1])
         else:
             sav3 := cs.arena
@@ -1055,7 +1061,10 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
             cs.ptv[pi] = rt
             _vset(&cs, _rootname(args[0]), rt)
         if _is_soa(rt):
-            return (_with_pre(hp, _spfx(&cs, rt) + "_push(" + _ownerof(&cs, args[0]) + ", &(" + rc +
+            ow9 := _ownerof(&cs, args[0])
+            if elscr:
+                vc = _copy(&cs, vc, et0, ow9)
+            return (_with_pre(hp, _spfx(&cs, rt) + "_push(" + ow9 + ", &(" + rc +
                 "), " + vc + ")"), "void")
         if not _is_arr(rt):
             _bad("push() on a non-array")
@@ -1095,7 +1104,7 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
                 _arrf(&cs, et, "_reserve") + "(" + ow + ", " + pa + ", " + pcap + "); } memcpy(" + pa + "->data + " +
                 pa + "->len, " + pb + ", (size_t)" + pn + "); " + pa + "->len = " + pneed + "; } " + fsy1 + "}))"), "void")
         mv := _canmove_push(&cs, args[0], args[1], et)
-        if strscr:
+        if elscr:
             # the value sits in the scratch, not the owner: it must be copied
             mv = false
         # A CONSTRUCTED value needs the copy as much as a place does: its
@@ -1130,8 +1139,8 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
         # The fused form calls no helper, so there the copy is still ours to make.
         helpercp := _apfx(&cs, et) == "tycho_arr_str" and fi9 < 0
         didcp := false
-        if _heap(&cs, et) and (_place(args[1]) or ow != va) and
-                not _shares(&cs, args[1], et, ow) and not helpercp and not mv:
+        if _heap(&cs, et) and (elscr or ((_place(args[1]) or ow != va) and
+                not _shares(&cs, args[1], et, ow))) and not helpercp and not mv:
             vc = _copy(&cs, vc, et, ow)
             didcp = true
         if fi9 >= 0 and cap9 == 0:

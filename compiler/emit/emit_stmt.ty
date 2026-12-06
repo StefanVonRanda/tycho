@@ -514,10 +514,37 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             # sourced a move and cannot be sharing its buffer with a live name.
             # An inout target owns nothing here (its arena is the caller's `_ina_`),
             # and an accumulator is appended to rather than replaced.
+            # An inout parameter is a caller-owned place like a field, so the
+            # PlaceSet rules above apply verbatim: a plain-heap array whose RHS
+            # cannot share the old buffers gets the old value recycled through
+            # `_ina_`. Without this `rs = rs[n:]` on an inout parameter kept
+            # every replaced window -- the field path reclaimed it, the name
+            # path did nothing (FRICTION 277).
+            if _is_arr(t) and len(_accof(&cs, n)) == 0 and _heap(&cs, t) and
+                    strings.starts_with(ow4, "_ina_") and not _val_heap_param(&cs) and
+                    _plain_heap(&cs, t, 0) and _store_fresh(k[0], ast.Name(l, n)):
+                newn := _fresh(&cs, "_ps")
+                oldn := _fresh(&cs, "_po")
+                cnx := _vcname(&cs, n)
+                return ind + _cty(&cs, t) + " " + newn + " = " + rc + ";\n" +
+                    ind + _cty(&cs, t) + " " + oldn + " = " + cnx + ";\n" +
+                    ind + cnx + " = " + newn + ";\n" +
+                    ind + _recycle_call(&cs, ow4, oldn, t) + "\n"
             if len(cs.lmark) > 0 and _is_arr(t) and len(_accof(&cs, n)) == 0 and
                     not strings.starts_with(ow4, "_ina_") and _creads_b(cs.pbody, n) >= 2:
                 rid := _fresh(&cs, "_rec")
                 cn4 := _vcname(&cs, n)
+                # The old spine is dead either way, but for a plain-heap element
+                # type its ELEMENTS are dead too: the copy above returned fresh
+                # buffers. Recycling only the spine left every replaced string
+                # charged to the arena (`s = s[n:]` in a [string] loop,
+                # FRICTION 277). _store_fresh is the same guard the field path
+                # uses: only when the RHS cannot read the old value.
+                if _plain_heap(&cs, t, 0) and _store_fresh(k[0], ast.Name(l, n)):
+                    return ind + _cty(&cs, t) + " " + rid + " = " + rc + ";\n" +
+                        ind + "if (" + cn4 + ".data && " + cn4 + ".data != " + rid +
+                        ".data) " + _recycle_call(&cs, ow4, cn4, t) + "\n" +
+                        ind + cn4 + " = " + rid + ";\n"
                 return ind + _cty(&cs, t) + " " + rid + " = " + rc + ";\n" +
                     ind + "if (" + cn4 + ".data && " + cn4 + ".data != " + rid +
                     ".data) arena_recycle(" + ow4 + ", " + cn4 + ".data, (size_t)" +
@@ -1581,6 +1608,8 @@ fn _plain_heap(cs: inout C, t: string, depth: int) -> bool:
         return false
     if _is_arr(t):
         e := _elem(t)
+        if _is_struct(e) or _is_tup(e):
+            return _plain_heap(&cs, e, depth + 1)
         if e == "string":
             return true
         return not _heap(&cs, e)

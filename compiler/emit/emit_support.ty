@@ -132,6 +132,7 @@ fn _arr_defs(cs: inout C) -> (string, string, string, string):
                 "        tycho_int nc = xs->cap ? xs->cap * 2 : 4;\n" +
                 "        " + et + " *nd = (" + et + " *)arena_alloc(a, (size_t)nc * sizeof(" + et + "));\n" +
                 "        for (tycho_int i = 0; i < xs->len; i++) nd[i] = xs->data[i];\n" +
+                "        if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(" + et + "));\n" +
                 "        xs->data = nd; xs->cap = nc;\n    }\n" +
                 "    xs->data[xs->len++] = v;\n}\n"
         if _need(&cs, p + "_grow"):
@@ -140,6 +141,7 @@ fn _arr_defs(cs: inout C) -> (string, string, string, string):
                 "    tycho_int nc = *cap ? *cap * 2 : 4;\n" +
                 "    " + et + " *nd = (" + et + " *)arena_alloc(a, (size_t)nc * sizeof(" + et + "));\n" +
                 "    for (tycho_int i = 0; i < len; i++) nd[i] = (*data)[i];\n" +
+                "    if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(" + et + "));\n" +
                 "    *data = nd; *cap = nc;\n}\n"
         if _need(&cs, p + "_reserve"):
             pr = pr + "static void " + p + "_reserve(Arena *, " + ct + " *, tycho_int);\n"
@@ -148,6 +150,7 @@ fn _arr_defs(cs: inout C) -> (string, string, string, string):
                 "    if (n <= xs->cap) return;\n" +
                 "    " + et + " *nd = (" + et + " *)arena_alloc(a, (size_t)n * sizeof(" + et + "));\n" +
                 "    for (tycho_int i = 0; i < xs->len; i++) nd[i] = xs->data[i];\n" +
+                "    if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(" + et + "));\n" +
                 "    xs->data = nd; xs->cap = n;\n}\n"
         if _need(&cs, p + "_pop"):
             pr = pr + "static " + et + " " + p + "_pop_at(Arena *, " + ct + " *, const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_pop")
