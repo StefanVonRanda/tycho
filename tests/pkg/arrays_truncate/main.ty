@@ -1,0 +1,39 @@
+# truncate/clear shrink in place: keep the first n (n <= 0 clears, n >= len is
+# a no-op), and clear empties. Content and order are printed, not just lengths.
+package main
+import "core:arrays"
+
+fn show(xs: [int]) -> string:
+    return str(len(xs)) + ":" + arrays.join(xs, ",")
+
+fn main():
+    xs := [1, 2, 3, 4]
+    arrays.truncate(&xs, 2)
+    println(show(xs))                 # 2:1,2 -- the tail is gone, the head kept
+    arrays.truncate(&xs, 9)
+    println(show(xs))                 # 2:1,2 -- n > len is a no-op
+    arrays.truncate(&xs, 2)
+    println(show(xs))                 # 2:1,2 -- n == len is a no-op
+    arrays.truncate(&xs, 0)
+    println(show(xs))                 # 0: -- zero clears
+    arrays.truncate(&xs, -3)
+    println(show(xs))                 # 0: -- negative clears, never traps
+    for i := 0; i < 3; i += 1:
+        push(xs, 10 + i)
+    println(show(xs))                 # 3:10,11,12 -- push after clear
+    arrays.clear(&xs)
+    println(show(xs))                 # 0:
+    arrays.clear(&xs)
+    println(show(xs))                 # 0: -- clear on empty, no-op
+    push(xs, 7)
+    println(show(xs))                 # 1:7
+
+    ss := ["alpha", "beta", "gamma", "delta"]
+    arrays.truncate(&ss, 2)
+    println(arrays.join(ss, ","))     # alpha,beta
+    arrays.truncate(&ss, 4)
+    println(arrays.join(ss, ","))     # alpha,beta
+    arrays.clear(&ss)
+    println(str(len(ss)))             # 0
+    push(ss, "omega")
+    println(arrays.join(ss, ","))     # omega

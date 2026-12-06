@@ -44,6 +44,7 @@
   "write_file"
  ],
  "corelib": {
+  "arrays.clear": "(xs: inout [$T])",
   "arrays.concat": "(a: [$T], b: [$T])-> [$T]",
   "arrays.contains": "(xs: [$T], x: $T)-> bool",
   "arrays.count": "(xs: [$T], x: $T)-> int",
@@ -66,6 +67,7 @@
   "arrays.sort": "(xs: [$T])-> [$T] where comparable(T)",
   "arrays.sum": "(xs: [$T])-> $T where numeric(T)",
   "arrays.take": "(xs: [$T], n: int)-> [$T]",
+  "arrays.truncate": "(xs: inout [$T], n: int)",
   "asn1.bit_string": "(n: Node)-> Result((int, bytes), Asn1Err)",
   "asn1.bool_value": "(n: Node)-> Result(bool, Asn1Err)",
   "asn1.children": "(n: Node)-> Result([Node], Asn1Err)",

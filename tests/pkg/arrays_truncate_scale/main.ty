@@ -1,0 +1,29 @@
+# FRICTION 274, language side: truncate on a [string] field must reclaim the
+# dropped tail. Each iteration pushes 1-9 lines and truncates to a cap of 8, so
+# the tail is discarded every time; arrays_truncate_scale.sh runs it at N and 4N
+# iterations and requires the same OS blocks.
+package main
+import "core:arrays"
+
+struct Log:
+    lines: [string]
+
+fn step(l: inout Log, k: int):
+    for i := 0; i < 1 + k % 9; i += 1:
+        line := "line " + str(k) + ":" + str(i)
+        push(l.lines, line)
+    arrays.truncate(&l.lines, 8)
+
+fn main():
+    e := getenv("N")
+    n := 100
+    if len(e) > 0:
+        n = 0
+    for i := 0; i < len(e); i += 1:
+        n = n * 10 + (e[i] - 48)
+    l := Log([]string)
+    t := 0
+    for k := 0; k < n; k += 1:
+        step(&l, k)
+        t += len(l.lines)
+    println(str(t))

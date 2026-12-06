@@ -5,8 +5,9 @@
 # Ordering functions carry `where comparable(T)` (int/char/float/string, sized numerics),
 # arithmetic ones `where numeric(T)` (int/float), formatting `where has_str(T)`.
 # Value semantics: functions that "modify" (sort/reverse/...) return a NEW array;
-# the input is never mutated. `min`/`max`/`sum`/`product` seed from `xs[0]`, so
-# they require a non-empty array.
+# the input is never mutated, except the in-place `extend`, `truncate` and
+# `clear`. `min`/`max`/`sum`/`product` seed from `xs[0]`, so they require a
+# non-empty array.
 package arrays
 
 # ---- membership / search (any element type; value equality) ----
@@ -83,6 +84,18 @@ fn drop(xs: [$T], n: int) -> [$T]:            # all but the first n elements
         push(out, xs[i])
         i = i + 1
     return out
+
+# ---- shrinking in place (any element type) ----
+fn truncate(xs: inout [$T], n: int):          # keep the first n; n >= len -> unchanged; n <= 0 -> empty
+    keep := n
+    if keep < 0:
+        keep = 0
+    for len(xs) > keep:
+        pop(xs)                               # pop recycles a discarded heap element
+
+fn clear(xs: inout [$T]):                     # remove every element, in place
+    for len(xs) > 0:
+        pop(xs)
 
 fn concat(a: [$T], b: [$T]) -> [$T]:          # a followed by b (new array)
     out := a
