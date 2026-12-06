@@ -982,10 +982,10 @@ void arena_recycle(Arena *a, void *p, size_t n) {
      * no bucket table and no free list (a dropped recycle is always safe -- the
      * buffer still frees with its own arena). */
     /* Not below a full node, even for an exact class that needs only the
-     * link: recycling 8-byte chunks (one-element arrays) corrupted the
-     * self-hosted compiler compiling Urani -- something still reads such a
-     * buffer after it is handed back (FRICTION 274, left open: the 8 bytes a
-     * replaced one-element array costs). */
+     * link: an 8-byte chunk corrupted the self-hosted compiler (a one-element
+     * array was 8 bytes then) because something still read it after the
+     * recycle. Compact arrays now start at a 16-byte header plus payload
+     * (FRICTION 274). */
     /* Round BEFORE the node-size test: a caller passes the LOGICAL size (a
      * short string is 8 + len + 1, so 9..15 for a 16-byte allocation), and
      * testing that unrounded dropped every short string ever recycled. An
