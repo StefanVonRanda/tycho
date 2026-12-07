@@ -228,6 +228,15 @@ note() { echo "FAIL  $1  ($2)"; }
 # run_one <entry.ty> <name> <golden.out> <stdin>
 run_one() {
     hi="$1"; name="$2"; g="$3"; in="$4"
+    # ABI-DEPENDENT LAYOUT. A fixture whose output is the C data model's layout
+    # has no single golden: `u64` aligns to 8 on LP64 and 4 on ILP32, so
+    # offset_of$ on an align(8) struct differs by design. The ilp32 lane names
+    # such fixtures in TYCHO_ABI_DEP; their authority is the C-offsetof oracle
+    # (tests/offset_of.sh), which computes the answer on the host ABI instead of
+    # comparing a recorded number.
+    case " ${TYCHO_ABI_DEP:-} " in
+        *" $name "*) echo "skip  $name  (ABI-dependent layout; checked by tests/offset_of.sh)"; return 0 ;;
+    esac
     # Per-fixture temp dir: Windows/MSYS2 exec fails (127) once a directory
     # holds ~500+ entries (observed under Prism/Defender; the whole-corpus run
     # crosses the threshold mid-way). Each fixture's ~8 files stay in their own

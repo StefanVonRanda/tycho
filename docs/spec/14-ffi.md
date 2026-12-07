@@ -271,8 +271,8 @@ annotation after an `extern fn`'s parameters that lets the *declaration* state a
 `Result(T, E)` while C sees one raw return:
 
 ```tycho
-extern "c" fn open(path: string, flags: int, err=neg) -> Result(int, int)
-extern "c" fn read(fd: int, buf: inout bytes, err=neg) -> Result(int, int)
+extern "c" fn demo_open(path: string, flags: int, err=neg) -> Result(int, int)
+extern "c" fn demo_read(fd: int, buf: inout bytes, err=neg) -> Result(int, int)
 ```
 
 The C prototype's return type is `T`, not a Result. The compiler emits the call
@@ -294,8 +294,16 @@ one parameter shorter than the C prototype. Paired with `err=neg` it moves the
 Ok payload out of the raw return, which then carries the `Err` alone:
 
 ```tycho
-extern "c" fn stat(path: string, out=Stat, err=neg) -> Result(Stat, int)
-extern "c" fn ioctl(fd: int, req: int, out=Winsize, err=neg) -> Result(Winsize, int)
+struct Stat:
+    size: int
+    mode: int
+
+struct Winsize:
+    rows: int
+    cols: int
+
+extern "c" fn demo_stat(path: string, out=Stat, err=neg) -> Result(Stat, int)
+extern "c" fn demo_ioctl(fd: int, req: int, out=Winsize, err=neg) -> Result(Winsize, int)
 ```
 
 The prototype keeps the parameter where it is written, as `T *`; the emitted
@@ -316,8 +324,8 @@ and a second `out=` in one declaration.
 NULL, and the call site synthesizes the declared `Option(T)`.
 
 ```tycho
-extern "c" fn malloc(n: u64, err=null) -> Option(ptr)
-extern "c" fn getenv(name: string, err=null) -> Option(string)
+extern "c" fn demo_alloc(n: u64, err=null) -> Option(ptr)
+extern "c" fn demo_env(name: string, err=null) -> Option(string)
 ```
 
 `T` is a `ptr`, a `handle` type, or `string`, and the raw C return is `T` — the

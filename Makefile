@@ -673,7 +673,7 @@ ilp32: tychoc1
 	@echo "ilp32: -m32 toolchain OK (32-bit long, 64-bit int64_t verified)"
 	@echo "ilp32: ASan lane SKIPPED for ilp32 (32-bit ASan runtime absent under multilib; 64-bit 'make test' covers ASan)"
 	@CC="gcc -m32 -msse2 -mfpmath=sse" TYCHO_NO_ASAN=1 sh tests/allocator_contract.sh
-	@CC="gcc -m32 -msse2 -mfpmath=sse" TYCHO_NO_ASAN=1 sh tests/run.sh
+	@CC="gcc -m32 -msse2 -mfpmath=sse" TYCHO_NO_ASAN=1 TYCHO_ABI_DEP="offset_of" sh tests/run.sh
 
 ffi: tychoc1
 	@sh tests/ffi/run.sh
