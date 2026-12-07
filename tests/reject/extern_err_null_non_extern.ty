@@ -1,0 +1,9 @@
+# `err=null` describes how a C function reports failure; a Tycho fn returns
+# its Option directly, so the annotation is refused on an ordinary fn.
+# expect: `err=` annotates an extern fn's raw C return
+# expect: extern_err_null_non_extern.ty:5: error:
+fn not_extern(x: int, err=null) -> Option(int):
+    return Some(x)
+
+fn main():
+    print("x")

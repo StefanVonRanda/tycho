@@ -42,3 +42,6 @@ outfirst=ok/16/8/9/2.0
 outfirst_bad=err/-3
 outscalar=ok/42
 outscalar_bad=err/-7
+nullptr=some/1
+nullptr_bad=none
+nullstr=null-hit nullstr_none=<none>

@@ -230,3 +230,12 @@ int64_t ffi_stat_scalar(int64_t v, int64_t *out) {
     *out = v * 3;
     return 0;
 }
+
+/* `err=null` (§24.1.2): the C function reports failure with NULL and the call
+ * site synthesizes the declared Option. ffi_nullptr answers &slot or NULL;
+ * ffi_nullptr_ok compares a returned pointer with that SAME address on the C
+ * side, so a Some arm carrying a re-cast or truncated value cannot pass.
+ * ffi_nullstr answers a literal or NULL, proving the string arm's arena copy. */
+void *ffi_nullptr(int64_t key) { return key > 0 ? (void *)&slot : 0; }
+int64_t ffi_nullptr_ok(void *p) { return p == (void *)&slot; }
+const char *ffi_nullstr(int64_t key) { return key > 0 ? "null-hit" : 0; }

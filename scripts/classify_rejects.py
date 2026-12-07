@@ -326,6 +326,10 @@ FALLBACK = [
     ("`err=neg` needs a signed integer T and E", "SEMANTIC"),
     ("`err=` annotates an extern fn's raw C return", "SEMANTIC"),
     ("unknown adapter `err=", "SEMANTIC"),
+    # `err=null` (2026-12-07): the same declaration pass; measured on the three
+    # fixtures as --parse rc=0, --resolve rc=0, --typecheck rc=1.
+    ("`err=null` needs Option(ptr), Option(string) or Option(handle)", "SEMANTIC"),
+    ("cannot adapt Option(bytes)", "SEMANTIC"),
     # `out=T` hidden out-parameters (2026-12-07), newer than the frozen index.
     # Measured on the five fixtures: the two parser rules are --parse rc=1
     # (SYNTAX); the three `_sig_of` declaration rules are --parse 0, --resolve 0,

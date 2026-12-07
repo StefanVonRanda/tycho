@@ -1,0 +1,8 @@
+# A `bytes` return crosses as (ptr, len); NULL alone has no length to be an
+# empty value, so `err=null` refuses Option(bytes).
+# expect: cannot adapt Option(bytes)
+# expect: extern_err_null_bytes.ty:5: error:
+extern fn ffi_null_bytes(err=null) -> Option(bytes)
+
+fn main():
+    print("x")

@@ -1,0 +1,8 @@
+# NULL is a pointer sentinel: 0 is an ordinary int, so Option(int) has no
+# failure arm a C NULL return could mean.
+# expect: is a scalar, and 0 is not NULL
+# expect: extern_err_null_scalar.ty:5: error:
+extern fn ffi_null_int(err=null) -> Option(int)
+
+fn main():
+    print("x")
