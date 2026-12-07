@@ -88,7 +88,7 @@ A `[T]` value is one pointer (8 bytes) to an arena block laid out as
 array allocates nothing. Construction and growth allocate one such block and
 return the previous one to the arena for reuse. Generated code reads length,
 indexes and iterates through `TY_ALEN`/`TY_ADATA`
-(`runtime/tycho_rt.c:2398@TychoArrHdr`), so the block layout is confined to the
+(`runtime/tycho_rt.c:2445@TychoArrHdr`), so the block layout is confined to the
 runtime accessors.
 
 ### Why arena migration is sound incrementally
