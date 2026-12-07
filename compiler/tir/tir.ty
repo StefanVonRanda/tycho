@@ -12,6 +12,25 @@ package tir
 # declared struct, enum or generic instance, and @Name for a declared newtype.
 # A statement's ty is "".
 #
+# vec(N,T) is a `vector[N]T`: N lanes of int, float or f32 stored inline, a plain
+# VALUE (it nests in a struct or a tuple, crosses as an argument and a result,
+# and copies element-wise). Its arithmetic is LANE-WISE: a BIN whose ty is
+# vec(N,T) applies its operator to every lane pair, and `==`/`!=` stay all-lanes
+# (ty bool). A scalar BIN operand BROADCASTS across the lanes -- `v * 2.0`,
+# `2.0 - a` -- which is why operand order is part of the meaning. `v[i]` is the
+# INDEX every inline array takes, and the lane names `.x .y .z .w` / `.r .g .b
+# .a` are that same index written as a name (lowered to it). A CONV whose ty is
+# vec(N,T) and whose kid is a scalar is that scalar's BROADCAST into the lanes,
+# not a byte conversion.
+#
+# bnd(N,T) is a `bounded[N]T`: N capacity slots inline and a length, at most N.
+# The capacity IS the N in its type, so no node carries it again. A literal
+# `[a, b]` is an ARRAY of that type holding len elements (fewer than N); the
+# empty one is an ARRAY with no kids. `push(xs, v)`, `len(xs)` and `xs[i]` are
+# the BUILTIN, BUILTIN and INDEX they are for an arr(T): push appends below the
+# capacity and TRAPS at it (it never grows), and the argument's own ty is the
+# bnd(N,T) that names the capacity.
+#
 # map(K,V) is the checker's map type (compiler/types/tcheck.ty:528). Its keys
 # are a string, an int (directly or through a newtype), a fieldless enum, or a
 # hashable struct/tuple/array; its values are any value type. A map is a VALUE
@@ -182,6 +201,13 @@ const MAPGET = 33
 # stored there loses the key; a missing key is a no-op (runtime/tycho_rt.c:3424).
 # Delete is the value operation: it never reaches a copy held by another binding.
 const MAPDEL = 34
+# A NAMED swizzle on a vector, `v.yzxw` / `v.xy` / `v.rgba`: the lanes the name
+# lists, in that order, as the vector ty names (2 or 4 of them, same lane type).
+# kids: the vector, READ ONCE -- so a base that is a call still runs once, which
+# is why this is not an ARRAY of INDEX kids. s: the lane letters. The `.(x, y)`
+# swizzle is NOT this node: the parser writes it as a TUPLE of lane reads, and a
+# lane read on an inline array is an INDEX.
+const SWIZZLE = 35
 
 struct Node:
     op: int
@@ -266,7 +292,7 @@ fn op_name(op: int) -> string:
     names := ["?", "int", "float", "bool", "str", "local", "bin", "un", "call", "builtin", "field",
               "index", "array", "new", "addr", "conv", "variant", "tag", "payload", "extern", "block", "expr", "let",
               "set", "if", "loop", "break", "continue", "return", "tuple", "tupidx", "slice",
-              "maplit", "mapget", "mapdel"]
+              "maplit", "mapget", "mapdel", "swizzle"]
     if op < 0 or op >= len(names):
         return "?"
     return names[op]

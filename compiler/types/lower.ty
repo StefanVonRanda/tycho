@@ -712,6 +712,17 @@ fn _lw_zero(cs: inout C, t: string, l: int) -> tir.Node:
         return tir.node(tir.FLOAT, t, l)
     if h == "arr":
         return tir.node(tir.ARRAY, t, l)
+    if h == "fix" or h == "vec":
+        # N zero elements, inline: a fixed array's and a vector's zero both are
+        n := tir.node(tir.ARRAY, t, l)
+        a := _targs(b)
+        if len(a) == 2:
+            for i := 0; i < _capn(a[0]); i += 1:
+                push(n.kids, _lw_zero(&cs, a[1], l))
+        return n
+    if h == "bnd":
+        # zero LENGTH in N capacity slots: the empty bounded
+        return tir.node(tir.ARRAY, t, l)
     if h == "map":
         return tir.node(tir.MAPLIT, t, l)
     if h == "tup":
@@ -1271,6 +1282,11 @@ fn _lw_value_ok(cs: inout C, t: string) -> bool:
     if _head(_base(&cs, t)) == "fix":
         a := _targs(_base(&cs, t))
         return len(a) == 2 and _lw_value_ok(&cs, a[1])
+    if _head(_base(&cs, t)) == "vec" or _head(_base(&cs, t)) == "bnd":
+        # a vector's lanes and a bounded's elements are values exactly as the
+        # inline [N]T's are; the count is a fact of the type, not a gate
+        a := _targs(_base(&cs, t))
+        return len(a) == 2 and _lw_value_ok(&cs, a[1])
     if _head(_base(&cs, t)) == "tup":
         ok := true
         for a in _targs(t):
@@ -1655,6 +1671,24 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
                         return _lw_int(0, l)
                 _: pass
             recv := _lw_ex(&cs, &lw, k[0], "?")
+            rb := _base(&cs, recv.ty)
+            rh := _head(rb)
+            # A lane name on an inline array IS the index (tcheck.ty:1475 types it
+            # as the element); a NAMED swizzle reads several lanes as a vector of
+            # the same lane type. Both are the checker's rules already -- this is
+            # only how the IR writes them down. THE STRUCT WINS: it is none of the
+            # three, so a field named `x` never reaches here.
+            if _swz_name(f) and rh == "vec":
+                n := tir.node(tir.SWIZZLE, t, l)
+                n.s = f
+                push(n.kids, recv)
+                return n
+            lane := _lane_index(f)
+            if lane >= 0 and (rh == "fix" or rh == "bnd" or rh == "vec"):
+                n := tir.node(tir.INDEX, t, l)
+                push(n.kids, recv)
+                push(n.kids, _lw_int(lane, l))
+                return n
             ti := _tdecl(&cs, _base(&cs, recv.ty))
             n := tir.node(tir.FIELD, t, l)
             n.s = f
@@ -1737,6 +1771,17 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             push(n.kids, c)
             return n
         ast.Unop(l2, op, k):
+            # `c: i8 = -128`: at a sized-int destination the checker folds the
+            # sign into the literal and never types the kid (`_neg_lit` +
+            # `_sized_fits`, tcheck.ty:1341), so typing it here would refuse a
+            # value the checker accepted. The IR writes the literal it means.
+            if op == "-" and _is_int(t) and t != "int":
+                match _neg_lit0(e):
+                    ast.IntLit(l3, v):
+                        nb := tir.node(tir.INT, "int", l)
+                        nb.i = v
+                        return _lw_conv(nb, t)
+                    _: pass
             n := tir.node(tir.UN, t, l)
             n.s = op
             w := t
