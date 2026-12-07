@@ -293,6 +293,7 @@ FALLBACK = [
     ("a lambda body is a single expression and is its own result", "SYNTAX"),  # parser
     ("`range()` was removed", "SYNTAX"),                   # parser: the call form is gone
     ("must be int/char/float/bool/string/ptr/bytes", "SEMANTIC"),  # extern ABI, needs types
+    ("an `inout` (out) parameter", "SEMANTIC"),            # extern out-param ABI, reworded 2026-12-07 for `inout bytes`; --typecheck only
     ("while another argument passes", "SEMANTIC"),         # alias vs in-place mutation, needs types
     ("unary `-` needs an int, a float, a signed sized int", "SEMANTIC"),  # operand type
     ("names lane", "SEMANTIC"),                            # swizzle lane bounds, needs the vector type

@@ -160,7 +160,7 @@ tests/reject/err_needs_concrete.ty	SEMANTIC	6952	Err(...) needs a concrete value
 tests/reject/explicit_count.ty	TYPE	3095	unknown type 'str'
 tests/reject/explicit_noarg.ty	SEMANTIC	10119	no argument fixes 'empty''s type parameter $T -- it appears only in the return type. Give it explicitly: empty$(<the type for $T>)(...)
 tests/reject/explicit_nongeneric.ty	SEMANTIC	8142	explicit type arguments given, but 'f' is not a generic function
-tests/reject/extern_inout_string.ty	SEMANTIC	5276	extern fn 'ffi_get': an `inout` (out) parameter 's' must be int/char/float/bool/ptr or a plain scalar-field struct — string/bytes/handle/map/array have no trivial out-param ABI
+tests/reject/extern_inout_string.ty	SEMANTIC	0	extern fn 'ffi_get': an `inout` (out) parameter 's' must be int/char/float/bool/ptr, bytes (a mutable buffer), or a plain scalar-field struct — string/handle/map/array have no out-param ABI
 tests/reject/extern_param_enum.ty	SEMANTIC	0	extern fn 'ffi_take': parameter 's' must be int/char/float/bool/string/ptr/bytes, an array of int/float/string/a sized scalar/a POD struct, a POD struct, or a handle (no other composites across the C boundary)
 tests/reject/extern_param_newtype.ty	SEMANTIC	0	extern fn 'ffi_take': parameter 's' must be int/char/float/bool/string/ptr/bytes, an array of int/float/string/a sized scalar/a POD struct, a POD struct, or a handle (no other composites across the C boundary)
 tests/reject/extern_param_struct.ty	SEMANTIC	0	extern fn 'ffi_take': parameter 's' must be int/char/float/bool/string/ptr/bytes, an array of int/float/string/a sized scalar/a POD struct, a POD struct, or a handle (no other composites across the C boundary)
@@ -229,7 +229,7 @@ tests/reject/fstr_hole_escaped_quote.ty	SYNTAX	3151	a `\"` inside an f-string ho
 tests/reject/fstr_hole_unterminated_string.ty	SYNTAX	3151	a `\"` inside an f-string hole: the hole is Tycho source, not string text, so a string in it takes plain quotes -- f"{g("x")}", not f"{g(\"x\")}"
 tests/reject/fstr_unmatched_brace.ty	SYNTAX	3141	unmatched '}' in an interpolated string (use '}}' for a literal brace)
 tests/reject/fstr_unterminated_brace.ty	SYNTAX	3151	a `\"` inside an f-string hole: the hole is Tycho source, not string text, so a string in it takes plain quotes -- f"{g("x")}", not f"{g(\"x\")}"
-tests/reject/fstring_escape.ty	SYNTAX	796	unsupported escape \  (use \n \t \r \\ \")
+tests/reject/fstring_escape.ty	SYNTAX	0	unsupported escape \  (use \n \t \r \\ \" \u{H})
 tests/reject/fstring_format_spec.ty	SYNTAX	3185	unexpected token after expression in an interpolated-string hole
 tests/reject/fstring_hole_name.ty	NAME	7091	unknown variable 'nosuchvar'
 tests/reject/fstring_trailing_expr.ty	SYNTAX	3185	unexpected token after expression in an interpolated-string hole
@@ -281,7 +281,7 @@ tests/reject/handle_unbound_stmt.ty	SEMANTIC	8290	the result of 'ho' is a handle
 tests/reject/handle_use_after_close.ty	SEMANTIC	17749	'h' is used after `close(h)` closed it, on every path to here -- a closed handle is null. Close it after its last use, or let scope exit free it
 tests/reject/hash_float.ty	TYPE	7863	hash(x) can't hash a float (hashable = the map-key types: int, string, their newtypes, fieldless enums, and composites of those)
 tests/reject/hash_two_args.ty	SEMANTIC	7857	hash(x) takes one argument
-tests/reject/hex_escape_in_string.ty	SYNTAX	796	unsupported escape \x (use \n \t \r \\ \")
+tests/reject/hex_escape_in_string.ty	SYNTAX	0	unsupported escape \x (use \n \t \r \\ \" \u{H})
 tests/reject/hex_escape_one_digit.ty	SYNTAX	878	\x takes exactly two hex digits (e.g. '\x41')
 tests/reject/if_expr_no_else.ty	SYNTAX	3969	an `if` used as a value must have an `else` — every path must produce a value
 tests/reject/if_expr_type_mismatch.ty	TYPE	9418	if/match branches produce different types (int and string)
@@ -568,7 +568,7 @@ tests/reject/str_as_type.ty	TYPE	3095	unknown type 'str'
 tests/reject/str_index_assign.ty	TYPE	9897	cannot index-assign an element of string (it is immutable)
 tests/reject/str_of_fn_value.ty	SEMANTIC	7845	str(x) can't stringify a fn()
 tests/reject/str_two_args.ty	SEMANTIC	7835	str(x) takes one argument
-tests/reject/string_escape.ty	SYNTAX	796	unsupported escape \  (use \n \t \r \\ \")
+tests/reject/string_escape.ty	SYNTAX	0	unsupported escape \  (use \n \t \r \\ \" \u{H})
 tests/reject/string_raw_control.ty	SYNTAX	805	raw control byte in string literal (use an escape such as \n or \t)
 tests/reject/string_unterminated.ty	SYNTAX	753	unterminated string literal
 tests/reject/struct_field_unknown.ty	SEMANTIC	7302	struct S has no field 'zzzzzz'
