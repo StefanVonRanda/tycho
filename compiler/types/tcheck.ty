@@ -277,6 +277,10 @@ struct C:
     vmatch_want: string
     arm_void_ok: bool                  # the Ok arm being bound may bind a void $T placeholder (FRICTION 253)
     corelib_mute: string = ""         # the corelib root when the entry is not in it: its warnings are not the caller's
+    instd_last: string = ""           # the key of the generic INSTANCE _inst_body
+                                      # just resolved (zsema.ty), so the TIR
+                                      # lowerer can name the callee without
+                                      # re-deriving inference; "" outside one
 
 fn _cexcerpt(cs: inout C, file: string, line: int) -> string:
     if line <= 0:

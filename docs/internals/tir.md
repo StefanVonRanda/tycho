@@ -21,6 +21,15 @@ rules, so the IR cannot disagree with the checker. Re-typing a checked function
 must raise nothing; if it does, lowering reports `tir: internal: ...` instead of
 an IR.
 
+A **generic function** is lowered once per instance the checker resolved, from
+the template body at that instance's bindings (`cs.instd`'s keys are exactly the
+bindings, `_inst_body`), and is entered the way `_inst_body` enters it. Nothing
+is re-inferred: each call site names the instance the checker just resolved for
+that node. A `[$N]T` or variadic template is not an instance: its calls stay
+refused. A `$T` bound to void (FRICTION 253) is the empty placeholder: it is
+never stored, so a `VARIANT` payload field of type void has no kid and
+`return v` of a void value is a `RETURN` with no value.
+
 ## What it holds
 
 - Every expression node carries its type, in the checker's encoding (`int`,
@@ -31,7 +40,16 @@ an IR.
   a flag on it — the callee owns the argument, and a place the caller cannot
   adopt is copied at the call.
 - Every call names its callee's mangled symbol (`CALL`), or a builtin by name
-  (`BUILTIN`); `s.split(",")` is `split(s, ",")`.
+  (`BUILTIN`); `s.split(",")` is `split(s, ",")`. A call to a generic names its
+  **instance** (`fn id$int`, `fn first$arr(int)`), never the template.
+- A generic function is one `funcs` entry per instance, appended after the
+  declared functions; its `name` is the declaration's mangled name, `$`, and the
+  type arguments in the checker's encoding, comma-separated (`id$int`,
+  `pair$int,string`). A generic STRUCT is one `structs` entry per instance with
+  the same spelling (`@Box$int` as a type, `Box$int` as the `NEW` symbol).
+  Instances are appended in the order the checker stamped them: structs after
+  the declared types, functions after the declared functions. A generic
+  template itself is not emitted.
 - Constants are inlined as their literals.
 - Each implicit conversion the checker allowed is explicit: an int literal where a
   float is expected is a float literal; anything else is a `CONV` node.
@@ -67,9 +85,11 @@ string or bytes (see the op's comment for bounds); tuples. `if`/`elif`/`else` an
 three-clause `for`, `for cond`, `for x in`, `break`, `continue`, `return`;
 nested patterns, `_`, and `x is V`. `LET`/`SET`, tuple destructuring and
 multi-assign. An f-string is the `str` concatenation it means. Calls to user
-functions (including `inout` and `sink` parameters and named construction).
-Calls to the builtins, and to an `extern fn` as `EXTERN` **with its signature
-and adapter** — a record a host that is not C binds from.
+functions (including `inout` and `sink` parameters and named construction), and a
+call to a generic at a type the checker instantiated (`id$int`), with generic
+struct construction (`NEW Box$int`) and generic struct instances
+(`@Box$int`). Calls to the builtins, and to an `extern fn` as `EXTERN` **with its
+signature and adapter** — a record a host that is not C binds from.
 
 `match` has no node of its own: it is the tests it means, on the scrutinee held in
 a hidden `$m` local -- `TAG($m) == tag` for an enum arm (its bindings `PAYLOAD($m, k)`),

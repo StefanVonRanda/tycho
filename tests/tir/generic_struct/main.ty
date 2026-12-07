@@ -1,0 +1,7 @@
+struct Box($T):
+    v: T
+
+fn main():
+    b := Box(v: 7)
+    println(str(b.v))
+    println(Box("hi").v)

@@ -24,6 +24,9 @@ struct Lw:
     pre: [tir.Node]           # statements an expression lowered on the way (an
                               # `or_return`'s tag test): spliced in front of the
                               # statement that holds it
+    instfn: [string: bool]    # a generic INSTANCE whose body lowered: its symbol
+    instpt: [string: [string]] # ... and that instance's substituted parameters
+    instret: [string: string] # ... and its substituted return type
 
 # The typed IR of a program, or the reasons it has none (checker errors first).
 fn lower(p: Program) -> tir.Module:
@@ -32,10 +35,30 @@ fn lower(p: Program) -> tir.Module:
     if len(check_errs(cs)) > 0:
         mod.errs = check_errs(cs)
         return mod
-    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool, []tir.Node)
+    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool, []tir.Node, []string: bool, []string: [string], []string: string)
     for f in p.files:
         for cd in f.unit.consts:
             lw.consts[f.prefix + cd.name] = cd.value
+    # Instances FIRST: a top-level call must know whether its callee's body
+    # lowered, and a call never names a symbol the module does not hold.
+    insts := _lower_insts(&cs, &lw)
+    for f in p.files:
+        cs.file = f.path
+        cs.prefix = f.prefix
+        cs.imports = f.unit.imports
+        lw.file = f.path
+        for fd in f.unit.fns:
+            if fd.is_extern or len(fd.typarams) > 0:
+                continue
+            si := _sigidx(&cs, f.prefix + fd.name)
+            if si < 0 or len(cs.sg[si].szs) > 0:
+                continue                   # a `[$N]T` function is a template too
+            fn_out := _lower_fn(&cs, &lw, fd, si)
+            push(mod.funcs, fn_out)
+    for f in insts:
+        push(mod.funcs, f)
+    # AFTER lowering, so a declaration an instance stamped on the way (a nested
+    # generic aggregate) is in the module too.
     for td in cs.tds:
         if td.kind == "struct" and not td.generic:
             fs := []tir.Field
@@ -50,60 +73,188 @@ fn lower(p: Program) -> tir.Module:
                     pay = split(td.ftypes[k], "|")
                 push(vs, tir.Variant(td.fnames[k], pay))
             push(mod.enums, tir.Enum(td.name, vs))
-    for f in p.files:
-        cs.file = f.path
-        cs.prefix = f.prefix
-        cs.imports = f.unit.imports
-        lw.file = f.path
-        for fd in f.unit.fns:
-            if fd.is_extern or len(fd.typarams) > 0:
-                continue
-            si := _sigidx(&cs, f.prefix + fd.name)
-            if si < 0 or len(cs.sg[si].szs) > 0:
-                continue                   # a `[$N]T` function is a template too
-            fn_out := _lower_fn(&cs, &lw, fd, si)
-            push(mod.funcs, fn_out)
     mod.externs = lw.externs
     mod.errs = lw.errs
     return mod
 
+# The checker's instance key (`name|T1|T2`, zsema.ty@_inst_body) as the symbol a
+# backend links: the call's type arguments, spelled the way the checker spells
+# the instance's TYPES. No `$` can occur in a declared name, so a symbol cannot
+# collide with one.
+fn _inst_sym(key: string) -> string:
+    out := ""
+    seen := false
+    for i := 0; i < len(key); i += 1:
+        c := key[i]
+        if c == 124:
+            if seen:
+                out = out + ","
+            else:
+                out = out + "$"
+                seen = true
+        else:
+            out = out + chr(c)
+    return out
+
+# A checker instance key (`name|T1|T2`, zsema.ty@_inst_body) split into its
+# type arguments. `|` cannot occur inside an encoded type.
+fn _lw_keys(key: string) -> [string]:
+    out := []string
+    start := 0
+    for i := 0; i < len(key); i += 1:
+        if key[i] == 124:
+            push(out, key[start:i])
+            start = i + 1
+    push(out, key[start:])
+    return out[1:]
+
+# Every instance the checker stamped (cs.instd) whose body it checked, lowered
+# once at its own bindings -- the checker's keys ARE the bindings, so nothing is
+# re-inferred here. A `[$N]T` or variadic template stays a template: only a call
+# that finds a lowered instance names a symbol.
+fn _lower_insts(cs: inout C, lw: inout Lw) -> [tir.Func]:
+    out := []tir.Func
+    keys := []string
+    for k in keys(cs.instd):
+        push(keys, k)
+    # Descriptors FIRST: an instance body may call another instance, so every
+    # symbol and substituted signature must exist before any body lowers. A
+    # body that still refuses turns its OWN symbol off; the module then has an
+    # error and no backend sees the call.
+    for key in keys:
+        si, pt, ret := _inst_desc(&cs, key)
+        sym := _inst_sym(key)
+        lw.instpt[sym] = pt
+        lw.instret[sym] = ret
+        if si >= 0:
+            lw.instfn[sym] = true
+    for key in keys:
+        si, pt, ret := _inst_desc(&cs, key)
+        if si < 0:
+            continue
+        f, ok := _lower_inst(&cs, &lw, key, si, pt, ret)
+        lw.instfn[_inst_sym(key)] = ok
+        if ok:
+            push(out, f)
+    return out
+
+# The instance's template signature, its substituted parameter types and its
+# substituted return type; si < 0 when this key is not an instance the IR can
+# hold (a `[$N]T` or variadic template).
+fn _inst_desc(cs: inout C, key: string) -> (int, [string], string):
+    nm := key
+    for i := 0; i < len(key); i += 1:
+        if key[i] == 124:
+            nm = key[0:i]
+            break
+    si := _sigidx(&cs, nm)
+    if si < 0:
+        return (-1, []string, "void")
+    s := cs.sg[si]
+    if not s.generic or len(s.szs) > 0 or len(s.tps) == 0:
+        return (-1, []string, "void")
+    encs := _lw_keys(key)
+    if len(encs) != len(s.tps):
+        return (-1, []string, "void")
+    for fl in s.pflags:
+        if fl == "var":
+            return (-1, []string, "void")
+    b := []string: string
+    for i := 0; i < len(s.tps); i += 1:
+        b[s.tps[i]] = encs[i]
+    ptypes := []string
+    for i := 0; i < len(s.pnames); i += 1:
+        pt := "?"
+        if i < len(s.pty):
+            pt = _subst(&cs, s, s.pty[i], b)
+        push(ptypes, pt)
+    ret := "void"
+    if len(s.rty) == 1:
+        ret = _subst(&cs, s, s.rty[0], b)
+    return (si, ptypes, ret)
+
+fn _lower_inst(cs: inout C, lw: inout Lw, key: string, si: int, ptypes: [string], ret: string) -> (tir.Func, bool):
+    s := cs.sg[si]
+    b := []string: string
+    encs := _lw_keys(key)
+    for i := 0; i < len(s.tps); i += 1:
+        b[s.tps[i]] = encs[i]
+    sf := cs.file
+    sp := cs.prefix
+    st := cs.tbind
+    sk := cs.skip
+    seb := cs.errbase
+    cs.file = s.file
+    cs.prefix = s.pfx
+    cs.tbind = b
+    cs.skip = false
+    cs.errbase = -1
+    cs.typarams = []string: bool
+    for tn in s.tps:
+        cs.typarams[tn] = true
+    lw.file = s.file
+    sym := _inst_sym(key)
+    r0 := len(lw.errs)
+    # `instdepth > 0` is what tells the checker this body is an INSTANCE: a
+    # `$T` bound to void may be bound and passed to Ok (FRICTION 253), and
+    # `to_float(float)` is the conversion the template needed (FRICTION 217).
+    cs.instdepth += 1
+    f := _lower_into(&cs, &lw, sym, s.pnames, ptypes, s.pflags, ret, s.body, s.line)
+    cs.instdepth -= 1
+    ok := len(lw.errs) == r0
+    cs.file = sf
+    cs.prefix = sp
+    cs.tbind = st
+    cs.skip = sk
+    cs.errbase = seb
+    cs.typarams = []string: bool
+    return (f, ok)
+
 # Enters a function as check_on2 does, then lowers its body.
 fn _lower_fn(cs: inout C, lw: inout Lw, fd: ast.Fn, si: int) -> tir.Func:
-    cs.line = fd.line
-    cs.symfn = fd.line
-    cs.symfnm = cs.sg[si].name
-    cs.ment = _mentions(fd.body)
+    s := cs.sg[si]
+    return _lower_into(&cs, &lw, s.name, s.pnames, s.ptypes, s.pflags, s.ret, fd.body, fd.line)
+
+fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes: [string], pflags: [string], ret: string, body: [ast.Stmt], line: int) -> tir.Func:
+    cs.line = line
+    cs.symfn = line
+    cs.symfnm = name
+    cs.ment = _mentions(body)
     cs.sinkp = []string: bool
     cs.parms = []string: bool
     cs.loopd = 0
-    for pm in fd.params:
-        cs.parms[pm.name] = true
-        if pm.is_sink:
-            cs.sinkp[pm.name] = true
+    for i := 0; i < len(pnames); i += 1:
+        cs.parms[pnames[i]] = true
+        if i < len(pflags) and pflags[i] == "sink":
+            cs.sinkp[pnames[i]] = true
     lw.names = []string
     lw.slots = []int
     lw.locals = []tir.Local
     m := _vmark(&cs)
-    for i := 0; i < len(fd.params); i += 1:
-        t := cs.sg[si].ptypes[i]
-        fl := cs.sg[si].pflags[i]
+    for i := 0; i < len(pnames); i += 1:
+        t := "?"
+        if i < len(ptypes):
+            t = ptypes[i]
+        fl := ""
+        if i < len(pflags):
+            fl = pflags[i]
         if fl == "var":
-            _lw_err(&cs, &lw, fd.line, "a variadic parameter")
+            _lw_err(&cs, &lw, line, "a variadic parameter")
             t = "arr(" + t + ")"
-        _vpush(&cs, fd.params[i].name, t, false)
+        _vpush(&cs, pnames[i], t, false)
         cs.vars[cs.nvars - 1].param = true
-        _lw_local(&lw, fd.params[i].name, t, fl == "inout")
+        _lw_local(&lw, pnames[i], t, fl == "inout")
         lw.locals[len(lw.locals) - 1].sink = fl == "sink"
-    cs.ret = cs.sg[si].ret
+    cs.ret = ret
     cs.paramset = []string: bool
-    for pnm in cs.sg[si].pnames:
+    for pnm in pnames:
         cs.paramset[pnm] = true
     cs.npend = 0
     cs.pendok = ""
     cs.mbind = []string: bool
     e0 := len(cs.errs)
     r0 := len(lw.errs)
-    body := _lw_block(&cs, &lw, fd.body, fd.line)
+    body_out := _lw_block(&cs, &lw, body, line)
     # A function's first refusal is its answer: past it the scope is no longer
     # the checker's (a refused statement declared nothing), so what follows is
     # a cascade, not a finding. Without one, re-typing must have raised nothing.
@@ -111,10 +262,10 @@ fn _lower_fn(cs: inout C, lw: inout Lw, fd: ast.Fn, si: int) -> tir.Func:
         lw.errs = lw.errs[0:r0 + 1]
     else:
         for k := e0; k < len(cs.errs); k += 1:
-            push(lw.errs, "tir: internal: re-typing " + cs.sg[si].name + " raised: " + cs.errs[k])
+            push(lw.errs, "tir: internal: re-typing " + name + " raised: " + cs.errs[k])
     cs.errs = cs.errs[0:e0]
     _vrestore(&cs, m)
-    out := tir.Func(cs.sg[si].name, len(fd.params), lw.locals, cs.ret, body, lw.file, fd.line)
+    out := tir.Func(name, len(pnames), lw.locals, cs.ret, body_out, lw.file, line)
     cs.ret = "?"
     return out
 
@@ -252,7 +403,11 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
         ast.ReturnS(l, k):
             n := tir.node(tir.RETURN, "", l)
             if len(k) == 1:
-                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[0], cs.ret), cs.ret))
+                v := _lw_ex(&cs, &lw, k[0], cs.ret)
+                # `return v` of a `$T` bound to void returns nothing: the value
+                # is the empty placeholder (FRICTION 253).
+                if not (cs.ret == "void" and v.ty == "void"):
+                    push(n.kids, _lw_conv(v, cs.ret))
             push(b.kids, n)
         ast.BreakS(l):
             push(b.kids, tir.node(tir.BREAK, "", l))
@@ -499,7 +654,7 @@ fn _lw_arms(cs: inout C, lw: inout Lw, arms: [ast.Arm], i: int, ms: int, st: str
             elif len(a.binds) == 1 and len(pay) > 0 and _lw_is_variant(&cs, pay[0], a.binds[0]):
                 sub = a.binds[0]
             if sub == "":
-                _lw_binds(&cs, &lw, &body, a.binds, pay, ms, "$m", st, a.line)
+                _lw_binds(&cs, &lw, &body, a.binds, _lw_bind_pay(&cs, st, a.name, pay), ms, "$m", st, a.line)
             else:
                 pt := "?"
                 if len(pay) > 0:
@@ -546,6 +701,15 @@ fn _lw_arms(cs: inout C, lw: inout Lw, arms: [ast.Arm], i: int, ms: int, st: str
 
 # An arm's payload, bound as locals of `b`: binds[k] is PAYLOAD k of the value
 # in slot `slot`.
+# An arm's binding types. `Ok(v)` of `res(void, E)` has no stored payload but
+# still binds `$T` (FRICTION 253): the name is the empty placeholder.
+fn _lw_bind_pay(cs: inout C, st: string, vname: string, pay: [string]) -> [string]:
+    if len(pay) == 0 and _head(st) == "res" and vname == "Ok":
+        a := _targs(st)
+        if len(a) > 0 and a[0] == "void":
+            return ["void"]
+    return pay
+
 fn _lw_binds(cs: inout C, lw: inout Lw, b: inout tir.Node, binds: [string], pay: [string], slot: int, nm: string, st: string, l: int):
     for k := 0; k < len(binds); k += 1:
         pt := "?"
@@ -554,8 +718,12 @@ fn _lw_binds(cs: inout C, lw: inout Lw, b: inout tir.Node, binds: [string], pay:
         _vpush(&cs, binds[k], pt, true)
         cs.mbind[binds[k]] = true
         pl := tir.node(tir.PAYLOAD, pt, l)
-        pl.i = k
-        push(pl.kids, _lw_ref(slot, nm, st, l))
+        if pt == "void":
+            # no payload is stored: the placeholder is the zero of void
+            pl = _lw_zero(&cs, "void", l)
+        else:
+            pl.i = k
+            push(pl.kids, _lw_ref(slot, nm, st, l))
         lb := tir.node(tir.LET, "", l)
         lb.i = _lw_local(&lw, binds[k], pt, false)
         lb.s = binds[k]
@@ -987,7 +1155,11 @@ fn _lw_shape_variant(cs: inout C, lw: inout Lw, l: int, t: string, vname: string
         w := "?"
         if i < len(pay):
             w = pay[i]
-        push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], w), w))
+        kw := _lw_conv(_lw_ex(&cs, &lw, args[i], w), w)
+        # `Ok(v)` at a `$T` bound to void: res(void, E) carries no payload, so
+        # the placeholder has no kid (FRICTION 253).
+        if kw.ty != "void":
+            push(n.kids, kw)
     return n
 
 # `or_return`/`or_else` need no node of their own: they are the tag test and
@@ -1206,7 +1378,9 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
                 _lw_err(&cs, &lw, l, "the subscript '" + nm + "'")
                 return _lw_int(0, l)
         _: pass
+    cs.instd_last = ""
     t := _ex2(&cs, e, want)
+    ik := cs.instd_last
     cs.line = l
     # The checker types `Ok(v)` as `res(T,?)` and `Err(e)` as `res(?,E)`: only
     # the context writes the other half down. Complete it from `want`, which is
@@ -1231,7 +1405,9 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
     if not known(t):
         _lw_err(&cs, &lw, l, "an expression the checker could not type")
         return tir.node(tir.INT, "int", l)
-    if not _lw_value_ok(&cs, t):
+    # A `$T` bound to void is the empty placeholder inside its instance
+    # (FRICTION 253): it may be bound and returned, and carries nothing.
+    if t != "void" and not _lw_value_ok(&cs, t):
         ti := _tdecl(&cs, t)
         if ti >= 0:
             _lw_err(&cs, &lw, l, "a value of " + cs.tds[ti].kind + " type " + _show(&cs, t))
@@ -1434,7 +1610,7 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
                 return _lw_int(0, l)
             return _lw_tag_eq(subj, tag, l)
         ast.Call(l2, q, nm, ts, args):
-            return _lw_call(&cs, &lw, l, q, nm, args, t)
+            return _lw_call(&cs, &lw, l, q, nm, args, t, ik)
         _:
             _lw_err(&cs, &lw, l, "this expression")
             return _lw_int(0, l)
@@ -1457,7 +1633,7 @@ fn _expr_kind(e: ast.Expr) -> string:
 
 # A call, resolved as _call resolves it: UFCS, a package-qualified name, the
 # shape builtins, then the user's functions and structs, then the builtins.
-fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast.Expr], t: string) -> tir.Node:
+fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast.Expr], t: string, ik: string) -> tir.Node:
     if len(q) > 0 and not _is_pkg(&cs, q):
         # `m.get(k[, d])` on a map is the read with a default, not UFCS: the
         # checker resolves it before the user's functions (tcheck.ty:2797).
@@ -1478,7 +1654,7 @@ fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast
         if si < 0:
             _lw_err(&cs, &lw, l, "the method call '" + q + "." + nm + "'")
             return _lw_int(0, l)
-        return _lw_named(&cs, &lw, l, cs.sg[si].name, nm, args2, t)
+        return _lw_named(&cs, &lw, l, cs.sg[si].name, nm, args2, t, ik)
     if len(q) > 0:
         m := _prefix_of(&cs, q) + nm
         # an extern is registered under its C symbol, unmangled, as _call resolves it
@@ -1486,7 +1662,7 @@ fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast
             si := _sigidx(&cs, nm)
             if si >= 0 and cs.sg[si].pfx == _prefix_of(&cs, q):
                 m = nm
-        return _lw_named(&cs, &lw, l, m, nm, args, t)
+        return _lw_named(&cs, &lw, l, m, nm, args, t, ik)
     if _shape_builtin(nm) or nm == "to_ptr":
         return _lw_builtin(&cs, &lw, l, nm, args, t, -1)
     if len(_vtype(&cs, nm)) > 0:
@@ -1495,8 +1671,8 @@ fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast
     if len(cs.prefix) > 0:
         m := cs.prefix + nm
         if _sigidx(&cs, m) >= 0 or m in cs.tindex or m in cs.vowner:
-            return _lw_named(&cs, &lw, l, m, nm, args, t)
-    return _lw_named(&cs, &lw, l, nm, nm, args, t)
+            return _lw_named(&cs, &lw, l, m, nm, args, t, ik)
+    return _lw_named(&cs, &lw, l, nm, nm, args, t, ik)
 
 # `S(x: 1, y: 2)` read in the declaration's own field order -- the same
 # reordering the C emitter's _reorder applies. Defaults are already in the
@@ -1540,24 +1716,26 @@ fn _lw_reorder(l: int, names: [string], args: [ast.Expr]) -> [ast.Expr]:
             return args
     return out
 
-fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [ast.Expr], t: string) -> tir.Node:
+fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [ast.Expr], t: string, ik: string) -> tir.Node:
     # `S(x: 1, y: 2)` is positional once the field names are known -- the same
     # reordering the C emitter's _reorder does, on the declaration's own order.
     # The checker has already refused a bad name, a duplicate and a half-named
     # construction; a list this cannot place is refused by the family name.
     si := _sigidx(&cs, m)
-    if si < 0 and m in cs.tindex:
-        ti := cs.tindex[m]
-        if cs.tds[ti].kind == "struct" and not cs.tds[ti].generic:
-            args = _lw_reorder(l, cs.tds[ti].fnames, args)
+    tic := -1                           # the concrete struct a construction names
+    if m in cs.tindex:
+        tic = cs.tindex[m]
+        if cs.tds[tic].generic:
+            tic = _lw_inst_of(&cs, tic, t)
+    if si < 0 and tic >= 0 and cs.tds[tic].kind == "struct":
+        args = _lw_reorder(l, cs.tds[tic].fnames, args)
     if _any_named(args):
         _lw_err(&cs, &lw, l, "a named argument")
         return _lw_int(0, l)
     if si >= 0:
         sg := cs.sg[si]
         if sg.generic:
-            _lw_err(&cs, &lw, l, "a call to the generic function '" + nm + "'")
-            return _lw_int(0, l)
+            return _lw_instcall(&cs, &lw, l, nm, args, t, ik, sg.name)
         if sg.builtin:
             return _lw_builtin(&cs, &lw, l, nm, args, t, si)
         if m in cs.extfn or nm in cs.extfn:
@@ -1598,9 +1776,11 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
         return _lw_mkvariant(&cs, &lw, l, m, args, t)
     if m in cs.tindex:
         ti := cs.tindex[m]
+        if tic >= 0:
+            ti = tic
         if cs.tds[ti].kind == "struct" and not cs.tds[ti].generic:
             n := tir.node(tir.NEW, t, l)
-            n.s = m
+            n.s = cs.tds[ti].name
             for i := 0; i < len(args); i += 1:
                 ft := cs.tds[ti].ftypes[i]
                 push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], ft), ft))
@@ -1608,6 +1788,46 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
         _lw_err(&cs, &lw, l, "constructing a " + cs.tds[ti].kind + " '" + nm + "'")
         return _lw_int(0, l)
     return _lw_builtin(&cs, &lw, l, nm, args, t, -1)
+
+
+# The concrete struct `t` names, when it is an instance of the generic declared
+# at `ti0`; -1 otherwise. The checker stamped the instance while checking the
+# construction, so this is a lookup, not an inference.
+fn _lw_inst_of(cs: inout C, ti0: int, t: string) -> int:
+    ti := _tdecl(&cs, t)
+    if ti < 0 or cs.tds[ti].generic:
+        return -1
+    ka := _key_args(cs.tds[ti].name, cs.tds[ti0].name)
+    if len(ka) == 0 or len(ka) != len(cs.tds[ti0].tps):
+        return -1
+    return ti
+
+# A call to a generic function, at the instance the checker resolved for THIS
+# node (cs.instd_last): its substituted signature and its symbol were recorded
+# when the instance's body was lowered, so a call never names a missing symbol.
+fn _lw_instcall(cs: inout C, lw: inout Lw, l: int, nm: string, args: [ast.Expr], t: string, ik: string, base: string) -> tir.Node:
+    sym := _inst_sym(ik)
+    # The key must be an instance of THIS callee whose substituted return is
+    # the type the checker gave this node. Both are what `_inst_body` resolved
+    # for it; anything else is a key left by a neighbouring expression (a
+    # lane-wise vector call walks no body), and is refused rather than linked.
+    okk := len(ik) > len(base) + 1 and ik[0:len(base)] == base and ik[len(base)] == 124
+    if not okk or len(sym) == 0 or not (sym in lw.instfn) or not lw.instfn[sym] or
+            not (sym in lw.instret) or lw.instret[sym] != t:
+        _lw_err(&cs, &lw, l, "a call to the generic function '" + nm + "'")
+        return _lw_int(0, l)
+    pt := lw.instpt[sym]
+    n := tir.node(tir.CALL, t, l)
+    n.s = sym
+    keep := cs.in_arg
+    cs.in_arg = true
+    for i := 0; i < len(args); i += 1:
+        w := "?"
+        if i < len(pt):
+            w = pt[i]
+        push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], w), w))
+    cs.in_arg = keep
+    return n
 
 # A builtin by its name; its arguments typed against its signature when it has
 # one (si >= 0), else as they stand.

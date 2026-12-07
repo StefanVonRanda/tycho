@@ -1,0 +1,18 @@
+struct Box$int v:int
+struct Box$string v:string
+fn main() -> void
+  local 0 b:@Box$int
+  block
+    let 0 b
+      new Box$int :@Box$int
+        int 7 :int
+    expr
+      builtin println :void
+        builtin str :string
+          field 0 v :int
+            local 0 b :@Box$int
+    expr
+      builtin println :void
+        field 0 v :string
+          new Box$string :@Box$string
+            str "hi" :string

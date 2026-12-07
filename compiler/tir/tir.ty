@@ -36,6 +36,22 @@ package tir
 # opt(T) is None (tag 0, no payload) then Some(T) (tag 1); res(T,E) is Ok(T)
 # (tag 0) then Err(E) (tag 1), and Ok() carries nothing when T is void. A
 # VARIANT of one of these names the shape itself in s and needs no declaration.
+#
+# GENERICS: the checker stamps one instance per distinct binding, so the IR
+# carries instances, never templates. An instance's name is the declaration's
+# mangled name, `$`, and its type arguments in this same encoding, separated by
+# `,` -- a function `id` at int is `id$int`, `pair` at int and string is
+# `pair$int,string`. A generic STRUCT's instance is also a type, `@Box$int`
+# (the checker's own encoding), and `NEW` names it without the `@`. The type
+# arguments need no separate field on the node because the symbol carries them
+# and the module holds the instance's own signature. A generic function is
+# lowered once per instance the checker body-checked; a `[$N]T` size template
+# or a variadic template is not an instance and its calls stay refused.
+#
+# A generic's `$T` may be bound to void (FRICTION 253): inside that instance the
+# void value is the empty placeholder. It is never stored -- a VARIANT payload
+# field of type void has no kid, and `return v` of a void value is a RETURN with
+# no value -- and the checker refuses every other use of it.
 
 # Expressions
 const INT = 1                 # i: the value (a char literal is an INT)
@@ -47,7 +63,8 @@ const BIN = 6                 # s: + - * / % == != < <= > >= and or & | ^ << >>,
                               # or `in` with a map rhs (kids: the key, the map; ty
                               # bool: membership, which never inserts); kids: lhs, rhs
 const UN = 7                  # s: - not ~; kids: operand
-const CALL = 8                # s: the callee's mangled name; kids: arguments
+const CALL = 8                # s: the callee's mangled symbol (an INSTANCE's, for a
+                              # generic: `id$int`); kids: arguments
 const BUILTIN = 9             # s: the builtin's name (len, push, str, println, ...); kids: arguments
 const FIELD = 10              # i: the field's index; s: its name; kids: the struct value
 const INDEX = 11              # kids: the array (or string/bytes), the index; or a
@@ -59,7 +76,8 @@ const INDEX = 11              # kids: the array (or string/bytes), the index; or
                               # (runtime/tycho_rt.c:3415 slotptr)
 const ARRAY = 12              # kids: the elements; ty: arr(T) or fix(N,T) -- an
                               # inline fixed array at a `[N]T` context
-const NEW = 13                # s: the struct's mangled name; kids: the fields, in order
+const NEW = 13                # s: the struct's mangled name (`Box$int` for a generic
+                              # instance); kids: the fields, in order
 const ADDR = 14               # kids: a place passed to an inout parameter
 const CONV = 15               # kids: a value converted to ty (an int literal at a float, ...)
 const VARIANT = 16            # s: the enum's mangled name; i: the variant's tag (its index); kids: the payload

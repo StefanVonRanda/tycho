@@ -763,6 +763,7 @@ fn _generic_call(cs: inout C, l: int, si: int, spelt: string, ts: [ast.Ty], args
 # signature. Reuse that type during inference instead of recursively resolving
 # the same receiver again at every level of `x.f().f()...`.
 fn _generic_call_hinted(cs: inout C, l: int, si: int, spelt: string, ts: [ast.Ty], args: [ast.Expr], hints: [string]) -> string:
+    cs.instd_last = ""
     kp := cs.prefix
     ktp := cs.typarams
     r := _generic_call2(&cs, l, si, spelt, ts, args, hints)
@@ -971,6 +972,7 @@ fn _inst_body(cs: inout C, s: FSig, b: [string: string], l: int, spelt: string, 
                 else:
                     return
     if key in cs.instd:
+        cs.instd_last = key
         return
     # src/tychoc.c:10173, reached by NESTING: a repeat at the SAME binding is
     # memoised above and never nests, so only a recursion at a GROWING type
@@ -1049,6 +1051,9 @@ fn _inst_body(cs: inout C, s: FSig, b: [string: string], l: int, spelt: string, 
         push(cs.errs, sfile + ":" + str(l) +
             ": note: required from here -- this call instantiated the generic" +
             _cexcerpt(&cs, sfile, l))
+    # The body walk may have resolved FURTHER instances; the call site's own
+    # instance is the one it asked for, so it is recorded last.
+    cs.instd_last = key
 
 # `f$(int)(...)`. src/tychoc.c refuses the form on a non-generic function, and
 # `zero$(T)` is the one builtin that takes a type argument and constrains it.

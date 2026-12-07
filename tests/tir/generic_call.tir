@@ -1,0 +1,27 @@
+fn main() -> void
+  block
+    expr
+      builtin println :void
+        builtin str :string
+          call first$int :int
+            array :arr(int)
+              int 1 :int
+              int 2 :int
+    expr
+      builtin println :void
+        call first$string :string
+          array :arr(string)
+            str "a" :string
+            str "b" :string
+fn first$int(xs:arr(int)) -> int
+  block
+    return
+      index :int
+        local 0 xs :arr(int)
+        int 0 :int
+fn first$string(xs:arr(string)) -> string
+  block
+    return
+      index :string
+        local 0 xs :arr(string)
+        int 0 :int

@@ -63,6 +63,7 @@ enum_key.ty
 enums.ty
 eprintln.ty
 eval_order.ty
+f32_widen_mixed.ty
 field_replace_scale.ty
 fixarr_aggregate.ty
 fixed_array.ty
@@ -70,6 +71,7 @@ float_arrays.ty
 float_dot.ty
 float_exp.ty
 float_floor.ty
+float_int_lit.ty
 float_lit_locale.ty
 float_lit_range.ty
 float_maps.ty
@@ -83,6 +85,25 @@ for_range.ty
 fstring_braces.ty
 fstring_eval_order.ty
 fstring_hole_whitespace.ty
+generic_arr_ret_where.ty
+generic_ctor_bare_arr.ty
+generic_hashable.ty
+generic_map.ty
+generic_recur_same.ty
+generic_sig_realloc.ty
+generic_struct_container_field.ty
+generic_struct_deps.ty
+generic_struct_nested_provenance.ty
+generic_struct_param.ty
+generic_struct_rec.ty
+generic_structs.ty
+generic_structured.ty
+generics.ty
+generic_tuple_param.ty
+generic_tuple.ty
+generic_typed_local.ty
+generic_where.ty
+has_str_all.ty
 if_expr_block.ty
 if_expr_die.ty
 if_expr.ty
@@ -179,6 +200,7 @@ recycle_structarray.ty
 reservecomposite.ty
 results.ty
 result_tuple.ty
+result_void_generic.ty
 result_void.ty
 ro_borrow.ty
 saccum_typed.ty
@@ -209,6 +231,7 @@ string_accum.ty
 string_nul.ty
 string_slice.ty
 struct_defaults.ty
+struct_field_realloc.ty
 str_u_escape.ty
 sum_empty_payload.ty
 tab_indent.ty
@@ -218,6 +241,7 @@ trie.ty
 tuple_adapt.ty
 tuple_assign.ty
 tuples.ty
+type_double_underscore.ty
 value_arm_nested_valdecl.ty
 value_semantics.ty
 while_loop.ty
