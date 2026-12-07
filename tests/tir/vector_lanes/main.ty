@@ -1,0 +1,14 @@
+# A vector is a value with lane-wise arithmetic: the literal at its type, a
+# lane read and a lane write (both the INDEX they are), a scalar that
+# broadcasts, a named swizzle (one node, the base read once), and a generic
+# width instance. Lane names and lane indices are the same place.
+fn scale(v: vector[2]int, k: int) -> vector[2]int:
+    return v * k
+
+fn main():
+    a: vector[4]f32 = [1.0, 2.0, 3.0, 4.0]
+    b := a * 2.0
+    a.x = 9.0
+    c := a.yzxw
+    d := scale([1, 2], 3)
+    println(str(len(b)) + " " + str(b[0]) + " " + str(a.w) + " " + str(c[1]) + " " + str(d[1]))

@@ -1,0 +1,75 @@
+fn scale(v:vec(2,int), k:int) -> vec(2,int)
+  block
+    return
+      bin * :vec(2,int)
+        local 0 v :vec(2,int)
+        local 1 k :int
+fn main() -> void
+  local 0 a:vec(4,f32)
+  local 1 b:vec(4,f32)
+  local 2 c:vec(4,f32)
+  local 3 d:vec(2,int)
+  block
+    let 0 a
+      array :vec(4,f32)
+        conv :f32
+          float 1.0 :float
+        conv :f32
+          float 2.0 :float
+        conv :f32
+          float 3.0 :float
+        conv :f32
+          float 4.0 :float
+    let 1 b
+      bin * :vec(4,f32)
+        local 0 a :vec(4,f32)
+        conv :vec(4,f32)
+          float 2.0 :float
+    set
+      index :f32
+        local 0 a :vec(4,f32)
+        int 0 :int
+      conv :f32
+        float 9.0 :float
+    let 2 c
+      swizzle yzxw :vec(4,f32)
+        local 0 a :vec(4,f32)
+    let 3 d
+      call scale :vec(2,int)
+        array :vec(2,int)
+          int 1 :int
+          int 2 :int
+        int 3 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            bin + :string
+              bin + :string
+                bin + :string
+                  bin + :string
+                    bin + :string
+                      bin + :string
+                        builtin str :string
+                          builtin len :int
+                            local 1 b :vec(4,f32)
+                        str " " :string
+                      builtin str :string
+                        index :f32
+                          local 1 b :vec(4,f32)
+                          int 0 :int
+                    str " " :string
+                  builtin str :string
+                    index :f32
+                      local 0 a :vec(4,f32)
+                      int 3 :int
+                str " " :string
+              builtin str :string
+                index :f32
+                  local 2 c :vec(4,f32)
+                  int 1 :int
+            str " " :string
+          builtin str :string
+            index :int
+              local 3 d :vec(2,int)
+              int 1 :int

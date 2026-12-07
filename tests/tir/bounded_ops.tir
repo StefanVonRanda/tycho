@@ -1,0 +1,66 @@
+struct Buf xs:bnd(2,int)
+fn fill() -> bnd(2,int)
+  local 0 b:bnd(2,int)
+  block
+    let 0 b
+      array :bnd(2,int)
+    expr
+      builtin push :void
+        local 0 b :bnd(2,int)
+        int 4 :int
+    return
+      local 0 b :bnd(2,int)
+fn main() -> void
+  local 0 q:bnd(2,int)
+  local 1 z:bnd(3,int)
+  local 2 bu:@Buf
+  block
+    let 0 q
+      call fill :bnd(2,int)
+    expr
+      builtin push :void
+        local 0 q :bnd(2,int)
+        int 5 :int
+    set
+      index :int
+        local 0 q :bnd(2,int)
+        int 0 :int
+      int 1 :int
+    let 1 z
+      array :bnd(3,int)
+        int 7 :int
+        int 8 :int
+    let 2 bu
+      new Buf :@Buf
+        array :bnd(2,int)
+    expr
+      builtin push :void
+        field 0 xs :bnd(2,int)
+          local 2 bu :@Buf
+        int 2 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            bin + :string
+              bin + :string
+                bin + :string
+                  bin + :string
+                    builtin str :string
+                      builtin len :int
+                        local 0 q :bnd(2,int)
+                    str " " :string
+                  builtin str :string
+                    index :int
+                      local 0 q :bnd(2,int)
+                      int 0 :int
+                str " " :string
+              builtin str :string
+                builtin len :int
+                  local 1 z :bnd(3,int)
+            str " " :string
+          builtin str :string
+            index :int
+              field 0 xs :bnd(2,int)
+                local 2 bu :@Buf
+              int 0 :int

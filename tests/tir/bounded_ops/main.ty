@@ -1,0 +1,20 @@
+# bounded[N]T: the capacity IS the N in the type, so no node carries it. A
+# literal is an ARRAY of that type holding len elements, `push` is the BUILTIN
+# with the bounded value as its argument, and `xs[i]` is the INDEX every inline
+# array takes. The empty one is an ARRAY with no kids.
+struct Buf:
+    xs: bounded[2]int
+
+fn fill() -> bounded[2]int:
+    b: bounded[2]int = []
+    push(b, 4)
+    return b
+
+fn main():
+    q := fill()
+    push(q, 5)
+    q[0] = 1
+    z: bounded[3]int = [7, 8]
+    bu := Buf([])
+    push(bu.xs, 2)
+    println(str(len(q)) + " " + str(q[0]) + " " + str(len(z)) + " " + str(bu.xs[0]))
