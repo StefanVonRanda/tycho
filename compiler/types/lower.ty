@@ -308,6 +308,24 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
                 _lw_err(&cs, &lw, l, "`parallel for`")
                 return
             _lw_forin(&cs, &lw, l, v, coll[0], body, &b)
+        ast.DeleteS(l, k):
+            match k[0]:
+                ast.Index(l2, ix):
+                    base := _lw_ex(&cs, &lw, ix[0], "?")
+                    bt := _base(&cs, base.ty)
+                    if _head(bt) != "map":
+                        _lw_err(&cs, &lw, l, "`delete` on " + _show(&cs, base.ty) + " (only a map element)")
+                        return
+                    a := _targs(bt)
+                    kt := ""
+                    if len(a) > 0:
+                        kt = a[0]
+                    n := tir.node(tir.MAPDEL, "", l)
+                    push(n.kids, base)
+                    push(n.kids, _lw_conv(_lw_ex(&cs, &lw, ix[1], kt), kt))
+                    push(b.kids, n)
+                _:
+                    _lw_err(&cs, &lw, l, "`delete`")
         _:
             _lw_err(&cs, &lw, ast.sline_of(s), _stmt_kind(s))
 
@@ -317,7 +335,6 @@ fn _stmt_kind(s: ast.Stmt) -> string:
         ast.ForRange(l, n, c, b): return "a `parallel for` over a range"
         ast.ParallelS(l, w, b): return "`parallel`"
         ast.SelectS(l, a): return "`select`"
-        ast.DeleteS(l, k): return "`delete`"
         _: return "this statement"
     return "this statement"
 
@@ -380,6 +397,8 @@ fn _lw_zero(cs: inout C, t: string, l: int) -> tir.Node:
         return tir.node(tir.FLOAT, t, l)
     if h == "arr":
         return tir.node(tir.ARRAY, t, l)
+    if h == "map":
+        return tir.node(tir.MAPLIT, t, l)
     if h == "tup":
         n := tir.node(tir.TUPLE, t, l)
         for a in _targs(b):
@@ -699,6 +718,25 @@ fn _lw_int(v: int, l: int) -> tir.Node:
     n.i = v
     return n
 
+# `m.get(k)` / `m.get(k, d)`: kids map, key, default. A call that wrote no
+# default writes the value type's zero, which is exactly what `m[k]` misses to
+# (compiler/emit/emit_expr.ty:1394 -- `_mapget` passes `_zero(vt)`).
+fn _lw_mapget(cs: inout C, lw: inout Lw, l: int, mv: tir.Node, mt: string, args: [ast.Expr]) -> tir.Node:
+    a := _targs(mt)
+    kt := ""
+    vt := ""
+    if len(a) == 2:
+        kt = a[0]
+        vt = a[1]
+    n := tir.node(tir.MAPGET, vt, l)
+    push(n.kids, mv)
+    push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[0], kt), kt))
+    if len(args) == 2:
+        push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[1], vt), vt))
+    else:
+        push(n.kids, _lw_zero(&cs, vt, l))
+    return n
+
 fn _lw_ref(slot: int, name: string, ty: string, l: int) -> tir.Node:
     n := tir.node(tir.LOCAL, ty, l)
     n.i = slot
@@ -887,6 +925,11 @@ fn _lw_mkvariant(cs: inout C, lw: inout Lw, l: int, mv: string, args: [ast.Expr]
 fn _lw_value_ok(cs: inout C, t: string) -> bool:
     if _lw_scalar_ok(t) or _head(_base(&cs, t)) == "arr":
         return true
+    if _head(_base(&cs, t)) == "map":
+        a := _targs(_base(&cs, t))
+        if len(a) != 2 or not known(a[0]) or not known(a[1]):
+            return false
+        return _lw_value_ok(&cs, a[0]) and _lw_value_ok(&cs, a[1])
     if _head(_base(&cs, t)) == "fix":
         a := _targs(_base(&cs, t))
         return len(a) == 2 and _lw_value_ok(&cs, a[1])
@@ -1128,6 +1171,21 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
         # PAYLOAD of the slot it reads once.
         ast.OrRet(l2, b, k):
             return _lw_orret(&cs, &lw, l, b, k)
+        # `recv.get(k[, d])` on a map is the map read, not a function value --
+        # the C emitter's `_callval` makes the same exception
+        # (compiler/emit/emit_expr.ty:1448).
+        ast.CallVal(l2, k):
+            match k[0]:
+                ast.Field(l3, r, f):
+                    if f == "get":
+                        recv := _lw_ex(&cs, &lw, r[0], "?")
+                        rt := _base(&cs, recv.ty)
+                        if _head(rt) == "map":
+                            args := []ast.Expr
+                            for i := 1; i < len(k); i += 1:
+                                push(args, k[i])
+                            return _lw_mapget(&cs, &lw, l, recv, rt, args)
+                _: pass
         _: pass
     if _expr_kind(e) != "":
         _lw_err(&cs, &lw, l, _expr_kind(e))
@@ -1138,8 +1196,8 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
                 _lw_err(&cs, &lw, l, "an untyped `[]` (write []T)")
                 return _lw_int(0, l)
             if _head(_base(&cs, want)) == "map":
-                _lw_err(&cs, &lw, l, "a map")
-                return _lw_int(0, l)
+                # `m: [K: V] = []` is the empty map, as the emitter makes it.
+                return tir.node(tir.MAPLIT, want, l)
         ast.Call(l2, q, nm, ts, args):
             if len(ts) > 0:
                 _lw_err(&cs, &lw, l, "a call with explicit type arguments")
@@ -1255,11 +1313,19 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             return n
         ast.Index(l2, k):
             recv := _lw_ex(&cs, &lw, k[0], "?")
-            if not _is_arr(_base(&cs, recv.ty)) and recv.ty != "string" and recv.ty != "bytes":
-                _lw_err(&cs, &lw, l, "indexing " + _show(&cs, recv.ty) + " (only an array, a string or bytes)")
+            rh := _head(_base(&cs, recv.ty))
+            if not _is_arr(_base(&cs, recv.ty)) and recv.ty != "string" and recv.ty != "bytes" and rh != "map":
+                _lw_err(&cs, &lw, l, "indexing " + _show(&cs, recv.ty) + " (only an array, a string, bytes or a map)")
             n := tir.node(tir.INDEX, t, l)
             push(n.kids, recv)
-            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[1], "int"), "int"))
+            if rh == "map":
+                a := _targs(_base(&cs, recv.ty))
+                kt := ""
+                if len(a) > 0:
+                    kt = a[0]
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[1], kt), kt))
+            else:
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[1], "int"), "int"))
             return n
         ast.Slice(l2, hl, hh, k):
             # The subject is one kid, so it is read once; a missing end is not
@@ -1284,6 +1350,17 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             if op == "and" or op == "or":
                 push(n.kids, _lw_ex(&cs, &lw, k[0], "bool"))
                 push(n.kids, _lw_ex(&cs, &lw, k[1], "bool"))
+                return n
+            if op == "in":
+                # `k in m`: the lhs is a KEY, so a literal takes the map's key
+                # type; the rhs is the map, read once and never inserted.
+                rb := _base(&cs, _ex(&cs, k[1]))
+                kt := ""
+                a := _targs(rb)
+                if len(a) > 0:
+                    kt = a[0]
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[0], kt), kt))
+                push(n.kids, _lw_ex(&cs, &lw, k[1], "?"))
                 return n
             # each side expects the other's type, so a literal adapts as the checker let it
             lt := _ex(&cs, k[0])
@@ -1317,6 +1394,18 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             for x in k:
                 push(n.kids, _lw_conv(_lw_ex(&cs, &lw, x, et), et))
             return n
+        ast.MapLit(l2, k):
+            a := _targs(_base(&cs, t))
+            if len(a) != 2 or not known(a[0]) or not known(a[1]):
+                _lw_err(&cs, &lw, l, "a map")
+                return _lw_int(0, l)
+            n := tir.node(tir.MAPLIT, t, l)
+            for i := 0; i + 1 < len(k); i += 2:
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[i], a[0]), a[0]))
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[i + 1], a[1]), a[1]))
+            return n
+        ast.EmptyMap(l2, ts):
+            return tir.node(tir.MAPLIT, t, l)
         ast.EmptyArr(l2, ts):
             return tir.node(tir.ARRAY, t, l)
         ast.Tuple(l2, k):
@@ -1358,8 +1447,6 @@ fn _expr_kind(e: ast.Expr) -> string:
         ast.NullLit(l): return "`null`"
         ast.CallVal(l, k): return "a call through a function value"
         ast.Lambda(l, p, r, b): return "a lambda"
-        ast.MapLit(l, k): return "a map"
-        ast.EmptyMap(l, t): return "a map"
         ast.SpawnE(l, k): return "`spawn`"
         ast.ChanE(l, t, k): return "a channel"
         ast.Spread(l, k): return "a spread argument"
@@ -1372,6 +1459,11 @@ fn _expr_kind(e: ast.Expr) -> string:
 # shape builtins, then the user's functions and structs, then the builtins.
 fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast.Expr], t: string) -> tir.Node:
     if len(q) > 0 and not _is_pkg(&cs, q):
+        # `m.get(k[, d])` on a map is the read with a default, not UFCS: the
+        # checker resolves it before the user's functions (tcheck.ty:2797).
+        rt0 := _base(&cs, _vtype(&cs, q))
+        if nm == "get" and _head(rt0) == "map":
+            return _lw_mapget(&cs, &lw, l, _lw_ex(&cs, &lw, ast.Name(l, q), "?"), rt0, args)
         args2 := []ast.Expr
         push(args2, ast.Name(l, q))
         for a in args:
