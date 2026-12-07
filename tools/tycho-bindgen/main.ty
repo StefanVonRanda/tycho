@@ -17,10 +17,35 @@ struct Opts:
     lib: string
     out: string
     adapters: bool
+    apply: bool
     includes: [string]
     header: string
 
-const USAGE = "usage: tycho-bindgen --lib NAME [-I dir]... [-o out.ty] [--adapters] HEADER"
+# Everything resolution needs: host widths, the structs already emitted, and
+# the header's own typedef and enum tables.
+struct Ctx:
+    w: Wid
+    known: [string]
+    tname: [string]
+    ttype: [string]
+    ename: [string]
+    etype: [string]
+
+# A pointer crosses as `ptr`, except for the two v1 exceptions. The slot is
+# what separates them: a field must stay POD, a return cannot be `inout`.
+const SLOT_FIELD = "field"
+const SLOT_PARAM = "param"
+const SLOT_RETURN = "return"
+
+struct EnumOut:
+    ty: string
+    lines: [string]
+
+struct Adapt:
+    name: string
+    ret: string
+
+const USAGE = "usage: tycho-bindgen --lib NAME [-I dir]... [-o out.ty] [--adapters|--apply-adapters] HEADER"
 
 fn fail(msg: string):
     eprint("tycho-bindgen: " + msg + "\n")
@@ -32,13 +57,16 @@ fn shq(s: string) -> string:
 
 fn parse_args() -> Opts:
     av := args()
-    o := Opts("", "", false, []string, "")
+    o := Opts("", "", false, false, []string, "")
     seen: [string] = []
     i := 1
     for i < len(av):
         a := av[i]
         if a == "--adapters":
             o.adapters = true
+        elif a == "--apply-adapters":
+            o.adapters = true
+            o.apply = true
         elif a == "--lib" or a == "-o" or a == "-I":
             if i + 1 >= len(av):
                 fail(a + " needs a value")
@@ -140,32 +168,63 @@ fn _int_by(n: int, signed: bool) -> string:
         return "i64"
     return "u64"
 
-# THE type table. Widths come from the probe above because they are the HOST's
-# (LP64 here, not everywhere); `known` is the set of structs emitted as Tycho
-# structs, which is what decides `inout S` versus an opaque `ptr`.
-fn map_type(raw: string, w: Wid, known: [string]) -> Result(string, string):
+fn lookup(names: [string], s: string) -> int:
+    i := 0
+    for n in names:
+        if n == s:
+            return i
+        i += 1
+    return -1
+
+# Typedef -> qualType, transitively, so `color2_t` (= `color_t` = `enum Color`)
+# reaches the enum behind it. The cap turns a cyclic typedef into a type name
+# that simply fails to map, never a hang.
+fn resolve(raw: string, c: Ctx) -> string:
     t := _norm(raw)
+    n := 0
+    for n < 16:
+        i := lookup(c.tname, t)
+        if i < 0:
+            return t
+        t = _norm(c.ttype[i])
+        n += 1
+    return t
+
+# `const struct S *` (the callee may not write) is not the v1 `inout S` slot.
+fn pointee_const(raw: string) -> bool:
+    p := find(raw, "*")
+    if p < 0:
+        return false
+    return strings.contains(raw[0:p], "const")
+
+# THE type table. Widths come from the probe above because they are the HOST's
+# (LP64 here, not everywhere); `c.known` is the set of structs emitted as Tycho
+# structs, which is what decides `inout S` versus an opaque `ptr`.
+fn map_type(raw: string, c: Ctx, slot: string) -> Result(string, string):
+    t := resolve(raw, c)
     if t == "void":
         return Ok("void")
     if strings.contains(t, "(*"):
-        return Err("function pointer")
+        if slot == SLOT_RETURN:
+            return Err("function pointer return")
+        if slot == SLOT_FIELD:
+            return Err("function pointer")
+        return Ok("ptr")
     if strings.contains(t, "["):
         return Err("array")
     if strings.contains(t, "*"):
-        if strings.contains(t, "* *") or strings.contains(t, "**"):
-            return Err("pointer to pointer")
-        base := strings.trim(t[0:len(t) - 1])
+        if slot == SLOT_FIELD:
+            return Err("pointer")
+        base := resolve(strings.trim(t[0:len(t) - 1]), c)
         if base == "char":
             return Ok("string")
         if base == "void":
             return Ok("ptr")
-        if strings.starts_with(base, "struct "):
-            nm := base[7:len(base)]
-            for k in known:
-                if k == nm:
-                    return Ok("inout " + nm)
-            return Ok("ptr")
-        return Err("pointer to " + base)
+        if strings.starts_with(base, "struct ") and slot == SLOT_PARAM and not pointee_const(raw):
+            nm := strings.trim(base[7:len(base)])
+            if lookup(c.known, nm) >= 0:
+                return Ok("inout " + nm)
+        return Ok("ptr")
     if t == "_Bool" or t == "bool":
         return Ok("bool")
     if t == "char" or t == "signed char":
@@ -181,27 +240,31 @@ fn map_type(raw: string, w: Wid, known: [string]) -> Result(string, string):
     if t == "unsigned int" or t == "unsigned":
         return Ok("u32")
     if t == "long" or t == "long int" or t == "signed long" or t == "signed long int":
-        return Ok(_int_by(w.long_bytes, true))
+        return Ok(_int_by(c.w.long_bytes, true))
     if t == "unsigned long" or t == "unsigned long int":
-        return Ok(_int_by(w.long_bytes, false))
+        return Ok(_int_by(c.w.long_bytes, false))
     if t == "long long" or t == "long long int" or t == "signed long long" or t == "signed long long int":
         return Ok("i64")
     if t == "unsigned long long" or t == "unsigned long long int":
         return Ok("u64")
     if t == "size_t":
-        return Ok(_int_by(w.size_bytes, false))
+        return Ok(_int_by(c.w.size_bytes, false))
     if t == "ssize_t":
-        return Ok(_int_by(w.size_bytes, true))
+        return Ok(_int_by(c.w.size_bytes, true))
     if t == "ptrdiff_t":
-        return Ok(_int_by(w.ptr_bytes, true))
+        return Ok(_int_by(c.w.ptr_bytes, true))
     if t == "float":
         return Ok("f32")
     if t == "double":
         return Ok("float")
     if t == "long double":
-        return Err("long double has no Tycho width")
+        return Err("long double is 80-bit on x86-64 with its own calling convention; no Tycho type can carry it")
     if strings.starts_with(t, "enum "):
-        return Err("enum")
+        nm := strings.trim(t[5:len(t)])
+        i := lookup(c.ename, nm)
+        if i < 0:
+            return Err("enum " + nm + " has no mapped underlying type")
+        return Ok(c.etype[i])
     if strings.starts_with(t, "union "):
         return Err("union")
     if strings.starts_with(t, "struct "):
@@ -256,9 +319,58 @@ fn is_scalar_int(t: string) -> bool:
     return t == "i8" or t == "u8" or t == "i16" or t == "u16" or
         t == "i32" or t == "u32" or t == "i64" or t == "u64"
 
+# `err=neg` fails on a negative raw return, so applying it needs a signed
+# return: an unsigned one has no negative value to mean "failed".
+fn is_signed_int(t: string) -> bool:
+    return t == "i8" or t == "i16" or t == "i32" or t == "i64"
+
+# clang writes the value only where the enumerator had one, and at variable
+# depth (a `ConstantExpr` directly, or behind the `ImplicitCastExpr` an enum
+# with a fixed underlying type inserts), so the whole subtree is searched.
+fn value_of(n: json.Json) -> string:
+    v := json.as_str(json.get(n, "value"))
+    if v != "":
+        return v
+    for c in inner(n):
+        w := value_of(c)
+        if w != "":
+            return w
+    return ""
+
+# An enum crosses as C's `int` unless a fixed underlying type says otherwise.
+# Its enumerators become Tycho constants, in declaration order; an implicit
+# enumerator is the previous value + 1 (C's rule).
+fn enum_out(n: json.Json, c: Ctx) -> Result(EnumOut, string):
+    ty := "i32"
+    fq := json.as_str(json.get(json.get(n, "fixedUnderlyingType"), "qualType"))
+    if fq != "":
+        match map_type(fq, c, SLOT_FIELD):
+            Ok(t):
+                if not is_scalar_int(t):
+                    return Err("underlying type '" + _norm(fq) + "' has no Tycho width")
+                ty = t
+            Err(_):
+                return Err("underlying type '" + _norm(fq) + "' has no Tycho width")
+    consts: [string] = []
+    next := 0
+    for e in inner(n):
+        if kind_of(e) != "EnumConstantDecl":
+            continue
+        cur := next
+        v := value_of(e)
+        if v != "":
+            match strings.parse_int(v):
+                Ok(k): cur = k
+                Err(_): return Err("unparsable enumerator '" + name_of(e) + "'")
+        push(consts, "const " + name_of(e) + " = " + str(cur))
+        next = cur + 1
+    if len(consts) == 0:
+        return Err("no enumerators")
+    return Ok(EnumOut(ty, consts))
+
 # A definition of a named struct with only scalar fields. Err carries the reason
 # the whole struct is skipped.
-fn struct_fields(n: json.Json, w: Wid) -> Result([string], string):
+fn struct_fields(n: json.Json, c: Ctx) -> Result([string], string):
     if not json.as_bool(json.get(n, "completeDefinition")):
         return Err("not a definition")
     if json.as_str(json.get(n, "tagUsed")) != "struct":
@@ -269,25 +381,57 @@ fn struct_fields(n: json.Json, w: Wid) -> Result([string], string):
             return Err("nested declaration")
         if json.as_bool(json.get(f, "isBitfield")):
             return Err("bitfield '" + name_of(f) + "'")
-        ct := ctype_of(f)
-        match map_type(ct, w, []string):
+        match map_type(ctype_of(f), c, SLOT_FIELD):
             Ok(t):
                 push(fields, name_of(f) + ": " + t)
             Err(r):
-                return Err(r + " (field '" + name_of(f) + "')")
+                return Err("field '" + name_of(f) + "': " + r)
     if len(fields) == 0:
         return Err("no fields")
     return Ok(fields)
 
-fn mapped_return(n: json.Json, w: Wid, known: [string]) -> Result(string, string):
+fn mapped_return(n: json.Json, c: Ctx) -> Result(string, string):
     t := ret_of(n) or_return
-    return map_type(t, w, known)
+    return map_type(t, c, SLOT_RETURN)
 
-fn fn_decl(o: Opts, n: json.Json, w: Wid, known: [string]) -> Result(string, string):
+# stat shape: integer return, exactly one non-const pointer to an emitted
+# struct. Only a SUGGESTION -- applying it changes who owns the output buffer.
+fn adapt_target(n: json.Json, c: Ctx) -> Adapt:
+    ret := ""
+    match mapped_return(n, c):
+        Ok(t): ret = t
+        Err(_): return Adapt("", "")
+    if not is_signed_int(ret):
+        return Adapt("", "")
+    ps := []json.Json
+    for p in inner(n):
+        if kind_of(p) == "ParmVarDecl":
+            push(ps, p)
+    if len(ps) != 1:
+        return Adapt("", "")
+    raw := ctype_of(ps[0])
+    if pointee_const(raw) or not strings.contains(raw, "*"):
+        return Adapt("", "")
+    t := resolve(raw, c)
+    if not strings.starts_with(t, "struct "):
+        return Adapt("", "")
+    b := strings.trim(t[0:len(t) - 1])
+    nm := strings.trim(b[7:len(b)])
+    if lookup(c.known, nm) < 0:
+        return Adapt("", "")
+    return Adapt(nm, ret)
+
+# The decl, plus one comment line per function-pointer parameter on its own
+# line: Tycho can pass such a pointer or NULL, never form one.
+fn fn_decl(o: Opts, n: json.Json, c: Ctx) -> Result(string, string):
     if json.as_bool(json.get(n, "variadic")):
         return Err("variadic")
-    r := mapped_return(n, w, known) or_return
+    r := mapped_return(n, c) or_return
+    ap := Adapt("", "")
+    if o.apply:
+        ap = adapt_target(n, c)
     params: [string] = []
+    notes: [string] = []
     idx := 0
     for p in inner(n):
         if kind_of(p) != "ParmVarDecl":
@@ -295,42 +439,31 @@ fn fn_decl(o: Opts, n: json.Json, w: Wid, known: [string]) -> Result(string, str
         pn := name_of(p)
         if pn == "":
             pn = "a" + str(idx)
-        match map_type(ctype_of(p), w, known):
+        if ap.name != "":
+            # the stat shape is exactly one parameter: the out-pointer
+            push(params, "out=" + ap.name)
+            idx += 1
+            continue
+        ct := ctype_of(p)
+        match map_type(ct, c, SLOT_PARAM):
             Ok(t):
                 push(params, pn + ": " + t)
+                if strings.contains(resolve(ct, c), "(*"):
+                    push(notes, "# bindgen: callback " + pn + " is a C function pointer; Tycho can pass it or NULL but cannot form one")
             Err(e):
                 return Err(e)
         idx += 1
-    head := "extern \"" + o.lib + "\" fn " + name_of(n) + "(" + arrays.join(params, ", ") + ")"
-    if r != "void":
+    tail := ""
+    if ap.name != "":
+        tail = ", err=neg"
+    head := "extern \"" + o.lib + "\" fn " + name_of(n) + "(" + arrays.join(params, ", ") + tail + ")"
+    if ap.name != "":
+        head = head + " -> Result(" + ap.name + ", " + ap.ret + ")"
+    elif r != "void":
         head = head + " -> " + r
+    if len(notes) > 0:
+        return Ok(head + "\n" + arrays.join(notes, "\n"))
     return Ok(head)
-
-# stat shape: integer return, exactly one non-const pointer to an emitted
-# struct. Only a SUGGESTION -- applying it changes who owns the output buffer.
-fn adapter(o: Opts, n: json.Json, w: Wid, known: [string]) -> string:
-    if not o.adapters:
-        return ""
-    ret := mapped_return(n, w, known) or_else _: ""
-    if not is_scalar_int(ret):
-        return ""
-    ps := []json.Json
-    for p in inner(n):
-        if kind_of(p) == "ParmVarDecl":
-            push(ps, p)
-    if len(ps) != 1:
-        return ""
-    raw := ctype_of(ps[0])
-    if strings.contains(raw, "const") or not strings.contains(raw, "*"):
-        return ""
-    if not strings.starts_with(_norm(raw), "struct "):
-        return ""
-    b := strings.trim(raw[0:len(raw) - 1])
-    nm := strings.trim(b[7:len(b)])
-    for k in known:
-        if k == nm:
-            return "# suggest: out=" + nm + ", err=neg -> Result(" + nm + ", " + ret + ")"
-    return ""
 
 fn main():
     o := parse_args()
@@ -341,40 +474,69 @@ fn main():
     root := parse_ast(text)
     lines: [string] = []
     push(lines, "# generated by tycho-bindgen from " + o.header + " -- do not edit")
+    ctx := Ctx(w, []string, []string, []string, []string, []string)
 
-    # pass 1: structs, which must precede the functions that name them
-    known: [string] = []
+    # pass 1: typedefs, so every later type is resolved before it is mapped
+    for n in inner(root):
+        if kind_of(n) != "TypedefDecl" or not in_header(n, o.header):
+            continue
+        nm := name_of(n)
+        if nm == "":
+            continue
+        push(ctx.tname, nm)
+        push(ctx.ttype, ctype_of(n))
+
+    # pass 2: enums -> Tycho constants + the integer their values cross as
+    for n in inner(root):
+        if kind_of(n) != "EnumDecl" or not in_header(n, o.header):
+            continue
+        nm := name_of(n)
+        if nm == "":
+            continue
+        match enum_out(n, ctx):
+            Ok(e):
+                push(lines, "")
+                for l in e.lines:
+                    push(lines, l)
+                push(ctx.ename, nm)
+                push(ctx.etype, e.ty)
+            Err(r):
+                push(lines, "")
+                push(lines, "# bindgen: skipped enum " + nm + " (" + r + ")")
+
+    # pass 3: structs, which must precede the functions that name them
     for n in inner(root):
         if kind_of(n) != "RecordDecl" or not in_header(n, o.header):
             continue
         nm := name_of(n)
         if nm == "":
             continue
-        match struct_fields(n, w):
+        match struct_fields(n, ctx):
             Ok(fs):
                 push(lines, "")
                 push(lines, "struct " + nm + ":")
                 for f in fs:
                     push(lines, "    " + f)
-                push(known, nm)
+                push(ctx.known, nm)
             Err(r):
                 push(lines, "")
                 push(lines, "# bindgen: skipped struct " + nm + " (" + r + ")")
 
-    # pass 2: functions
+    # pass 4: functions
     for n in inner(root):
         if kind_of(n) != "FunctionDecl" or not in_header(n, o.header):
             continue
         nm := name_of(n)
         if nm == "":
             continue
-        match fn_decl(o, n, w, known):
+        match fn_decl(o, n, ctx):
             Ok(d):
                 push(lines, "")
                 push(lines, d)
-                sg := adapter(o, n, w, known)
-                if sg != "":
-                    push(lines, sg)
+                if o.adapters and not o.apply:
+                    a := adapt_target(n, ctx)
+                    if a.name != "":
+                        push(lines, "# suggest: out=" + a.name + ", err=neg -> Result(" + a.name + ", " + a.ret + ")")
             Err(e):
                 push(lines, "")
                 push(lines, "# bindgen: skipped fn " + nm + " (" + e + ")")

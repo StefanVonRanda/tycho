@@ -5,6 +5,7 @@ TYCHOC="${TYCHOC:-./tychoc1}"
 export TYCHO_CORELIB="$PWD/corelib"
 RECORD="${RECORD:-0}"
 golden=tools/tycho-bindgen/expected.out
+golden_applied=tools/tycho-bindgen/expected-applied.out
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
@@ -31,6 +32,12 @@ struct Bad  { int *p; };
 struct Fwd;
 union U { int x; };
 enum E { E_A };
+enum Color { COLOR_RED, COLOR_GREEN = 5, COLOR_BLUE };
+enum Small : unsigned char { SMALL_A = 1, SMALL_B = 200 };
+enum Huge : __int128 { HUGE_A = 1 };
+typedef enum Color color_t;
+typedef color_t color2_t;
+typedef long double ld_t;
 
 long wit_pair_add(struct Pair *p, long d);
 int wit_stat(struct Pair *out);
@@ -44,9 +51,18 @@ void *wit_null(void);
 int wit_flags(_Bool b, unsigned short u, unsigned char c);
 int wit_var(int n, ...);
 long double wit_ld(void);
+int wit_take_ld(ld_t v);
 int wit_take_enum(enum E e);
+int wit_take_color(color_t c);
+int wit_take_color2(color2_t c);
+int wit_take_small(enum Small s);
+int wit_take_huge(enum Huge h);
 int wit_fnptr(int (*cb)(int));
+int (*wit_getcb(void))(int);
 int wit_constp(int *const p);
+int wit_ptr_read(int *p);
+int *wit_buf(void);
+int wit_sum4(int a[4]);
 HDR
 
 # [1] stdout, twice: deterministic, and == the golden. Run from $T so the
@@ -61,18 +77,9 @@ fi
 left=$(find "$T/tmpdir" -type f | wc -l)
 [ "$left" -eq 0 ] || bad "left $left temp file(s) behind: $(find "$T/tmpdir" -type f)"
 
-if [ "$RECORD" = 1 ]; then
-    [ "$fail" -eq 0 ] || { echo "FAIL: refusing to RECORD from a failed run"; exit 1; }
-    cp "$T/a.ty" "$golden"; echo "rec  tycho-bindgen"
-fi
-[ -f "$golden" ] || { echo "FAIL: no golden -- run RECORD=1 sh tools/tycho-bindgen/run.sh"; exit 1; }
-if [ "$fail" -eq 0 ] && ! cmp -s "$T/a.ty" "$golden"; then
-    bad "output != golden"; diff "$golden" "$T/a.ty" | sed 's/^/      /'
-fi
-
 # [2] -o writes the same bytes stdout would.
 ( cd "$T" && "$B" --lib fx -I inc -o "$T/o.ty" fx.h ) >"$T/o.stdout" 2>&1 || bad "-o exited $?"
-cmp -s "$T/o.ty" "$golden" || bad "-o output != golden"
+cmp -s "$T/o.ty" "$T/a.ty" || bad "-o output != stdout"
 [ -s "$T/o.stdout" ] && bad "-o also wrote to stdout"
 
 # [3] --adapters: the suggestions, exactly, and ONLY where the stat shape matches
@@ -87,15 +94,39 @@ cmp -s "$T/suggest.txt" "$T/want_suggest.txt" || {
 # the non-adapter run must carry none
 grep -q '^# suggest:' "$T/a.ty" && bad "a suggestion leaked into the plain run"
 
-# [4] the CLI fails closed
+# [4] --apply-adapters: the suggestion, applied. The comment is gone and the
+# declaration is the one a caller can use without editing it.
+( cd "$T" && "$B" --lib fx -I inc --apply-adapters fx.h ) >"$T/apply.ty" 2>&1 \
+    || bad "--apply-adapters exited $?"
+grep -q '^# suggest:' "$T/apply.ty" && bad "--apply-adapters kept the suggestion comment"
+grep -qx 'extern "fx" fn wit_stat(out=Pair, err=neg) -> Result(Pair, i32)' "$T/apply.ty" \
+    || bad "--apply-adapters did not apply out=Pair/err=neg"
+
+if [ "$RECORD" = 1 ]; then
+    [ "$fail" -eq 0 ] || { echo "FAIL: refusing to RECORD from a failed run"; exit 1; }
+    cp "$T/a.ty" "$golden"
+    cp "$T/apply.ty" "$golden_applied"
+    echo "rec  tycho-bindgen"
+fi
+[ -f "$golden" ] || { echo "FAIL: no golden -- run RECORD=1 sh tools/tycho-bindgen/run.sh"; exit 1; }
+if [ "$fail" -eq 0 ] && ! cmp -s "$T/a.ty" "$golden"; then
+    bad "output != golden"; diff "$golden" "$T/a.ty" | sed 's/^/      /'
+fi
+[ -f "$golden_applied" ] || { echo "FAIL: no applied golden -- run RECORD=1 sh tools/tycho-bindgen/run.sh"; exit 1; }
+if [ "$fail" -eq 0 ] && ! cmp -s "$T/apply.ty" "$golden_applied"; then
+    bad "--apply-adapters output != applied golden"; diff "$golden_applied" "$T/apply.ty" | sed 's/^/      /'
+fi
+
+# [5] the CLI fails closed
 ( cd "$T" && "$B" fx.h ) >/dev/null 2>"$T/nolib.err"
 [ $? -eq 2 ] || bad "missing --lib did not exit 2"
 grep -q 'lib NAME is required' "$T/nolib.err" || bad "missing --lib did not say so"
 
-# [5] end-to-end oracle: generated declarations + driver, linked against a C
+# [6] end-to-end oracle: generated declarations + driver, linked against a C
 # shim built from the SAME header. The printed values pin the ABI: a wrong
-# width or a wrong struct layout changes them.
+# width, a wrong struct layout, or a lost enum value changes them.
 cat > "$T/shim.c" <<'SHIM'
+#include <assert.h>
 #include <string.h>
 #include "fx.h"
 
@@ -117,9 +148,24 @@ void *wit_null(void) { return 0; }
 int wit_flags(_Bool b, unsigned short u, unsigned char c) {
     return (b ? 100000 : 0) + (int)u + (int)c;
 }
+
+/* The enum arrives as its C integer type; the assert pins the value the Tycho
+   constant carried across, so a shifted enumerator numbering fails loudly. */
+int wit_take_enum(enum E e) { assert(e == E_A); return (int)e + 1; }
+int wit_take_color(color_t c) { assert(c == COLOR_BLUE); return (int)c + 100; }
+int wit_take_color2(color2_t c) { assert(c == COLOR_GREEN); return (int)c + 100; }
+int wit_take_small(enum Small s) { assert(s == SMALL_B); return (int)s; }
+
+/* A real object pointer, not a sentinel: wit_buf hands out this array, so a
+   ptr that lost the address (or a wrong-width round trip) is visible. */
+static int gbuf[4] = { 10, 20, 30, 45 };
+int *wit_buf(void) { return gbuf; }
+int wit_ptr_read(int *p) { assert(p == gbuf); return p[0]; }
+int wit_sum4(int a[4]) { return a ? a[0] + a[1] + a[2] + a[3] : -1; }
+int wit_fnptr(int (*cb)(int)) { assert(cb == 0); return 4242; }
 SHIM
 
-mkdir -p "$T/prog"
+mkdir -p "$T/prog" "$T/prog_apply"
 {
     printf 'package main\n\n'
     cat "$T/a.ty"
@@ -137,8 +183,28 @@ fn main():
     println("scale=" + str(wit_scale(2.5)))
     println("null=" + str(is_null(wit_null())))
     println("flags=" + str(wit_flags(true, to_u16(65535), to_u8(255))))
+    println("enuma=" + str(wit_take_enum(E_A)))
+    println("color=" + str(wit_take_color(COLOR_BLUE)))
+    println("color2=" + str(wit_take_color2(COLOR_GREEN)))
+    println("small=" + str(wit_take_small(SMALL_B)))
+    buf := wit_buf()
+    println("ptr_read=" + str(wit_ptr_read(buf)))
+    println("sum4=" + str(wit_sum4(buf)))
+    println("sum4null=" + str(wit_sum4(null)))
+    println("fnptr=" + str(wit_fnptr(null)))
 DRIVER
 } > "$T/prog/main.ty"
+
+{
+    printf 'package main\n\n'
+    cat "$T/apply.ty"
+    cat <<'DRIVER'
+fn main():
+    match wit_stat():
+        Ok(p): println("applied=" + str(p.lo) + "," + str(p.hi) + "," + str(p.tag))
+        Err(e): println("applied_err=" + str(e))
+DRIVER
+} > "$T/prog_apply/main.ty"
 
 cat > "$T/want.txt" <<'WANT'
 pair_add=4294967314
@@ -151,6 +217,18 @@ i32_high=-2147483648
 scale=5.0
 null=true
 flags=165790
+enuma=1
+color=106
+color2=105
+small=200
+ptr_read=10
+sum4=105
+sum4null=-1
+fnptr=4242
+WANT
+
+cat > "$T/want_apply.txt" <<'WANT'
+applied=-2147483648,9007199254740993,200
 WANT
 
 if ! cc -O2 -c "$T/shim.c" -I "$T" -I "$T/inc" -o "$T/shim.o" >"$T/cc.log" 2>&1; then
@@ -159,15 +237,21 @@ elif ! ar rcs "$T/libfx.a" "$T/shim.o" 2>>"$T/cc.log"; then
     bad "ar could not build libfx.a"; sed 's/^/      /' "$T/cc.log"
 elif ! "$TYCHOC" "$T/prog/main.ty" -o "$T/prog/run" -L "$T" >"$T/link.log" 2>&1; then
     bad "generated declarations + driver do not build"; sed 's/^/      /' "$T/link.log"
+elif ! "$TYCHOC" "$T/prog_apply/main.ty" -o "$T/prog_apply/run" -L "$T" >"$T/link_apply.log" 2>&1; then
+    bad "the applied-adapter declaration does not build"; sed 's/^/      /' "$T/link_apply.log"
 else
     "$T/prog/run" >"$T/got.txt" 2>&1 || bad "the linked program exited $?"
     cmp -s "$T/got.txt" "$T/want.txt" || {
         bad "e2e values differ"; diff "$T/want.txt" "$T/got.txt" | sed 's/^/      /'
     }
+    "$T/prog_apply/run" >"$T/got_apply.txt" 2>&1 || bad "the applied program exited $?"
+    cmp -s "$T/got_apply.txt" "$T/want_apply.txt" || {
+        bad "applied e2e values differ"; diff "$T/want_apply.txt" "$T/got_apply.txt" | sed 's/^/      /'
+    }
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "tycho-bindgen: green (== golden twice; -o == stdout; suggestions exact; temp file cleaned; CLI exit 2 without --lib; generated decls + driver link against the C shim and print the pinned widths)"
+    echo "tycho-bindgen: green (== golden twice; -o == stdout; suggestions exact; --apply-adapters decl builds and runs; temp file cleaned; CLI exit 2 without --lib; generated decls + driver link against the C shim and print the pinned widths, enum values and pointer addresses)"
 else
     echo "tycho-bindgen: FAIL"; exit 1
 fi
