@@ -50,7 +50,8 @@ package tir
 # break/continue/return; `match` on an enum, opt(T)/res(T,E), int, char or bool
 # and `x is V` (lowered to tests of TAG and literals: no match node); `x or_return`
 # and `x or_else b: h` (a TAG test and an early RETURN: no node); calls to
-# user functions and to the builtins; a `subscript` call (inlined to the place
+# user functions and to the builtins; function values and lambdas (see below);
+# a `subscript` call (inlined to the place
 # it yields). Anything else is refused by name, never lowered wrongly.
 #
 # opt(T) and res(T,E) are SHAPES, not declarations: as with arr(T) no Enum
@@ -86,6 +87,11 @@ package tir
 # local, a call packs its trailing arguments into an ARRAY of T in source order,
 # and `f(xs...)` passes one array straight through. No variadic flag is needed:
 # the callee receives a plain array.
+#
+# A LAMBDA is a `funcs` entry -- `__lam<N>`, a symbol no source name can spell --
+# whose first `ncaps` locals are the values its CLOSURE captured, followed by its
+# parameters; its body is the RETURN of the one body expression. The captures
+# live in the lambda's OWN frame, so its body reads them as its locals.
 #
 # A `subscript` (a user-defined projection) has NO runtime object: the call IS
 # the place its `yield &place` names, so `c.member(0).age = 5` lowers to the
@@ -258,6 +264,24 @@ const SELECT = 37
 # (int, its slot in this frame), and the body BLOCK. BREAK and CONTINUE inside
 # the body end and advance that worker's own chunk.
 const PARFOR = 38
+# A function value. ty: fun(R,P...) -- the checker's encoding, RESULT FIRST
+# (compiler/types/tcheck.ty:1020), so `fun(int,string)` is `fn(string) -> int`
+# and `fun(void)` is `fn()`. It nests everywhere a value does (`map(string,fn(
+# int,int))` is a map of closures). The value is a CALLABLE PAIR: the code to
+# enter and the captures it was made with, both COPIES -- a closure binds its
+# captures once, at construction, so later mutation of the variable it was made
+# from is invisible to it, and an escaping closure keeps its own deep copies.
+# Two nodes make one, because the two callee kinds differ: FNVAL names a
+# declared function (no captures, called with its expressed parameters) and
+# CLOSURE names a lambda (an environment, see Func.ncaps). A third calls one.
+const FNVAL = 39              # s: the callee's mangled symbol, exactly as CALL names
+                              # it; no kids. An EMPTY s is the null function value,
+                              # a map miss's zero: no callee and no captures.
+const CLOSURE = 40            # s: the `__lam<N>` symbol of a Func in this module;
+                              # kids: its captured values, in that Func's local order
+const CALLVAL = 41            # kids: the callee VALUE, then the arguments at its
+                              # parameters' types; ty: the result. The callee is
+                              # evaluated once, before the arguments.
 
 struct Node:
     op: int
@@ -278,6 +302,10 @@ struct Local:
 struct Func:
     name: string              # mangled
     nparams: int              # the first nparams locals are the parameters
+    ncaps: int                # -1 for a declared function; for a lambda, how many
+                              # of the leading parameters are its CAPTURES -- read
+                              # from the environment CLOSURE built it with, not
+                              # passed by the caller
     locals: [Local]
     ret: string               # "void" for none
     body: Node                # a BLOCK
@@ -342,7 +370,8 @@ fn op_name(op: int) -> string:
     names := ["?", "int", "float", "bool", "str", "local", "bin", "un", "call", "builtin", "field",
               "index", "array", "new", "addr", "conv", "variant", "tag", "payload", "extern", "block", "expr", "let",
               "set", "if", "loop", "break", "continue", "return", "tuple", "tupidx", "slice",
-              "maplit", "mapget", "mapdel", "swizzle", "spawn", "select", "parfor"]
+              "maplit", "mapget", "mapdel", "swizzle", "spawn", "select", "parfor",
+              "fnval", "closure", "callval"]
     if op < 0 or op >= len(names):
         return "?"
     return names[op]
@@ -385,6 +414,8 @@ fn dump(m: Module) -> string:
                 out = out + "inout "
             elif f.locals[i].sink:
                 out = out + "sink "
+            elif i < f.ncaps:
+                out = out + "cap "
             out = out + f.locals[i].name + ":" + f.locals[i].ty
         out = out + ") -> " + f.ret + "\n"
         for i := f.nparams; i < len(f.locals); i += 1:

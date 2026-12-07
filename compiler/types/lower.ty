@@ -27,18 +27,23 @@ struct Lw:
     instfn: [string: bool]    # a generic INSTANCE whose body lowered: its symbol
     instpt: [string: [string]] # ... and that instance's substituted parameters
     instret: [string: string] # ... and its substituted return type
-    # A bare `[]` decl (`xs := []`) in the block being lowered: the checker types
-    # it from its first USE (tcheck.ty@_pend_ground), which lowers after the
+    # A bare `[]` or `None` decl (`xs := []`, `o := None`) in the block being
+    # lowered: the checker types the first from its first USE (tcheck.ty@_pend_ground)
+    # and the second only at its first assignment, both of which lower after the
     # declaration, so the LET node and its slot are patched at block end.
     pendn: [string]           # the declared name
     pendix: [int]             # its LET's index among the block's kids
     pendslot: [int]           # and its slot
+    pendt: [string]           # a `None`'s grounded type; "" for a `[]`, which
+                              # grounds through the checker's own cs.vars
     subs: [string: ast.SubscriptD]  # every declared `subscript`, by name (a call
                                     # INLINES to the place its `yield` names)
     alias: [string: tir.Node] # a subscript parameter bound to the caller's own
                               # node while its yielded place lowers
     sizes: [string: int]      # the `$N` size parameters of the instance being
                               # lowered: int CONSTS of the body, not locals
+    nl: int                   # the next `__lam<N>` symbol
+    lams: [tir.Func]          # the lambdas lowered so far, drained into the module
 
 # The typed IR of a program, or the reasons it has none (checker errors first).
 fn lower(p: Program) -> tir.Module:
@@ -47,7 +52,7 @@ fn lower(p: Program) -> tir.Module:
     if len(check_errs(cs)) > 0:
         mod.errs = check_errs(cs)
         return mod
-    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool, []tir.Node, []string: bool, []string: [string], []string: string, []string, []int, []int, []string: ast.SubscriptD, []string: tir.Node, []string: int)
+    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool, []tir.Node, []string: bool, []string: [string], []string: string, []string, []int, []int, []string, []string: ast.SubscriptD, []string: tir.Node, []string: int, 0, []tir.Func)
     for f in p.files:
         for cd in f.unit.consts:
             lw.consts[f.prefix + cd.name] = cd.value
@@ -72,6 +77,8 @@ fn lower(p: Program) -> tir.Module:
             push(mod.funcs, fn_out)
     for f in insts:
         push(mod.funcs, f)
+    for lf in lw.lams:
+        push(mod.funcs, lf)
     # AFTER lowering, so a declaration an instance stamped on the way (a nested
     # generic aggregate) is in the module too.
     for td in cs.tds:
@@ -376,7 +383,7 @@ fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes
     cs.errs = cs.errs[0:e0]
     lw.sizes = kept
     _vrestore(&cs, m)
-    out := tir.Func(name, len(pnames), lw.locals, cs.ret, body_out, lw.file, line)
+    out := tir.Func(name, len(pnames), -1, lw.locals, cs.ret, body_out, lw.file, line)
     cs.ret = "?"
     return out
 
@@ -397,6 +404,14 @@ fn _lw_slot(lw: Lw, name: string) -> int:
             return lw.slots[i]
     return -1
 
+# The pending `None` decl an assignment to `name` grounds, or -1. A `[]`'s
+# pending entry is "" in `pendt`: the checker grounds that one itself.
+fn _lw_none_g(lw: Lw, name: string) -> int:
+    for i := len(lw.pendn) - 1; i >= 0; i -= 1:
+        if lw.pendn[i] == name and lw.pendt[i] == "?":
+            return i
+    return -1
+
 fn _lw_block(cs: inout C, lw: inout Lw, body: [ast.Stmt], line: int) -> tir.Node:
     m := _vmark(&cs)
     nm := len(lw.names)
@@ -410,19 +425,25 @@ fn _lw_block(cs: inout C, lw: inout Lw, body: [ast.Stmt], line: int) -> tir.Node
     # LET's ARRAY and the slot's declared type are patched once the block is
     # walked -- every later read already reads the grounded type from cs.vars.
     for i := p0; i < len(lw.pendn); i += 1:
-        vi := _vfind(&cs, lw.pendn[i])
-        if vi >= 0 and known(cs.vars[vi].ty):
-            t := cs.vars[vi].ty
+        t := lw.pendt[i]
+        if len(t) == 0:
+            vi := _vfind(&cs, lw.pendn[i])
+            if vi >= 0 and known(cs.vars[vi].ty):
+                t = cs.vars[vi].ty
+        if len(t) > 0 and known(t):
             lw.locals[lw.pendslot[i]].ty = t
             k := b.kids[lw.pendix[i]]
             if len(k.kids) > 0:
                 kk := k.kids[0]
                 kk.ty = t
+                if kk.op == tir.VARIANT:
+                    kk.s = t             # an Option's variant names its shape
                 k.kids[0] = kk
                 b.kids[lw.pendix[i]] = k
     lw.pendn = lw.pendn[0:p0]
     lw.pendix = lw.pendix[0:p0]
     lw.pendslot = lw.pendslot[0:p0]
+    lw.pendt = lw.pendt[0:p0]
     cs.npend = pm
     _vrestore(&cs, m)
     lw.names = lw.names[0:nm]
@@ -507,6 +528,22 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
                 push(lw.pendn, name)
                 push(lw.pendix, len(b.kids) - 1)
                 push(lw.pendslot, n.i)
+                push(lw.pendt, "")
+                return
+            if len(ty) == 0 and len(rhs) == 1 and (rhs[0] is ast.NoneE):
+                # `o := None`: the payload is named by the first assignment, the
+                # same way the C emitter's `_PT` placeholder is -- so the LET is
+                # written with the open shape and patched at block end.
+                _vpush(&cs, name, "opt(?)", true)
+                n := tir.node(tir.LET, "", l)
+                n.i = _lw_local(&lw, name, "opt(?)", false)
+                n.s = name
+                push(n.kids, _lw_shape_variant(&cs, &lw, l, "opt(?)", "None", []ast.Expr))
+                push(b.kids, n)
+                push(lw.pendn, name)
+                push(lw.pendix, len(b.kids) - 1)
+                push(lw.pendslot, n.i)
+                push(lw.pendt, "?")
                 return
             v := _lw_ex(&cs, &lw, rhs[0], want)
             t := v.ty
@@ -533,12 +570,23 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
                 _lw_err(&cs, &lw, l, "assigning to '" + name + "', which is not a local,")
                 return
             vt := _vtype(&cs, name)
+            g := _lw_none_g(lw, name)
+            wv := vt
+            if g >= 0:
+                wv = "?"                    # the value names the open Option itself
+            v := _lw_ex(&cs, &lw, rhs[0], wv)
+            if g >= 0 and known(v.ty):
+                vt = v.ty
+                lw.pendt[g] = vt
+                vi := _vfind(&cs, name)
+                if vi >= 0:
+                    cs.vars[vi].ty = vt
             n := tir.node(tir.SET, "", l)
             dst := tir.node(tir.LOCAL, vt, l)
             dst.i = slot
             dst.s = name
             push(n.kids, dst)
-            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, rhs[0], vt), vt))
+            push(n.kids, _lw_conv(v, vt))
             push(b.kids, n)
         ast.PlaceSet(l, k):
             place := k[0]
@@ -760,6 +808,8 @@ fn _lw_zero(cs: inout C, t: string, l: int) -> tir.Node:
             for a in _variant_payload(&cs, t, cs.tds[ti].fnames[0]):
                 push(n.kids, _lw_zero(&cs, a, l))
         return n
+    if h == "fun":
+        return tir.node(tir.FNVAL, t, l)   # the null function value
     return tir.node(tir.INT, t, l)
 
 # `match` as the tests it means, on the scrutinee held in a hidden local:
@@ -1395,6 +1445,16 @@ fn _lw_value_ok(cs: inout C, t: string) -> bool:
             if not _lw_value_ok(&cs, a):
                 ok = false
         return ok
+    if _head(_base(&cs, t)) == "fun":
+        # a function value is a pair of copies, so it is a value exactly when
+        # what it returns and takes are
+        a := _targs(t)
+        if len(a) == 0:
+            return false
+        for x in a:
+            if not known(x) or not _lw_value_ok(&cs, x):
+                return false
+        return true
     if _lw_shape(t):
         ok := true
         for a in _targs(t):
@@ -1635,21 +1695,10 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
         # PAYLOAD of the slot it reads once.
         ast.OrRet(l2, b, k):
             return _lw_orret(&cs, &lw, l, b, k)
-        # `recv.get(k[, d])` on a map is the map read, not a function value --
-        # the C emitter's `_callval` makes the same exception
-        # (compiler/emit/emit_expr.ty:1448).
-        ast.CallVal(l2, k):
-            match k[0]:
-                ast.Field(l3, r, f):
-                    if f == "get":
-                        recv := _lw_ex(&cs, &lw, r[0], "?")
-                        rt := _base(&cs, recv.ty)
-                        if _head(rt) == "map":
-                            args := []ast.Expr
-                            for i := 1; i < len(k); i += 1:
-                                push(args, k[i])
-                            return _lw_mapget(&cs, &lw, l, recv, rt, args)
-                _: pass
+        # Before the value gate: a lambda whose return type only its body names
+        # (`fn(x: int): x`) is typed `fun(?,...)` until the body is lowered.
+        ast.Lambda(l2, ps, rtys, body):
+            return _lw_lambda(&cs, &lw, l, ps, rtys, body, want)
         _: pass
     if _expr_kind(e) != "":
         _lw_err(&cs, &lw, l, _expr_kind(e))
@@ -1763,6 +1812,11 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             mv := _lw_variant(&cs, nm)
             if len(mv) > 0:
                 return _lw_mkvariant(&cs, &lw, l, mv, []ast.Expr, t)
+            si := _sigidx(&cs, nm)
+            if si < 0 and len(cs.prefix) > 0:
+                si = _sigidx(&cs, cs.prefix + nm)
+            if si >= 0 and not cs.sg[si].generic and not cs.sg[si].builtin:
+                return _lw_fnval(t, cs.sg[si].name, l)
             _lw_err(&cs, &lw, l, "the name '" + nm + "' as a value")
             return _lw_int(0, l)
         ast.Field(l2, k, f):
@@ -1775,6 +1829,9 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
                             return _lw_conv(_lw_ex(&cs, &lw, lw.consts[mc], want), t)
                         if mc in cs.vowner:
                             return _lw_mkvariant(&cs, &lw, l, mc, []ast.Expr, t)
+                        si := _sigidx(&cs, mc)
+                        if si >= 0 and not cs.sg[si].generic and not cs.sg[si].builtin:
+                            return _lw_fnval(t, cs.sg[si].name, l)
                         _lw_err(&cs, &lw, l, "'" + q + "." + f + "'")
                         return _lw_int(0, l)
                 _: pass
@@ -1959,6 +2016,8 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             return _lw_tag_eq(subj, tag, l)
         ast.Call(l2, q, nm, ts, args):
             return _lw_call(&cs, &lw, l, q, nm, args, t, ik)
+        ast.CallVal(l2, k):
+            return _lw_callval(&cs, &lw, l, k, t, ik)
         _:
             _lw_err(&cs, &lw, l, "this expression")
             return _lw_int(0, l)
@@ -2014,8 +2073,6 @@ fn _expr_kind(e: ast.Expr) -> string:
     match e:
         ast.FStrLit(l, s, h): return ""
         ast.NullLit(l): return "`null`"
-        ast.CallVal(l, k): return "a call through a function value"
-        ast.Lambda(l, p, r, b): return "a lambda"
         ast.Spread(l, k): return "a spread argument"
         ast.Named(l, n, k): return "a named argument"
         _: return ""
@@ -2038,6 +2095,17 @@ fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast
         rt0 := _base(&cs, _vtype(&cs, q))
         if nm == "get" and _head(rt0) == "map":
             return _lw_mapget(&cs, &lw, l, _lw_ex(&cs, &lw, ast.Name(l, q), "?"), rt0, args)
+        # `o.cb(x)` on a fn-typed FIELD is a call through a value, not UFCS:
+        # the same arm the C emitter's `_call_with_types` takes.
+        ti := _tdecl(&cs, rt0)
+        if ti >= 0 and cs.tds[ti].kind == "struct":
+            for j := 0; j < len(cs.tds[ti].fnames); j += 1:
+                if cs.tds[ti].fnames[j] == nm and _head(cs.tds[ti].ftypes[j]) == "fun":
+                    kk := []ast.Expr
+                    push(kk, ast.Field(l, [ast.Name(l, q)], nm))
+                    for a in args:
+                        push(kk, a)
+                    return _lw_callfv(&cs, &lw, l, kk)
         args2 := []ast.Expr
         push(args2, ast.Name(l, q))
         for a in args:
@@ -2047,7 +2115,9 @@ fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast
         recv := _base(&cs, _vtype(&cs, q))
         si := _ufcs_sig(&cs, nm, recv)
         bsi := _sigidx(&cs, nm)
-        if si < 0 and bsi >= 0 and cs.sg[bsi].builtin:
+        if si < 0 and _method_builtin(&cs, nm):
+            # `n.to_float()`, `xs.len()`: a builtin spelled as a method, with the
+            # receiver as its first argument -- the checker's own rule.
             return _lw_builtin(&cs, &lw, l, nm, args2, t, bsi)
         if si < 0:
             _lw_err(&cs, &lw, l, "the method call '" + q + "." + nm + "'")
@@ -2064,13 +2134,192 @@ fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast
     if _shape_builtin(nm) or nm == "to_ptr":
         return _lw_builtin(&cs, &lw, l, nm, args, t, -1)
     if len(_vtype(&cs, nm)) > 0:
-        _lw_err(&cs, &lw, l, "a call through a function value")
-        return _lw_int(0, l)
+        # `f(x)` on a local parses as a call through a value; this is the same
+        # call reached through the named form, so it lowers to the same node.
+        kk := []ast.Expr
+        push(kk, ast.Name(l, nm))
+        for a in args:
+            push(kk, a)
+        return _lw_callfv(&cs, &lw, l, kk)
     if len(cs.prefix) > 0:
         m := cs.prefix + nm
         if _sigidx(&cs, m) >= 0 or m in cs.tindex or m in cs.vowner:
             return _lw_named(&cs, &lw, l, m, nm, args, t, ik)
     return _lw_named(&cs, &lw, l, nm, nm, args, t, ik)
+
+# The type of an expression WITHOUT lowering it: a call's receiver is typed to
+# decide whether the call is on a fn-typed field, UFCS or a map read, and it is
+# lowered once, in the branch that takes it.
+fn _lw_rtype(cs: inout C, lw: Lw, e: ast.Expr) -> string:
+    match e:
+        ast.Name(l, q):
+            if _lw_slot(lw, q) >= 0:
+                return _vtype(&cs, q)
+        _: pass
+    return _ex2(&cs, e, "?")
+
+# `k[0](k[1..])`: a call through a VALUE. The callee is evaluated ONCE, before
+# the arguments, and its own type is what names the result.
+fn _lw_callfv(cs: inout C, lw: inout Lw, l: int, k: [ast.Expr]) -> tir.Node:
+    cv := _lw_ex(&cs, &lw, k[0], "?")
+    a := _targs(cv.ty)
+    if _head(cv.ty) != "fun" or len(a) == 0:
+        _lw_err(&cs, &lw, l, "a call of a value that is not a function")
+        return _lw_int(0, l)
+    n := tir.node(tir.CALLVAL, a[0], l)
+    push(n.kids, cv)
+    for i := 1; i < len(k); i += 1:
+        pt := "?"
+        if i < len(a):
+            pt = a[i]
+        push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[i], pt), pt))
+    return n
+
+# A CallVal, resolved the way the C emitter's `_callval` resolves one
+# (compiler/emit/emit_expr.ty:1421): a package, then a fn-typed STRUCT FIELD,
+# then `m.get`, then UFCS. Without the field arm `o.bump(1)` would name a free
+# function `bump` that does not exist.
+fn _lw_callval(cs: inout C, lw: inout Lw, l: int, k: [ast.Expr], t: string, ik: string) -> tir.Node:
+    match k[0]:
+        ast.Field(la, r, f):
+            match r[0]:
+                ast.Name(lq, q):
+                    if _lw_slot(lw, q) < 0 and _is_pkg(&cs, q):
+                        return _lw_call(&cs, &lw, l, q, f, k[1:len(k)], t, ik)
+                _: pass
+            rt0 := _lw_rtype(&cs, lw, r[0])
+            ti := _tdecl(&cs, _base(&cs, rt0))
+            if ti >= 0 and cs.tds[ti].kind == "struct":
+                for j := 0; j < len(cs.tds[ti].fnames); j += 1:
+                    if cs.tds[ti].fnames[j] == f and _head(cs.tds[ti].ftypes[j]) == "fun":
+                        return _lw_callfv(&cs, &lw, l, k)
+            if f == "get" and _head(_base(&cs, rt0)) == "map":
+                recv := _lw_ex(&cs, &lw, r[0], "?")
+                return _lw_mapget(&cs, &lw, l, recv, _base(&cs, rt0), k[1:len(k)])
+            a2 := []ast.Expr
+            push(a2, r[0])
+            for i := 1; i < len(k); i += 1:
+                push(a2, k[i])
+            return _lw_call(&cs, &lw, l, "", f, a2, t, ik)
+        _:
+            return _lw_callfv(&cs, &lw, l, k)
+
+fn _lw_fnval(t: string, sym: string, l: int) -> tir.Node:
+    n := tir.node(tir.FNVAL, t, l)
+    n.s = sym
+    return n
+
+fn _lw_bound(bs: [string], n: string) -> bool:
+    for b in bs:
+        if b == n:
+            return true
+    return false
+
+# The names a lambda body reads out of the frame around it, in first-use order.
+# It is the walk the C emitter captures with (compiler/emit/emit_fnval.ty@_fv):
+# the two must agree on WHAT a closure holds, or a body would read a name the
+# emitter never copied. A call's callee is a `qual`/`sval`, not a child
+# expression, so it is collected here -- that omission is tests/closure_fncap.ty.
+fn _lw_fv(lw: Lw, e: ast.Expr, bs: [string], out: inout [string]):
+    match e:
+        ast.Name(l, n):
+            if not _lw_bound(bs, n) and not _lw_bound(out, n) and _lw_slot(lw, n) >= 0:
+                push(out, n)
+            return
+        ast.Lambda(l, ps, r, b):
+            bs2 := bs
+            for p in ps:
+                push(bs2, p.name)
+            for x in b:
+                _lw_fv(lw, x, bs2, &out)
+            return
+        ast.Call(l, q, nm, ts, k):
+            cn := q
+            if len(q) == 0:
+                cn = nm
+            if len(cn) > 0 and not _lw_bound(bs, cn) and not _lw_bound(out, cn) and
+                    _lw_slot(lw, cn) >= 0:
+                push(out, cn)
+        _: pass
+    for c in ast.kids(e):
+        _lw_fv(lw, c, bs, &out)
+
+# A lambda: a Func of this module (its captures are its leading locals) plus the
+# CLOSURE that builds one from the enclosing frame's values. The body is ONE
+# expression (compiler/parse/parse.ty:515), so its frame has no statements.
+fn _lw_lambda(cs: inout C, lw: inout Lw, l: int, ps: [ast.Param], rtys: [ast.Ty], body: [ast.Expr], want: string) -> tir.Node:
+    cs.line = l
+    ft := _ex2(&cs, ast.Lambda(l, ps, rtys, body), want)
+    a := _targs(ft)
+    if _head(ft) != "fun" or len(a) == 0 or len(body) != 1:
+        _lw_err(&cs, &lw, l, "a lambda")
+        return _lw_int(0, l)
+    rt := a[0]
+    caps := []string
+    pn := []string
+    for p in ps:
+        push(pn, p.name)
+    _lw_fv(lw, body[0], pn, &caps)
+    # The lambda's OWN frame: captures, then parameters. No enclosing local is
+    # visible inside it, so a name the walk missed is refused by name instead of
+    # lowering as a slot of the frame that encloses it.
+    sn := lw.names
+    ss := lw.slots
+    sl := lw.locals
+    lw.names = []string
+    lw.slots = []int
+    lw.locals = []tir.Local
+    vm := _vmark(&cs)
+    scr := cs.ret
+    cty := []string
+    for c in caps:
+        ct := _vtype(&cs, c)
+        push(cty, ct)
+        _vpush(&cs, c, ct, false)
+        _lw_local(&lw, c, ct, false)
+    for i := 0; i < len(ps); i += 1:
+        pt := "?"
+        if i + 1 < len(a):
+            pt = a[i + 1]
+        _vpush(&cs, ps[i].name, pt, false)
+        _lw_local(&lw, ps[i].name, pt, false)
+    cs.ret = rt
+    p0 := len(lw.pre)
+    v := _lw_ex(&cs, &lw, body[0], rt)
+    if rt == "?":
+        # an unannotated return with no expected type: the body names it
+        rt = v.ty
+    b := tir.node(tir.BLOCK, "", l)
+    if rt == "void":
+        e2 := tir.node(tir.EXPR, "", l)
+        push(e2.kids, v)
+        push(b.kids, e2)
+        push(b.kids, tir.node(tir.RETURN, "", l))
+    else:
+        r := tir.node(tir.RETURN, "", l)
+        push(r.kids, _lw_conv(v, rt))
+        push(b.kids, r)
+    if len(lw.pre) > p0:
+        _lw_err(&cs, &lw, l, "an `or_return` inside a lambda")
+    fl := lw.locals
+    _vrestore(&cs, vm)
+    cs.ret = scr
+    lw.names = sn
+    lw.slots = ss
+    lw.locals = sl
+    if a[0] != rt:
+        ft = "fun(" + rt
+        for i := 1; i < len(a); i += 1:
+            ft = ft + "," + a[i]
+        ft = ft + ")"
+    nm3 := "__lam" + str(lw.nl)
+    lw.nl += 1
+    push(lw.lams, tir.Func(nm3, len(caps) + len(ps), len(caps), fl, rt, b, lw.file, l))
+    n := tir.node(tir.CLOSURE, ft, l)
+    n.s = nm3
+    for i := 0; i < len(caps); i += 1:
+        push(n.kids, _lw_ref(_lw_slot(lw, caps[i]), caps[i], cty[i], l))
+    return n
 
 # `S(x: 1, y: 2)` read in the declaration's own field order -- the same
 # reordering the C emitter's _reorder applies. Defaults are already in the
