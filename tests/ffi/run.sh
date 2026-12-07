@@ -130,20 +130,24 @@ if [ "$fail" -eq 0 ] && ! cmp -s "$T/c.out" "$golden"; then
     echo "FAIL: output != golden"; diff "$golden" "$T/c.out" | sed 's/^/      /'; fail=1
 fi
 
-# (10) `inout bytes` trap (§24.1): a callee handing back p - 1 is outside the
-# caller's buffer. It must die on the commit path with the exact message and a
-# non-zero exit, never copy from C-owned memory.
-if ! "$TYCHOC" tests/ffi/trap.ty -o "$T/trap_bin" -L "$T" >"$T/trap.log" 2>&1; then
-    echo "FAIL: inout-bytes trap compile"; sed 's/^/      /' "$T/trap.log"; fail=1
-else
-    "$T/trap_bin" >/dev/null 2>"$T/trap.err"; trc=$?
-    tg="tests/ffi/trap.err"
-    [ "$trc" -ne 0 ] || { echo "FAIL: inout-bytes trap did not fire (exit 0)"; fail=1; }
-    if [ "$RECORD" = 1 ]; then cp "$T/trap.err" "$tg"; echo "rec  ffi-trap"
-    elif [ ! -f "$tg" ]; then echo "FAIL: no $tg — run RECORD=1"; fail=1
-    elif ! cmp -s "$T/trap.err" "$tg"; then
-        echo "FAIL: trap stderr != $tg"; diff "$tg" "$T/trap.err" | sed 's/^/      /'; fail=1
+# (10) `inout bytes` traps (§24.1): each reachable commit refusal must die on
+# that path with its exact message and a non-zero exit -- outside the caller's
+# buffer, a negative length, and a grow in place. The empty-input trap has no
+# fixture: no Tycho value is a NULL `bytes` (a C NULL return normalises to the
+# shared empty object), so `orig == 0` is unreachable and the branch is a guard.
+for t in trap trap_neg trap_grow; do
+    if ! "$TYCHOC" "tests/ffi/$t.ty" -o "$T/${t}_bin" -L "$T" >"$T/$t.log" 2>&1; then
+        echo "FAIL: inout-bytes trap compile ($t)"; sed 's/^/      /' "$T/$t.log"; fail=1
+        continue
     fi
-fi
+    "$T/${t}_bin" >/dev/null 2>"$T/$t.err"; trc=$?
+    tg="tests/ffi/$t.err"
+    [ "$trc" -ne 0 ] || { echo "FAIL: inout-bytes $t did not fire (exit 0)"; fail=1; }
+    if [ "$RECORD" = 1 ]; then cp "$T/$t.err" "$tg"; echo "rec  ffi-$t"
+    elif [ ! -f "$tg" ]; then echo "FAIL: no $tg — run RECORD=1"; fail=1
+    elif ! cmp -s "$T/$t.err" "$tg"; then
+        echo "FAIL: $t stderr != $tg"; diff "$tg" "$T/$t.err" | sed 's/^/      /'; fail=1
+    fi
+done
 
 [ "$fail" -eq 0 ] && echo "ffi: green (tychoc: ASan-clean, matches golden — scalars+string, sized ints, ptr handles, null/is_null, -L + --shim, package-scoped extern, inout bytes)" || { echo "ffi: FAIL"; exit 1; }

@@ -1,0 +1,1 @@
+extern inout bytes: callee set a negative length

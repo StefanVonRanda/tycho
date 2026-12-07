@@ -166,6 +166,10 @@ void ffi_blet(unsigned char **p, int64_t *n) {
     if (*p && *n >= 2) { (*p)[0] = 'Z'; (*p)[1] = 'Z'; }
 }
 void ffi_btrap(unsigned char **p, int64_t *n) { (void)n; if (*p) *p -= 1; }
+/* The other two reachable commit traps: a length that cannot describe any
+ * buffer, and a grow the caller's allocation cannot hold. */
+void ffi_bneg(unsigned char **p, int64_t *n) { (void)p; *n = -1; }
+void ffi_bgrow(unsigned char **p, int64_t *n) { (void)p; *n += 1; }
 int64_t ffi_bflags(void) { return g_bflags; }
 
 /* FRICTION 213: arrays of sized scalars cross as (const T *, len), stored flat. */

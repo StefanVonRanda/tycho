@@ -1,0 +1,9 @@
+# `inout bytes` (§24.1): a negative length describes no buffer. The commit path
+# must trap instead of rewriting the header with a size the caller can later
+# index through. ffi_bneg leaves the pointer alone and sets the length to -1.
+extern "ffidemo" fn ffi_bneg(b: inout bytes)
+
+fn main():
+    b := to_bytes("abcd")
+    ffi_bneg(&b)
+    println(to_str(b))

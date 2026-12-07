@@ -1,0 +1,9 @@
+# `inout bytes` (§24.1): the callee may shrink in place but never grow there --
+# the allocation cannot hold the extra bytes. ffi_bgrow keeps the pointer and
+# asks for one more byte than the caller owns.
+extern "ffidemo" fn ffi_bgrow(b: inout bytes)
+
+fn main():
+    b := to_bytes("abcd")
+    ffi_bgrow(&b)
+    println(to_str(b))
