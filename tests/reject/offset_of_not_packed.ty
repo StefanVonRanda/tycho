@@ -1,0 +1,5 @@
+# expect: offset_of$(int): only a packed or an align(N) struct has a field offset
+# The same rule and the same reason as size_of$: a plain struct's layout is the C
+# compiler's business, and an offset is a promise this language does not make.
+fn main():
+    println(str(offset_of$(int, x)))

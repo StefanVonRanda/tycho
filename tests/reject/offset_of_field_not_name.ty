@@ -1,0 +1,6 @@
+# expect: offset_of$(Regs, ...): the second argument is a bare field NAME
+packed struct Regs:
+    tag: u8
+
+fn main():
+    println(str(offset_of$(Regs, [u8])))

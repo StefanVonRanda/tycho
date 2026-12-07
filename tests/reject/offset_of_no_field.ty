@@ -1,0 +1,7 @@
+# expect: offset_of$(Regs, nope): no such field
+packed struct Regs:
+    tag: u8
+    count: u32
+
+fn main():
+    println(str(offset_of$(Regs, nope)))

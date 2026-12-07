@@ -1,0 +1,22 @@
+# offset_of$(T, field): the byte offset inside the same layout size_of$ measures.
+# Every number printed here is compared against <stddef.h>'s offsetof on the C
+# this backend emits for this very file -- tests/offset_of.sh owns that half.
+packed struct Regs:
+    tag: u8
+    count: u32
+    kind: u8
+    stamp: u64
+    scale: f32
+
+align(8) struct Slot:
+    flag: u8
+    addr: u64
+
+fn main():
+    println("Regs.tag " + str(offset_of$(Regs, tag)))
+    println("Regs.count " + str(offset_of$(Regs, count)))
+    println("Regs.kind " + str(offset_of$(Regs, kind)))
+    println("Regs.stamp " + str(offset_of$(Regs, stamp)))
+    println("Regs.scale " + str(offset_of$(Regs, scale)))
+    println("Slot.flag " + str(offset_of$(Slot, flag)))
+    println("Slot.addr " + str(offset_of$(Slot, addr)))

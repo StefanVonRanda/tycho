@@ -282,6 +282,7 @@ test: tychoc
 	@sh tests/emitter_nested_calls.sh
 	@sh tests/emitter_memory_scale.sh
 	@sh tests/packed_inout_ffi.sh
+	@sh tests/offset_of.sh
 	@sh tests/package_diagnostic_name.sh
 	@sh tests/deps_unresolved.sh
 	@sh tests/cli_flags.sh

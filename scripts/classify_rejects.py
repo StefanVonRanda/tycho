@@ -310,6 +310,14 @@ FALLBACK = [
     ("no builtin and no function", "TYPE"),                # unknown method on a receiver type, --typecheck only
     ("a \\u escape is \\u{H} to \\u{HHHHHH}", "SYNTAX"),  # lexer
     ("unsupported escape", "SYNTAX"),                      # lexer; reworded to name \u{H}
+    # offset_of$ (2026-12-07): the builtin is newer than the frozen index, so
+    # there is no C site. All four messages are raised in --typecheck only;
+    # measured on the five fixtures as --parse rc=0, --resolve rc=0,
+    # --typecheck rc=1, which is the TYPE contract.
+    ("only a packed or an align(N) struct has a field offset", "TYPE"),
+    ("offset_of$(T, field) takes exactly", "TYPE"),
+    ("the second argument is a bare field NAME", "TYPE"),
+    ("no such field", "TYPE"),
 ]
 
 

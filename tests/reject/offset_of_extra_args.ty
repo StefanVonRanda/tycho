@@ -1,0 +1,6 @@
+# expect: offset_of$(T, field) takes exactly a struct type and one field name
+packed struct Regs:
+    tag: u8
+
+fn main():
+    println(str(offset_of$(Regs, tag, tag)))
