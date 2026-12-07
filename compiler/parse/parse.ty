@@ -2037,7 +2037,16 @@ fn block_into(toks: [lex.Tok], i0: int, out: inout [ast.Stmt]) -> int:
 fn _params(toks: [lex.Tok], i0: int, mode: string, nm: string) -> ([ast.Param], int):
     i := i0
     out := []ast.Param
+    adseen := false
     for not _isop(toks, i, lex.OP_RPAREN):
+        if (mode == "fn" or mode == "extern") and _isid(toks, i, "err") and
+                _isop(toks, i + 1, lex.OP_EQ):
+            # `err=neg`: an adapter annotation after the real parameters, not a
+            # parameter. Left for `_adapter` to read so the name stays the
+            # TOKEN's text; a copy made here lives in this call's arena and
+            # dangles once `_params` returns.
+            adseen = true
+            break
         pln := _ln(toks, i)
         nm, j := _ident(toks, i, "a parameter name")
         i = _op(toks, j, lex.OP_COLON)
@@ -2061,11 +2070,23 @@ fn _params(toks: [lex.Tok], i0: int, mode: string, nm: string) -> ([ast.Param], 
         if not _isop(toks, i, lex.OP_COMMA):
             break
         i += 1
-    i = _op(toks, i, lex.OP_RPAREN)
+    if not adseen:
+        i = _op(toks, i, lex.OP_RPAREN)
     for k := 0; k + 1 < len(out); k += 1:
         if out[k].is_variadic:
             _die(toks, _at(toks, i0), "a variadic parameter must be the last parameter of '" + nm + "'")
     return (out, i)
+
+# The `err=IDENT` annotation that may follow an extern's parameters, read at the
+# token so the name is the token's own text. A parameter is `name: T`, never
+# `name =`, so the spellings cannot be confused.
+fn _adapter(toks: [lex.Tok], i0: int) -> (string, int):
+    if not (_isid(toks, i0, "err") and _isop(toks, i0 + 1, lex.OP_EQ)):
+        return ("", i0)
+    nm, j := _ident(toks, i0 + 2, "an adapter name after 'err='")
+    if not _isop(toks, j, lex.OP_RPAREN):
+        _die(toks, _at(toks, j), "`err=` is the last thing in a parameter list")
+    return (nm, _op(toks, j, lex.OP_RPAREN))
 
 fn _is_where_pred(s: string) -> bool:
     return s == "numeric" or s == "comparable" or s == "has_str" or
@@ -2259,7 +2280,8 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
     dn := lex.dnote_above(notes, _at(toks, i).line)
     i = _op(toks, j, lex.OP_LPAREN)
     ps, k := _params(toks, i, "fn", nm)
-    i = k
+    ad, k2 := _adapter(toks, k)
+    i = k2
     ret := []ast.Ty
     if _isop(toks, i, lex.OP_ARROW):
         # `_starts_type_lit`, not `_starts_type`: a RETURN type may be a
@@ -2271,7 +2293,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
                 "expected a type (int, float, bool, string, [int], or a struct)", false))
             ps0.failed = true
             out = ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, false, "", dn,
-                _at(toks, i0).line)
+                ad, _at(toks, i0).line)
             return i
         r, m := ty(toks, i + 1)
         push(ret, r)
@@ -2294,7 +2316,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
                 "`where` constraints require a generic function (one with a `$T` parameter)", false))
             ps0.failed = true
             out = ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, false, "", dn,
-                _at(toks, i0).line)
+                ad, _at(toks, i0).line)
             return i
         w, m := _wheres(toks, i, tps)
         wh = w
@@ -2304,7 +2326,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
             "expected ':' after the function signature", false))
         ps0.failed = true
         out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn,
-            _at(toks, i0).line)
+            ad, _at(toks, i0).line)
         return i
     i = _op(toks, i, lex.OP_COLON)
     if not _kis(toks, i, lex.K_NEWLINE):
@@ -2312,10 +2334,10 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
             "expected a newline after ':'", false))
         ps0.failed = true
         out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn,
-            _at(toks, i0).line)
+            ad, _at(toks, i0).line)
         return i
     i = _expect(toks, i, lex.K_NEWLINE, "")
-    out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn, _ln(toks, i0))
+    out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn, ad, _ln(toks, i0))
     _expr_nesting_guard(toks, i)
     return block_into(toks, i, &out.body)
 
@@ -2329,14 +2351,15 @@ fn externfn(toks: [lex.Tok], i0: int) -> (ast.Fn, int):
     nm, j := _ident(toks, i, "a C function name")
     i = _op(toks, j, lex.OP_LPAREN)
     ps, k := _params(toks, i, "extern", nm)
-    i = k
+    ad, k2 := _adapter(toks, k)
+    i = k2
     ret := []ast.Ty
     if _isop(toks, i, lex.OP_ARROW):
         r, m := ty(toks, i + 1)
         push(ret, r)
         i = m
     i = _expect(toks, i, lex.K_NEWLINE, "")
-    return (ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, true, lib, "", _ln(toks, i0)), i)
+    return (ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, true, lib, "", ad, _ln(toks, i0)), i)
 
 # A `packed` field written as a PRIMITIVE: decidable without the symbol table.
 # Anything else -- a named type, an array, a map -- is left to tcheck.
@@ -2739,7 +2762,7 @@ fn _resync(toks: [lex.Tok], i0: int) -> int:
     return i
 
 fn _empty_fn() -> ast.Fn:
-    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", 0)
+    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0)
 
 # The Unit is written into the CALLER's own. Returning it copied every
 # declaration -- every function body -- out of this scope, and _merge then

@@ -92,7 +92,8 @@ struct Enum:
 struct Extern:
     name: string              # the symbol
     params: [string]          # parameter types: int, float, bool, string, or @Struct of int/float/bool fields
-    ret: string               # one of those, or "void"
+    ret: string               # one of those, or "void", or a declared Result(T, E) for err=neg
+    err: string               # the `err=` adapter, "" if none; the raw C return is T
 
 struct Module:
     structs: [Struct]

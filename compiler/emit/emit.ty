@@ -53,6 +53,8 @@ struct FD:
     pvar: bool
     ret: string
     psize: [string]                    # the `$N` this parameter's `[$N]T` names
+    err: string                        # the `err=` adapter, "" if none
+    rret: string                       # for err=neg, the raw C return T
 
 struct C:
     sds: [SD]
@@ -887,6 +889,13 @@ fn _is_resT(cs: inout C, t: string) -> bool:
         return false
     i := _eidx(&cs, _tname(t))
     return i >= 0 and _is_gen(_tname(t)) and cs.eds[i].vnames[0] == "Ok"
+
+# The C ABI return type. An `err=neg` extern's raw return is its Ok payload T;
+# the Result is synthesized at the call site and never crosses.
+fn _rawret(fd: FD) -> string:
+    if fd.err == "neg":
+        return fd.rret
+    return fd.ret
 
 # A type whose value owns arena memory: copying it means a deep copy.
 fn _heap(cs: inout C, t: string) -> bool:

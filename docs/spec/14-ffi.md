@@ -264,6 +264,27 @@ and there is no separate payload, return the code directly and skip the out-para
 `extern fn iox_stat_kind(path: string) -> int` is the same four codes as
 `iox_read_file`'s with no `inout`, because the *kind* is the whole answer.
 
+### 24.1.2 `err=neg`: a Result synthesized at the call site
+
+`err=neg` does **not** make `Result` crossable; §24.1.1 still holds. It is an
+annotation after an `extern fn`'s parameters that lets the *declaration* state a
+`Result(T, E)` while C sees one raw return:
+
+```tycho
+extern "c" fn open(path: string, flags: int, err=neg) -> Result(int, int)
+extern "c" fn read(fd: int, buf: inout bytes, err=neg) -> Result(int, int)
+```
+
+The C prototype's return type is `T`, not a Result. The compiler emits the call
+once into a temporary and builds the declared Result from a signed comparison:
+`r < 0` is `Err(E(r))`, anything else is `Ok(T(r))`. `Err` therefore carries the
+raw negative value cast to `E`.
+
+Refused, all at the declaration: `err=` on a non-`extern` fn; an adapter name
+other than `neg`; a return that is not `Result(T, E)`; and a `T` or `E` that is
+not a signed integer type (an unsigned range has no negative value to mean
+failure). Without the annotation an `extern` is unchanged and its return
+crosses exactly as §24.1 says.
 
 ### 24.2 Linking
 

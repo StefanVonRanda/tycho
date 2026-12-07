@@ -1009,7 +1009,6 @@ fn _is_inst(cs: inout C, n: string) -> bool:
     return false
 
 fn _variant(cs: inout C, ei: int, vn: string, args: [ast.Expr]) -> (string, string):
-    en := cs.eds[ei].name
     tag := _tag(&cs, ei, vn)
     pay := cs.eds[ei].vpay[tag].ptypes
     if len(pay) == 0 and len(args) == 1:
@@ -1021,22 +1020,11 @@ fn _variant(cs: inout C, ei: int, vn: string, args: [ast.Expr]) -> (string, stri
             return ("({ (void)(" + vc + "); " + bare + "; })", bt)
     if len(pay) != len(args):
         _bad("variant " + vn + " takes " + str(len(pay)) + " payload value(s)")
-    inl := _inline_enum(&cs, en)
-    nel := _nul_enum(&cs, en)
     if len(pay) == 0:
-        if nel:
-            return ("((E_" + en + " *)0)", "E~" + en)
-        if inl:
-            return ("((E_" + en + "){ .tag = " + str(tag) + " })", "E~" + en)
-        return ("(&_sing_" + en + "_" + str(tag) + ")", "E~" + en)
+        return _variant_vals(&cs, ei, vn, "", []string, []string)
     v := _fresh(&cs, "_v")
-    out := "({ E_" + en + " " + v + " = {0}; " + v + ".tag = " + str(tag) + "; "
-    if nel:
-        out = "({ E_" + en + " *" + v + " = (E_" + en + " *)arena_alloc(" + cs.arena + ", sizeof(" +
-            _vpaytype(en, vn) + ")); "
-    elif not inl:
-        out = "({ E_" + en + " *" + v + " = (E_" + en + " *)arena_alloc(" + cs.arena + ", offsetof(E_" +
-            en + ", u) + sizeof(" + _vpaytype(en, vn) + ")); " + v + "->tag = " + str(tag) + "; "
+    acs := []string
+    ats := []string
     for i := 0; i < len(args); i += 1:
         sw := cs.want
         cs.want = pay[i]
@@ -1045,8 +1033,6 @@ fn _variant(cs: inout C, ei: int, vn: string, args: [ast.Expr]) -> (string, stri
         ac, at := _ex(&cs, args[i])
         cs.arena = sar9
         cs.want = sw
-        if pay[i] == "float" and at == "int":
-            ac = "(double)(" + ac + ")"
         same_enum := _is_enum(pay[i]) and _place(args[i]) and
             _ownerof(&cs, args[i]) == cs.arena
         if _place(args[i]) and _heap(&cs, pay[i]) and not _shares(&cs, args[i], pay[i], cs.arena) and
@@ -1054,6 +1040,38 @@ fn _variant(cs: inout C, ei: int, vn: string, args: [ast.Expr]) -> (string, stri
                 not _canmove(&cs, args[i], cs.arena) and
                 not _move_same_array(&cs, args[i], pay[i], cs.arena) and not same_enum:
             ac = _copy(&cs, ac, pay[i], cs.arena)
+        push(acs, ac)
+        push(ats, at)
+    return _variant_vals(&cs, ei, vn, v, acs, ats)
+
+# The enum cell, from payload values already evaluated. `_variant` and the
+# `err=neg` call adapter share it, so both see one layout.
+fn _variant_vals(cs: inout C, ei: int, vn: string, v0: string, acs: [string], ats: [string]) -> (string, string):
+    en := cs.eds[ei].name
+    tag := _tag(&cs, ei, vn)
+    pay := cs.eds[ei].vpay[tag].ptypes
+    inl := _inline_enum(&cs, en)
+    nel := _nul_enum(&cs, en)
+    if len(pay) == 0:
+        if nel:
+            return ("((E_" + en + " *)0)", "E~" + en)
+        if inl:
+            return ("((E_" + en + "){ .tag = " + str(tag) + " })", "E~" + en)
+        return ("(&_sing_" + en + "_" + str(tag) + ")", "E~" + en)
+    v := v0
+    if len(v) == 0:
+        v = _fresh(&cs, "_v")
+    out := "({ E_" + en + " " + v + " = {0}; " + v + ".tag = " + str(tag) + "; "
+    if nel:
+        out = "({ E_" + en + " *" + v + " = (E_" + en + " *)arena_alloc(" + cs.arena + ", sizeof(" +
+            _vpaytype(en, vn) + ")); "
+    elif not inl:
+        out = "({ E_" + en + " *" + v + " = (E_" + en + " *)arena_alloc(" + cs.arena + ", offsetof(E_" +
+            en + ", u) + sizeof(" + _vpaytype(en, vn) + ")); " + v + "->tag = " + str(tag) + "; "
+    for i := 0; i < len(pay); i += 1:
+        ac := acs[i]
+        if pay[i] == "float" and ats[i] == "int":
+            ac = "(double)(" + ac + ")"
         if nel:
             out = out + "((" + _vpaytype(en, vn) + " *)" + v + ")->f" + str(i) + " = " + ac + "; "
         elif inl:
@@ -1061,6 +1079,12 @@ fn _variant(cs: inout C, ei: int, vn: string, args: [ast.Expr]) -> (string, stri
         else:
             out = out + v + "->u." + _vfield(vn) + ".f" + str(i) + " = " + ac + "; "
     return (out + v + "; })", "E~" + en)
+
+# One payload value already in C, for a caller that has no ast.Expr to hand
+# `_variant` -- the `err=neg` adapter's synthesized Result.
+fn _variant_pay(cs: inout C, ei: int, vn: string, val: string, vt: string) -> string:
+    r, _ := _variant_vals(&cs, ei, vn, "", [val], [vt])
+    return r
 
 # _place() has no type, so it reads every to_bytes(x) as an alias. Ask the
 # argument's type for the two forms that really allocate. _expr_type can emit,

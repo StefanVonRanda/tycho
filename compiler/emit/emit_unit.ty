@@ -37,7 +37,7 @@ fn _collect1(cs: inout C, u: ast.Unit):
     for f in u.fns:
         if len(f.typarams) > 0:
             push(cs.gf, ast.Fn(p + f.name, f.params, f.ret, f.typarams, f.wheres,
-                f.body, f.is_extern, f.lib, f.dnote, f.line))
+                f.body, f.is_extern, f.lib, f.dnote, f.err, f.line))
             push(cs.gff, cs.cf)
 
 # A newtype over a LATER newtype is legal -- and, across packages, over one
@@ -108,7 +108,18 @@ fn _collect2(cs: inout C, u: ast.Unit):
         nmf := p + f.name
         if f.is_extern:
             nmf = f.name
-        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz))
+        err := ""
+        rret := ""
+        if f.is_extern and len(f.err) > 0 and len(f.ret) == 1:
+            # err=neg's raw return is the Result's Ok payload, taken off the AST
+            # before it is encoded away.
+            match f.ret[0]:
+                ast.TName(q, n, ta):
+                    if len(q) == 0 and n == "Result" and len(ta) == 2:
+                        rret = _ty(&cs, ta[0])
+                _: pass
+            err = f.err
+        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, err, rret))
     for c in u.consts:
         cc, ct := _ex(&cs, c.value)
         push(cs.cnames, p + c.name)
@@ -888,6 +899,7 @@ fn _program(program: types.Program, dbgf: string, brep: bool) -> string:
         xnm := cs.fds[xi].name
         if not _isext(&cs, xnm):
             continue
+        xfd := cs.fds[xi]
         xps := ""
         for xj := 0; xj < len(cs.fds[xi].ptypes); xj += 1:
             if xj > 0:
@@ -917,7 +929,7 @@ fn _program(program: types.Program, dbgf: string, brep: bool) -> string:
             xps = xps + _ctyz(&cs, cs.fds[xi].ptypes[xj])
             if cs.fds[xi].pinout[xj]:
                 xps = xps + "*"
-        xrt := _ctyz(&cs, cs.fds[xi].ret)
+        xrt := _ctyz(&cs, _rawret(xfd))
         # An `Option(string)` return crosses as a plain `char *`: NULL is None.
         # Declaring it as the Option ENUM pointer made the caller read a tag out
         # of a C string -- "tycho: non-exhaustive match" in core:io's line

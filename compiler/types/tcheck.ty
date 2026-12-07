@@ -136,6 +136,7 @@ struct FSig:
     pfx: string                        # the package prefix its type NAMES resolve in
     szs: [string]                      # the `$N` size parameters, kept apart
     body: [ast.Stmt]                   # the TEMPLATE's body, checked per instance
+    err: string                        # an `err=` adapter on an extern, "" if none
 
 struct VBind:
     name: string
@@ -862,7 +863,9 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
         cs.void_ok = false
         rt = _enc(&cs, fd.ret[0])
         cs.void_ok = keep
-    if fd.is_extern and not _ffi_ret_ok(&cs, rt):
+    if len(fd.err) > 0:
+        _err_adapter(&cs, fd.name, fd.is_extern, fd.err, rt)
+    if fd.is_extern and len(fd.err) == 0 and not _ffi_ret_ok(&cs, rt):
         _cperr(&cs, "extern fn '" + fd.name + "': return type must be int/char/float/bool/string/ptr/bytes, [int]/[float], a POD struct, Option(string), a handle, or omitted")
     if _head(rt) == "chan":
         _cperr(&cs, "a function cannot return a channel -- create it in the owning scope and pass it down")
@@ -896,7 +899,7 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
         bd = fd.body
     return FSig(nm, cs.file, fd.line, pn, pt, pf, rt,
                 gen, false,
-                pats, fd.ret, tps, fd.wheres, prefix, szs, bd)
+                pats, fd.ret, tps, fd.wheres, prefix, szs, bd, fd.err)
 
 fn _addsig(cs: inout C, s: FSig):
     if s.name in cs.sindex:
@@ -910,7 +913,7 @@ fn _bsig(cs: inout C, name: string, ret: string, ps: [string]):
     for i := 0; i < len(ps); i += 1:
         push(pn, "x")
         push(pf, "")
-    _addsig(&cs, FSig(name, "", 0, pn, ps, pf, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt))
+    _addsig(&cs, FSig(name, "", 0, pn, ps, pf, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, ""))
 
 # src/tychoc.c@register_builtins, verbatim: the fixed-signature table, and ONLY
 # that table. The shape-directed builtins (len/push/keys/str/to_*/...) bypass it
