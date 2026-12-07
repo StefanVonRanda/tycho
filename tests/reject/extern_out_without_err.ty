@@ -1,0 +1,11 @@
+# `out=T` is filled BY the `err=neg` adapter: without it there is no raw return
+# to read a negative value out of, so the annotation describes nothing.
+# expect: is filled by the `err=neg` adapter
+# expect: extern_out_without_err.ty:8: error:
+struct S:
+    x: int
+
+extern fn ffi_out_only(s: S, out=S) -> Result(S, int)
+
+fn main():
+    print("x")

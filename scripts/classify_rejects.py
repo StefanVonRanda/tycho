@@ -326,6 +326,15 @@ FALLBACK = [
     ("`err=neg` needs a signed integer T and E", "SEMANTIC"),
     ("`err=` annotates an extern fn's raw C return", "SEMANTIC"),
     ("unknown adapter `err=", "SEMANTIC"),
+    # `out=T` hidden out-parameters (2026-12-07), newer than the frozen index.
+    # Measured on the five fixtures: the two parser rules are --parse rc=1
+    # (SYNTAX); the three `_sig_of` declaration rules are --parse 0, --resolve 0,
+    # --typecheck 1 (SEMANTIC).
+    ("`out=T` declares an extern fn's hidden C out-parameter", "SYNTAX"),
+    ("at most one `out=` parameter", "SYNTAX"),
+    ("is filled by the `err=neg` adapter", "SEMANTIC"),
+    ("must be a scalar or a plain scalar-field struct", "SEMANTIC"),
+    ("the `out=` type is the Ok payload", "SEMANTIC"),
 ]
 
 

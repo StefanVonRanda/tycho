@@ -1,0 +1,12 @@
+# The C side writes the whole value through one pointer, so the payload must be
+# a clean T*: a struct with a length-headered string field has no C out-param.
+# expect: must be a scalar or a plain scalar-field struct
+# expect: extern_out_non_pod.ty:9: error:
+struct Heapish:
+    name: string
+    n: int
+
+extern fn ffi_out_heapish(out=Heapish, err=neg) -> Result(Heapish, int)
+
+fn main():
+    print("x")

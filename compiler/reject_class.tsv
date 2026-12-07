@@ -165,6 +165,11 @@ tests/reject/extern_err_neg_string_ok.ty	SEMANTIC	0	extern fn 'ffi_err_str': `er
 tests/reject/extern_err_neg_unsigned_ok.ty	SEMANTIC	0	extern fn 'ffi_err_u32': `err=neg` needs a signed integer T and E -- the raw return is the Ok payload and a negative value is the Err; Result(u32, int) does not
 tests/reject/extern_err_non_extern.ty	SEMANTIC	0	'not_extern': `err=` annotates an extern fn's raw C return; a Tycho fn returns its Result directly
 tests/reject/extern_inout_string.ty	SEMANTIC	0	extern fn 'ffi_get': an `inout` (out) parameter 's' must be int/char/float/bool/ptr, bytes (a mutable buffer), or a plain scalar-field struct — string/handle/map/array have no out-param ABI
+tests/reject/extern_out_non_extern.ty	SYNTAX	0	`out=T` declares an extern fn's hidden C out-parameter; a Tycho fn has no C signature
+tests/reject/extern_out_non_pod.ty	SEMANTIC	0	extern fn 'ffi_out_heapish': `out=Heapish` must be a scalar or a plain scalar-field struct -- the C side writes it through a pointer, so string/array/bytes/handle/enum have no out-param
+tests/reject/extern_out_ok_mismatch.ty	SEMANTIC	0	extern fn 'ffi_out_mismatch': the `out=` type is the Ok payload, so the return must be Result(S, E); this one is Result(Q, int)
+tests/reject/extern_out_twice.ty	SYNTAX	0	an extern fn takes at most one `out=` parameter -- one C out-pointer fills one Result
+tests/reject/extern_out_without_err.ty	SEMANTIC	0	extern fn 'ffi_out_only': `out=T` is filled by the `err=neg` adapter, so the declaration needs `err=neg` after its parameters
 tests/reject/extern_param_enum.ty	SEMANTIC	0	extern fn 'ffi_take': parameter 's' must be int/char/float/bool/string/ptr/bytes, an array of int/float/string/a sized scalar/a POD struct, a POD struct, or a handle (no other composites across the C boundary)
 tests/reject/extern_param_newtype.ty	SEMANTIC	0	extern fn 'ffi_take': parameter 's' must be int/char/float/bool/string/ptr/bytes, an array of int/float/string/a sized scalar/a POD struct, a POD struct, or a handle (no other composites across the C boundary)
 tests/reject/extern_param_struct.ty	SEMANTIC	0	extern fn 'ffi_take': parameter 's' must be int/char/float/bool/string/ptr/bytes, an array of int/float/string/a sized scalar/a POD struct, a POD struct, or a handle (no other composites across the C boundary)

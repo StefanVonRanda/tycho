@@ -32,6 +32,14 @@ extern "ffidemo" fn ffi_u8_arr_sum(xs: [u8]) -> int
 extern "ffidemo" fn ffi_neg() -> i32                    # exact C int return type
 extern "ffidemo" fn ffi_neg_open(key: int, err=neg) -> Result(int, int)             # err=neg: raw return is Ok, <0 is Err
 extern "ffidemo" fn ffi_neg_read(fd: int, buf: inout bytes, err=neg) -> Result(int, int)  # the `read` shape
+struct FStatOut:                                         # out=T (§24.1.2): the Ok payload, a plain POD struct
+    size: int
+    mode: int
+    nlink: int
+    ratio: float
+extern "ffidemo" fn ffi_stat(path: string, out=FStatOut, err=neg) -> Result(FStatOut, int)        # out last
+extern "ffidemo" fn ffi_stat_first(out=FStatOut, key: int, err=neg) -> Result(FStatOut, int)      # pointer FIRST
+extern "ffidemo" fn ffi_stat_scalar(v: int, out=int, err=neg) -> Result(int, int)                 # scalar payload
 extern "ffidemo" fn ffi_ptrval(p: ptr) -> int            # echoes a ptr's integer value (to_ptr round-trip)
 extern "ffidemo" fn ffi_isum(xs: [int]) -> int           # [int] param -> (const long*, long)
 extern "ffidemo" fn ffi_favg(xs: [float]) -> float       # [float] param -> (const double*, long)
@@ -228,3 +236,24 @@ fn main():
     match ffi_neg_read(-1, &ne):
         Ok(n): println(f"neg_read_bad=ok/{n}/{to_str(ne)}")
         Err(e): println(f"neg_read_bad=err/{e}/{to_str(ne)}")
+    # Stage R6b — `out=T`: the Ok payload is a hidden C out-pointer at its declared
+    # position and the raw return is only the Err. Both arms of each shape: a POD
+    # struct (every field asserted), the pointer declared FIRST, and a scalar.
+    match ffi_stat("/etc/hosts"):
+        Ok(st): println(f"outstat=ok/{st.size}/{st.mode}/{st.nlink}/{st.ratio}")
+        Err(e): println(f"outstat=err/{e}")
+    match ffi_stat("hosts"):
+        Ok(st): println(f"outstat_bad=ok/{st.size}")
+        Err(e): println(f"outstat_bad=err/{e}")
+    match ffi_stat_first(8):
+        Ok(st): println(f"outfirst=ok/{st.size}/{st.mode}/{st.nlink}/{st.ratio}")
+        Err(e): println(f"outfirst=err/{e}")
+    match ffi_stat_first(-2):
+        Ok(st): println(f"outfirst_bad=ok/{st.size}")
+        Err(e): println(f"outfirst_bad=err/{e}")
+    match ffi_stat_scalar(14):
+        Ok(n): println(f"outscalar=ok/{n}")
+        Err(e): println(f"outscalar=err/{e}")
+    match ffi_stat_scalar(-1):
+        Ok(n): println(f"outscalar_bad=ok/{n}")
+        Err(e): println(f"outscalar_bad=err/{e}")

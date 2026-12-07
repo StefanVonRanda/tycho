@@ -201,3 +201,32 @@ int64_t ffi_neg_read(int64_t fd, unsigned char **p, int64_t *n) {
     if (*p && *n >= 2) { (*p)[0] = 'O'; (*p)[1] = 'K'; }
     return *n;
 }
+
+/* `out=T` (§24.1.2): the Ok payload is written through a hidden pointer that
+ * sits at the parameter's DECLARED position, and the raw return carries only
+ * the Err. ffi_stat's size is a function of the visible path argument, so a
+ * mis-ordered or missing argument cannot fake a match. ffi_stat_first puts the
+ * pointer FIRST (the position proof); ffi_stat_scalar is the scalar payload. */
+struct FStat { int64_t size; int64_t mode; int64_t nlink; double ratio; };
+
+int64_t ffi_stat(const char *path, struct FStat *out) {
+    if (!path || path[0] != '/') return -2;
+    out->size  = (int64_t)strlen(path) * 100;
+    out->mode  = 420;
+    out->nlink = 3;
+    out->ratio = 1.5;
+    return 0;
+}
+int64_t ffi_stat_first(struct FStat *out, int64_t key) {
+    if (key < 0) return -3;
+    out->size  = key * 2;
+    out->mode  = key;
+    out->nlink = 9;
+    out->ratio = (double)key / 4.0;
+    return 0;
+}
+int64_t ffi_stat_scalar(int64_t v, int64_t *out) {
+    if (v < 0) return -7;
+    *out = v * 3;
+    return 0;
+}

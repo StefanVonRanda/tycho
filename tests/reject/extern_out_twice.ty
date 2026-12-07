@@ -1,0 +1,11 @@
+# One C out-pointer fills one Result, and the raw return carries the single Err,
+# so a second `out=` has nowhere to arrive.
+# expect: at most one `out=` parameter
+# expect: extern_out_twice.ty:8: error:
+struct S:
+    x: int
+
+extern fn ffi_out_twice(a: S, out=S, out=S, err=neg) -> Result(S, int)
+
+fn main():
+    print("x")

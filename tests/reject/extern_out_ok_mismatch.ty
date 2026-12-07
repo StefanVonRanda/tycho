@@ -1,0 +1,15 @@
+# The `out=` type IS the Ok payload, so the declared return has to say so; a
+# Result of a different struct would make the caller bind a value the C side
+# never wrote.
+# expect: the `out=` type is the Ok payload
+# expect: extern_out_ok_mismatch.ty:12: error:
+struct S:
+    x: int
+
+struct Q:
+    y: int
+
+extern fn ffi_out_mismatch(out=S, err=neg) -> Result(Q, int)
+
+fn main():
+    print("x")
