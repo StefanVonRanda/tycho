@@ -1,4 +1,5 @@
 append_alias.ty
+arena_stats_report.ty
 bitops.ty
 borrow_alias.ty
 boundary_arith.ty
@@ -72,6 +73,7 @@ line_continuation.ty
 logic.ty
 loop_rebuild.ty
 loop_return.ty
+main_result.ty
 match_expr_block.ty
 match_expr.ty
 match_inline.ty
@@ -86,8 +88,10 @@ match_subject_once.ty
 match_underscore.ty
 matchwild.ty
 methods.ty
+move_loop_local.ty
 move.ty
 multiassign_scope.ty
+named_fields.ty
 nan_str.ty
 nested_option_ctor.ty
 nested_pattern.ty
@@ -98,6 +102,12 @@ option_place_store.ty
 options.ty
 optres_borrow.ty
 optres_is.ty
+or_else_escape.ty
+or_else_frees.ty
+or_else.ty
+or_return_frees.ty
+or_return_option.ty
+or_return.ty
 param_rebind_write.ty
 params_16_max.ty
 pass_stmt.ty
@@ -116,11 +126,15 @@ recycle_structarray.ty
 reservecomposite.ty
 results.ty
 result_tuple.ty
+result_void.ty
+ro_borrow.ty
 saccum_typed.ty
 scalar_elem_inout.ty
 shadow_call.ty
 shadow_string.ty
 shift_edge.ty
+sink_field_arg.ty
+sink.ty
 sized_array.ty
 sized_family.ty
 sized_float_total.ty
