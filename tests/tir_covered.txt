@@ -20,6 +20,7 @@ char_to_char.ty
 clock.ty
 comp_fuse.ty
 compiler_temp_forin.ty
+compiler_temp_multi.ty
 compound_assign.ty
 compound_index_eval.ty
 cond_paren.ty
@@ -33,6 +34,7 @@ copy_elided.ty
 crlf_adjacent.ty
 ctor_move.ty
 dest_move_last_use.ty
+destructure_scope.ty
 die.ty
 early_return_main.ty
 elem_recycle.ty
@@ -57,6 +59,9 @@ for_range.ty
 fstring_braces.ty
 fstring_eval_order.ty
 fstring_hole_whitespace.ty
+if_expr_block.ty
+if_expr_die.ty
+if_expr.ty
 indexed_place_hoist.ty
 inline_enum_ref.ty
 int64_width.ty
@@ -67,6 +72,9 @@ line_continuation.ty
 logic.ty
 loop_rebuild.ty
 loop_return.ty
+match_expr_block.ty
+match_expr.ty
+match_inline.ty
 match_payload_mut.ty
 match_reuse.ty
 match_scalar_bool.ty
@@ -79,6 +87,7 @@ match_underscore.ty
 matchwild.ty
 methods.ty
 move.ty
+multiassign_scope.ty
 nan_str.ty
 nested_option_ctor.ty
 nested_pattern.ty
@@ -91,6 +100,7 @@ optres_borrow.ty
 optres_is.ty
 param_rebind_write.ty
 params_16_max.ty
+pass_stmt.ty
 pop.ty
 println.ty
 projections.ty
@@ -105,6 +115,7 @@ recycle_strarray.ty
 recycle_structarray.ty
 reservecomposite.ty
 results.ty
+result_tuple.ty
 saccum_typed.ty
 scalar_elem_inout.ty
 shadow_call.ty
@@ -124,5 +135,8 @@ sum_empty_payload.ty
 tab_indent.ty
 tracer.ty
 tuple_adapt.ty
+tuple_assign.ty
+tuples.ty
+value_arm_nested_valdecl.ty
 while_loop.ty
 write_file.ty
