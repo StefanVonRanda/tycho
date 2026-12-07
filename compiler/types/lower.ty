@@ -833,7 +833,13 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
                 return _lw_int(0, l)
             if not (sg.name in lw.extseen):
                 lw.extseen[sg.name] = true
-                push(lw.externs, tir.Extern(sg.name, sg.ptypes, sg.ret, sg.err))
+                eps := []tir.ExternParam
+                for k := 0; k < len(sg.ptypes); k += 1:
+                    md := sg.pflags[k]
+                    if len(md) == 0:
+                        md = "inval"        # by value
+                    push(eps, tir.ExternParam(sg.pnames[k], sg.ptypes[k], md))
+                push(lw.externs, tir.Extern(sg.name, sg.lib, eps, sg.ret, sg.rawret, sg.outt, sg.opos, sg.err))
             n := tir.node(tir.EXTERN, t, l)
             n.s = sg.name
             for i := 0; i < len(args); i += 1:

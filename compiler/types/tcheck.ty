@@ -121,6 +121,7 @@ struct TDecl:
 
 struct FSig:
     name: string                       # mangled
+    lib: string                        # an extern's `extern "..."` link group, "" if none
     file: string
     line: int
     pnames: [string]
@@ -137,6 +138,9 @@ struct FSig:
     szs: [string]                      # the `$N` size parameters, kept apart
     body: [ast.Stmt]                   # the TEMPLATE's body, checked per instance
     err: string                        # an `err=` adapter on an extern, "" if none
+    outt: string                       # the hidden `out=T` pointer's type, "" if none
+    opos: int                          # that pointer's visible-parameter index, -1 if none
+    rawret: string                     # the type the foreign fn ACTUALLY returns
 
 struct VBind:
     name: string
@@ -835,6 +839,7 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
     pt := []string
     pf := []string
     outt := ""
+    opos := -1
     for pm in fd.params:
         cs.line = pm.line
         t := "?"
@@ -842,6 +847,7 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
             t = _enc(&cs, pm.ty[0])
         if pm.is_out:
             outt = t                # the hidden C out-pointer: not in the visible signature
+            opos = len(pt)
             continue
         push(pn, pm.name)
         push(pt, t)
@@ -871,6 +877,18 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
         _err_adapter(&cs, fd.name, fd.is_extern, fd.err, rt, outt)
     if fd.is_extern and len(fd.err) == 0 and not _ffi_ret_ok(&cs, rt):
         _cperr(&cs, "extern fn '" + fd.name + "': return type must be int/char/float/bool/string/ptr/bytes, [int]/[float], a POD struct, Option(string), a handle, or omitted")
+    # The C ABI return, decided ONCE here and carried to both backends: `rawret`
+    # is what the foreign fn ACTUALLY returns. Without an adapter that is the
+    # declared return. `err=neg` keeps Result(T, E) visible but returns T raw,
+    # with a negative value as the Err; `out=T` writes the payload through the
+    # hidden pointer, so only E is returned raw.
+    rawret := rt
+    if len(fd.err) > 0 and _head(rt) == "res" and known(rt):
+        a := _targs(rt)
+        if len(a) == 2:
+            rawret = a[0]
+            if outt != "":
+                rawret = a[1]
     if _head(rt) == "chan":
         _cperr(&cs, "a function cannot return a channel -- create it in the owning scope and pass it down")
     # An `extern fn` opener is the only producer: its return is where a handle
@@ -903,9 +921,9 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
     bd := []ast.Stmt
     if gen:
         bd = fd.body
-    return FSig(nm, cs.file, fd.line, pn, pt, pf, rt,
+    return FSig(nm, fd.lib, cs.file, fd.line, pn, pt, pf, rt,
                 gen, false,
-                pats, fd.ret, tps, fd.wheres, prefix, szs, bd, fd.err)
+                pats, fd.ret, tps, fd.wheres, prefix, szs, bd, fd.err, outt, opos, rawret)
 
 fn _addsig(cs: inout C, s: FSig):
     if s.name in cs.sindex:
@@ -919,7 +937,7 @@ fn _bsig(cs: inout C, name: string, ret: string, ps: [string]):
     for i := 0; i < len(ps); i += 1:
         push(pn, "x")
         push(pf, "")
-    _addsig(&cs, FSig(name, "", 0, pn, ps, pf, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, ""))
+    _addsig(&cs, FSig(name, "", "", 0, pn, ps, pf, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, "", "", -1, ret))
 
 # src/tychoc.c@register_builtins, verbatim: the fixed-signature table, and ONLY
 # that table. The shape-directed builtins (len/push/keys/str/to_*/...) bypass it

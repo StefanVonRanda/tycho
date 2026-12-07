@@ -87,13 +87,25 @@ struct Enum:
     name: string              # mangled
     variants: [Variant]       # in declaration order: a variant's index is its tag
 
-# An `extern fn` the program calls: for a host that is not C (a script VM),
-# the calls it must answer.
+# One parameter of a foreign fn: the name the declaration gave it, its encoded
+# type, and how it crosses (`inval` by value, or `inout` / `sink` / `var`).
+struct ExternParam:
+    name: string
+    ty: string
+    mode: string
+
+# An `extern fn` the program calls, and the single record of how it crosses:
+# the visible signature, the hidden `out=` slot and the `err=` adapter, and the
+# raw C return. A backend PRINTS this ABI; it does not decide it.
 struct Extern:
     name: string              # the symbol
-    params: [string]          # parameter types: int, float, bool, string, or @Struct of int/float/bool fields
-    ret: string               # one of those, or "void", or a declared Result(T, E) for err=neg
-    err: string               # the `err=` adapter, "" if none; the raw C return is T
+    lib: string               # the `extern "..."` link group, "" if none
+    params: [ExternParam]     # the VISIBLE parameters, in declaration order
+    ret: string               # what the Tycho side sees
+    rawret: string            # what the foreign fn actually returns
+    outt: string              # the hidden `out=T` pointer's type, "" if none
+    opos: int                 # that pointer's visible-parameter index, -1 if none
+    err: string               # the `err=` adapter, "" if none
 
 struct Module:
     structs: [Struct]
@@ -126,7 +138,7 @@ fn dump(m: Module) -> string:
         for i := 0; i < len(x.params); i += 1:
             if i > 0:
                 out = out + ","
-            out = out + x.params[i]
+            out = out + x.params[i].ty
         out = out + ") -> " + x.ret + "\n"
     for e in m.enums:
         out = out + "enum " + e.name
