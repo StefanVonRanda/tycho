@@ -6,6 +6,11 @@ extern "ffidemo" fn ffi_open(id: int) -> ptr
 extern "ffidemo" fn ffi_read(h: ptr) -> int
 extern "ffidemo" fn ffi_bsum(b: bytes) -> int            # bytes param -> (ptr,len), int return
 extern "ffidemo" fn ffi_brev(b: bytes) -> bytes          # bytes return via the out-param shim
+extern "ffidemo" fn ffi_bmut(b: inout bytes)             # §24.1: rewrite in place and shrink
+extern "ffidemo" fn ffi_bshift(b: inout bytes)           # §24.1: answer a slice inside the buffer
+extern "ffidemo" fn ffi_bempty(b: inout bytes)           # §24.1: empty in, empty out (no write)
+extern "ffidemo" fn ffi_blet(b: inout bytes)             # §24.1: rewrite a literal's prep copy
+extern "ffidemo" fn ffi_bflags() -> int                  # what the C side saw in the last leg
 extern "ffidemo" fn ffi_get(key: int) -> Option(string)  # FFI R3a: nullable string return (C NULL -> None)
 extern "ffidemo" fn ffi_mk(id: int, out: inout ptr) -> int # FFI R4: out-param constructor (compiler passes &db)
 extern "ffidemo" fn ffi_dbl(a: int, out: inout int)        # FFI R4: scalar out-param
@@ -79,6 +84,10 @@ fn counted_arr(k: inout int) -> [int]:
 fn counted_bytes(k: inout int) -> bytes:
     k += 1
     return to_bytes("abc")
+
+fn pick_idx(k: inout int, i: int) -> int:   # side-effecting index for the bind-once leg
+    k += 1
+    return i
 
 fn brev_fn(b: bytes) -> bytes:        # FFI: a bytes RETURNED from a function. A returned bytes must
     return ffi_brev(b)                # land in the caller's arena, not the freed callee _scope -- that
@@ -180,3 +189,23 @@ fn main():
     push(bs, to_u8(100))
     empty := []u32
     println(f"sized f32sum={ffi_f32_arr_sum(fs)} u32last={ffi_u32_arr_last(us)} u8sum={ffi_u8_arr_sum(bs)} empty={ffi_u32_arr_last(empty)}")
+    # Stage R5 — `inout bytes` (§24.1): the callee gets (&slot, &len); the result is
+    # committed back after the call. In-place shrink, a moved pointer inside the
+    # buffer, an empty value, a literal alias (prep-copied before the callee writes),
+    # and a bind-once indexed place.
+    bm := to_bytes("ab" + "cd")
+    ffi_bmut(&bm)                                                   # XY, len 2, in place
+    println(f"inout mut={to_str(bm)}/{len(bm)}")
+    bsh := to_bytes("ab" + "cd")
+    ffi_bshift(&bsh)                                                # pointer + 2 -> "cd"
+    println(f"inout moved={to_str(bsh)}/{len(bsh)} prefix={ffi_bflags()}")
+    be := to_bytes("")
+    ffi_bempty(&be)                                                 # no bytes; callee wrote nothing
+    println(f"inout empty={len(be)} flags={ffi_bflags()}")          # flags: 1 = NULL, 2 = n == 0
+    bl := to_bytes("abcd")                                          # alias of the literal
+    ffi_blet(&bl)                                                   # ZZcd, len 4
+    println(f"inout lit={to_str(bl)}/{len(bl)}")
+    bi := [to_bytes("aaaa"), to_bytes("bbbb")]
+    bc := 0
+    ffi_bmut(&bi[pick_idx(&bc, 1)])                                 # index evaluated exactly once
+    println(f"inout idx={bc}/{to_str(bi[1])}/{len(bi[1])}")

@@ -1,0 +1,9 @@
+# `inout bytes` (§24.1): the callee may shrink the buffer or answer a slice of
+# it, but a pointer outside the caller's buffer must trap instead of reading (or
+# writing back) C-owned memory. ffi_btrap returns p - 1.
+extern "ffidemo" fn ffi_btrap(b: inout bytes)
+
+fn main():
+    b := to_bytes("ab" + "cd")
+    ffi_btrap(&b)
+    println(to_str(b))

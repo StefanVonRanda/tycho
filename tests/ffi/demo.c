@@ -145,6 +145,29 @@ const char *ffi_spick(const char *const *v, int64_t n, int64_t i) {
 int64_t ffi_clen(const char *s) { return (int64_t)strlen(s); }
 const char *ffi_nulstr(void) { static const char b[4] = {'h', 0, 'i', 0}; return b; }
 
+/* `inout bytes` (§24.1): the callee gets the caller's slot plus its length and
+ * must leave the slot inside the caller's buffer. ffi_bmut shrinks in place,
+ * ffi_bshift answers a slice two bytes in, ffi_bempty leaves an empty value
+ * alone. g_bflags records what the C side saw, for main.ty to assert. */
+static int64_t g_bflags = 0;
+void ffi_bmut(unsigned char **p, int64_t *n) {
+    if (*p && *n >= 4) { (*p)[0] = 'X'; (*p)[1] = 'Y'; *n = 2; }
+}
+void ffi_bshift(unsigned char **p, int64_t *n) {
+    if (!*p || *n < 2) return;
+    g_bflags = (int64_t)((*p)[0] == 'a' && (*p)[1] == 'b');   /* prefix before the move point */
+    *p += 2;
+    *n -= 2;
+}
+void ffi_bempty(unsigned char **p, int64_t *n) {
+    g_bflags = (int64_t)(*p == 0) | ((int64_t)(*n == 0) << 1);
+}
+void ffi_blet(unsigned char **p, int64_t *n) {
+    if (*p && *n >= 2) { (*p)[0] = 'Z'; (*p)[1] = 'Z'; }
+}
+void ffi_btrap(unsigned char **p, int64_t *n) { (void)n; if (*p) *p -= 1; }
+int64_t ffi_bflags(void) { return g_bflags; }
+
 /* FRICTION 213: arrays of sized scalars cross as (const T *, len), stored flat. */
 double ffi_f32_arr_sum(const float *v, int64_t n) {
     double s = 0;
