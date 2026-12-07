@@ -103,8 +103,10 @@ scope is no longer the checker's, so later lines would be a cascade.
 
 ## Tests
 
-`tests/tir/NAME/main.ty` is a golden dump, compared with `tests/tir/NAME.tir`;
-with a `# expect: TEXT` first line it pins a refusal by its wording instead.
+Each fixture is a directory under tests/tir/ holding a main.ty whose dump is
+compared with the matching `.tir` golden (for example `tests/tir/maps/main.ty`
+against `tests/tir/maps.tir`); with a `# expect: TEXT` first line it pins a
+refusal by its wording instead.
 `tests/tir.sh` (in `make test`) runs those goldens and refusals, then sweeps
 every accepting program in `tests/*.ty`: each must lower, be refused by name, or
 raise no re-typing difference.
