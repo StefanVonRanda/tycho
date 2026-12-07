@@ -1,0 +1,114 @@
+struct P x:int y:int
+fn main() -> void
+  local 0 m:map(string,int)
+  local 1 lit:map(string,int)
+  local 2 ks:arr(string)
+  local 3 $c:arr(string)
+  local 4 $i:int
+  local 5 k:string
+  local 6 pts:map(string,@P)
+  block
+    let 0 m
+      maplit :map(string,int)
+    set
+      index :int
+        local 0 m :map(string,int)
+        str "a" :string
+      int 1 :int
+    expr
+      builtin print :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              index :int
+                local 0 m :map(string,int)
+                str "a" :string
+            str " " :string
+          builtin str :string
+            index :int
+              local 0 m :map(string,int)
+              str "zzz" :string
+    let 1 lit
+      maplit :map(string,int)
+        str "x" :string
+        int 2 :int
+        str "y" :string
+        int 3 :int
+    expr
+      builtin print :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              mapget :int
+                local 1 lit :map(string,int)
+                str "x" :string
+                int 0 :int
+            str " " :string
+          builtin str :string
+            mapget :int
+              local 1 lit :map(string,int)
+              str "q" :string
+              int 9 :int
+    if
+      bin in :bool
+        str "x" :string
+        local 1 lit :map(string,int)
+      block
+        expr
+          builtin print :void
+            str "has" :string
+      block
+    mapdel
+      local 1 lit :map(string,int)
+      str "x" :string
+    mapdel
+      local 1 lit :map(string,int)
+      str "nope" :string
+    let 2 ks
+      builtin keys :arr(string)
+        local 1 lit :map(string,int)
+    block
+      let 3 $c
+        local 2 ks :arr(string)
+      let 4 $i
+        int 0 :int
+      loop
+        bin < :bool
+          local 4 $i :int
+          builtin len :int
+            local 3 $c :arr(string)
+        block
+          let 5 k
+            index :string
+              local 3 $c :arr(string)
+              local 4 $i :int
+          expr
+            builtin print :void
+              local 5 k :string
+        block
+          set
+            local 4 $i :int
+            bin + :int
+              local 4 $i :int
+              int 1 :int
+    expr
+      builtin print :void
+        builtin str :string
+          builtin len :int
+            local 1 lit :map(string,int)
+    let 6 pts
+      maplit :map(string,@P)
+        str "o" :string
+        new P :@P
+          int 0 :int
+          int 0 :int
+    expr
+      builtin print :void
+        builtin str :string
+          field 0 x :int
+            mapget :@P
+              local 6 pts :map(string,@P)
+              str "o" :string
+              new P :@P
+                int 0 :int
+                int 0 :int

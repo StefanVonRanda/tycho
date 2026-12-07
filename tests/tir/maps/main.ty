@@ -1,5 +1,20 @@
-# expect: tir: a map is not in the script subset
+struct P:
+    x: int
+    y: int
+
 fn main():
     m := []string: int
     m["a"] = 1
-    println(str(m["a"]))
+    print(str(m["a"]) + " " + str(m["zzz"]))
+    lit := ["x": 2, "y": 3]
+    print(str(lit.get("x")) + " " + str(lit.get("q", 9)))
+    if "x" in lit:
+        print("has")
+    delete lit["x"]
+    delete lit["nope"]
+    ks := keys(lit)
+    for k in ks:
+        print(k)
+    print(str(len(lit)))
+    pts := ["o": P(0, 0)]
+    print(str(pts.get("o").x))
