@@ -1059,6 +1059,32 @@ fn _explicit_call(cs: inout C, l: int, q: string, n: string, ts: [ast.Ty], args:
         if known(t4) and not _is_sized_struct(&cs, t4):
             _cerr(&cs, "size_of$(" + _show(&cs, t4) + "): only a packed or an align(N) struct has a byte size")
         return "int"
+    # offset_of$(T, field): the byte offset of one field in the same layout the
+    # C backend emits for `size_of$`. `field` arrives as a TYPE argument (the
+    # `$` form puts every argument inside `$(...)`), so it is read as a bare
+    # name here and never encoded -- `_call` skips it for the same reason.
+    if n == "offset_of" and len(q) == 0:
+        _walk_args(&cs, args)
+        cs.line = l
+        if len(args) != 0 or len(ts) != 2:
+            _cerr(&cs, "offset_of$(T, field) takes exactly a struct type and one field name")
+            return "int"
+        t5 := _enc(&cs, ts[0])
+        f5 := ""
+        match ts[1]:
+            ast.TName(q5, n5, ta5):
+                if len(q5) == 0 and len(ta5) == 0:
+                    f5 = n5
+            _: pass
+        if len(f5) == 0:
+            _cerr(&cs, "offset_of$(" + _show(&cs, t5) + ", ...): the second argument is a bare field NAME, as in offset_of$(T, field)")
+            return "int"
+        if known(t5) and not _is_sized_struct(&cs, t5):
+            _cerr(&cs, "offset_of$(" + _show(&cs, t5) + "): only a packed or an align(N) struct has a field offset")
+            return "int"
+        if known(t5) and _field_idx(&cs, t5, f5) < 0:
+            _cerr(&cs, "offset_of$(" + _show(&cs, t5) + ", " + f5 + "): no such field")
+        return "int"
     si := -1
     spelt := n
     if len(q) > 0:

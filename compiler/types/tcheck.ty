@@ -1101,6 +1101,17 @@ fn _field_ty(cs: inout C, t: string, f: string) -> string:
             return cs.tds[i].ftypes[k]
     return "?"
 
+# The FIELD INDEX, for offset_of$: unlike _field_ty, -1 means "no such field"
+# and never collides with an ungrounded `?` field type.
+fn _field_idx(cs: inout C, t: string, f: string) -> int:
+    i := _tdecl(&cs, _base(&cs, t))
+    if i < 0 or cs.tds[i].kind != "struct":
+        return -1
+    for k := 0; k < len(cs.tds[i].fnames); k += 1:
+        if cs.tds[i].fnames[k] == f:
+            return k
+    return -1
+
 fn _elem_of(cs: inout C, t: string) -> string:
     b := _base(&cs, t)
     h := _head(b)
@@ -2742,8 +2753,12 @@ fn _ufcs_sig(cs: inout C, n: string, recv: string) -> int:
     return -1
 
 fn _call(cs: inout C, l: int, q: string, n: string, ts: [ast.Ty], args: [ast.Expr], want: string) -> string:
-    for t in ts:
-        _enc(&cs, t)
+    for i := 0; i < len(ts); i += 1:
+        # `offset_of$(T, field)` names a FIELD after its first type argument; the
+        # encoder reads names as types and would answer "unknown type 'field'".
+        if n == "offset_of" and len(q) == 0 and i > 0:
+            continue
+        _enc(&cs, ts[i])
     if len(ts) > 0:
         if len(q) > 0 and not _is_pkg(&cs, q):
             _walk_args(&cs, args)

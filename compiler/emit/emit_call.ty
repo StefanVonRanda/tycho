@@ -251,6 +251,20 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
             push(kk, a)
         return _callval(&cs, kk)
     ta := []string
+    # offset_of$(T, field): folded to `offsetof`, so the offset IS the C
+    # compiler's reading of the struct `size_of$` measures -- one layout, no
+    # arithmetic here. The field name is the second type argument (see
+    # types/zsema.ty), and the emitted C field is `f_<name>`.
+    if n == "offset_of" and len(q) == 0 and len(tas) == 2 and len(args) == 0:
+        f0 := ""
+        match tas[1]:
+            ast.TName(q0, n0, ta0):
+                if len(q0) == 0 and len(ta0) == 0:
+                    f0 = n0
+            _: pass
+        if len(f0) == 0:
+            _bad("offset_of$(T, field) takes the field as a bare name")
+        return ("((tycho_int)offsetof(" + _cty(&cs, _ty(&cs, tas[0])) + ", f_" + f0 + "))", "int")
     for t in tas:
         push(ta, _ty(&cs, t))
     if n == "zero" and len(ta) == 1 and len(args) == 0:

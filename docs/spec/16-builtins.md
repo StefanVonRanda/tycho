@@ -184,13 +184,15 @@ accumulator (`acc := zero$(T)`) that must work on an empty input.
 | Builtin | Signature | Kind | Semantics |
 |---|---|---|---|
 | `size_of$(T)` | `-> int` | magic | The size of the packed or `align(N)` struct `T` in bytes (§17.1b). |
+| `offset_of$(T, field)` | `-> int` | magic | The byte offset of the bare field name `field` inside `T`, in the layout `size_of$(T)` measures (§17.1b). |
 | `from_bytes$(T)(b)` | `bytes -> T` | magic | Read a packed struct, or an array of one, back out of exactly `size_of$(T)` bytes per element. |
 
-Both use the same explicit type-argument call form as `zero$(T)`.
+All three use the same explicit type-argument call form as `zero$(T)`.
 `size_of$(T)` accepts a **packed struct** or an **`align(N)` struct** (or a
-newtype over either); `from_bytes$(T)` accepts a **packed struct** or an
-**array of a packed struct** (or a newtype over a packed struct). No other type
-has a stated layout to read or write.
+newtype over either), and `offset_of$(T, field)` accepts the same set and
+refuses a name that is not a field of `T`; `from_bytes$(T)` accepts a **packed
+struct** or an **array of a packed struct** (or a newtype over a packed struct).
+No other type has a stated layout to read or write.
 `from_bytes$(T)` requires the length to match **exactly**; for an array,
 `len(b)` must be an exact multiple of `size_of$(T)` and yields
 `len(b) / size_of$(T)` elements. Any other length is a runtime error naming the

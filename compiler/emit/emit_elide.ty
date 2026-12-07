@@ -486,7 +486,7 @@ fn _rebuild_ctor(cs: inout C, q: string, n: string) -> bool:
         return _rebuild_ctor(&cs, "", _qpfx(&cs, q) + n)
     if _is_fn(_vtype(&cs, n)) or _gfidx(&cs, n) >= 0:
         return false
-    if n == "zero" or n == "size_of" or n == "from_bytes":
+    if n == "zero" or n == "size_of" or n == "from_bytes" or n == "offset_of":
         return false
     return _gsidx(&cs, n) >= 0 or _sidx(&cs, n) >= 0
 

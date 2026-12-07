@@ -409,6 +409,12 @@ storage a program may move into or out of a `bytes` value. Four forms:
   always a multiple of `N`; this is the one place `align(N)` can be observed
   from inside the language. Every other type's layout is implementation-defined
   and has no size a program can ask for.
+- `offset_of$(T, field)` is the byte offset of `field` inside `T`, an `int`, in
+  the same layout `size_of$(T)` measures: `0` for the first field of a packed
+  struct, and the backend's own offsets — alignment padding included — for an
+  `align(N)` struct. `field` is written bare, never as a string. `T` is
+  restricted and refused exactly as for `size_of$`, and so is a name that is not
+  a field of `T`.
 - `to_bytes(v)`, where `v` is a packed struct, yields exactly `size_of$(T)`
   bytes.
 - `from_bytes$(T)(b)` reads a `bytes` value back into a `T`. `len(b)` MUST equal

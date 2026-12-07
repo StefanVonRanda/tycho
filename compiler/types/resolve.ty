@@ -93,7 +93,7 @@ fn _builtins() -> [string: bool]:
               "to_char", "to_float", "to_int", "to_ptr", "to_str", "to_under",
               "to_i8", "to_i16", "to_i32", "to_i64", "to_u8", "to_u16", "to_u32",
               "to_u64", "to_f32",
-              "wait", "write_file", "zero", "from_bytes", "size_of"]:
+              "wait", "write_file", "zero", "from_bytes", "size_of", "offset_of"]:
         m[n] = true
     return m
 
