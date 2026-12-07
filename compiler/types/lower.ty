@@ -623,6 +623,10 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
                 _lw_err(&cs, &lw, l, "`parallel for`")
                 return
             _lw_forin(&cs, &lw, l, v, coll[0], body, &b)
+        ast.ParallelS(l, w, bs):
+            _lw_parfor(&cs, &lw, l, w, bs, &b)
+        ast.SelectS(l, arms):
+            _lw_select(&cs, &lw, l, arms, &b)
         ast.DeleteS(l, k):
             match k[0]:
                 ast.Index(l2, ix):
@@ -970,11 +974,13 @@ fn _lw_if(cs: inout C, lw: inout Lw, arms: [ast.IfArm], i: int, els: [ast.Stmt],
         push(n.kids, _lw_block(&cs, &lw, els, l))
     return n
 
-# `for x in xs: body` over an array (dynamic or fixed), a string or bytes, as
-# the loop it means:
+# `for x in xs: body` over an array (dynamic, fixed or bounded), an soa, a
+# string or bytes, as the loop it means:
 #   { $c := xs; $i := 0; loop($i < len($c)) { x := $c[$i]; body } post { $i += 1 } }
-# The collection is read once, as `for x in` reads it. A string or bytes yields
-# each byte as an int (spec §10), an array its element type.
+# The collection is read once, as `for x in` reads it -- for an soa that snapshot
+# is what lets the body push to the collection it walks, which is the copy the
+# emitter makes for the same reason (compiler/emit/emit_stmt.ty:907). A string or
+# bytes yields each byte as an int (spec §10), an array or an soa its element.
 fn _lw_forin(cs: inout C, lw: inout Lw, l: int, v: string, coll: ast.Expr, body: [ast.Stmt], b: inout tir.Node):
     cn := _lw_ex(&cs, &lw, coll, "?")
     ct := _base(&cs, cn.ty)
@@ -1044,6 +1050,92 @@ fn _lw_forin(cs: inout C, lw: inout Lw, l: int, v: string, coll: ast.Expr, body:
     lw.names = lw.names[0:nm]
     lw.slots = lw.slots[0:nm]
     push(b.kids, outer)
+
+# `select:` -- one SELECT node. Each recv arm keeps its channel, its binding and
+# its body: the channel is read ONCE, in the select's own frame, and the binding
+# is a slot of that arm alone, which is the scope the emitter's per-arm _push /
+# _restore gives it (compiler/emit/emit_conc.ty:679). `default` and `closed` are
+# the trailing BLOCKs the node's flags announce.
+fn _lw_select(cs: inout C, lw: inout Lw, l: int, arms: [ast.Arm], b: inout tir.Node):
+    n := tir.node(tir.SELECT, "", l)
+    dflt := tir.node(tir.BLOCK, "", l)
+    closed := tir.node(tir.BLOCK, "", l)
+    for a in arms:
+        if a.kind == "recv":
+            if len(a.ch) != 1 or len(a.binds) != 1:
+                _lw_err(&cs, &lw, l, "`select`")
+                return
+            ch := _lw_ex(&cs, &lw, a.ch[0], "?")
+            et := "?"
+            ca := _targs(_base(&cs, ch.ty))
+            if len(ca) == 1:
+                et = ca[0]
+            push(n.kids, ch)
+            m := _vmark(&cs)
+            nm := len(lw.names)
+            _vpush(&cs, a.binds[0], et, true)
+            loc := tir.node(tir.LOCAL, et, l)
+            loc.i = _lw_local(&lw, a.binds[0], et, false)
+            loc.s = a.binds[0]
+            push(n.kids, loc)
+            push(n.kids, _lw_block(&cs, &lw, a.body, a.line))
+            _vrestore(&cs, m)
+            lw.names = lw.names[0:nm]
+            lw.slots = lw.slots[0:nm]
+        elif a.kind == "default":
+            n.i = n.i | 1
+            dflt = _lw_block(&cs, &lw, a.body, a.line)
+        elif a.kind == "closed":
+            n.i = n.i | 2
+            closed = _lw_block(&cs, &lw, a.body, a.line)
+        else:
+            _lw_err(&cs, &lw, l, "`select`")
+            return
+    if n.i % 2 == 1:
+        push(n.kids, dflt)
+    if n.i >= 2:
+        push(n.kids, closed)
+    push(b.kids, n)
+
+# `parallel(N) for v in 0..<hi:` -- one PARFOR node: the slice bounds, the width
+# when the source declared one, the loop variable's own slot and the body. The
+# chunking, the per-worker copies and the join stay the backend's, exactly as the
+# emitter's _parfor (compiler/emit/emit_conc.ty:211) outlines them; the IR holds
+# what that outlining must be TOLD rather than infer back.
+fn _lw_parfor(cs: inout C, lw: inout Lw, l: int, w: [ast.Expr], bs: [ast.Stmt], b: inout tir.Node):
+    if len(bs) != 1:
+        _lw_err(&cs, &lw, l, "`parallel`")
+        return
+    match bs[0]:
+        ast.ForRange(l2, v, k, body):
+            if len(k) != 2:
+                _lw_err(&cs, &lw, l, "`parallel`")
+                return
+            n := tir.node(tir.PARFOR, "", l)
+            if len(w) == 1:
+                n.i = 1                    # a declared width: checked, not clamped
+            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[0], "int"), "int"))
+            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[1], "int"), "int"))
+            if n.i == 1:
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, w[0], "int"), "int"))
+            m := _vmark(&cs)
+            nm := len(lw.names)
+            _vpush(&cs, v, "int", true)
+            iv := tir.node(tir.LOCAL, "int", l)
+            iv.i = _lw_local(&lw, v, "int", false)
+            iv.s = v
+            push(n.kids, iv)
+            # the body is ONE worker's iteration: its locals end with the block,
+            # and break/continue reach the worker's own chunk loop
+            cs.loopd += 1
+            push(n.kids, _lw_block(&cs, &lw, body, l2))
+            cs.loopd -= 1
+            _vrestore(&cs, m)
+            lw.names = lw.names[0:nm]
+            lw.slots = lw.slots[0:nm]
+            push(b.kids, n)
+        _:
+            _lw_err(&cs, &lw, l, "`parallel for` over a collection or a channel")
 
 # TAG(v) == tag
 fn _lw_tag_eq(v: tir.Node, tag: int, l: int) -> tir.Node:
@@ -1274,6 +1366,16 @@ fn _lw_mkvariant(cs: inout C, lw: inout Lw, l: int, mv: string, args: [ast.Expr]
 fn _lw_value_ok(cs: inout C, t: string) -> bool:
     if _lw_scalar_ok(t) or _head(_base(&cs, t)) == "arr":
         return true
+    if _head(_base(&cs, t)) == "soa":
+        # the element is a struct, which the checker proved; its fields are what
+        # the buffers hold, so the soa is a value exactly when they are
+        a := _targs(_base(&cs, t))
+        return len(a) == 1 and _lw_value_ok(&cs, a[0])
+    if _head(_base(&cs, t)) == "chan" or _head(_base(&cs, t)) == "task":
+        # a handle: the value is a reference the runtime owns, and `wait`/`recv`
+        # hand back an element of it, so only the element type can be outside
+        a := _targs(_base(&cs, t))
+        return len(a) == 1 and _lw_value_ok(&cs, a[0])
     if _head(_base(&cs, t)) == "map":
         a := _targs(_base(&cs, t))
         if len(a) != 2 or not known(a[0]) or not known(a[1]):
@@ -1568,7 +1670,13 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
                 return _lw_int(0, l)
         _: pass
     cs.instd_last = ""
+    # `ch := channel(T, n)` is the ONE shape the checker lets a channel be made
+    # in (tcheck.ty:2028, gated on the decl it is the direct rhs of), and this
+    # re-typing is that same position -- a channel anywhere else never reaches
+    # here, the checker refused it before lowering started.
+    cs.chan_decl = e is ast.ChanE
     t := _ex2(&cs, e, want)
+    cs.chan_decl = false
     ik := cs.instd_last
     cs.line = l
     # The checker types `Ok(v)` as `res(T,?)` and `Err(e)` as `res(?,E)`: only
@@ -1704,8 +1812,8 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
         ast.Index(l2, k):
             recv := _lw_ex(&cs, &lw, k[0], "?")
             rh := _head(_base(&cs, recv.ty))
-            if not _is_arr(_base(&cs, recv.ty)) and recv.ty != "string" and recv.ty != "bytes" and rh != "map":
-                _lw_err(&cs, &lw, l, "indexing " + _show(&cs, recv.ty) + " (only an array, a string, bytes or a map)")
+            if not _is_arr(_base(&cs, recv.ty)) and recv.ty != "string" and recv.ty != "bytes" and rh != "map" and rh != "soa":
+                _lw_err(&cs, &lw, l, "indexing " + _show(&cs, recv.ty) + " (only an array, a string, bytes, a map or a soa)")
             n := tir.node(tir.INDEX, t, l)
             push(n.kids, recv)
             if rh == "map":
@@ -1809,6 +1917,21 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             return tir.node(tir.MAPLIT, t, l)
         ast.EmptyArr(l2, ts):
             return tir.node(tir.ARRAY, t, l)
+        ast.SoaLit(l2, ts):
+            # `soa []S` is the empty soa and nothing else can be written down: its
+            # ty names the element struct and the layout is per field, so the
+            # empty ARRAY is the whole of it.
+            return tir.node(tir.ARRAY, t, l)
+        ast.ChanE(l2, ct, k):
+            n := tir.node(tir.BUILTIN, t, l)
+            n.s = "channel"
+            if len(k) > 0:
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[0], "int"), "int"))
+            else:
+                push(n.kids, _lw_int(0, l))
+            return n
+        ast.SpawnE(l2, k):
+            return _lw_spawn(&cs, &lw, l, k[0])
         ast.Tuple(l2, k):
             n := tir.node(tir.TUPLE, t, l)
             ws := _targs(t)
@@ -1840,6 +1963,25 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             _lw_err(&cs, &lw, l, "this expression")
             return _lw_int(0, l)
     return _lw_int(0, l)
+
+# `spawn f(args)` is the CALL it spawns, kept whole and re-tagged: resolving the
+# callee (a generic instance included), converting each argument to its
+# parameter's type and packing a variadic tail are the same work a call does, so
+# the node is the CALL `_lw_ex` already built with its op and ty moved to the
+# handle. A second spawn-shaped mechanism would be the thing that drifts.
+fn _lw_spawn(cs: inout C, lw: inout Lw, l: int, e: ast.Expr) -> tir.Node:
+    match e:
+        ast.Call(l2, q, nm, ts, args):
+            n := _lw_ex(&cs, &lw, e, "?")
+            if n.op != tir.CALL:
+                _lw_err(&cs, &lw, l, "`spawn` of a call to something that is not a user function")
+                return _lw_int(0, l)
+            n.op = tir.SPAWN
+            n.ty = "task(" + n.ty + ")"
+            return n
+        _:
+            _lw_err(&cs, &lw, l, "`spawn` of a call through a function value")
+            return _lw_int(0, l)
 
 # Does this call name a GENERIC declaration with a stamped instance behind it --
 # a function template (whose instance the checker records on the node's key) or a
@@ -1874,11 +2016,8 @@ fn _expr_kind(e: ast.Expr) -> string:
         ast.NullLit(l): return "`null`"
         ast.CallVal(l, k): return "a call through a function value"
         ast.Lambda(l, p, r, b): return "a lambda"
-        ast.SpawnE(l, k): return "`spawn`"
-        ast.ChanE(l, t, k): return "a channel"
         ast.Spread(l, k): return "a spread argument"
         ast.Named(l, n, k): return "a named argument"
-        ast.SoaLit(l, t): return "a soa"
         _: return ""
     return ""
 
@@ -2368,5 +2507,11 @@ fn _lw_builtin(cs: inout C, lw: inout Lw, l: int, nm: string, args: [ast.Expr], 
             et := _elem_of(&cs, _base(&cs, n.kids[0].ty))
             if known(et):
                 w = et
+        # send(ch, v): v is the channel's element, the same one conversion the
+        # emitter makes explicit (compiler/emit/emit_call.ty:1406).
+        if si < 0 and nm == "send" and i == 1 and len(n.kids) == 1:
+            ca := _targs(_base(&cs, n.kids[0].ty))
+            if len(ca) == 1 and known(ca[0]):
+                w = ca[0]
         push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], w), w))
     return n

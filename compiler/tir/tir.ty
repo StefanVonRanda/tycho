@@ -117,6 +117,27 @@ package tir
 # a checker error, not a truncation), and `to_under(x)` / `to_int(x)` read the
 # base and lower as a CONV when their result type is the base.
 #
+# soa(@S) is a `soa [S]`: one growable buffer PER FIELD of the struct S plus one
+# shared len/cap, the layout the emitter stamps (compiler/emit/emit_support.ty:34
+# -- `{ T0 *f0; T1 *f1; ...; tycho_int len; tycho_int cap; }`), so walking one
+# field of every element walks one contiguous buffer. It is NOT an array of
+# records and no node may assume one. The empty literal `soa []S` is an ARRAY
+# with no kids of this ty; `xs[i]` is an INDEX that GATHERS element i as a
+# struct VALUE (a copy), and as a PLACE it scatters one -- every field buffer
+# gets the source's, deep-copied (compiler/emit/emit_support.ty:77). `xs[i].f`
+# is a FIELD whose kid is an INDEX of a soa, which PROJECTS into f's buffer -- it
+# reads or writes that one field and gathers nothing
+# (compiler/emit/emit_expr.ty:347). push/pop/len/`==`/slices and the copy a bind
+# makes are the arr(T) ones over that layout.
+#
+# chan(T) is a `Channel(T)`: a FIFO the runtime owns whose slots hold T. A value
+# of it is a HANDLE, so a bind aliases the one channel (the emitter finalizes it
+# at scope exit, compiler/emit/emit_conc.ty:130); nothing copies it. `channel(T,
+# n)` builds one with capacity n, `send(ch, v)` takes v converted to T,
+# `recv(ch)` yields opt(T) -- None once closed and drained -- and `try_recv` /
+# `close` are the other runtime calls the emitter names. task(R) is the handle
+# `spawn f(args)` returns: it also aliases, and `wait(t)` joins it and yields R.
+#
 # A generic's `$T` may be bound to void (FRICTION 253): inside that instance the
 # void value is the empty placeholder. It is never stored -- a VARIANT payload
 # field of type void has no kid, and `return v` of a void value is a RETURN with
@@ -208,6 +229,35 @@ const MAPDEL = 34
 # swizzle is NOT this node: the parser writes it as a TUPLE of lane reads, and a
 # lane read on an inline array is an INDEX.
 const SWIZZLE = 35
+# `spawn f(args)`: the SAME call shape as CALL -- s is the callee's mangled
+# symbol, the kids its arguments at its parameter types, each evaluated ONCE --
+# except that the call runs on a task and the value is that task's handle. ty:
+# task(R). The arguments are the task's SNAPSHOT: a heap argument is copied into
+# the task's own arena (compiler/emit/emit_conc.ty:106), so neither side can free
+# or mutate what the other holds. `wait(t)` is a BUILTIN on this handle.
+const SPAWN = 36
+# `select:` -- try each `recv(ch, x)` arm in turn and run the first that has a
+# value; a `default:` arm is taken at once when none has, and with no default
+# the select RETRIES until a value arrives or every channel is closed and
+# drained, which takes `closed:` if there is one and falls through if not.
+# kids: per recv arm, the channel, the LOCAL that receives the value (slot, name
+# and the element type), then the arm's BLOCK; then the `default:` BLOCK if i&1,
+# then the `closed:` BLOCK if i&2. Each channel is evaluated ONCE, before the
+# first try, and the arm's slot exists only in that arm.
+const SELECT = 37
+# `parallel for v in 0..<hi:` and `parallel(N) for v in 0..<hi:`: the body is
+# OUTLINED and run on tasks over half-open slices of [lo, hi). i is 1 when the
+# source DECLARED a width (which is evaluated once and range-checked 1..64 --
+# there is no clamp, a declared width that does not fit is the program's bug)
+# and 0 for the bare form, which sizes itself to ncpu() and clamps. A write the
+# body makes to a local of the ENCLOSING frame is that worker's own copy, and
+# the copies are joined after the tasks (`acc = acc + e`, or `*` for a product
+# -- compiler/emit/emit_conc.ty:184 derives it, and several written locals
+# return a tuple), so a captured local is a reduction here, never shared state.
+# kids: lo, hi, the declared width when i is 1, the loop variable as a LOCAL
+# (int, its slot in this frame), and the body BLOCK. BREAK and CONTINUE inside
+# the body end and advance that worker's own chunk.
+const PARFOR = 38
 
 struct Node:
     op: int
@@ -292,7 +342,7 @@ fn op_name(op: int) -> string:
     names := ["?", "int", "float", "bool", "str", "local", "bin", "un", "call", "builtin", "field",
               "index", "array", "new", "addr", "conv", "variant", "tag", "payload", "extern", "block", "expr", "let",
               "set", "if", "loop", "break", "continue", "return", "tuple", "tupidx", "slice",
-              "maplit", "mapget", "mapdel", "swizzle"]
+              "maplit", "mapget", "mapdel", "swizzle", "spawn", "select", "parfor"]
     if op < 0 or op >= len(names):
         return "?"
     return names[op]
@@ -368,6 +418,14 @@ fn _dump_node(n: Node, depth: int) -> string:
             line = line + " [:]"
     elif n.op == VARIANT:
         line = line + " " + n.s + " " + str(n.i)
+    elif n.op == PARFOR:
+        if n.i == 0:
+            line = line + " ncpu"
+        else:
+            line = line + " " + str(n.i)
+    elif n.op == SELECT:
+        if n.i > 0:
+            line = line + " " + str(n.i)
     elif len(n.s) > 0:
         line = line + " " + n.s
     if len(n.ty) > 0:
