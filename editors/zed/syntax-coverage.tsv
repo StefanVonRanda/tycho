@@ -44,6 +44,8 @@ tests/reject/dup_field.ty	ACCEPTED	two fields named `x` parse; duplicate detecti
 tests/reject/enum_typaram_max.ty	ACCEPTED	a ceiling (16 type parameters); the grammar repeats without counting
 tests/reject/enum_typaram_not_dollar.ty	ACCEPTED	the grammar takes any type in the parameter list; only `$Name` is legal
 tests/reject/err_empty.ty	ACCEPTED	`Err()` is a well-formed call; the refusal is about the Result's error type
+tests/reject/extern_out_non_extern.ty	ACCEPTED	`out=` on a non-extern fn is refused by parse_extern_fn; the flat grammar takes a `name = type` parameter annotation as ordinary syntax and has no extern-only rule
+tests/reject/extern_out_twice.ty	ACCEPTED	a second `out=` is counted by parse_extern_fn; the flat grammar has no declaration structure to count the annotations against
 tests/reject/fixarr_qualified_const.ty	ACCEPTED	a qualified name is a legal array length in the grammar; "must be known at parse time" is a resolution rule
 tests/reject/float_exp_bad.ty	ACCEPTED	`1e` lexes as INT then IDENT in both, and with no newline rule the grammar takes the IDENT as its own expression
 tests/reject/float_lit_overflow_neg.ty	ACCEPTED	`1e400` is a well-formed float token; out-of-range is a value check
