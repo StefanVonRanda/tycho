@@ -277,8 +277,11 @@ fn _lw_match(cs: inout C, lw: inout Lw, l: int, subj: ast.Expr, arms: [ast.Arm],
     sv := _lw_ex(&cs, &lw, subj, "?")
     st := _base(&cs, sv.ty)
     ti := _tdecl(&cs, st)
-    is_enum := ti >= 0 and cs.tds[ti].kind == "enum"
-    if not is_enum and st != "int" and st != "bool":
+    # opt(T) and res(T,E) are SHAPES with the fixed tag order tir.ty's header
+    # states, so they match exactly as a declared enum does -- that is what the
+    # Option/Result types are for.
+    is_enum := (ti >= 0 and cs.tds[ti].kind == "enum") or _lw_shape(st)
+    if not is_enum and st != "int" and st != "bool" and st != "char":
         _lw_err(&cs, &lw, l, "`match` on " + _show(&cs, sv.ty))
         return
     outer := tir.node(tir.BLOCK, "", l)
@@ -303,9 +306,6 @@ fn _lw_arms(cs: inout C, lw: inout Lw, arms: [ast.Arm], i: int, ms: int, st: str
         return blk
     a := arms[i]
     cs.line = a.line
-    if len(a.sub) > 0 or len(a.subbinds) > 0:
-        _lw_err(&cs, &lw, a.line, "a nested match pattern")
-        return blk
     wild := a.kind != "scalar" and a.name == "_"
     for p in a.pats:
         if p.kind == "name" and p.loname == "_":
@@ -313,6 +313,14 @@ fn _lw_arms(cs: inout C, lw: inout Lw, arms: [ast.Arm], i: int, ms: int, st: str
     m := _vmark(&cs)
     nm := len(lw.names)
     body := tir.node(tir.BLOCK, "", a.line)
+    # A nested pattern refines the arm's PAYLOAD: `Err(Sized(n, why))` names a
+    # variant of Err's payload enum in a.sub, and a NULLARY one, `Err(NotFound)`,
+    # reaches the parser as a single binding -- the checker promotes it the same
+    # way (tcheck.ty@_nested_of), so neither binds a name at the outer level.
+    nested := false
+    ibody := tir.node(tir.BLOCK, "", a.line)
+    itest := tir.node(tir.BOOL, "bool", a.line)
+    itest.i = 1
     test := tir.node(tir.BOOL, "bool", a.line)
     test.i = 1
     if not wild:
@@ -322,25 +330,48 @@ fn _lw_arms(cs: inout C, lw: inout Lw, arms: [ast.Arm], i: int, ms: int, st: str
                 _lw_err(&cs, &lw, a.line, "the arm '" + a.name + "'")
                 return blk
             test = _lw_tag_eq(_lw_ref(ms, "$m", st, a.line), tag, a.line)
-            pay := _variant_payload(&cs, st, a.name)
-            for k := 0; k < len(a.binds); k += 1:
+            pay := _lw_pay(&cs, st, a.name)
+            sub := ""
+            subbinds := []string
+            if len(a.sub) > 0:
+                sub = a.sub
+                subbinds = a.subbinds
+            elif len(a.binds) == 1 and len(pay) > 0 and _lw_is_variant(&cs, pay[0], a.binds[0]):
+                sub = a.binds[0]
+            if sub == "":
+                _lw_binds(&cs, &lw, &body, a.binds, pay, ms, "$m", st, a.line)
+            else:
                 pt := "?"
-                if k < len(pay):
-                    pt = pay[k]
-                _vpush(&cs, a.binds[k], pt, true)
-                cs.mbind[a.binds[k]] = true
+                if len(pay) > 0:
+                    pt = pay[0]
                 pl := tir.node(tir.PAYLOAD, pt, a.line)
-                pl.i = k
+                pl.i = 0
                 push(pl.kids, _lw_ref(ms, "$m", st, a.line))
-                lb := tir.node(tir.LET, "", a.line)
-                lb.i = _lw_local(&lw, a.binds[k], pt, false)
-                lb.s = a.binds[k]
-                push(lb.kids, pl)
-                push(body.kids, lb)
+                lp := tir.node(tir.LET, "", a.line)
+                lp.i = _lw_local(&lw, "$p", pt, false)
+                lp.s = "$p"
+                push(lp.kids, pl)
+                push(body.kids, lp)
+                stag := _lw_tag(&cs, pt, sub)
+                if stag < 0:
+                    _lw_err(&cs, &lw, a.line, "the arm '" + sub + "'")
+                    return blk
+                itest = _lw_tag_eq(_lw_ref(lp.i, "$p", pt, a.line), stag, a.line)
+                nested = true
+                _lw_binds(&cs, &lw, &ibody, subbinds, _lw_pay(&cs, pt, sub), lp.i, "$p", pt, a.line)
         else:
             test = _lw_scalar_test(&cs, &lw, a, ms, st)
-    for s in a.body:
-        _lw_stmt(&cs, &lw, s, &body)
+    if nested:
+        for s in a.body:
+            _lw_stmt(&cs, &lw, s, &ibody)
+        inner := tir.node(tir.IF, "", a.line)
+        push(inner.kids, itest)
+        push(inner.kids, ibody)
+        push(inner.kids, _lw_arms(&cs, &lw, arms, i + 1, ms, st, is_enum, l))
+        push(body.kids, inner)
+    else:
+        for s in a.body:
+            _lw_stmt(&cs, &lw, s, &body)
     _vrestore(&cs, m)
     lw.names = lw.names[0:nm]
     lw.slots = lw.slots[0:nm]
@@ -352,6 +383,24 @@ fn _lw_arms(cs: inout C, lw: inout Lw, arms: [ast.Arm], i: int, ms: int, st: str
     push(n.kids, _lw_arms(&cs, &lw, arms, i + 1, ms, st, is_enum, l))
     push(blk.kids, n)
     return blk
+
+# An arm's payload, bound as locals of `b`: binds[k] is PAYLOAD k of the value
+# in slot `slot`.
+fn _lw_binds(cs: inout C, lw: inout Lw, b: inout tir.Node, binds: [string], pay: [string], slot: int, nm: string, st: string, l: int):
+    for k := 0; k < len(binds); k += 1:
+        pt := "?"
+        if k < len(pay):
+            pt = pay[k]
+        _vpush(&cs, binds[k], pt, true)
+        cs.mbind[binds[k]] = true
+        pl := tir.node(tir.PAYLOAD, pt, l)
+        pl.i = k
+        push(pl.kids, _lw_ref(slot, nm, st, l))
+        lb := tir.node(tir.LET, "", l)
+        lb.i = _lw_local(&lw, binds[k], pt, false)
+        lb.s = binds[k]
+        push(lb.kids, pl)
+        push(b.kids, lb)
 
 # A scalar arm's test: any of its patterns -- a literal, a lo..hi range, or a
 # named int constant -- matching the scrutinee.
@@ -398,6 +447,10 @@ fn _lw_cmp(op: string, ms: int, st: string, v: int, l: int) -> tir.Node:
         bv := tir.node(tir.BOOL, "bool", l)
         bv.i = v
         push(n.kids, bv)
+    elif st == "char":
+        cv := tir.node(tir.INT, "char", l)
+        cv.i = v
+        push(n.kids, cv)
     else:
         push(n.kids, _lw_int(v, l))
     return n
@@ -532,8 +585,22 @@ fn _lw_variant(cs: inout C, nm: string) -> string:
         return nm
     return ""
 
-# A variant's tag: its index among its enum's variants.
+# A variant's tag: its index among its enum's variants. A shape's variants are
+# the fixed ones in tir.ty's header, and its payload is _lw_shape_pay.
 fn _lw_tag(cs: inout C, et: string, vname: string) -> int:
+    h := _head(et)
+    if h == "opt":
+        if vname == "None":
+            return 0
+        if vname == "Some":
+            return 1
+        return -1
+    if h == "res":
+        if vname == "Ok":
+            return 0
+        if vname == "Err":
+            return 1
+        return -1
     ti := _tdecl(&cs, _base(&cs, et))
     if ti < 0:
         return -1
@@ -541,6 +608,111 @@ fn _lw_tag(cs: inout C, et: string, vname: string) -> int:
         if cs.tds[ti].fnames[k] == vname:
             return k
     return -1
+
+fn _lw_pay(cs: inout C, et: string, vname: string) -> [string]:
+    if _head(et) == "opt" or _head(et) == "res":
+        if not _lw_shape(et):
+            return []string
+        return _lw_shape_pay(et, vname)
+    return _variant_payload(&cs, et, vname)
+
+# Does `name` name a variant of `t`? Shapes carry theirs too; this is the
+# promotion tcheck.ty@_nested_of applies, so `Err(NotFound)` nests.
+fn _lw_is_variant(cs: inout C, t: string, name: string) -> bool:
+    if _head(t) == "opt":
+        return name == "None" or name == "Some"
+    if _head(t) == "res":
+        return name == "Ok" or name == "Err"
+    return _is_variant_of(&cs, t, name)
+
+# An f-string as the left-nested `+` chain the checker types (tcheck.ty's
+# FStrLit arm): literal text becomes a STR and every hole `str(hole)`. The body
+# arrives raw but its holes are already parsed, in order, into `hs`
+# (ast/ast.ty:47), so only the text between them is re-split -- as
+# emit/emit_expr.ty@_fsplit does, and with the same escapes-kept convention a
+# STR node already carries.
+fn _lw_fstr(cs: inout C, lw: inout Lw, l: int, body: string, hs: [ast.Expr]) -> tir.Node:
+    txt, kind := _lw_fsplit(body)
+    out := tir.node(tir.STR, "string", l)
+    n := 0
+    h := 0
+    for i := 0; i < len(txt); i += 1:
+        piece := tir.node(tir.STR, "string", l)
+        if kind[i] == 1:
+            piece = tir.node(tir.BUILTIN, "string", l)
+            piece.s = "str"
+            if h < len(hs):
+                push(piece.kids, _lw_ex(&cs, &lw, hs[h], "?"))
+            h += 1
+        else:
+            piece.s = txt[i]
+        if n == 0:
+            out = piece
+        else:
+            b := tir.node(tir.BIN, "string", l)
+            b.s = "+"
+            push(b.kids, out)
+            push(b.kids, piece)
+            out = b
+        n += 1
+    return out
+
+fn _lw_fsplit(body: string) -> ([string], [int]):
+    txt := []string
+    kind := []int
+    lit := ""
+    i := 0
+    n := len(body)
+    for i < n:
+        c := body[i]
+        if c == 123 and i + 1 < n and body[i + 1] == 123:
+            lit = lit + "{"
+            i += 2
+            continue
+        if c == 125 and i + 1 < n and body[i + 1] == 125:
+            lit = lit + "}"
+            i += 2
+            continue
+        if c == 123:
+            if len(lit) > 0:
+                push(txt, lit)
+                push(kind, 0)
+                lit = ""
+            i += 1
+            start := i
+            depth := 1
+            for i < n and depth > 0:
+                d := body[i]
+                if d == 34 or d == 39:
+                    quote := d
+                    i += 1
+                    for i < n and body[i] != quote:
+                        if body[i] == 92:
+                            i += 1
+                        i += 1
+                    i += 1
+                    continue
+                if d == 123:
+                    depth += 1
+                elif d == 125:
+                    depth -= 1
+                    if depth == 0:
+                        break
+                i += 1
+            push(txt, body[start:i])
+            push(kind, 1)
+            i += 1
+            continue
+        if c == 92:
+            lit = lit + body[i:i + 2]
+            i += 2
+            continue
+        lit = lit + body[i:i + 1]
+        i += 1
+    if len(lit) > 0:
+        push(txt, lit)
+        push(kind, 0)
+    return (txt, kind)
 
 # The variant `mv` (mangled) of type t, with its payload arguments.
 fn _lw_mkvariant(cs: inout C, lw: inout Lw, l: int, mv: string, args: [ast.Expr], t: string) -> tir.Node:
@@ -570,6 +742,12 @@ fn _lw_mkvariant(cs: inout C, lw: inout Lw, l: int, mv: string, args: [ast.Expr]
 fn _lw_value_ok(cs: inout C, t: string) -> bool:
     if _lw_scalar_ok(t) or _head(_base(&cs, t)) == "arr":
         return true
+    if _head(_base(&cs, t)) == "tup":
+        ok := true
+        for a in _targs(t):
+            if not _lw_value_ok(&cs, a):
+                ok = false
+        return ok
     if _lw_shape(t):
         ok := true
         for a in _targs(t):
@@ -681,6 +859,12 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
         else:
             _lw_err(&cs, &lw, l, "a Result")
             return _lw_int(0, l)
+    # A tuple element the checker left open (`(Ok(3), s)` -- Ok has only one
+    # half) leaves the tuple unknown, and the destination type is what names
+    # it, element by element. Same rule as the shapes just above.
+    if th == "tup" and not known(t) and _head(want) == "tup" and known(want) and
+            len(_targs(t)) == len(_targs(want)):
+        t = want
     if not known(t):
         _lw_err(&cs, &lw, l, "an expression the checker could not type")
         return tir.node(tir.INT, "int", l)
@@ -712,6 +896,8 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             n := tir.node(tir.STR, "string", l)
             n.s = v
             return n
+        ast.FStrLit(l2, body, hs):
+            return _lw_fstr(&cs, &lw, l, body, hs)
         ast.SomeE(l2, k):
             return _lw_shape_variant(&cs, &lw, l, t, "Some", k)
         ast.NoneE(l2):
@@ -811,6 +997,20 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             return n
         ast.EmptyArr(l2, ts):
             return tir.node(tir.ARRAY, t, l)
+        ast.Tuple(l2, k):
+            n := tir.node(tir.TUPLE, t, l)
+            ws := _targs(t)
+            for i := 0; i < len(k); i += 1:
+                w := "?"
+                if i < len(ws):
+                    w = ws[i]
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[i], w), w))
+            return n
+        ast.TupIdx(l2, k, i):
+            n := tir.node(tir.TUPIDX, t, l)
+            n.i = i
+            push(n.kids, _lw_ex(&cs, &lw, k[0], "?"))
+            return n
         ast.Addr(l2, k):
             n := tir.node(tir.ADDR, t, l)
             push(n.kids, _lw_ex(&cs, &lw, k[0], "?"))
@@ -832,10 +1032,8 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
 # What an expression outside the subset is, by name; "" for one inside it.
 fn _expr_kind(e: ast.Expr) -> string:
     match e:
-        ast.FStrLit(l, s, h): return "an f-string"
+        ast.FStrLit(l, s, h): return ""
         ast.NullLit(l): return "`null`"
-        ast.TupIdx(l, k, i): return "a tuple"
-        ast.Tuple(l, k): return "a tuple"
         ast.Slice(l, a, b, k): return "a slice"
         ast.CallVal(l, k): return "a call through a function value"
         ast.Lambda(l, p, r, b): return "a lambda"
@@ -958,5 +1156,11 @@ fn _lw_builtin(cs: inout C, lw: inout Lw, l: int, nm: string, args: [ast.Expr], 
         w := "?"
         if si >= 0 and i < len(cs.sg[si].ptypes) and known(cs.sg[si].ptypes[i]):
             w = cs.sg[si].ptypes[i]
+        # push(xs, v): only xs names v's type, so an Option/Result literal there
+        # is the one context `_lw_ex` cannot complete without this.
+        if si < 0 and nm == "push" and i == 1 and len(n.kids) == 1:
+            et := _elem_of(&cs, _base(&cs, n.kids[0].ty))
+            if known(et):
+                w = et
         push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], w), w))
     return n

@@ -12,11 +12,13 @@ package tir
 # ty is "".
 #
 # The script subset: the scalars above; structs; enums (with payloads; not
-# generic); arrays; functions (with inout parameters); if/elif/else,
-# `for cond`, three-clause `for`, `for x in array`, break/continue/return;
-# `match` on an enum, int, char or bool and `x is V` (lowered to tests of TAG
-# and literals: no match node); calls to user functions and to the builtins.
-# Anything else is refused by name, never lowered wrongly.
+# generic); arrays; tuples (a literal and a constant `.N` index; destructuring
+# is not); f-strings (the `str` concatenation they mean); functions (with inout
+# parameters); if/elif/else, `for cond`, three-clause `for`, `for x in array`,
+# break/continue/return; `match` on an enum, opt(T)/res(T,E), int, char or bool
+# and `x is V` (lowered to tests of TAG and literals: no match node); calls to
+# user functions and to the builtins. Anything else is refused by name, never
+# lowered wrongly.
 #
 # opt(T) and res(T,E) are SHAPES, not declarations: as with arr(T) no Enum
 # stands behind them, and the encoding fixes both tag and payload order --
@@ -54,6 +56,12 @@ const LOOP = 25               # kids: the condition, the body BLOCK, the post BL
 const BREAK = 26
 const CONTINUE = 27
 const RETURN = 28             # kids: the value, or none
+# Appended after the statement tags so every existing number keeps its meaning.
+# A tuple is heterogeneous, so its index is NOT the array INDEX: an INDEX is
+# bounds-checked over a homogeneous arr(T) and this one is checked by the
+# checker, which is why it names no bound.
+const TUPLE = 29              # kids: the elements, in order; ty: tup(A,B,...)
+const TUPIDX = 30             # i: the element's index; kids: the tuple; ty: that element's type
 
 struct Node:
     op: int
@@ -127,7 +135,7 @@ fn node(op: int, ty: string, line: int) -> Node:
 fn op_name(op: int) -> string:
     names := ["?", "int", "float", "bool", "str", "local", "bin", "un", "call", "builtin", "field",
               "index", "array", "new", "addr", "conv", "variant", "tag", "payload", "extern", "block", "expr", "let",
-              "set", "if", "loop", "break", "continue", "return"]
+              "set", "if", "loop", "break", "continue", "return", "tuple", "tupidx"]
     if op < 0 or op >= len(names):
         return "?"
     return names[op]
@@ -186,6 +194,8 @@ fn _dump_node(n: Node, depth: int) -> string:
         line = line + " " + _quote(n.s)
     elif n.op == LOCAL or n.op == LET or n.op == FIELD or n.op == PAYLOAD:
         line = line + " " + str(n.i) + " " + n.s
+    elif n.op == TUPIDX:
+        line = line + " " + str(n.i)
     elif n.op == VARIANT:
         line = line + " " + n.s + " " + str(n.i)
     elif len(n.s) > 0:
