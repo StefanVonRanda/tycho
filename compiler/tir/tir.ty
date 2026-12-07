@@ -12,8 +12,8 @@ package tir
 # ty is "".
 #
 # The script subset: the scalars above; structs; enums (with payloads; not
-# generic); arrays; tuples (a literal and a constant `.N` index; destructuring
-# is not); f-strings (the `str` concatenation they mean); functions (with inout
+# generic); arrays; tuples (a literal, a constant `.N` index, and destructuring
+# a tuple into names); f-strings (the `str` concatenation they mean); functions (with inout
 # parameters); if/elif/else, `for cond`, three-clause `for`, `for x in array`,
 # break/continue/return; `match` on an enum, opt(T)/res(T,E), int, char or bool
 # and `x is V` (lowered to tests of TAG and literals: no match node); calls to
@@ -50,7 +50,7 @@ const EXTERN = 19             # s: an `extern fn`'s symbol; kids: its arguments 
 const BLOCK = 20              # kids: statements; its locals end with it
 const EXPR = 21               # kids: the value, discarded
 const LET = 22                # i: the slot; s: the name; kids: the value
-const SET = 23                # kids: the place (LOCAL, FIELD or INDEX), the value
+const SET = 23                # kids: the place (LOCAL, FIELD, INDEX or a TUPIDX of one), the value
 const IF = 24                 # kids: the condition, the then BLOCK, the else BLOCK
 const LOOP = 25               # kids: the condition, the body BLOCK, the post BLOCK (run on continue too)
 const BREAK = 26

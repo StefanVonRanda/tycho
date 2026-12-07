@@ -1,6 +1,7 @@
 package types
 
 import "../ast"
+import "../parse"
 import "../tir"
 
 # Lowering a checked program to the typed IR (compiler/tir). Every type comes
@@ -153,6 +154,34 @@ fn _lw_stmt(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             push(n.kids, _lw_ex(&cs, &lw, k[0], "?"))
             push(b.kids, n)
         ast.Decl(l, name, ty, rhs, vb):
+            if len(rhs) == 0 and len(vb) == 1:
+                # `x := if c: a else: b` -- the checker typed the branch tails and
+                # the parser rewrote each of them into an assignment of `x`, so
+                # the local is declared first and the control statement then runs
+                # as the statement it already is. The LET's operand is the type's
+                # zero: every branch stores before the merge, so it is never read.
+                want := "?"
+                if len(ty) == 1:
+                    want = _enc(&cs, ty[0])
+                tm := cs.ntail
+                cs.tcol += 1
+                t := _value_type(&cs, vb, want)
+                cs.tcol -= 1
+                _tail_rules(&cs, tm, l, name)
+                cs.ntail = tm
+                if len(ty) == 1:
+                    t = want
+                _vpush(&cs, name, t, true)
+                n := tir.node(tir.LET, "", l)
+                n.i = _lw_local(&lw, name, t, false)
+                n.s = name
+                push(n.kids, _lw_zero(&cs, t, l))
+                push(b.kids, n)
+                # The parser leaves the branch tails as expressions; the C
+                # emitter rewrites each into an assignment of this name
+                # (parse.rewrite_tails), so lowering runs the same rewrite.
+                _lw_stmt(&cs, &lw, parse.rewrite_tails(vb[0], "assign", name, []ast.Expr), &b)
+                return
             if len(rhs) != 1:
                 _lw_err(&cs, &lw, l, "a value `if`/`match`")
                 return
@@ -251,6 +280,8 @@ fn _lw_stmt(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             push(b.kids, outer)
         ast.MatchS(l, subj, arms):
             _lw_match(&cs, &lw, l, subj[0], arms, &b)
+        ast.MDecl(l, isd, ns, r):
+            _lw_mdecl(&cs, &lw, l, isd, ns, r, &b)
         ast.ForIn(l, v, coll, body, par):
             if par:
                 _lw_err(&cs, &lw, l, "`parallel for`")
@@ -268,6 +299,95 @@ fn _stmt_kind(s: ast.Stmt) -> string:
         ast.DeleteS(l, k): return "`delete`"
         _: return "this statement"
     return "this statement"
+
+# `a, b := f()` / `a, b = f()`: the right side is evaluated ONCE, in full,
+# before any target is written (the rule parse.ty@simultaneous assignment and
+# the C emitter's `_ds` temporary both state), so it lands in a hidden local and
+# every target reads its element out of that. A declaration then binds each name
+# in order and an assignment stores each existing slot in order.
+fn _lw_mdecl(cs: inout C, lw: inout Lw, l: int, isd: bool, ns: [string], r: [ast.Expr], b: inout tir.Node):
+    if len(r) != 1:
+        _lw_err(&cs, &lw, l, "a destructuring or multi-assign")
+        return
+    v := _lw_ex(&cs, &lw, r[0], "?")
+    els := _targs(v.ty)
+    if _head(v.ty) != "tup" or len(els) != len(ns):
+        _lw_err(&cs, &lw, l, "a destructuring or multi-assign")
+        return
+    tp := _lw_local(&lw, "$ds", v.ty, false)
+    lt := tir.node(tir.LET, "", l)
+    lt.i = tp
+    lt.s = "$ds"
+    push(lt.kids, v)
+    push(b.kids, lt)
+    for i := 0; i < len(ns); i += 1:
+        el := tir.node(tir.TUPIDX, els[i], l)
+        el.i = i
+        push(el.kids, _lw_ref(tp, "$ds", v.ty, l))
+        if isd:
+            _vpush(&cs, ns[i], els[i], true)
+            n := tir.node(tir.LET, "", l)
+            n.i = _lw_local(&lw, ns[i], els[i], false)
+            n.s = ns[i]
+            push(n.kids, el)
+            push(b.kids, n)
+        else:
+            slot := _lw_slot(lw, ns[i])
+            if slot < 0:
+                _lw_err(&cs, &lw, l, "assigning to '" + ns[i] + "', which is not a local,")
+                return
+            vt := _vtype(&cs, ns[i])
+            n := tir.node(tir.SET, "", l)
+            dst := tir.node(tir.LOCAL, vt, l)
+            dst.i = slot
+            dst.s = ns[i]
+            push(n.kids, dst)
+            push(n.kids, el)
+            push(b.kids, n)
+
+# The zero value of `t`, the LET operand a value `if`/`match` declaration needs
+# before its branches store into the slot: every branch stores before the merge,
+# so it is never read. Every type the script subset admits has one.
+fn _lw_zero(cs: inout C, t: string, l: int) -> tir.Node:
+    b := _base(&cs, t)
+    h := _head(b)
+    if t == "string":
+        return tir.node(tir.STR, t, l)
+    if t == "bool":
+        return tir.node(tir.BOOL, t, l)
+    if t == "float" or t == "f32":
+        return tir.node(tir.FLOAT, t, l)
+    if h == "arr":
+        return tir.node(tir.ARRAY, t, l)
+    if h == "tup":
+        n := tir.node(tir.TUPLE, t, l)
+        for a in _targs(b):
+            push(n.kids, _lw_zero(&cs, a, l))
+        return n
+    if h == "opt" or h == "res":
+        n := tir.node(tir.VARIANT, t, l)
+        n.s = t
+        pay := _lw_shape_pay(t, "None")
+        if h == "res":
+            pay = _lw_shape_pay(t, "Ok")
+        for a in pay:
+            push(n.kids, _lw_zero(&cs, a, l))
+        return n
+    ti := _tdecl(&cs, t)
+    if ti >= 0 and cs.tds[ti].kind == "struct":
+        n := tir.node(tir.NEW, t, l)
+        n.s = cs.tds[ti].name
+        for ft in cs.tds[ti].ftypes:
+            push(n.kids, _lw_zero(&cs, ft, l))
+        return n
+    if ti >= 0 and cs.tds[ti].kind == "enum":
+        n := tir.node(tir.VARIANT, t, l)
+        n.s = cs.tds[ti].name
+        if len(cs.tds[ti].fnames) > 0:
+            for a in _variant_payload(&cs, t, cs.tds[ti].fnames[0]):
+                push(n.kids, _lw_zero(&cs, a, l))
+        return n
+    return tir.node(tir.INT, t, l)
 
 # `match` as the tests it means, on the scrutinee held in a hidden local:
 #   { $m := subj; if <arm 1 test> { binds; body } else { if <arm 2 test> ... else { `_` arm } } }
