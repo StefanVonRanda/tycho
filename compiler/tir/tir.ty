@@ -14,9 +14,10 @@ package tir
 # The script subset: the scalars above; structs; enums (with payloads; not
 # generic); arrays; tuples (a literal, a constant `.N` index, and destructuring
 # a tuple into names); f-strings (the `str` concatenation they mean); functions (with inout
-# parameters); if/elif/else, `for cond`, three-clause `for`, `for x in array`,
+# and sink parameters); if/elif/else, `for cond`, three-clause `for`, `for x in array`,
 # break/continue/return; `match` on an enum, opt(T)/res(T,E), int, char or bool
-# and `x is V` (lowered to tests of TAG and literals: no match node); calls to
+# and `x is V` (lowered to tests of TAG and literals: no match node); `x or_return`
+# and `x or_else b: h` (a TAG test and an early RETURN: no node); calls to
 # user functions and to the builtins. Anything else is refused by name, never
 # lowered wrongly.
 #
@@ -76,6 +77,8 @@ struct Local:
     name: string
     ty: string
     by_ref: bool              # an inout parameter: passed by reference
+    sink: bool                # a sink parameter: the callee owns the argument, and
+                              # a place the caller cannot adopt is copied at the call
 
 struct Func:
     name: string              # mangled
@@ -174,6 +177,8 @@ fn dump(m: Module) -> string:
                 out = out + ", "
             if f.locals[i].by_ref:
                 out = out + "inout "
+            elif f.locals[i].sink:
+                out = out + "sink "
             out = out + f.locals[i].name + ":" + f.locals[i].ty
         out = out + ") -> " + f.ret + "\n"
         for i := f.nparams; i < len(f.locals); i += 1:

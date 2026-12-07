@@ -21,6 +21,9 @@ struct Lw:
     consts: [string: ast.Expr]   # mangled const -> its value
     externs: [tir.Extern]
     extseen: [string: bool]
+    pre: [tir.Node]           # statements an expression lowered on the way (an
+                              # `or_return`'s tag test): spliced in front of the
+                              # statement that holds it
 
 # The typed IR of a program, or the reasons it has none (checker errors first).
 fn lower(p: Program) -> tir.Module:
@@ -29,7 +32,7 @@ fn lower(p: Program) -> tir.Module:
     if len(check_errs(cs)) > 0:
         mod.errs = check_errs(cs)
         return mod
-    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool)
+    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool, []tir.Node)
     for f in p.files:
         for cd in f.unit.consts:
             lw.consts[f.prefix + cd.name] = cd.value
@@ -87,11 +90,10 @@ fn _lower_fn(cs: inout C, lw: inout Lw, fd: ast.Fn, si: int) -> tir.Func:
         if fl == "var":
             _lw_err(&cs, &lw, fd.line, "a variadic parameter")
             t = "arr(" + t + ")"
-        if fl == "sink":
-            _lw_err(&cs, &lw, fd.line, "a sink parameter")
         _vpush(&cs, fd.params[i].name, t, false)
         cs.vars[cs.nvars - 1].param = true
         _lw_local(&lw, fd.params[i].name, t, fl == "inout")
+        lw.locals[len(lw.locals) - 1].sink = fl == "sink"
     cs.ret = cs.sg[si].ret
     cs.paramset = []string: bool
     for pnm in cs.sg[si].pnames:
@@ -122,7 +124,7 @@ fn _lw_err(cs: inout C, lw: inout Lw, line: int, what: string):
 # A new slot for a local, in scope until its block ends.
 fn _lw_local(lw: inout Lw, name: string, ty: string, inout_: bool) -> int:
     slot := len(lw.locals)
-    push(lw.locals, tir.Local(name, ty, inout_))
+    push(lw.locals, tir.Local(name, ty, inout_, false))
     push(lw.names, name)
     push(lw.slots, slot)
     return slot
@@ -146,7 +148,26 @@ fn _lw_block(cs: inout C, lw: inout Lw, body: [ast.Stmt], line: int) -> tir.Node
 
 # Lowers one statement, appending to block `b` (a three-clause `for` appends
 # its init and its loop).
+#
+# An `or_return`/`or_else` in the statement's expressions lowers to the tag test
+# and `return` it means, and those statements are spliced in front of the
+# statement that holds them: the operand is read once, at the statement's start,
+# exactly as a hidden `_or` local in the C emitter reads it once. Nothing below
+# this wrapper has to know.
 fn _lw_stmt(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
+    p0 := len(lw.pre)
+    k0 := len(b.kids)
+    _lw_stmt1(&cs, &lw, s, &b)
+    if len(lw.pre) > p0:
+        rest := b.kids[k0:]
+        b.kids = b.kids[0:k0]
+        for i := p0; i < len(lw.pre); i += 1:
+            push(b.kids, lw.pre[i])
+        for r in rest:
+            push(b.kids, r)
+        lw.pre = lw.pre[0:p0]
+
+fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
     cs.line = ast.sline_of(s)
     match s:
         ast.ExprStmt(l, k):
@@ -919,6 +940,155 @@ fn _lw_shape_variant(cs: inout C, lw: inout Lw, l: int, t: string, vname: string
         push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], w), w))
     return n
 
+# `or_return`/`or_else` need no node of their own: they are the tag test and
+# early `return` they mean. The operand is read ONCE into a hidden slot, the
+# test returns the enclosing function's other arm, and the value is PAYLOAD of
+# the tested slot -- `if TAG(o) == bad { return Err(PAYLOAD(o, 0)) } PAYLOAD(o, 0)`.
+# As with `_lw_mdecl`'s hidden temporary, the statements land at the start of
+# the statement that holds the expression: that is where the C emitter's `_or`
+# local is read too.
+
+# Statements an expression lowered on the way, in evaluation order.
+fn _lw_pre(lw: inout Lw, n: tir.Node):
+    push(lw.pre, n)
+
+fn _lw_drain(lw: inout Lw, b: inout tir.Node, p0: int):
+    for i := p0; i < len(lw.pre); i += 1:
+        push(b.kids, lw.pre[i])
+    lw.pre = lw.pre[0:p0]
+
+# The type an arm of a shape carries; "" for an arm that carries nothing
+# (`None`, `Ok()` in a Result(void, E)).
+fn _lw_armty(t: string, idx: int) -> string:
+    a := _targs(t)
+    if _head(t) == "opt":
+        if idx == 1 and len(a) > 0 and a[0] != "void":
+            return a[0]
+        return ""
+    if idx == 0:
+        if len(a) > 0 and a[0] != "void":
+            return a[0]
+        return ""
+    if len(a) > 1 and a[1] != "void":
+        return a[1]
+    return ""
+
+# The value the good arm carries, as a hidden local: the bad arm has returned by
+# the time it is read. An arm that carries nothing has no value; the statement
+# still ran, and what it yields is discarded by its context.
+fn _lw_armval(cs: inout C, lw: inout Lw, l: int, v: tir.Node, t: string, idx: int) -> tir.Node:
+    pt := _lw_armty(t, idx)
+    if len(pt) == 0:
+        return _lw_zero(&cs, "void", l)
+    p := tir.node(tir.PAYLOAD, pt, l)
+    p.i = 0
+    push(p.kids, v)
+    nm := "$v" + str(len(lw.locals))
+    _vpush(&cs, nm, pt, false)
+    n := tir.node(tir.LET, "", l)
+    n.i = _lw_local(&lw, nm, pt, false)
+    n.s = nm
+    push(n.kids, p)
+    _lw_pre(&lw, n)
+    return _lw_ref(n.i, nm, pt, l)
+
+# The enclosing function's bad arm carrying the operand's. The C emitter COPIES
+# that payload into the parent arena; the IR states the same value, with the
+# conversion the checker allowed between the two error types as an explicit CONV.
+fn _lw_badarm(cs: inout C, lw: inout Lw, l: int, v: tir.Node, t: string, bad: int, rt: string, rbad: int) -> tir.Node:
+    n := tir.node(tir.VARIANT, rt, l)
+    n.s = rt
+    n.i = rbad
+    pt := _lw_armty(rt, rbad)
+    st := _lw_armty(t, bad)
+    if len(pt) == 0:
+        return n
+    if len(st) == 0:
+        _lw_err(&cs, &lw, l, "`or_return`/`or_else`")
+        return n
+    p := tir.node(tir.PAYLOAD, st, l)
+    p.i = 0
+    push(p.kids, v)
+    push(n.kids, _lw_conv(p, pt))
+    return n
+
+fn _lw_orret(cs: inout C, lw: inout Lw, l: int, b: string, k: [ast.Expr]) -> tir.Node:
+    t := _base(&cs, _ex(&cs, k[0]))
+    if not (_lw_shape(t) and (_head(t) == "opt" or _head(t) == "res")):
+        _lw_err(&cs, &lw, l, "`or_return`/`or_else`")
+        return _lw_int(0, l)
+    bad := 0
+    if _head(t) == "res":
+        bad = 1
+    nm := "$or" + str(len(lw.locals))
+    _vpush(&cs, nm, t, false)
+    n := tir.node(tir.LET, "", l)
+    n.i = _lw_local(&lw, nm, t, false)
+    n.s = nm
+    push(n.kids, _lw_ex(&cs, &lw, k[0], t))
+    _lw_pre(&lw, n)
+    v := _lw_ref(n.i, nm, t, l)
+    if len(k) > 1:
+        return _lw_orelse(&cs, &lw, l, b, v, t, bad, k[1])
+    rt := _base(&cs, cs.ret)
+    rbad := 0
+    if _head(rt) == "res":
+        rbad = 1
+    if not (_lw_shape(rt) and (_head(rt) == "opt" or _head(rt) == "res")):
+        _lw_err(&cs, &lw, l, "`or_return`/`or_else`")
+        return _lw_int(0, l)
+    body := tir.node(tir.BLOCK, "", l)
+    r := tir.node(tir.RETURN, "", l)
+    push(r.kids, _lw_badarm(&cs, &lw, l, v, t, bad, rt, rbad))
+    push(body.kids, r)
+    test := tir.node(tir.IF, "", l)
+    push(test.kids, _lw_tag_eq(v, bad, l))
+    push(test.kids, body)
+    push(test.kids, tir.node(tir.BLOCK, "", l))
+    _lw_pre(&lw, test)
+    return _lw_armval(&cs, &lw, l, v, t, 1 - bad)
+
+# `x or_else b: h`: on the bad arm, bind the error (`b` is "" for `_`) and
+# return the handler from the enclosing function; a void function returns
+# nothing after running it.
+fn _lw_orelse(cs: inout C, lw: inout Lw, l: int, b: string, v: tir.Node, t: string, bad: int, h: ast.Expr) -> tir.Node:
+    m := _vmark(&cs)
+    nm := len(lw.names)
+    body := tir.node(tir.BLOCK, "", l)
+    if len(b) > 0:
+        et := _lw_armty(t, bad)
+        if len(et) == 0:
+            _lw_err(&cs, &lw, l, "`or_return`/`or_else`")
+            return _lw_int(0, l)
+        p := tir.node(tir.PAYLOAD, et, l)
+        p.i = 0
+        push(p.kids, v)
+        _vpush(&cs, b, et, true)
+        cs.mbind[b] = true
+        lb := tir.node(tir.LET, "", l)
+        lb.i = _lw_local(&lw, b, et, false)
+        lb.s = b
+        push(lb.kids, p)
+        push(body.kids, lb)
+    p0 := len(lw.pre)
+    cs.orelse = true
+    hv := _lw_ex(&cs, &lw, h, cs.ret)
+    cs.orelse = false
+    _lw_drain(&lw, &body, p0)
+    r := tir.node(tir.RETURN, "", l)
+    if cs.ret != "void":
+        push(r.kids, _lw_conv(hv, cs.ret))
+    push(body.kids, r)
+    _vrestore(&cs, m)
+    lw.names = lw.names[0:nm]
+    lw.slots = lw.slots[0:nm]
+    test := tir.node(tir.IF, "", l)
+    push(test.kids, _lw_tag_eq(v, bad, l))
+    push(test.kids, body)
+    push(test.kids, tir.node(tir.BLOCK, "", l))
+    _lw_pre(&lw, test)
+    return _lw_armval(&cs, &lw, l, v, t, 1 - bad)
+
 # What may cross to the host: a scalar, a string, or a struct of int, float
 # and bool fields (a record the host copies field by field: a script VM's
 # entity fields).
@@ -944,6 +1114,13 @@ fn _lw_scalar_ok(t: string) -> bool:
 # Lowers an expression whose context expects `want` ("?" for none).
 fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
     l := ast.line_of(e)
+    match e:
+        # Not an expression the IR can hold: it is the tag test and early
+        # `return` it means, lowered before the statement and spelled as
+        # PAYLOAD of the slot it reads once.
+        ast.OrRet(l2, b, k):
+            return _lw_orret(&cs, &lw, l, b, k)
+        _: pass
     if _expr_kind(e) != "":
         _lw_err(&cs, &lw, l, _expr_kind(e))
         return _lw_int(0, l)
@@ -1159,7 +1336,6 @@ fn _expr_kind(e: ast.Expr) -> string:
         ast.Lambda(l, p, r, b): return "a lambda"
         ast.MapLit(l, k): return "a map"
         ast.EmptyMap(l, t): return "a map"
-        ast.OrRet(l, b, k): return "`or_return`/`or_else`"
         ast.SpawnE(l, k): return "`spawn`"
         ast.ChanE(l, t, k): return "a channel"
         ast.Spread(l, k): return "a spread argument"
@@ -1206,11 +1382,61 @@ fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast
             return _lw_named(&cs, &lw, l, m, nm, args, t)
     return _lw_named(&cs, &lw, l, nm, nm, args, t)
 
+# `S(x: 1, y: 2)` read in the declaration's own field order -- the same
+# reordering the C emitter's _reorder applies. Defaults are already in the
+# argument list (types/defaults.ty runs at load), so a complete construction
+# places every field exactly once. A list this cannot place is returned as it
+# stands, and the caller then refuses it by family name; the checker has already
+# refused a bad name, a duplicate and a half-named construction.
+fn _lw_reorder(l: int, names: [string], args: [ast.Expr]) -> [ast.Expr]:
+    any := false
+    for a in args:
+        match a:
+            ast.Named(l2, n, k): any = true
+            _: pass
+    if not any:
+        return args
+    if len(args) != len(names):
+        return args
+    out := []ast.Expr
+    seen := []bool
+    for n in names:
+        push(out, ast.NullLit(l))
+        push(seen, false)
+    for i := 0; i < len(args); i += 1:
+        match args[i]:
+            ast.Named(l2, n, k):
+                j := -1
+                for q := 0; q < len(names); q += 1:
+                    if names[q] == n:
+                        j = q
+                if j < 0 or seen[j]:
+                    return args
+                out[j] = k[0]
+                seen[j] = true
+            _:
+                if seen[i]:
+                    return args
+                out[i] = args[i]
+                seen[i] = true
+    for s in seen:
+        if not s:
+            return args
+    return out
+
 fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [ast.Expr], t: string) -> tir.Node:
+    # `S(x: 1, y: 2)` is positional once the field names are known -- the same
+    # reordering the C emitter's _reorder does, on the declaration's own order.
+    # The checker has already refused a bad name, a duplicate and a half-named
+    # construction; a list this cannot place is refused by the family name.
+    si := _sigidx(&cs, m)
+    if si < 0 and m in cs.tindex:
+        ti := cs.tindex[m]
+        if cs.tds[ti].kind == "struct" and not cs.tds[ti].generic:
+            args = _lw_reorder(l, cs.tds[ti].fnames, args)
     if _any_named(args):
         _lw_err(&cs, &lw, l, "a named argument")
         return _lw_int(0, l)
-    si := _sigidx(&cs, m)
     if si >= 0:
         sg := cs.sg[si]
         if sg.generic:

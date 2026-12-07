@@ -1,0 +1,183 @@
+enum Fw Io(string) Bad(string,int)
+fn first(xs:arr(int)) -> opt(int)
+  block
+    if
+      bin == :bool
+        builtin len :int
+          local 0 xs :arr(int)
+        int 0 :int
+      block
+        return
+          variant opt(int) 0 :opt(int)
+      block
+    return
+      variant opt(int) 1 :opt(int)
+        index :int
+          local 0 xs :arr(int)
+          int 0 :int
+fn open(p:string) -> res(int,@Fw)
+  block
+    if
+      bin == :bool
+        local 0 p :string
+        str "" :string
+      block
+        return
+          variant res(int,@Fw) 1 :res(int,@Fw)
+            variant Fw 0 :@Fw
+              str "empty" :string
+      block
+    return
+      variant res(int,@Fw) 0 :res(int,@Fw)
+        builtin len :int
+          local 0 p :string
+fn main() -> void
+  local 0 $m:opt(int)
+  local 1 v:int
+  local 2 $m:res(int,@Fw)
+  local 3 n:int
+  local 4 $p:@Fw
+  local 5 m:string
+  local 6 $p:@Fw
+  local 7 m:string
+  local 8 n:int
+  local 9 $p:@Fw
+  local 10 m:string
+  local 11 n:int
+  block
+    block
+      let 0 $m
+        call first :opt(int)
+          array :arr(int)
+            int 3 :int
+      block
+        if
+          bin == :bool
+            tag :int
+              local 0 $m :opt(int)
+            int 1 :int
+          block
+            let 1 v
+              payload 0  :int
+                local 0 $m :opt(int)
+            expr
+              builtin println :void
+                builtin str :string
+                  local 1 v :int
+          block
+            if
+              bin == :bool
+                tag :int
+                  local 0 $m :opt(int)
+                int 0 :int
+              block
+                expr
+                  builtin println :void
+                    str "none" :string
+              block
+    block
+      let 2 $m
+        call open :res(int,@Fw)
+          str "" :string
+      block
+        if
+          bin == :bool
+            tag :int
+              local 2 $m :res(int,@Fw)
+            int 0 :int
+          block
+            let 3 n
+              payload 0  :int
+                local 2 $m :res(int,@Fw)
+            expr
+              builtin println :void
+                builtin str :string
+                  local 3 n :int
+          block
+            if
+              bin == :bool
+                tag :int
+                  local 2 $m :res(int,@Fw)
+                int 1 :int
+              block
+                let 4 $p
+                  payload 0  :@Fw
+                    local 2 $m :res(int,@Fw)
+                if
+                  bin == :bool
+                    tag :int
+                      local 4 $p :@Fw
+                    int 0 :int
+                  block
+                    let 5 m
+                      payload 0  :string
+                        local 4 $p :@Fw
+                    expr
+                      builtin println :void
+                        bin + :string
+                          str "io:" :string
+                          local 5 m :string
+                  block
+                    if
+                      bin == :bool
+                        tag :int
+                          local 2 $m :res(int,@Fw)
+                        int 1 :int
+                      block
+                        let 6 $p
+                          payload 0  :@Fw
+                            local 2 $m :res(int,@Fw)
+                        if
+                          bin == :bool
+                            tag :int
+                              local 6 $p :@Fw
+                            int 1 :int
+                          block
+                            let 7 m
+                              payload 0  :string
+                                local 6 $p :@Fw
+                            let 8 n
+                              payload 1  :int
+                                local 6 $p :@Fw
+                            expr
+                              builtin println :void
+                                bin + :string
+                                  bin + :string
+                                    local 7 m :string
+                                    str ":" :string
+                                  builtin str :string
+                                    local 8 n :int
+                          block
+                      block
+              block
+                if
+                  bin == :bool
+                    tag :int
+                      local 2 $m :res(int,@Fw)
+                    int 1 :int
+                  block
+                    let 9 $p
+                      payload 0  :@Fw
+                        local 2 $m :res(int,@Fw)
+                    if
+                      bin == :bool
+                        tag :int
+                          local 9 $p :@Fw
+                        int 1 :int
+                      block
+                        let 10 m
+                          payload 0  :string
+                            local 9 $p :@Fw
+                        let 11 n
+                          payload 1  :int
+                            local 9 $p :@Fw
+                        expr
+                          builtin println :void
+                            bin + :string
+                              bin + :string
+                                local 10 m :string
+                                str ":" :string
+                              builtin str :string
+                                local 11 n :int
+                      block
+                  block

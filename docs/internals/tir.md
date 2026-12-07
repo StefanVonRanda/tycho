@@ -4,6 +4,13 @@ What the checker knows about a program, written down for a back end that is not
 the C emitter. `tychoc --emit-tir FILE` prints it. Urani's bytecode compiler is
 the first consumer.
 
+## Scope
+
+TIR is the typed semantic model for back ends that are not the C emitter. The C
+emitter walks the AST: it is **not** being migrated to TIR, and there is **no
+plan to delete the AST→C paths**. Widening the subset is about representing
+more of the language for other consumers, not about replacing emission.
+
 ## How it is made
 
 `types.lower(p)` checks the program, then lowers every non-generic function
@@ -20,6 +27,9 @@ an IR.
   `arr(int)`, `@Name` for a struct). Statements have none.
 - Every local is a slot; `for x in xs` is the loop it means, with hidden `$c` and
   `$i` locals, the collection read once.
+- A parameter carries how it crosses: `inout` is a by-reference local, `sink` is
+  a flag on it — the callee owns the argument, and a place the caller cannot
+  adopt is copied at the call.
 - Every call names its callee's mangled symbol (`CALL`), or a builtin by name
   (`BUILTIN`); `s.split(",")` is `split(s, ",")`.
 - Constants are inlined as their literals.
@@ -27,19 +37,31 @@ an IR.
   float is expected is a float literal; anything else is a `CONV` node.
 - A three-clause `for` is `BLOCK { init; LOOP(cond, body, post) }`; `continue`
   runs the post block.
+- `x or_return` and `x or_else b: h` are not nodes. The operand is read once into
+  a hidden slot, `TAG` tests it, and the bad arm is an early `RETURN` — of the
+  enclosing function's other variant carrying the payload, or of the handler —
+  placed in front of the statement that holds the expression. The value is
+  `PAYLOAD` of the tested slot.
+- A named construction `S(y: 1, x: 2)` is in the declaration's field order by
+  the time it is lowered, as the C emitter's `_reorder` puts it.
 
 The node kinds and their fields are listed in `compiler/tir/tir.ty`.
 
-## The script subset
+## The subset
 
-int, float, bool and string scalars; structs; enums with payloads (not generic);
-arrays; functions, including
-`inout` parameters; `s[i]` on a string (its byte, an int); `if`/`elif`/`else`, `for cond:`, three-clause `for`,
-`for x in array`, `break`, `continue`, `return`; `match` on an enum, int, char or
-bool, and `x is V`; calls to user functions and to the builtins; calls to an
-`extern fn` taking and returning int, float, bool or string, as `EXTERN` (a call
-out to the host: the module lists each extern the program calls, with its
-signature, for a host that is not C -- a script VM's engine -- to bind).
+The subset is widened incrementally. `tests/tir_covered.txt`, pinned by
+`make tir-check`, is the truth about which programs lower; what follows is the
+shape it has today.
+
+Scalars (`int`, `float`, `bool`, `string`, `char`, `f32`, `u8..u64` and
+`i8..i64`); structs; enums with payloads; the `Option`/`Result` shapes; dynamic
+arrays; tuples. `if`/`elif`/`else` and `match` in statement and value position;
+three-clause `for`, `for cond`, `for x in`, `break`, `continue`, `return`;
+nested patterns, `_`, and `x is V`. `LET`/`SET`, tuple destructuring and
+multi-assign. An f-string is the `str` concatenation it means. Calls to user
+functions (including `inout` and `sink` parameters and named construction).
+Calls to the builtins, and to an `extern fn` as `EXTERN` **with its signature
+and adapter** — a record a host that is not C binds from.
 
 `match` has no node of its own: it is the tests it means, on the scrutinee held in
 a hidden `$m` local -- `TAG($m) == tag` for an enum arm (its bindings `PAYLOAD($m, k)`),
@@ -53,6 +75,13 @@ scope is no longer the checker's, so later lines would be a cascade.
 
 ## Tests
 
-`tests/tir.sh` (in `make test`): golden dumps, refusals by name, and a sweep of
-every accepting program in `tests/*.ty`, each of which must lower or be refused
-by name, with no re-typing difference.
+`tests/tir/NAME/main.ty` is a golden dump, compared with `tests/tir/NAME.tir`;
+with a `# expect: TEXT` first line it pins a refusal by its wording instead.
+`tests/tir.sh` (in `make test`) runs those goldens and refusals, then sweeps
+every accepting program in `tests/*.ty`: each must lower, be refused by name, or
+raise no re-typing difference.
+
+`make tir-check` is the standalone coverage ledger: the `tests/*.ty` programs
+that lower today, pinned by name in `tests/tir_covered.txt`, compared both ways.
+Widening the subset updates the pin in the same commit; the census it prints of
+the remaining refusals is how the next increment picks its family.

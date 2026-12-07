@@ -1,0 +1,22 @@
+fn first(xs: [int]) -> Option(int):
+    if len(xs) == 0:
+        return None
+    return Some(xs[0])
+
+enum Fw:
+    Io(string)
+    Bad(string, int)
+
+fn open(p: string) -> Result(int, Fw):
+    if p == "":
+        return Err(Io("empty"))
+    return Ok(len(p))
+
+fn main():
+    match first([3]):
+        Some(v): println(str(v))
+        None: println("none")
+    match open(""):
+        Ok(n): println(str(n))
+        Err(Io(m)): println("io:" + m)
+        Err(Bad(m, n)): println(m + ":" + str(n))
