@@ -150,6 +150,7 @@ NO_GOLDEN = {
     "examples/gfx/run.sh": "asserts a BMP header and an X11 smoke run; the rendered pixels need SDL and are not a recorded stdout",
     "server/run.sh": "asserts HTTP responses from a live daemon, not a recorded stdout",
     "tests/recursion/run.sh": "asserts the compiler fails closed on deep input; no recorded output",
+    "tests/freestanding/run.sh": "behavioral: links a -nostdlib binary with a raw-syscall _start and asserts its exit status, printed line, entry section and entry argument; there is no recorded output file",
     "tools/tycho-debug/run.sh": "a behavioral lane: asserts transcript substrings over a live gdb session; a golden would redden on gdb upgrades, not tool changes (see its header)",
 }
 
