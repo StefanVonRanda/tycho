@@ -29,6 +29,7 @@ break_continue.ty
 bytes_slice_clamp.ty
 calc.ty
 call_arg_scope.ty
+chan_param_recv.ty
 char_accum.ty
 char_at.ty
 char_basic.ty
@@ -66,6 +67,7 @@ die.ty
 early_return_main.ty
 elem_recycle.ty
 emit_many_inferred_arrays.ty
+emit_pow_soa_iter.ty
 emitter_types.ty
 enum_bare_variant_local.ty
 enum_calc.ty
@@ -91,6 +93,7 @@ float_maps.ty
 float_roundtrip.ty
 float_str_locale.ty
 floats.ty
+for3.ty
 for_bare.ty
 foreach.ty
 forin_bytes.ty
@@ -101,11 +104,13 @@ fstring_hole_whitespace.ty
 generic_arr_ret_where.ty
 generic_bounded_field.ty
 generic_build.ty
+generic_channel.ty
 generic_compose.ty
 generic_ctor_bare_arr.ty
 generic_ctor_realloc.ty
 generic_defaultable.ty
 generic_enum_array.ty
+generic_enum_channel.ty
 generic_enum_param.ty
 generic_enum_tree.ty
 generic_enum.ty
@@ -119,8 +124,10 @@ generic_newtype_param.ty
 generic_over_newtype.ty
 generic_recur_same.ty
 generic_sig_realloc.ty
+generic_soa_param.ty
 generic_struct_container_field.ty
 generic_struct_deps.ty
+generic_struct_instance_types.ty
 generic_struct_nested_provenance.ty
 generic_struct_param.ty
 generic_struct_rec.ty
@@ -141,9 +148,11 @@ inline_arr_reassign_loop.ty
 inline_enum_ref.ty
 inout_string.ty
 int64_width.ty
+int_hex.ty
 int_maps.ty
 int_overflow.ty
 io_builtins.ty
+iobuiltins.ty
 kw_contextual_names.ty
 lane_names.ty
 line_continuation.ty
@@ -241,6 +250,8 @@ range_negative_step.ty
 rawstring.ty
 recursive_enum_array.ty
 recursive_structs.ty
+recv_escape.ty
+recv_loop_scale.ty
 recycle_alias.ty
 recycle_reassign.ty
 recycle_rhs.ty
@@ -254,6 +265,8 @@ result_void.ty
 ro_borrow.ty
 saccum_typed.ty
 scalar_elem_inout.ty
+select_default_closed.ty
+select_enum_match.ty
 self_truncate.ty
 shadow_builtin_selection.ty
 shadow_call.ty
@@ -269,6 +282,12 @@ sized_ints.ty
 slice_clamp.ty
 slice_once.ty
 slices.ty
+soa_basic.ty
+soa_pop.ty
+soa_scatter_heap.ty
+soa_scatter.ty
+soa.ty
+spawn_generic.ty
 split_view.ty
 store_discipline.ty
 str_aggregate.ty
@@ -300,5 +319,6 @@ variadic.ty
 vector_ergonomics.ty
 vector_map_key.ty
 vector_type.ty
+wait_temp_arena.ty
 while_loop.ty
 write_file.ty
