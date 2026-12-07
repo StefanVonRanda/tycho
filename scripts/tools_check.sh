@@ -20,7 +20,13 @@ for f in $("$FIND" . -name '*.ty' -not -path './editors/*' -not -path '*/node_mo
         ncomp=$((ncomp + 1))
         cp "$TMP/a.ty" "$TMP/v.ty"           # same path -> filename can't skew the C
         "$TYCHOC" "$TMP/v.ty" --emit-c -o "$TMP/B" >/dev/null 2>&1
-        if ! cmp -s "$TMP/A.c" "$TMP/B.c"; then echo "  SEMANTIC DRIFT: $f"; semfail=$((semfail + 1)); fail=1; fi
+        # `#line` markers are unconditional and carry SOURCE positions, which a
+        # reflow legitimately changes (the formatter may add a blank line). The
+        # comparison is about the emitted program: drop the line number, keep
+        # the filename and every other byte.
+        sed -E 's/^#line [0-9]+ /#line /' "$TMP/A.c" > "$TMP/An.c"
+        sed -E 's/^#line [0-9]+ /#line /' "$TMP/B.c" > "$TMP/Bn.c"
+        if ! cmp -s "$TMP/An.c" "$TMP/Bn.c"; then echo "  SEMANTIC DRIFT: $f"; semfail=$((semfail + 1)); fail=1; fi
     fi
 done
 echo "    $nfiles files checked  (compilable=$ncomp)  idempotence-fails=$idemfail  semantic-fails=$semfail"
@@ -152,18 +158,25 @@ printf 'fn f(n: int) -> int:\n    if n > 0:\n        return 1\n    return 0\n\nf
 echo "    tychoc: bad=$cfo good=$cfn"
 { [ "$cfo" -ge 1 ] && [ "$cfn" -eq 0 ]; } || { echo "  FALL-OFF FAIL"; fail=1; }
 
-echo ">>> line-info: -g emits #line mapping + compiles; default stays clean"
-# Guards B1 (tychoc-only feature). Default output must carry NO #line so the
-# byte-identical corelib gates are untouched; `-g` must emit #line
-# directives naming the .ty source and still build+run.
+echo ">>> line-info: -g emits trap records naming the source; default stays trap-free"
+# Guards B1 (tychoc-only feature). Statement `#line` markers are unconditional
+# (they also steer the check-site diagnostics); what `-g` adds is the
+# tycho_trap_at() records a debugger breaks on. Default must carry none of
+# those; `-g` must emit them naming the .ty source and still build+run. The
+# counts are anchored at line start so the runtime's prose mentions of `#line`
+# cannot inflate them.
 printf 'fn main():\n    x := 41\n    println(str(x + 1))\n' > "$TMP/dbg.ty"
-"$TYCHOC" "$TMP/dbg.ty"    --emit-c -o "$TMP/dbg_off" >/dev/null 2>&1; off=$(grep -c '#line' "$TMP/dbg_off.c")
-"$TYCHOC" "$TMP/dbg.ty" -g --emit-c -o "$TMP/dbg_on"  >/dev/null 2>&1; on=$(grep -c '#line' "$TMP/dbg_on.c")
-onfile=$(grep -c 'dbg\.ty' "$TMP/dbg_on.c")
+"$TYCHOC" "$TMP/dbg.ty"    --emit-c -o "$TMP/dbg_off" >/dev/null 2>&1
+off=$(grep -c 'tycho_trap_at("' "$TMP/dbg_off.c" || true)
+offn=$(grep -cE '^#line [0-9]+ "' "$TMP/dbg_off.c" || true)
+"$TYCHOC" "$TMP/dbg.ty" -g --emit-c -o "$TMP/dbg_on"  >/dev/null 2>&1
+on=$(grep -c 'tycho_trap_at("' "$TMP/dbg_on.c" || true)
+onn=$(grep -cE '^#line [0-9]+ "' "$TMP/dbg_on.c" || true)
+onsrc=$(grep -c 'tycho_trap_at(".*dbg\.ty"' "$TMP/dbg_on.c" || true)
 "$TYCHOC" "$TMP/dbg.ty" -g -o "$TMP/dbg_bin" >/dev/null 2>&1 && "$TMP/dbg_bin" >"$TMP/dbg_out" 2>&1; ran=$?
 got=$(cat "$TMP/dbg_out" 2>/dev/null)
-echo "    default #line=$off   -g #line=$on (names src=$([ "$onfile" -ge 1 ] && echo yes || echo no))   run=$got"
-{ [ "$off" -eq 0 ] && [ "$on" -ge 1 ] && [ "$onfile" -ge 1 ] && [ "$ran" -eq 0 ] && [ "$got" = "42" ]; } || { echo "  LINE-INFO FAIL"; fail=1; }
+echo "    default #line=$offn traps=$off   -g #line=$onn traps=$on (names src=$([ "$onsrc" -ge 1 ] && echo yes || echo no))   run=$got"
+{ [ "$off" -eq 0 ] && [ "$onn" -ge 1 ] && [ "$on" -ge 1 ] && [ "$onsrc" -ge 1 ] && [ "$ran" -eq 0 ] && [ "$got" = "42" ]; } || { echo "  LINE-INFO FAIL"; fail=1; }
 
 echo ">>> xpkg: cross-package completion + hover resolve imported members"
 # Guards A2: the LSP resolves `import "core:X"` by running --symbols on the file

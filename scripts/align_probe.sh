@@ -91,11 +91,21 @@ int main(void) {
     for (int i = 0; i < 64; i++) if ((uintptr_t)&v[i] % 8) off2++;
     printf("[2] Pair[64]: %d of 64 off an 8-byte boundary\n", off2);
     if (off2) { puts("FAIL [2]"); return 1; }
-    /* [3] CONTROL, and the ground for the refusal: the arena does NOT deliver 16.
-     *     If this ever comes back 0 the ceiling in parse_struct can be raised. */
-    if (sweep(&a, sizeof(struct W16), 16, 4096, "[3] control 16") == 0)
-        { puts("FAIL [3] the arena delivered 16-byte alignment on every one of "
-               "4096 allocations -- the >8 refusal is no longer grounded"); return 1; }
+    /* [3] CONTROL, and the ground for the refusal: the arena guarantees EIGHT,
+     *     not 16. A lone 16-byte request proves nothing -- if the bump pointer
+     *     happens to sit at 0 mod 16, every equally sized allocation in the run
+     *     stays aligned. Interleave an 8-byte allocation first: whatever the
+     *     parity, the next 16-byte block lands 8 mod 16 half the time. If this
+     *     ever comes back 0 the ceiling in parse_struct can be raised. */
+    int off3 = 0;
+    for (int i = 0; i < 4096; i++) {
+        (void)arena_alloc(&a, 8);
+        if ((uintptr_t)arena_alloc(&a, sizeof(struct W16)) % 16) off3++;
+    }
+    printf("[3] control 16 (8-byte interleave): %d of 4096 off a 16-byte boundary\n", off3);
+    if (off3 == 0)
+        { puts("FAIL [3] the arena delivered 16-byte alignment under an 8-byte "
+               "interleave -- the >8 refusal is no longer grounded"); return 1; }
     /* [4] CONTROL that leg [2] can fail at all. Leg [1] cannot: arena_alloc
      *     rounds every REQUEST to 8, so a single value is 8-aligned whatever
      *     its type -- which is exactly why N<=8 costs the allocator nothing.
