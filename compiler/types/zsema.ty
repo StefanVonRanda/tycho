@@ -317,11 +317,14 @@ fn _err_adapter(cs: inout C, name: string, is_extern: bool, ad: string, rt: stri
     if not is_extern:
         _cperr(&cs, "'" + name + "': `err=` annotates an extern fn's raw C return; a Tycho fn returns its Result directly")
         return
+    if ad == "null":
+        _err_null(&cs, name, rt, outt)
+        return
     if ad != "neg":
         if outt != "":
             _cperr(&cs, "extern fn '" + name + "': `out=T` is filled by the `err=neg` adapter, so the declaration needs `err=neg` after its parameters")
             return
-        _cperr(&cs, "extern fn '" + name + "': unknown adapter `err=" + ad + "` -- the only adapter is `err=neg`")
+        _cperr(&cs, "extern fn '" + name + "': unknown adapter `err=" + ad + "` -- `err=` takes `neg` or `null`")
         return
     if _head(rt) != "res" or not known(rt):
         _cperr(&cs, "extern fn '" + name + "': `err=neg` needs a Result(T, E) return, so the raw C return is T; this one is " + _show(&cs, rt))
@@ -347,6 +350,32 @@ fn _err_adapter(cs: inout C, name: string, is_extern: bool, ad: string, rt: stri
 # negative range to carry an error.
 fn _err_signed(t: string) -> bool:
     return _is_int(t) and not strings.starts_with(t, "u")
+
+# `err=null`: the C function reports failure by returning NULL, so the declared
+# Option(T) is synthesized at the call site and only the raw T crosses. T must be
+# pointer-shaped: `string` (copied on the Some arm), `ptr`, or a handle. `bytes`
+# is refused because a `char *` carries no length, a scalar because 0 is not
+# NULL, and an aggregate because no non-pointer value can be NULL.
+fn _err_null(cs: inout C, name: string, rt: string, outt: string):
+    if outt != "":
+        _cperr(&cs, "extern fn '" + name + "': `out=T` is filled by the `err=neg` adapter, so the declaration needs `err=neg` after its parameters")
+        return
+    if _head(rt) != "opt" or not known(rt):
+        _cperr(&cs, "extern fn '" + name + "': `err=null` needs an Option(T) return, so the raw C return is T; this one is " + _show(&cs, rt))
+        return
+    a := _targs(rt)
+    if len(a) != 1:
+        return
+    t := a[0]
+    if t == "ptr" or t == "string" or _aff_kind(&cs, t) == "handle":
+        return
+    if t == "bytes":
+        _cperr(&cs, "extern fn '" + name + "': `err=null` cannot adapt Option(bytes) -- a `char *` carries no length, so NULL has no length to be an empty value; return the (ptr, len) pair instead")
+        return
+    if _ffi_scalar(t):
+        _cperr(&cs, "extern fn '" + name + "': `err=null` needs Option(ptr), Option(string) or Option(handle); " + _show(&cs, t) + " is a scalar, and 0 is not NULL")
+        return
+    _cperr(&cs, "extern fn '" + name + "': `err=null` needs Option(ptr), Option(string) or Option(handle); " + _show(&cs, t) + " is an aggregate, and no non-pointer value can be NULL")
 
 # ------------------------------------------------- affine `inout` and `sink`
 #

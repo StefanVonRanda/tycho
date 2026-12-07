@@ -310,6 +310,32 @@ are refused, as are `out=` on a non-`extern` fn, `out=` without `err=neg`, a
 declared return whose Ok type is not `T`, an `E` that is not a signed integer,
 and a second `out=` in one declaration.
 
+#### `err=null`: a NULL return becomes `None`
+
+`err=null` is the other adapter: the C function reports failure by returning
+NULL, and the call site synthesizes the declared `Option(T)`.
+
+```tycho
+extern "c" fn malloc(n: u64, err=null) -> Option(ptr)
+extern "c" fn getenv(name: string, err=null) -> Option(string)
+```
+
+`T` is a `ptr`, a `handle` type, or `string`, and the raw C return is `T` — the
+prototype emits `void *` or `char *`, never the Option enum. The call is bound
+once into a raw temporary; NULL is the `None` variant, anything else is `Some`
+carrying that value. A `string` payload is copied with `tycho_str_from_c` into
+the caller's arena on the `Some` arm, exactly as the already-crossable
+`Option(string)` return does; `ptr` and handle payloads are the raw value, with
+no copy. Declaring `Option(string)` with `err=null` is legal and behaves exactly
+like declaring it without the annotation.
+
+Refused, all at the declaration: `err=null` on a non-`extern` fn; a return that
+is not `Option(T)`; `Option(bytes)` (a `char *` carries no length, so NULL has
+no size to be an empty value); `Option` of a scalar (0 is not NULL) or of any
+aggregate; and `out=`. `Option(handle)` is also refused today, by §25's
+rule that a handle cannot be stored in an aggregate; `ptr` and `string` are the
+reachable payloads.
+
 ### 24.2 Linking
 
 An `extern "Lib"` adds `-lLib` to the link line; a package's `deps` file adds

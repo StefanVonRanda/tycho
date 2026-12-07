@@ -2101,10 +2101,16 @@ fn _params(toks: [lex.Tok], i0: int, mode: string, nm: string) -> ([ast.Param], 
 fn _adapter(toks: [lex.Tok], i0: int) -> (string, int):
     if not (_isid(toks, i0, "err") and _isop(toks, i0 + 1, lex.OP_EQ)):
         return ("", i0)
+    if _kis(toks, i0 + 2, lex.K_KW) and _x(toks, i0 + 2) == "null":
+        # `null` is a keyword, so the adapter name is read at the token.
+        return ("null", _ad_end(toks, i0 + 3))
     nm, j := _ident(toks, i0 + 2, "an adapter name after 'err='")
-    if not _isop(toks, j, lex.OP_RPAREN):
-        _die(toks, _at(toks, j), "`err=` is the last thing in a parameter list")
-    return (nm, _op(toks, j, lex.OP_RPAREN))
+    return (nm, _ad_end(toks, j))
+
+fn _ad_end(toks: [lex.Tok], j0: int) -> int:
+    if not _isop(toks, j0, lex.OP_RPAREN):
+        _die(toks, _at(toks, j0), "`err=` is the last thing in a parameter list")
+    return _op(toks, j0, lex.OP_RPAREN)
 
 fn _is_where_pred(s: string) -> bool:
     return s == "numeric" or s == "comparable" or s == "has_str" or

@@ -619,6 +619,20 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
                     ", u) + sizeof(" + _vpaytype(en, "Some") + ")); " + ov2 + "->tag = " +
                     str(_tag(&cs, oi, "Some")) + "; " + ov2 + "->u." + _vfield("Some") + ".f0 = tycho_str_from_c(" +
                     cs.arena + ", " + xv + "); } " + ov2 + "; })", ot)
+            if cs.fds[fi].err == "null":
+                # `err=null`: the raw return is T (ptr, or a handle), and NULL is
+                # None. The Option(string) arm above handles T = string, with its
+                # arena copy; a pointer payload owns nothing, so it is the raw
+                # value. Bind the call ONCE: a side-effecting C function must not
+                # run in both arms of the ternary.
+                rt9 := cs.fds[fi].ret
+                ei9 := _eidx(&cs, _tname(rt9))
+                in9 := _opt_inner(&cs, rt9)
+                xr9 := _fresh(&cs, "_r")
+                nt9, _ := _variant_vals(&cs, ei9, "None", "", []string, []string)
+                sv9 := _variant_pay(&cs, ei9, "Some", xr9, in9)
+                return ("({ " + packed_pre + _ctyz(&cs, cs.fds[fi].rret) + xr9 + " = " + out2 + "); " +
+                    packed_post + xr9 + " ? " + sv9 + " : " + nt9 + "; })", rt9)
             # An ARRAY return crosses as two out-parameters, exactly as `bytes`
             # does below: `[int] f()` is `void f(tycho_int **out, tycho_int *len)`.
             # tychoc1 emitted the call with NEITHER, so the C function wrote

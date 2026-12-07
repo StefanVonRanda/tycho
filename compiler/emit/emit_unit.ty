@@ -133,7 +133,7 @@ fn _collect2(cs: inout C, u: ast.Unit):
                 _bad("internal error: extern '" + nmf + "' parameter count disagrees with its signature")
             rt := _tyo(&cs, f.ret)
             rret := rt
-            if s.err == "neg":
+            if s.err == "neg" or s.err == "null":
                 rret = s.rawret
             push(cs.fds, FD(nmf, s.pnames, pt, pio, psk, pv, rt, psz,
                 s.err, rret, s.opos, _abity(&cs, s.outt)))

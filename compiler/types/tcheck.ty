@@ -893,6 +893,10 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
             rawret = a[0]
             if outt != "":
                 rawret = a[1]
+    if fd.err == "null" and _head(rt) == "opt" and known(rt):
+        a := _targs(rt)
+        if len(a) == 1:
+            rawret = a[0]
     if _head(rt) == "chan":
         _cperr(&cs, "a function cannot return a channel -- create it in the owning scope and pass it down")
     # An `extern fn` opener is the only producer: its return is where a handle
