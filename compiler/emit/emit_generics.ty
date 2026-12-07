@@ -653,7 +653,7 @@ fn _inst_fn(cs: inout C, n: string, targs: [string]) -> int:
     rt := _tyo(&cs, cs.gf[gi].ret)
     cs.cf = save
     _unbind(&cs, m)
-    push(cs.fds, FD(mang, pn, pt, pio, psk, pv, rt, psz, "", ""))
+    push(cs.fds, FD(mang, pn, pt, pio, psk, pv, rt, psz, "", "", -1, ""))
     cs.pendk[ii] = len(cs.fds) - 1
     return len(cs.fds) - 1
 

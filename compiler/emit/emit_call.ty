@@ -439,12 +439,29 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
         packed_pre := ""
         packed_post := ""
         packed_any := false
+        # The hidden `out=` parameter is a temp the CALL site owns: zero it, hand
+        # its address over at the declared position, and read it back as the Ok
+        # payload. It is not in ptypes, so nothing else here sees it.
+        op9 := cs.fds[fi].opos
+        otemp := ""
+        if op9 >= 0:
+            otemp = _fresh(&cs, "_ot")
+            packed_pre = packed_pre + _ctyz(&cs, cs.fds[fi].oret) + otemp + " = {0}; "
         # the first inout place that steps through an index, for _hoist_arg
         ixp := -1
         for i := 0; i < np and ixp < 0; i += 1:
             if cs.fds[fi].pinout[i] and types.place_indexed(args[i]):
                 ixp = i
-        for i := 0; i < np; i += 1:
+        nraw := np
+        if op9 >= 0:
+            nraw = nraw + 1
+        for rp := 0; rp < nraw; rp += 1:
+            if rp == op9:
+                out2 = out2 + ", &" + otemp
+                continue
+            i := rp
+            if op9 >= 0 and rp > op9:
+                i = rp - 1
             pt := cs.fds[fi].ptypes[i]
             if cs.fds[fi].pvar and i == np - 1:
                 out2 = out2 + ", " + _pack(&cs, _elem(pt), args, i)
@@ -630,16 +647,23 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
                     cs.arena + ", " + ov + ", " + ol + "); })", "bytes")
             if cs.fds[fi].err == "neg":
                 # `err=neg`: the raw return IS the Ok payload T, and a negative
-                # value is Err(E(r)). Synthesize the declared Result HERE: the
-                # integer payload owns nothing, so no ownership copy is involved.
+                # value is Err(E(r)). With `out=T` the payload arrives in the
+                # temp the call filled instead, and only the Err is raw.
+                # Synthesize the declared Result HERE: a scalar or POD payload
+                # owns nothing, so no ownership copy is involved either way.
                 rt9 := cs.fds[fi].ret
                 ei9 := _eidx(&cs, _tname(rt9))
-                ok9 := cs.fds[fi].rret
-                er9 := cs.eds[ei9].vpay[1].ptypes[0]
                 xr9 := _fresh(&cs, "_r")
-                okv := _variant_pay(&cs, ei9, "Ok", "(" + _ctyz(&cs, ok9) + ")(" + xr9 + ")", ok9)
+                rte := cs.fds[fi].rret
+                ok9 := rte
+                oke := "(" + _ctyz(&cs, ok9) + ")(" + xr9 + ")"
+                if op9 >= 0:
+                    ok9 = cs.eds[ei9].vpay[0].ptypes[0]
+                    oke = otemp
+                er9 := cs.eds[ei9].vpay[1].ptypes[0]
+                okv := _variant_pay(&cs, ei9, "Ok", oke, ok9)
                 erv := _variant_pay(&cs, ei9, "Err", "(" + _ctyz(&cs, er9) + ")(" + xr9 + ")", er9)
-                return ("({ " + packed_pre + _ctyz(&cs, ok9) + xr9 + " = " + out2 + "); " +
+                return ("({ " + packed_pre + _ctyz(&cs, rte) + xr9 + " = " + out2 + "); " +
                     packed_post + xr9 + " < 0 ? " + erv + " : " + okv + "; })", rt9)
         call2 := out2 + ")"
         if packed_any:
@@ -1491,7 +1515,7 @@ fn _own_make(cs: inout C, program: types.Program, fi: int, idx: int):
             break
         vn = fd.name + "__own" + str(idx) + "_" + str(n)
         n += 1
-    push(cs.fds, FD(vn, fd.pnames, fd.ptypes, fd.pinout, fd.psink, fd.pvar, fd.ret, fd.psize, fd.err, fd.rret))
+    push(cs.fds, FD(vn, fd.pnames, fd.ptypes, fd.pinout, fd.psink, fd.pvar, fd.ret, fd.psize, fd.err, fd.rret, fd.opos, fd.oret))
     push(cs.own_fd, len(cs.fds) - 1)
     push(cs.own_fns, _own_fn_for(&cs, program, fi))
     push(cs.own_cf, cs.cf)

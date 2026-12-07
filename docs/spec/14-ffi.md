@@ -286,6 +286,30 @@ not a signed integer type (an unsigned range has no negative value to mean
 failure). Without the annotation an `extern` is unchanged and its return
 crosses exactly as §24.1 says.
 
+#### `out=T`: the Ok payload as a hidden C out-parameter
+
+`out=T` sits at the C parameter's own position and declares a **hidden**
+parameter: it has no name, callers never pass it, and the visible signature is
+one parameter shorter than the C prototype. Paired with `err=neg` it moves the
+Ok payload out of the raw return, which then carries the `Err` alone:
+
+```tycho
+extern "c" fn stat(path: string, out=Stat, err=neg) -> Result(Stat, int)
+extern "c" fn ioctl(fd: int, req: int, out=Winsize, err=neg) -> Result(Winsize, int)
+```
+
+The prototype keeps the parameter where it is written, as `T *`; the emitted
+call zero-initialises a temporary of type `T`, passes its address there, binds
+the raw call once, and yields `_r < 0 ? Err(E(_r)) : Ok(temp)`. `T` is POD by
+construction, so the Ok payload needs no ownership copy. A temporary is what
+makes the hidden parameter unpassable rather than merely unnamed.
+
+`T` must be a scalar or a plain scalar-field struct — the same shapes §24.1.1
+lets an `inout` parameter cross as. Strings, arrays, `bytes`, handles and enums
+are refused, as are `out=` on a non-`extern` fn, `out=` without `err=neg`, a
+declared return whose Ok type is not `T`, an `E` that is not a signed integer,
+and a second `out=` in one declaration.
+
 ### 24.2 Linking
 
 An `extern "Lib"` adds `-lLib` to the link line; a package's `deps` file adds

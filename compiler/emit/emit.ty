@@ -54,7 +54,9 @@ struct FD:
     ret: string
     psize: [string]                    # the `$N` this parameter's `[$N]T` names
     err: string                        # the `err=` adapter, "" if none
-    rret: string                       # for err=neg, the raw C return T
+    rret: string                       # the raw C return: T for err=neg, E when `out=` moved T
+    opos: int                          # the hidden `out=` parameter's insertion index, -1 if none
+    oret: string                       # the `out=` type T, filled through a pointer
 
 struct C:
     sds: [SD]

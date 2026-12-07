@@ -493,7 +493,7 @@ fn _lambda(toks: [lex.Tok], i0: int) -> (ast.Expr, int):
             a, k := ty(toks, i + 1)
             push(pt, a)
             i = k
-        push(ps, ast.Param(nm, pt, false, false, false, pln))
+        push(ps, ast.Param(nm, pt, false, false, false, false, pln))
         if not _isop(toks, i, lex.OP_COMMA):
             break
         i += 1
@@ -2047,6 +2047,24 @@ fn _params(toks: [lex.Tok], i0: int, mode: string, nm: string) -> ([ast.Param], 
             # dangles once `_params` returns.
             adseen = true
             break
+        if _isid(toks, i, "out") and _isop(toks, i + 1, lex.OP_EQ):
+            # `out=T`: an extern's hidden out-parameter, filled through a pointer
+            # the caller owns. It has no name, so the spelling cannot collide
+            # with a real `out: T`, and it keeps the C registration position it
+            # is written at.
+            if mode != "extern":
+                _die(toks, _at(toks, i), "`out=T` declares an extern fn's hidden C out-parameter; a Tycho fn has no C signature")
+            for q in out:
+                if q.is_out:
+                    _die(toks, _at(toks, i), "an extern fn takes at most one `out=` parameter -- one C out-pointer fills one Result")
+            oln := _ln(toks, i)
+            ot, ok2 := ty(toks, i + 2)
+            i = ok2
+            push(out, ast.Param("", [ot], false, false, false, true, oln))
+            if not _isop(toks, i, lex.OP_COMMA):
+                break
+            i += 1
+            continue
         pln := _ln(toks, i)
         nm, j := _ident(toks, i, "a parameter name")
         i = _op(toks, j, lex.OP_COLON)
@@ -2066,7 +2084,7 @@ fn _params(toks: [lex.Tok], i0: int, mode: string, nm: string) -> ([ast.Param], 
             _die(toks, _at(toks, i), "a variadic parameter cannot also be inout or sink")
         a, k := ty(toks, i)
         i = k
-        push(out, ast.Param(nm, [a], is_inout, is_sink, is_variadic, pln))
+        push(out, ast.Param(nm, [a], is_inout, is_sink, is_variadic, false, pln))
         if not _isop(toks, i, lex.OP_COMMA):
             break
         i += 1

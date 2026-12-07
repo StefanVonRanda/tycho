@@ -310,17 +310,36 @@ fn _ffi_ret_ok(cs: inout C, t: string) -> bool:
 # Result crosses -- the C function's RAW return is T (the Ok payload), and a
 # negative value is the Err carrying that value cast to E. The call site
 # synthesizes the Result. The declared return is what the Tycho side sees.
-fn _err_adapter(cs: inout C, name: string, is_extern: bool, ad: string, rt: string):
+# `out=T` moves the Ok payload out of the raw return and into a hidden pointer:
+# the raw return becomes E alone (the Err), and T is the type the C side writes
+# through that pointer. `outt` is "" when the declaration has no `out=`.
+fn _err_adapter(cs: inout C, name: string, is_extern: bool, ad: string, rt: string, outt: string):
     if not is_extern:
         _cperr(&cs, "'" + name + "': `err=` annotates an extern fn's raw C return; a Tycho fn returns its Result directly")
         return
     if ad != "neg":
+        if outt != "":
+            _cperr(&cs, "extern fn '" + name + "': `out=T` is filled by the `err=neg` adapter, so the declaration needs `err=neg` after its parameters")
+            return
         _cperr(&cs, "extern fn '" + name + "': unknown adapter `err=" + ad + "` -- the only adapter is `err=neg`")
         return
     if _head(rt) != "res" or not known(rt):
         _cperr(&cs, "extern fn '" + name + "': `err=neg` needs a Result(T, E) return, so the raw C return is T; this one is " + _show(&cs, rt))
         return
     a := _targs(rt)
+    if outt != "":
+        # The C side writes the whole value through a pointer, so T must be a
+        # clean T* -- the same shapes an `inout` parameter may cross as.
+        if not ((_ffi_scalar(outt) and outt != "string") or _ffi_pod_struct(&cs, outt)):
+            _cperr(&cs, "extern fn '" + name + "': `out=" + _show(&cs, outt) + "` must be a scalar or a plain scalar-field struct -- the C side writes it through a pointer, so string/array/bytes/handle/enum have no out-param")
+            return
+        if len(a) != 2 or a[0] != outt:
+            _cperr(&cs, "extern fn '" + name + "': the `out=` type is the Ok payload, so the return must be Result(" + _show(&cs, outt) + ", E); this one is " + _show(&cs, rt))
+            return
+        if not _err_signed(a[1]):
+            _cperr(&cs, "extern fn '" + name + "': with `out=T` the raw C return carries only the Err, so E must be a signed integer; " + _show(&cs, rt) + " does not")
+            return
+        return
     if len(a) != 2 or not _err_signed(a[0]) or not _err_signed(a[1]):
         _cperr(&cs, "extern fn '" + name + "': `err=neg` needs a signed integer T and E -- the raw return is the Ok payload and a negative value is the Err; " + _show(&cs, rt) + " does not")
 

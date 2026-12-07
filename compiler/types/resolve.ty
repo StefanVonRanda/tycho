@@ -1144,6 +1144,8 @@ fn _params(rs: inout R, ps: [ast.Param]):
     for p in ps:
         rs.line = p.line
         _tys(&rs, p.ty)
+        if p.is_out:
+            continue               # a hidden C out-parameter has no Tycho binding
         if p.name in seen:
             _err(&rs, "duplicate parameter '" + p.name + "'")
         seen[p.name] = true

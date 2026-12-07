@@ -834,11 +834,15 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
     pn := []string
     pt := []string
     pf := []string
+    outt := ""
     for pm in fd.params:
         cs.line = pm.line
         t := "?"
         if len(pm.ty) == 1:
             t = _enc(&cs, pm.ty[0])
+        if pm.is_out:
+            outt = t                # the hidden C out-pointer: not in the visible signature
+            continue
         push(pn, pm.name)
         push(pt, t)
         fl := ""
@@ -863,8 +867,8 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
         cs.void_ok = false
         rt = _enc(&cs, fd.ret[0])
         cs.void_ok = keep
-    if len(fd.err) > 0:
-        _err_adapter(&cs, fd.name, fd.is_extern, fd.err, rt)
+    if len(fd.err) > 0 or outt != "":
+        _err_adapter(&cs, fd.name, fd.is_extern, fd.err, rt, outt)
     if fd.is_extern and len(fd.err) == 0 and not _ffi_ret_ok(&cs, rt):
         _cperr(&cs, "extern fn '" + fd.name + "': return type must be int/char/float/bool/string/ptr/bytes, [int]/[float], a POD struct, Option(string), a handle, or omitted")
     if _head(rt) == "chan":
@@ -886,6 +890,8 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
             push(tps, tn)              # DISTINCT parameters
     pats := []ast.Ty
     for pm in fd.params:
+        if pm.is_out:
+            continue
         if len(pm.ty) == 1:
             push(pats, pm.ty[0])
         else:

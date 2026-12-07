@@ -93,9 +93,16 @@ fn _collect2(cs: inout C, u: ast.Unit):
         psk := []bool
         psz := []string
         pv := false
+        opos := -1
+        oret := ""
         for pp in f.params:
             if len(pp.ty) == 0:
                 _bad("untyped parameter on '" + f.name + "'")
+            if pp.is_out:
+                # The hidden `out=` pointer is spliced back in at this position
+                # by the prototype and the call; it is not a visible parameter.
+                opos = len(pt)
+                continue
             one := _ty(&cs, pp.ty[0])
             if pp.is_variadic:
                 pv = true
@@ -112,14 +119,18 @@ fn _collect2(cs: inout C, u: ast.Unit):
         rret := ""
         if f.is_extern and len(f.err) > 0 and len(f.ret) == 1:
             # err=neg's raw return is the Result's Ok payload, taken off the AST
-            # before it is encoded away.
+            # before it is encoded away; with `out=` the Ok payload crosses as
+            # the hidden pointer instead and the raw return is E alone.
             match f.ret[0]:
                 ast.TName(q, n, ta):
                     if len(q) == 0 and n == "Result" and len(ta) == 2:
                         rret = _ty(&cs, ta[0])
+                        if opos >= 0:
+                            oret = rret
+                            rret = _ty(&cs, ta[1])
                 _: pass
             err = f.err
-        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, err, rret))
+        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, err, rret, opos, oret))
     for c in u.consts:
         cc, ct := _ex(&cs, c.value)
         push(cs.cnames, p + c.name)
@@ -901,33 +912,46 @@ fn _program(program: types.Program, dbgf: string, brep: bool) -> string:
             continue
         xfd := cs.fds[xi]
         xps := ""
-        for xj := 0; xj < len(cs.fds[xi].ptypes); xj += 1:
+        xop := cs.fds[xi].opos
+        xlim := len(cs.fds[xi].ptypes)
+        if xop >= 0:
+            xlim = xlim + 1
+        for xj := 0; xj < xlim; xj += 1:
             if xj > 0:
                 xps = xps + ", "
+            # The hidden `out=` parameter is a pointer to T at its own position.
+            if xj == xop:
+                xps = xps + _ctyz(&cs, cs.fds[xi].oret) + "*"
+                continue
+            xp := xj
+            if xop >= 0 and xj > xop:
+                xp = xj - 1
+            xpt := cs.fds[xi].ptypes[xp]
+            xpio := cs.fds[xi].pinout[xp]
             # A `bytes` PARAMETER is (data, len), matching the call site.
-            if cs.fds[xi].ptypes[xj] == "bytes" and not cs.fds[xi].pinout[xj]:
+            if xpt == "bytes" and not xpio:
                 xps = xps + "const unsigned char *, tycho_int"
                 continue
             # An `inout bytes` parameter is (buffer slot, length), matching the
             # call site: the callee may move the buffer, so the caller passes
             # the place's own pointer plus a length the callee can rewrite.
-            if cs.fds[xi].ptypes[xj] == "bytes" and cs.fds[xi].pinout[xj]:
+            if xpt == "bytes" and xpio:
                 xps = xps + "unsigned char **, tycho_int *"
                 continue
-            if _is_fn(cs.fds[xi].ptypes[xj]) and not cs.fds[xi].pinout[xj]:
-                xps = xps + _cb_fnty(&cs, cs.fds[xi].ptypes[xj])
+            if _is_fn(xpt) and not xpio:
+                xps = xps + _cb_fnty(&cs, xpt)
                 continue
             # So is an ARRAY: the shim gets the element pointer and the count,
             # never the array struct by value (`osx_exec(argv: [string])`).
-            if _is_arr(cs.fds[xi].ptypes[xj]) and not cs.fds[xi].pinout[xj]:
-                el := _elem(cs.fds[xi].ptypes[xj])
+            if _is_arr(xpt) and not xpio:
+                el := _elem(xpt)
                 if el == "string":
                     xps = xps + "const char *const *, tycho_int"
                 else:
                     xps = xps + "const " + _ctyz(&cs, el) + "*, tycho_int"
                 continue
-            xps = xps + _ctyz(&cs, cs.fds[xi].ptypes[xj])
-            if cs.fds[xi].pinout[xj]:
+            xps = xps + _ctyz(&cs, xpt)
+            if xpio:
                 xps = xps + "*"
         xrt := _ctyz(&cs, _rawret(xfd))
         # An `Option(string)` return crosses as a plain `char *`: NULL is None.
