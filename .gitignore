@@ -160,6 +160,9 @@ gmon.out
 # broad `*.out` rule above swallows it silently and `make ar-check` fails on a
 # fresh clone with "no golden".
 !/tools/tycho-ar/*.out
+# tycho-bindgen's generated-declarations golden, un-ignored for the same reason:
+# without the line `make bindgen-check` passes locally and fails on a fresh clone.
+!/tools/tycho-bindgen/*.out
 # the tycho-q query tool's transcript golden (tools/tycho-q/expected.out) is
 # tracked too, for the same reason and against the same trap: the golden gets
 # written, `make q-check` goes green, and without this line the file never
