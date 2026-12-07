@@ -4,6 +4,7 @@ aggregates.ty
 align_struct.ty
 append_alias.ty
 arena_stats_report.ty
+arity_limits_max.ty
 array_arith_fresh.ty
 array_arith.ty
 array_bcast_fresh.ty
@@ -39,6 +40,10 @@ char_hex_escape.ty
 char_ops.ty
 char_to_char.ty
 clock.ty
+closure_fncap.ty
+closure_loop_fuse.ty
+closures.ty
+combinator.ty
 comp_fuse.ty
 compiler_temp_forin.ty
 compiler_temp_multi.ty
@@ -93,6 +98,7 @@ float_maps.ty
 float_roundtrip.ty
 float_str_locale.ty
 floats.ty
+fnval_generic_wrap.ty
 for3.ty
 for_bare.ty
 foreach.ty
@@ -101,6 +107,7 @@ for_range.ty
 fstring_braces.ty
 fstring_eval_order.ty
 fstring_hole_whitespace.ty
+funcvalues.ty
 generic_arr_ret_where.ty
 generic_bounded_field.ty
 generic_build.ty
@@ -116,8 +123,13 @@ generic_enum_tree.ty
 generic_enum.ty
 generic_explicit.ty
 generic_explicit_typearg.ty
+generic_fn_array_field.ty
+generic_fn_map_field.ty
 generic_hashable.ty
+generic_hof.ty
+generic_lambda_arg.ty
 generic_many_typaram_names.ty
+generic_map_key.ty
 generic_map.ty
 generic_nested.ty
 generic_newtype_param.ty
@@ -138,12 +150,14 @@ generic_tuple_param.ty
 generic_tuple.ty
 generic_typed_local.ty
 generic_typeset.ty
+generic_ufcs.ty
 generic_where.ty
 has_str_all.ty
 if_expr_block.ty
 if_expr_die.ty
 if_expr.ty
 indexed_place_hoist.ty
+inference.ty
 inline_arr_reassign_loop.ty
 inline_enum_ref.ty
 inout_string.ty
@@ -154,6 +168,8 @@ int_overflow.ty
 io_builtins.ty
 iobuiltins.ty
 kw_contextual_names.ty
+lambda_capture_qual.ty
+lambda_shadow_decl.ty
 lane_names.ty
 line_continuation.ty
 logic.ty
@@ -162,6 +178,8 @@ loop_return.ty
 loop_temp_recycle.ty
 main_result.ty
 maparraykey.ty
+map_capture_deepcopy.ty
+map_closure_value.ty
 map_delete.ty
 map_eq.ty
 map_float_zero_key.ty
@@ -173,6 +191,7 @@ map_in.ty
 map_literal_composite_key.ty
 map_missing_composite.ty
 map_mutation.ty
+map_overwrite_scale.ty
 map_param_composite.ty
 map_param_return.ty
 map_param_value.ty
@@ -244,6 +263,7 @@ pop.ty
 presize_loop.ty
 println.ty
 projections.ty
+ptr_param_abi.ty
 push_bytes.ty
 push_fusion.ty
 range_negative_step.ty
@@ -270,6 +290,7 @@ select_enum_match.ty
 self_truncate.ty
 shadow_builtin_selection.ty
 shadow_call.ty
+shadow_lambda_capture.ty
 shadow_string.ty
 shift_edge.ty
 sink_field_arg.ty
@@ -302,6 +323,7 @@ string_slice.ty
 struct_defaults.ty
 struct_field_realloc.ty
 str_u_escape.ty
+subscript.ty
 sum_empty_payload.ty
 swizzle.ty
 tab_indent.ty
@@ -313,6 +335,7 @@ tuple_assign.ty
 tuples.ty
 type_double_underscore.ty
 type_forward_ref.ty
+ufcs_builtins.ty
 value_arm_nested_valdecl.ty
 value_semantics.ty
 variadic.ty
