@@ -121,9 +121,22 @@ with these normative properties:
   ([§5.2.1](03-types.md#521-int)): a conforming realization on C MUST compile
   such that signed overflow wraps and never traps or miscompiles.
 - **`-lm` is always passed**, so bare libc math externs (e.g. `extern fn sqrt`)
-  link with no `"m"` annotation.
+  link with no `"m"` annotation, **except under `--freestanding`**.
 - **`-pthread` is always passed**, supporting the concurrency runtime
-  ([§20](13-concurrency.md)).
+  ([§20](13-concurrency.md)), **except under `--freestanding`**.
+- **`--freestanding`** replaces those two flags with the freestanding set
+  `-ffreestanding -fno-builtin -ffunction-sections -fdata-sections
+  -Wl,--gc-sections -nostdlib`. `-nostdlib` removes the C runtime startup and the
+  default libraries, so the program owns its libc surface: every symbol it needs
+  must come from its own shims or objects. `-L`, `--shim`, `--link` and
+  `--pkg` flags are still passed to the C compiler. The emitted runtime is
+  unchanged.
+- **`--entry <name>`** emits `int <name>(void)` instead of
+  `main(argc, argv)`: no process arguments are available (`args()` is empty),
+  while the hash seed, root arena, error reporting and arena teardown are the
+  same. `<name>` must be a C identifier (`[A-Za-z_][A-Za-z0-9_]*`); anything
+  else is a hard error. `--entry` without `--freestanding` produces a callable
+  named entry in a host-linked binary and no `main`.
 - **Optimization / debug:** `-O3` is the portable default; `-g` selects `-O0 -g`
   (unoptimized with debug info) instead.
 - **`-march=native` is opt-in** via `--native`. It is host-CPU-specific and MUST

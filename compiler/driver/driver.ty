@@ -56,12 +56,12 @@ fn _read_runtime(path: string, argv0: string) -> string:
 # detection -- so emit is handed every file with the package prefix the loader
 # gave it, and mangles against that (src/tychoc.c@pkg_prefix_for).
 # An empty `out_c` is stdout -- `--emit-c` with no -o, as ./tychoc does it.
-fn emit_to(p: types.Program, runtime_path: string, argv0: string, out_c: string, dbgf: string):
+fn emit_to(p: types.Program, runtime_path: string, argv0: string, out_c: string, dbgf: string, entry: string):
     if len(out_c) > 0:
         write_runtime(runtime_path, argv0, out_c)
     # The loaded graph already owns the units and their file metadata. Passing
     # it read-only avoids a second complete AST in a parallel-array adapter.
-    prog := emit.program_in(p, dbgf)
+    prog := emit.program_in(p, dbgf, entry)
     if len(out_c) == 0:
         print(_read_runtime(runtime_path, argv0) + prog)
         return
@@ -151,6 +151,24 @@ fn cc_safe(s: string, what: string) -> string:
             die("tychoc: illegal character in " + what + " name '" + s +
                 "' (only [A-Za-z0-9._+-] allowed)")
     return s
+
+# --entry's name is pasted into C, so it must be a C identifier: refusing here
+# is what keeps a name like `9bad` or `foo;}` out of the emitted translation unit.
+fn entry_ok(s: string) -> bool:
+    if len(s) == 0:
+        return false
+    for i9 := 0; i9 < len(s); i9 += 1:
+        c9 := s[i9]
+        al := (c9 >= 65 and c9 <= 90) or (c9 >= 97 and c9 <= 122) or c9 == 95
+        if i9 == 0 and not al:
+            return false
+        if not (al or (c9 >= 48 and c9 <= 57)):
+            return false
+    return true
+
+fn _check_entry(s: string):
+    if len(s) > 0 and not entry_ok(s):
+        die("tychoc: --entry: '" + s + "' is not a C identifier (want [A-Za-z_][A-Za-z0-9_]*)")
 
 fn _links(p: types.Program) -> [string]:
     out := []string
@@ -275,7 +293,8 @@ fn cc_has_flto_auto(cc9: string) -> bool:
 # none, so an FFI build could not name its library at all.
 fn build(src_path: string, runtime_path: string, base: string, argv0: string,
          cc9: string, xtra: [string], shim9: [string], nat: bool, dbg: bool,
-         tgt: string):
+         tgt: string, freest: bool, entry: string):
+    _check_entry(entry)
     c_path := base + ".c"
     _guard_c(c_path)
     p := types.Program([]types.File, "", "", "", "")
@@ -285,7 +304,7 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
-    emit_to(p, runtime_path, argv0, c_path, dbgf)
+    emit_to(p, runtime_path, argv0, c_path, dbgf, entry)
     # -O2 and -fno-semantic-interposition were measured here and neither pays:
     # compiling compiler/main.ty is 1181.3e6 Ir at -O2 against 1051.3e6 at -O3,
     # and -fno-semantic-interposition moves nothing (one static TU, nothing to
@@ -335,7 +354,17 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     opt := "-O3"
     if dbg:
         opt = "-O0"
-    argv := [cc9, opt, "-fwrapv", "-ffp-contract=off", "-pthread"]
+    argv := [cc9, opt, "-fwrapv", "-ffp-contract=off"]
+    if freest:
+        # The program owns its libc surface: no host startup, no libc, no
+        # startfiles. -nostdlib is what makes the link genuinely freestanding;
+        # the user's -L/--shim/--link flags are still appended below.
+        for f9 in ["-ffreestanding", "-fno-builtin", "-ffunction-sections", "-fdata-sections"]:
+            push(argv, f9)
+        push(argv, "-Wl,--gc-sections")
+        push(argv, "-nostdlib")
+    else:
+        push(argv, "-pthread")
     # The C warnings that are always a bug -- a pointer to the wrong type, an
     # int used as a pointer, a function called with no declaration -- are
     # errors, in a shim as in the emitted C: Urani's shim passed int64_t* where
@@ -390,7 +419,8 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     # crypto/image/http/sqlite does not LINK (24 of them did not).
     for x9 in xtra:
         push(argv, x9)
-    push(argv, "-lm")
+    if not freest:
+        push(argv, "-lm")
     # Build a shell command string for the final cc invocation.  src/tychoc.c
     # does the same (sfmt into system()), which lets the shell handle spaces
     # in paths correctly -- execvp would split "-I/usr/my path" into two
@@ -478,13 +508,14 @@ fn print_deps(src_path: string, argv0: string):
             Err(e): pass
     print(out)
 
-fn compile(src_path: string, runtime_path: string, out_c: string, argv0: string, dbg: bool, tgt: string, nat: bool):
+fn compile(src_path: string, runtime_path: string, out_c: string, argv0: string, dbg: bool, tgt: string, nat: bool, entry: string):
+    _check_entry(entry)
     p := types.Program([]types.File, "", "", "", "")
     check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
-    emit_to(p, runtime_path, argv0, out_c, dbgf)
+    emit_to(p, runtime_path, argv0, out_c, dbgf, entry)
 
 # --bounds-report: check and emit exactly as a build does, then print which
 # array index sites kept their bounds check and which the emitter elided.

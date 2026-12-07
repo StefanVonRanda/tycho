@@ -684,14 +684,14 @@ fn _nested_unit(u: ast.Unit, vs: [string: bool]) -> bool:
             return true
     return false
 
-fn program_in(program: types.Program, dbgf: string) -> string:
-    return _program(program, dbgf, false)
+fn program_in(program: types.Program, dbgf: string, entry_name: string) -> string:
+    return _program(program, dbgf, false, entry_name)
 
 # `tychoc --bounds-report`: emit as usual, return the bounds report instead of C.
 fn bounds_report(program: types.Program) -> string:
-    return _program(program, "", true)
+    return _program(program, "", true, "")
 
-fn _program(program: types.Program, dbgf: string, brep: bool) -> string:
+fn _program(program: types.Program, dbgf: string, brep: bool, entry_name: string) -> string:
     cs := _new()
     cs.dbgfile = dbgf
     cs.trecon = len(getenv("TYCHO_TYPEAGREE")) > 0
@@ -1107,6 +1107,15 @@ fn _program(program: types.Program, dbgf: string, brep: bool) -> string:
         "    tycho_argc = argc; tycho_argv = argv;  /* exposed to the program via args() */\n" +
         "    Arena _root = arena_new(0);  /* root arena; default block size */\n" +
         mcall + mtail + "}\n"
+    if len(entry_name) > 0:
+        # --entry: a callable C entry with no host startup and no argc/argv.
+        # The hash seed, root arena, h_main, arena free and Result error path
+        # are the same as main's; only the parameter list and args() differ.
+        entry = "int " + entry_name + "(void) {\n" +
+            "    tycho_hash_seed_init();  /* random per-process map-hash seed, before any map use */\n" +
+            "    tycho_argc = 0; tycho_argv = NULL;  /* no process arguments in this entry */\n" +
+            "    Arena _root = arena_new(0);  /* root arena; default block size */\n" +
+            mcall + mtail + "}\n"
     hfd := "static int tycho_fn_is_heap(void *p) {\n"
     for nm in cs.fheap:
         hfd = hfd + "    if (p == (void *)" + nm + ") return 1;\n"

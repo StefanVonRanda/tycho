@@ -112,12 +112,23 @@ The flags, all on the `tychoc` command line (`tychoc --help` groups them the sam
 | `--shim <file.c>` | compile and link a companion C file |
 | `-L<dir>`, `-I<dir>` | library and include search paths |
 | `--cc <compiler>` | use another C compiler; may name a wrapper that adds `-fsanitize=address,undefined` |
+| `--entry <name>` | emit `int <name>(void)` instead of `main(argc, argv)`; no `args()`, still a callable C entry |
+| `--freestanding` | link with no C runtime startup: omits `-pthread`/`-lm`, adds `-ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wl,--gc-sections -nostdlib` |
 | `--print-shims` | print the `<pkg>_shim.c` files the program needs, transitively, and exit: what a hand-written `cc` line must pass |
 | `--print-deps` | print the pkg-config names it needs, transitively, and exit |
 
 A **shim** adapts a C API the FFI cannot express directly (a variadic, a union, a
 non-POD struct): write a small C wrapper, declare it as an `extern fn`, and pass
 the file with `--shim`.
+
+**`--freestanding` transfers the libc surface to the program.** The link no
+longer includes crt startup, libc or `-lm`, so the program must supply `_start`
+and every symbol its code (and the runtime's retained paths) reference. A common
+shape is one shim providing raw syscalls plus allocation and string primitives;
+`--shim`, `-L` and `--link` still reach the C compiler, so that shim links
+normally. The runtime itself is not modified. `--entry` may be combined with it
+to name the C entry the shim calls; without `--freestanding` it is a callable
+named entry beside a normal host link, with no `main`.
 
 Worked bindings: [`examples/sqlite/`](../../examples/sqlite) drives libsqlite3
 through raw `ptr` and `inout` out-parameters, with no shim and `--pkg` for the

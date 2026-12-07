@@ -46,6 +46,12 @@ fn _help() -> string:
         "  --link <lib>       link <lib> -- a bare -l for a library not named in source\n" +
         "  --shim <file.c>    compile and link a companion C file\n" +
         "  --pkg <name>       add pkg-config --cflags --libs for <name>\n" +
+        "  --entry <name>     emit `int <name>(void)` as the C entry instead of\n" +
+        "                     main(argc, argv); no args() and no host startup\n" +
+        "  --freestanding     link with no host startup or libc: omits -pthread and\n" +
+        "                     -lm and adds -ffreestanding -fno-builtin -nostdlib\n" +
+        "                     and section GC. The program owns its libc surface;\n" +
+        "                     -L, --shim and --link are still passed to cc\n" +
         "\n" +
         "Reporting -- these print and exit, they do not build\n" +
         "  --print-shims      the <pkg>_shim.c files this program needs, transitively,\n" +
@@ -82,6 +88,8 @@ fn main():
     shim9 := []string
     nat := false
     tgt := ""
+    freest := false
+    entry := ""
     dbg := false
     mode := "compile"
     eof := false
@@ -137,6 +145,15 @@ fn main():
             tgt = av[i]
             if not driver.target_known(tgt):
                 die("tychoc: --target: unknown level '" + tgt + "' (want one of: baseline x86-64-v2 x86-64-v3 x86-64-v4)")
+        elif a == "--freestanding":
+            freest = true
+        elif a == "--entry":
+            i += 1
+            if i >= len(av):
+                die("tychoc: --entry: missing name (want a C identifier)")
+            entry = av[i]
+            if not driver.entry_ok(entry):
+                die("tychoc: --entry: '" + entry + "' is not a C identifier (want [A-Za-z_][A-Za-z0-9_]*)")
         elif a == "-g":
             dbg = true
         elif a == "--version":
@@ -250,10 +267,10 @@ fn main():
         base := out
         if len(base) == 0:
             base = _strip_ext(src)
-        driver.build(src, rt, base, av[0], cc9, xtra, shim9, nat, dbg, tgt)
+        driver.build(src, rt, base, av[0], cc9, xtra, shim9, nat, dbg, tgt, freest, entry)
         return
     if len(out) == 0:
-        driver.compile(src, rt, "", av[0], dbg, tgt, nat)      # to stdout
+        driver.compile(src, rt, "", av[0], dbg, tgt, nat, entry)      # to stdout
         return
-    driver.compile(src, rt, out + ".c", av[0], dbg, tgt, nat)
+    driver.compile(src, rt, out + ".c", av[0], dbg, tgt, nat, entry)
     print("wrote " + out + ".c\n")
