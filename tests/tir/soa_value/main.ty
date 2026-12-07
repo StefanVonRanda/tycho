@@ -1,0 +1,26 @@
+# A soa is a VALUE, not a handle: a bind copies it field by field, a slice is a
+# fresh range of the same shape, `==` compares the length and every field
+# element-wise, and `for x in` walks it by index, gathering each element -- the
+# collection is read once, so a body that pushes to it walks the snapshot.
+struct P:
+    x: int
+
+fn sum(ps: soa [P]) -> int:
+    t := 0
+    for p in ps:
+        t = t + p.x
+    return t
+
+fn main():
+    ps := soa []P
+    push(ps, P(3))
+    push(ps, P(4))
+    c := ps
+    s := ps[0:1]
+    if ps == c:
+        println("copied")
+    if ps != s:
+        println("slice differs")
+    for p in ps:
+        push(ps, p)
+    println(str(sum(c)) + " " + str(len(s)) + " " + str(len(ps)))

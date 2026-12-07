@@ -1,0 +1,40 @@
+fn main() -> void
+  local 0 total:int
+  local 1 i:int
+  local 2 bare:int
+  local 3 j:int
+  block
+    let 0 total
+      int 0 :int
+    parfor 1
+      int 0 :int
+      int 4 :int
+      int 2 :int
+      local 1 i :int
+      block
+        set
+          local 0 total :int
+          bin + :int
+            local 0 total :int
+            local 1 i :int
+    let 2 bare
+      int 0 :int
+    parfor ncpu
+      int 0 :int
+      int 3 :int
+      local 3 j :int
+      block
+        set
+          local 2 bare :int
+          bin + :int
+            local 2 bare :int
+            local 3 j :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              local 0 total :int
+            str " " :string
+          builtin str :string
+            local 2 bare :int

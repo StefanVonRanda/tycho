@@ -1,0 +1,55 @@
+fn main() -> void
+  local 0 ch:chan(int)
+  local 1 n:int
+  local 2 done:bool
+  local 3 v:int
+  local 4 w:int
+  block
+    let 0 ch
+      builtin channel :chan(int)
+        int 1 :int
+    expr
+      builtin send :void
+        local 0 ch :chan(int)
+        int 5 :int
+    expr
+      builtin close :void
+        local 0 ch :chan(int)
+    let 1 n
+      int 0 :int
+    let 2 done
+      bool 0 :bool
+    loop
+      un not :bool
+        local 2 done :bool
+      block
+        select 2
+          local 0 ch :chan(int)
+          local 3 v :int
+          block
+            set
+              local 1 n :int
+              bin + :int
+                local 1 n :int
+                local 3 v :int
+          block
+            set
+              local 2 done :bool
+              bool 1 :bool
+      block
+    select 1
+      local 0 ch :chan(int)
+      local 4 w :int
+      block
+        expr
+          builtin println :void
+            builtin str :string
+              local 4 w :int
+      block
+        expr
+          builtin println :void
+            str "none" :string
+    expr
+      builtin println :void
+        builtin str :string
+          local 1 n :int

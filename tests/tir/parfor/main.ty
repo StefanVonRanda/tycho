@@ -1,0 +1,13 @@
+# `parallel(N) for v in 0..<hi` is one PARFOR node: the slice bounds, the
+# declared width when there is one (0 kids' worth of it = the bare form, which
+# sizes itself to ncpu()), the loop variable's own slot and the body. A write the
+# body makes to an enclosing local is that worker's own copy, joined after the
+# tasks, so `total` here is a reduction and never shared state.
+fn main():
+    total := 0
+    parallel(2) for i in 0..<4:
+        total += i
+    bare := 0
+    parallel for j in 0..<3:
+        bare += j
+    println(str(total) + " " + str(bare))

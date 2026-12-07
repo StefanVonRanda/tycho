@@ -1,0 +1,19 @@
+# `soa [S]` is one growable buffer PER FIELD plus a shared len/cap, so the IR
+# keeps no per-element record: `soa []S` is the empty ARRAY of ty soa(@S),
+# push/len are the BUILTINs, `xs[i]` is an INDEX that GATHERS the element as a
+# struct value (a copy), and `xs[i].f` is a FIELD whose kid is that INDEX -- a
+# PROJECTION into f's own buffer, which writes that field and gathers nothing.
+# A whole-element `xs[i] = v` is a SET on the same INDEX place and scatters
+# every field buffer (deep-copied).
+struct P:
+    x: int
+    y: int
+
+fn main():
+    ps := soa []P
+    push(ps, P(1, 2))
+    push(ps, P(3, 4))
+    ps[0].x = ps[1].y
+    ps[1] = P(5, 6)
+    q := ps[0]
+    println(str(len(ps)) + " " + str(q.x))

@@ -1,0 +1,20 @@
+# A `Channel(T)` is a handle, not a value: `channel(T, n)` is the BUILTIN that
+# makes one with capacity n, `send`/`recv`/`close` are the runtime calls the
+# emitter names, and the value sent is converted to T -- the conversion the
+# checker allowed is written down on the BUILTIN's second kid.
+fn put(ch: Channel(float), v: float):
+    send(ch, v)
+
+fn take(ch: Channel(float)) -> float:
+    match recv(ch):
+        Some(x):
+            return x
+        None:
+            return 0.0
+
+fn main():
+    ch := channel(float, 2)
+    put(ch, 2.5)
+    send(ch, 3)
+    close(ch)
+    println(str(take(ch)))

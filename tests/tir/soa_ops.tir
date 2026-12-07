@@ -1,0 +1,50 @@
+struct P x:int y:int
+fn main() -> void
+  local 0 ps:soa(@P)
+  local 1 q:@P
+  block
+    let 0 ps
+      array :soa(@P)
+    expr
+      builtin push :void
+        local 0 ps :soa(@P)
+        new P :@P
+          int 1 :int
+          int 2 :int
+    expr
+      builtin push :void
+        local 0 ps :soa(@P)
+        new P :@P
+          int 3 :int
+          int 4 :int
+    set
+      field 0 x :int
+        index :@P
+          local 0 ps :soa(@P)
+          int 0 :int
+      field 1 y :int
+        index :@P
+          local 0 ps :soa(@P)
+          int 1 :int
+    set
+      index :@P
+        local 0 ps :soa(@P)
+        int 1 :int
+      new P :@P
+        int 5 :int
+        int 6 :int
+    let 1 q
+      index :@P
+        local 0 ps :soa(@P)
+        int 0 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              builtin len :int
+                local 0 ps :soa(@P)
+            str " " :string
+          builtin str :string
+            field 0 x :int
+              local 1 q :@P

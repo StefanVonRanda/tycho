@@ -1,0 +1,23 @@
+# `select:` is one SELECT node: each `recv(ch, x)` arm is its channel, the LOCAL
+# that receives the value and the arm's body, and `default:`/`closed:` are the
+# trailing blocks the node's flags announce. A channel is evaluated once, before
+# the first try; with no `default:` the select retries until a value arrives or
+# every channel is closed and drained.
+fn main():
+    ch := channel(int, 1)
+    send(ch, 5)
+    close(ch)
+    n := 0
+    done := false
+    for not done:
+        select:
+            recv(ch, v):
+                n = n + v
+            closed:
+                done = true
+    select:
+        recv(ch, w):
+            println(str(w))
+        default:
+            println("none")
+    println(str(n))

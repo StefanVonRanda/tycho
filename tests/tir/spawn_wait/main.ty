@@ -1,0 +1,10 @@
+# `spawn f(args)` is the CALL it spawns with its op moved to SPAWN and its ty to
+# the handle task(R): the same symbol, the same arguments at the callee's
+# parameter types, evaluated once and snapshotted into the task's arena.
+# `wait(t)` is the BUILTIN that joins it and yields R.
+fn work(n: int) -> int:
+    return n * 2
+
+fn main():
+    t := spawn work(21)
+    println(str(wait(t)))

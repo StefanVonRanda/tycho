@@ -1,0 +1,17 @@
+fn work(n:int) -> int
+  block
+    return
+      bin * :int
+        local 0 n :int
+        int 2 :int
+fn main() -> void
+  local 0 t:task(int)
+  block
+    let 0 t
+      spawn work :task(int)
+        int 21 :int
+    expr
+      builtin println :void
+        builtin str :string
+          builtin wait :int
+            local 0 t :task(int)

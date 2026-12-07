@@ -1,0 +1,16 @@
+# A `soa [S($T)]` instance is a type like any other: the element is the stamped
+# struct, so the gather and the projection name `@Box$int`, and the generic
+# function's parameter is the soa of the instance its argument fixed.
+struct Box($T):
+    v: T
+
+fn count(s: soa [Box($T)]) -> int:
+    return len(s)
+
+fn head(s: soa [Box($T)]) -> T:
+    return s[0].v
+
+fn main():
+    xs: soa [Box(int)] = soa []Box(int)
+    push(xs, Box(7))
+    println(str(count(xs)) + " " + str(head(xs)))

@@ -1,0 +1,58 @@
+fn put(ch:chan(float), v:float) -> void
+  block
+    expr
+      builtin send :void
+        local 0 ch :chan(float)
+        local 1 v :float
+fn take(ch:chan(float)) -> float
+  local 1 $m:opt(float)
+  local 2 x:float
+  block
+    block
+      let 1 $m
+        builtin recv :opt(float)
+          local 0 ch :chan(float)
+      block
+        if
+          bin == :bool
+            tag :int
+              local 1 $m :opt(float)
+            int 1 :int
+          block
+            let 2 x
+              payload 0  :float
+                local 1 $m :opt(float)
+            return
+              local 2 x :float
+          block
+            if
+              bin == :bool
+                tag :int
+                  local 1 $m :opt(float)
+                int 0 :int
+              block
+                return
+                  float 0.0 :float
+              block
+fn main() -> void
+  local 0 ch:chan(float)
+  block
+    let 0 ch
+      builtin channel :chan(float)
+        int 2 :int
+    expr
+      call put :void
+        local 0 ch :chan(float)
+        float 2.5 :float
+    expr
+      builtin send :void
+        local 0 ch :chan(float)
+        float 3.0 :float
+    expr
+      builtin close :void
+        local 0 ch :chan(float)
+    expr
+      builtin println :void
+        builtin str :string
+          call take :float
+            local 0 ch :chan(float)

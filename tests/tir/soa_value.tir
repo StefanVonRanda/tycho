@@ -1,0 +1,125 @@
+struct P x:int
+fn sum(ps:soa(@P)) -> int
+  local 1 t:int
+  local 2 $c:soa(@P)
+  local 3 $i:int
+  local 4 p:@P
+  block
+    let 1 t
+      int 0 :int
+    block
+      let 2 $c
+        local 0 ps :soa(@P)
+      let 3 $i
+        int 0 :int
+      loop
+        bin < :bool
+          local 3 $i :int
+          builtin len :int
+            local 2 $c :soa(@P)
+        block
+          let 4 p
+            index :@P
+              local 2 $c :soa(@P)
+              local 3 $i :int
+          set
+            local 1 t :int
+            bin + :int
+              local 1 t :int
+              field 0 x :int
+                local 4 p :@P
+        block
+          set
+            local 3 $i :int
+            bin + :int
+              local 3 $i :int
+              int 1 :int
+    return
+      local 1 t :int
+fn main() -> void
+  local 0 ps:soa(@P)
+  local 1 c:soa(@P)
+  local 2 s:soa(@P)
+  local 3 $c:soa(@P)
+  local 4 $i:int
+  local 5 p:@P
+  block
+    let 0 ps
+      array :soa(@P)
+    expr
+      builtin push :void
+        local 0 ps :soa(@P)
+        new P :@P
+          int 3 :int
+    expr
+      builtin push :void
+        local 0 ps :soa(@P)
+        new P :@P
+          int 4 :int
+    let 1 c
+      local 0 ps :soa(@P)
+    let 2 s
+      slice [lo:hi] :soa(@P)
+        local 0 ps :soa(@P)
+        int 0 :int
+        int 1 :int
+    if
+      bin == :bool
+        local 0 ps :soa(@P)
+        local 1 c :soa(@P)
+      block
+        expr
+          builtin println :void
+            str "copied" :string
+      block
+    if
+      bin != :bool
+        local 0 ps :soa(@P)
+        local 2 s :soa(@P)
+      block
+        expr
+          builtin println :void
+            str "slice differs" :string
+      block
+    block
+      let 3 $c
+        local 0 ps :soa(@P)
+      let 4 $i
+        int 0 :int
+      loop
+        bin < :bool
+          local 4 $i :int
+          builtin len :int
+            local 3 $c :soa(@P)
+        block
+          let 5 p
+            index :@P
+              local 3 $c :soa(@P)
+              local 4 $i :int
+          expr
+            builtin push :void
+              local 0 ps :soa(@P)
+              local 5 p :@P
+        block
+          set
+            local 4 $i :int
+            bin + :int
+              local 4 $i :int
+              int 1 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            bin + :string
+              bin + :string
+                builtin str :string
+                  call sum :int
+                    local 1 c :soa(@P)
+                str " " :string
+              builtin str :string
+                builtin len :int
+                  local 2 s :soa(@P)
+            str " " :string
+          builtin str :string
+            builtin len :int
+              local 0 ps :soa(@P)

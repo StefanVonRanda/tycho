@@ -1,0 +1,34 @@
+struct Box$int v:int
+fn main() -> void
+  local 0 xs:soa(@Box$int)
+  block
+    let 0 xs
+      array :soa(@Box$int)
+    expr
+      builtin push :void
+        local 0 xs :soa(@Box$int)
+        new Box$int :@Box$int
+          int 7 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              call count$int :int
+                local 0 xs :soa(@Box$int)
+            str " " :string
+          builtin str :string
+            call head$int :int
+              local 0 xs :soa(@Box$int)
+fn count$int(s:soa(@Box$int)) -> int
+  block
+    return
+      builtin len :int
+        local 0 s :soa(@Box$int)
+fn head$int(s:soa(@Box$int)) -> int
+  block
+    return
+      field 0 v :int
+        index :@Box$int
+          local 0 s :soa(@Box$int)
+          int 0 :int
