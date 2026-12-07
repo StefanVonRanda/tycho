@@ -1,0 +1,17 @@
+# A lambda: CLOSURE over the values it reads from the enclosing frame (an int and
+# a string), one escaping a function it was built in, one capturing through a
+# nested lambda, and one with no captures at all.
+fn add(k: int) -> fn(int) -> int:
+    return fn(x: int) -> int: x + k
+
+fn main():
+    n := 10
+    s := "ab"
+    f := fn(x: int) -> int: x + n + len(s)
+    println(str(f(1)))
+    g := add(2)
+    println(str(g(3)))
+    h := fn(d: int) -> int: (fn(e: int) -> int: d + e)(3)
+    println(str(h(5)))
+    c := fn(x: int) -> int: x - 1
+    println(str(c(9)))

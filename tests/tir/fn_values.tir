@@ -1,0 +1,63 @@
+struct Op f:fun(int,int)
+fn inc(x:int) -> int
+  block
+    return
+      bin + :int
+        local 0 x :int
+        int 1 :int
+fn apply(g:fun(int,int), x:int) -> int
+  block
+    return
+      callval :int
+        local 0 g :fun(int,int)
+        local 1 x :int
+fn main() -> void
+  local 0 f:fun(int,int)
+  local 1 m:map(string,fun(int,int))
+  local 2 o:@Op
+  local 3 z:fun(int)
+  block
+    let 0 f
+      fnval inc :fun(int,int)
+    expr
+      builtin println :void
+        builtin str :string
+          call apply :int
+            local 0 f :fun(int,int)
+            int 1 :int
+    let 1 m
+      maplit :map(string,fun(int,int))
+    set
+      index :fun(int,int)
+        local 1 m :map(string,fun(int,int))
+        str "inc" :string
+      fnval inc :fun(int,int)
+    expr
+      builtin println :void
+        builtin str :string
+          callval :int
+            index :fun(int,int)
+              local 1 m :map(string,fun(int,int))
+              str "inc" :string
+            int 2 :int
+    let 2 o
+      new Op :@Op
+        fnval inc :fun(int,int)
+    expr
+      builtin println :void
+        builtin str :string
+          callval :int
+            field 0 f :fun(int,int)
+              local 2 o :@Op
+            int 3 :int
+    let 3 z
+      closure __lam0 :fun(int)
+    expr
+      builtin println :void
+        builtin str :string
+          callval :int
+            local 3 z :fun(int)
+fn __lam0() -> int
+  block
+    return
+      int 7 :int

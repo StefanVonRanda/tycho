@@ -1,0 +1,21 @@
+# A function value: a declared function taken as a value (FNVAL), carried in a
+# local, a parameter, a map and a struct field, and called through each (CALLVAL).
+fn inc(x: int) -> int:
+    return x + 1
+
+struct Op:
+    f: fn(int) -> int
+
+fn apply(g: fn(int) -> int, x: int) -> int:
+    return g(x)
+
+fn main():
+    f := inc
+    println(str(apply(f, 1)))
+    m := []string: fn(int) -> int
+    m["inc"] = inc
+    println(str(m["inc"](2)))
+    o := Op(inc)
+    println(str(o.f(3)))
+    z := fn() -> int: 7
+    println(str(z()))
