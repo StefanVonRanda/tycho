@@ -296,4 +296,107 @@ fi
 grep -Fqx "tychoc: --entry: missing name (want a C identifier)" "$T/miss.err" \
     || { cat "$T/miss.err"; fail "--entry missing-name message changed"; }
 
-echo "freestanding-check: ok (raw _start, no libc, entry/exit/output verified)"
+# 6. --entry-section: the attribute is a placement request. The default linker
+# script folds `.text.*` input sections into `.text`, so the proof is the
+# OBJECT: its section list carries .text.boot and the symbol is filed there.
+cat >"$T/pod.ty" <<'TY'
+struct BootInfo:
+    magic: u32
+    argc: int
+
+fn tycho_probe(info: BootInfo):
+    println("magic=" + str(info.magic) + " argc=" + str(info.argc))
+
+fn main():
+    pass
+TY
+
+"$TYCHOC" "$T/pod.ty" --entry tycho_probe --entry-section .text.boot --emit-c \
+    -o "$T/sec" >/dev/null 2>"$T/sec.err" \
+    || { cat "$T/sec.err"; fail "--entry-section did not emit"; }
+cc -O1 -fno-lto -ffunction-sections -fwrapv -ffp-contract=off -pthread -Icorelib \
+    -c "$T/sec.c" -o "$T/sec.o" || fail "entry-section unit did not compile"
+objdump -t "$T/sec.o" | grep -qE '\.text\.boot[[:space:]]+[0-9a-f]+ tycho_probe$' \
+    || { objdump -t "$T/sec.o" | grep tycho_probe; fail "entry is not in .text.boot"; }
+objdump -h "$T/sec.o" | grep -q '\.text\.boot' \
+    || { objdump -h "$T/sec.o"; fail "no .text.boot section in the object"; }
+# The same flag with no --entry places the default main, and is legal there too.
+"$TYCHOC" "$T/pod.ty" --entry-section .text.boot --emit-c -o "$T/msec" >/dev/null \
+    || fail "--entry-section without --entry did not emit"
+cc -O1 -fno-lto -ffunction-sections -fwrapv -ffp-contract=off -pthread -Icorelib \
+    -c "$T/msec.c" -o "$T/msec.o" || fail "main-section unit did not compile"
+objdump -t "$T/msec.o" | grep -qE '\.text\.boot[[:space:]]+[0-9a-f]+ main$' \
+    || fail "--entry-section did not place main"
+objdump -h "$T/msec.o" | grep -q '\.text\.boot' \
+    || fail "no .text.boot section for main"
+
+# 7. A one-parameter entry carries its value BY VALUE: the shim's _start builds
+# the struct and calls the entry, and the program prints the fields it received.
+sed -e 's|^extern int tycho_probe(void);$|typedef struct { unsigned int magic; long long argc; } S_BootInfo;\nextern int tycho_probe(S_BootInfo);|' \
+    -e 's|^    _exit(tycho_probe());$|    S_BootInfo bi;\n    bi.magic = 7u; bi.argc = 3;\n    _exit(tycho_probe(bi));|' \
+    "$T/shim.c" >"$T/shim_pod.c"
+TYCHO_CFLAGS="-fno-lto" "$TYCHOC" "$T/pod.ty" --entry tycho_probe --freestanding \
+    --shim "$T/shim_pod.c" -o "$T/pod" >"$T/pod.log" 2>&1 \
+    || { cat "$T/pod.log"; fail "POD entry did not build"; }
+pod_out="$("$T/pod" 2>"$T/pod.err")" || { cat "$T/pod.err"; fail "POD entry failed"; }
+[ "$pod_out" = "magic=7 argc=3" ] || fail "POD entry printed '$pod_out'"
+
+# 8. An int parameter, and an int return mirrored as the C entry's status: the
+# shim exits with what the entry returned, so 42 in must come back as 43 out.
+cat >"$T/int.ty" <<'TY'
+fn tycho_int_entry(n: int) -> int:
+    println("int entry " + str(n))
+    return n + 1
+
+fn main():
+    pass
+TY
+sed -e 's|^extern int tycho_probe(void);$|extern int tycho_int_entry(long long);|' \
+    -e 's|^    _exit(tycho_probe());$|    _exit(tycho_int_entry(42));|' \
+    "$T/shim.c" >"$T/shim_int.c"
+TYCHO_CFLAGS="-fno-lto" "$TYCHOC" "$T/int.ty" --entry tycho_int_entry --freestanding \
+    --shim "$T/shim_int.c" -o "$T/int" >"$T/int.log" 2>&1 \
+    || { cat "$T/int.log"; fail "int entry did not build"; }
+irc=0
+int_out="$("$T/int" 2>"$T/int.err")" || irc=$?
+[ "$irc" -eq 43 ] || { cat "$T/int.err"; fail "int entry exited $irc, not 43"; }
+[ "$int_out" = "int entry 42" ] || fail "int entry printed '$int_out'"
+nm "$T/int" | grep -q ' T tycho_int_entry$' || fail "int entry symbol missing"
+
+# 9. Refusals, each with its exact message.
+cat >"$T/refuse.ty" <<'TY'
+fn tycho_ptr(s: string):
+    println(s)
+
+fn tycho_two(a: int, b: int):
+    println(str(a + b))
+
+fn main():
+    pass
+TY
+
+if "$TYCHOC" "$T/refuse.ty" --entry tycho_ptr --emit-c >"$T/r1.out" 2>"$T/r1.err"; then
+    fail "--entry accepted a pointer parameter"
+fi
+grep -Fqx "tychoc: --entry: 'tycho_ptr' parameter 's' has type 'string', which cannot cross the entry by value (only a scalar or a plain scalar-field struct does; a pointer is opaque in Tycho: it could be passed but never read)" \
+    "$T/r1.err" || { cat "$T/r1.err"; fail "pointer-parameter message changed"; }
+
+if "$TYCHOC" "$T/refuse.ty" --entry tycho_two --emit-c >"$T/r2.out" 2>"$T/r2.err"; then
+    fail "--entry accepted a two-parameter function"
+fi
+grep -Fqx "tychoc: --entry: 'tycho_two' takes 2 parameters (an entry takes at most one)" \
+    "$T/r2.err" || { cat "$T/r2.err"; fail "two-parameter message changed"; }
+
+if "$TYCHOC" "$T/probe.ty" --entry-section '.text boot' -o "$T/r3" >"$T/r3.out" 2>"$T/r3.err"; then
+    fail "--entry-section accepted an illegal name"
+fi
+grep -Fqx "tychoc: --entry-section: '.text boot' is not a section name (want [A-Za-z0-9._-]+)" \
+    "$T/r3.err" || { cat "$T/r3.err"; fail "section-name message changed"; }
+
+if "$TYCHOC" "$T/probe.ty" --entry-section >"$T/r4.out" 2>"$T/r4.err"; then
+    fail "--entry-section with no name was accepted"
+fi
+grep -Fqx "tychoc: --entry-section: missing name (want a section name)" "$T/r4.err" \
+    || { cat "$T/r4.err"; fail "--entry-section missing-name message changed"; }
+
+echo "freestanding-check: ok (raw _start, no libc, entry/exit/output, section and argument entry verified)"
