@@ -1,0 +1,79 @@
+fn ramp() -> fix(4,int)
+  local 0 r:fix(4,int)
+  block
+    let 0 r
+      array :fix(4,int)
+        int 0 :int
+        int 0 :int
+        int 0 :int
+        int 0 :int
+    set
+      index :int
+        local 0 r :fix(4,int)
+        int 1 :int
+      int 9 :int
+    return
+      local 0 r :fix(4,int)
+fn main() -> void
+  local 0 v:fix(3,int)
+  local 1 t:int
+  local 2 $c:fix(3,int)
+  local 3 $i:int
+  local 4 x:int
+  block
+    let 0 v
+      array :fix(3,int)
+        int 10 :int
+        int 20 :int
+        int 30 :int
+    set
+      local 0 v :fix(3,int)
+      array :fix(3,int)
+        int 1 :int
+        int 2 :int
+        int 3 :int
+    let 1 t
+      int 0 :int
+    block
+      let 2 $c
+        local 0 v :fix(3,int)
+      let 3 $i
+        int 0 :int
+      loop
+        bin < :bool
+          local 3 $i :int
+          builtin len :int
+            local 2 $c :fix(3,int)
+        block
+          let 4 x
+            index :int
+              local 2 $c :fix(3,int)
+              local 3 $i :int
+          set
+            local 1 t :int
+            bin + :int
+              local 1 t :int
+              local 4 x :int
+        block
+          set
+            local 3 $i :int
+            bin + :int
+              local 3 $i :int
+              int 1 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            bin + :string
+              bin + :string
+                builtin str :string
+                  local 1 t :int
+                str " " :string
+              builtin str :string
+                index :int
+                  local 0 v :fix(3,int)
+                  int 2 :int
+            str " " :string
+          builtin str :string
+            builtin len :int
+              call ramp :fix(4,int)

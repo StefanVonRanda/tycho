@@ -1,0 +1,34 @@
+fn main() -> void
+  local 0 b:bytes
+  local 1 c:int
+  block
+    let 0 b
+      builtin to_bytes :bytes
+        str "AB" :string
+    set
+      local 0 b :bytes
+      bin + :bytes
+        local 0 b :bytes
+        builtin to_bytes :bytes
+          str "C" :string
+    let 1 c
+      index :int
+        local 0 b :bytes
+        int 1 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              builtin len :int
+                local 0 b :bytes
+            str " " :string
+          builtin str :string
+            local 1 c :int
+    expr
+      builtin println :void
+        builtin to_str :string
+          slice [lo:hi] :bytes
+            local 0 b :bytes
+            int 0 :int
+            int 2 :int

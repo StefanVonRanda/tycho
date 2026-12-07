@@ -1,0 +1,6 @@
+fn main():
+    b := to_bytes("AB")
+    b = b + to_bytes("C")
+    c := b[1]
+    println(str(len(b)) + " " + str(c))
+    println(to_str(b[0:2]))

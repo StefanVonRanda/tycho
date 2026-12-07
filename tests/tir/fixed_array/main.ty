@@ -1,0 +1,14 @@
+const W = 4
+
+fn ramp() -> [W]int:
+    r: [W]int = [0, 0, 0, 0]
+    r[1] = 9
+    return r
+
+fn main():
+    v: [3]int = [10, 20, 30]
+    v = [1, 2, 3]
+    t := 0
+    for x in v:
+        t = t + x
+    println(str(t) + " " + str(v[2]) + " " + str(len(ramp())))

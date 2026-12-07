@@ -1,0 +1,88 @@
+fn sum(xs:arr(int)) -> int
+  local 1 t:int
+  local 2 i:int
+  block
+    let 1 t
+      int 0 :int
+    block
+      let 2 i
+        int 0 :int
+      loop
+        bin < :bool
+          local 2 i :int
+          builtin len :int
+            local 0 xs :arr(int)
+        block
+          set
+            local 1 t :int
+            bin + :int
+              local 1 t :int
+              index :int
+                local 0 xs :arr(int)
+                local 2 i :int
+        block
+          set
+            local 2 i :int
+            bin + :int
+              local 2 i :int
+              int 1 :int
+    return
+      local 1 t :int
+fn main() -> void
+  local 0 xs:arr(int)
+  local 1 s:string
+  local 2 b:bytes
+  block
+    let 0 xs
+      array :arr(int)
+        int 10 :int
+        int 20 :int
+        int 30 :int
+        int 40 :int
+    expr
+      builtin println :void
+        builtin str :string
+          call sum :int
+            slice [lo:hi] :arr(int)
+              local 0 xs :arr(int)
+              int 1 :int
+              int 3 :int
+    expr
+      builtin println :void
+        builtin str :string
+          call sum :int
+            slice [lo:] :arr(int)
+              local 0 xs :arr(int)
+              int 2 :int
+    expr
+      builtin println :void
+        builtin str :string
+          call sum :int
+            slice [:hi] :arr(int)
+              local 0 xs :arr(int)
+              int 2 :int
+    expr
+      builtin println :void
+        builtin str :string
+          call sum :int
+            slice [:] :arr(int)
+              local 0 xs :arr(int)
+    let 1 s
+      str "abcd" :string
+    let 2 b
+      builtin to_bytes :bytes
+        local 1 s :string
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            slice [lo:hi] :string
+              local 1 s :string
+              int 1 :int
+              int 3 :int
+            str " " :string
+          builtin str :string
+            builtin len :int
+              slice [lo:] :bytes
+                local 2 b :bytes
+                int 1 :int
