@@ -56,12 +56,13 @@ fn _read_runtime(path: string, argv0: string) -> string:
 # detection -- so emit is handed every file with the package prefix the loader
 # gave it, and mangles against that (src/tychoc.c@pkg_prefix_for).
 # An empty `out_c` is stdout -- `--emit-c` with no -o, as ./tychoc does it.
-fn emit_to(p: types.Program, runtime_path: string, argv0: string, out_c: string, dbgf: string, entry: string):
+fn emit_to(p: types.Program, sigs: [types.FSig], runtime_path: string, argv0: string, out_c: string, dbgf: string, entry: string):
     if len(out_c) > 0:
         write_runtime(runtime_path, argv0, out_c)
     # The loaded graph already owns the units and their file metadata. Passing
     # it read-only avoids a second complete AST in a parallel-array adapter.
-    prog := emit.program_in(p, dbgf, entry)
+    # The checker's signatures travel with it: they are the extern ABI record.
+    prog := emit.program_in(p, sigs, dbgf, entry)
     if len(out_c) == 0:
         print(_read_runtime(runtime_path, argv0) + prog)
         return
@@ -73,7 +74,7 @@ fn emit_to(p: types.Program, runtime_path: string, argv0: string, out_c: string,
 # Refuse what the front end refuses, before emitting anything. Until Phase 7d
 # this ran lex -> parse -> emit and never called resolve or check, so 120 of the
 # 337 reject fixtures compiled to C in silence while `--typecheck` refused them.
-fn check_into(src_path: string, argv0: string, p: inout types.Program, tgt: string):
+fn check_into(src_path: string, argv0: string, p: inout types.Program, tgt: string) -> [types.FSig]:
     types.load_into(src_path, argv0, &p)
     rs := types.resolve(p)
     # Warnings come FIRST, even on a build that dies: ./tychoc writes each one
@@ -102,7 +103,7 @@ fn check_into(src_path: string, argv0: string, p: inout types.Program, tgt: stri
         eprint(out2)
         exit(1)
     _drain_late(rs)
-    return
+    return cs.sg
 
 # `declared and not used` / `imported and not used` are FATAL in src/tychoc.c,
 # but only once resolution AND type checking have both got to the end
@@ -298,13 +299,13 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     c_path := base + ".c"
     _guard_c(c_path)
     p := types.Program([]types.File, "", "", "", "")
-    check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
     # -g: a non-empty marker turns on #line; the emitter names the file that
     # owns each statement from cs.fpath[cs.cf].
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
-    emit_to(p, runtime_path, argv0, c_path, dbgf, entry)
+    emit_to(p, sigs, runtime_path, argv0, c_path, dbgf, entry)
     # -O2 and -fno-semantic-interposition were measured here and neither pays:
     # compiling compiler/main.ty is 1181.3e6 Ir at -O2 against 1051.3e6 at -O3,
     # and -fno-semantic-interposition moves nothing (one static TU, nothing to
@@ -511,18 +512,18 @@ fn print_deps(src_path: string, argv0: string):
 fn compile(src_path: string, runtime_path: string, out_c: string, argv0: string, dbg: bool, tgt: string, nat: bool, entry: string):
     _check_entry(entry)
     p := types.Program([]types.File, "", "", "", "")
-    check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
-    emit_to(p, runtime_path, argv0, out_c, dbgf, entry)
+    emit_to(p, sigs, runtime_path, argv0, out_c, dbgf, entry)
 
 # --bounds-report: check and emit exactly as a build does, then print which
 # array index sites kept their bounds check and which the emitter elided.
 fn bounds_report(src_path: string, argv0: string, tgt: string, nat: bool):
     p := types.Program([]types.File, "", "", "", "")
-    check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
-    print(emit.bounds_report(p))
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    print(emit.bounds_report(p, sigs))
 
 # --- --dump-tokens ----------------------------------------------------------
 # The lexer's own gate. One line per token so a disagreement names a position

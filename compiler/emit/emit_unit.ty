@@ -58,6 +58,14 @@ fn _collect_nt(cs: inout C):
             cs.ntu[i] = _ty(&cs, cs.ntt[i])
     cs.cf = save
 
+# The checker spells a declared type "@name"; this backend spells a struct
+# "S~name". The only ABI slot read here that can name a declared type is an
+# `out=` payload, which the checker has already restricted to a POD struct.
+fn _abity(cs: inout C, t: string) -> string:
+    if len(t) > 0 and t[0] == 64:
+        return "S~" + t[1:]
+    return t
+
 fn _collect2(cs: inout C, u: ast.Unit):
     p := _pfx(&cs)
     for i := 0; i < len(u.structs); i += 1:
@@ -85,14 +93,51 @@ fn _collect2(cs: inout C, u: ast.Unit):
     for f in u.fns:
         if len(f.typarams) > 0:
             continue
-        if f.is_extern:
-            push(cs.exn, f.name)
+        nmf := p + f.name
         pn := []string
         pt := []string
         pio := []bool
         psk := []bool
         psz := []string
         pv := false
+        if f.is_extern:
+            # The ABI is the CHECKER's record (types.FSig): the adapter, the raw
+            # return, the hidden out slot and each parameter's mode are read
+            # from it, never decided a second time from the declaration. What
+            # stays here is the C spelling of each type.
+            push(cs.exn, f.name)
+            nmf = f.name
+            xi := -1
+            if nmf in cs.xsi:
+                xi = cs.xsi[nmf]
+            if xi < 0:
+                _bad("internal error: no signature for extern '" + nmf + "'")
+            s := cs.xsg[xi]
+            k := 0
+            for pp in f.params:
+                if pp.is_out:
+                    continue
+                if len(pp.ty) == 0:
+                    _bad("untyped parameter on '" + f.name + "'")
+                one := _ty(&cs, pp.ty[0])
+                md := s.pflags[k]
+                if md == "var":
+                    pv = true
+                    one = "[" + one + "]"
+                push(pt, one)
+                push(pio, md == "inout")
+                push(psk, md == "sink")
+                push(psz, _sizep_of(pp.ty))
+                k = k + 1
+            if k != len(s.ptypes):
+                _bad("internal error: extern '" + nmf + "' parameter count disagrees with its signature")
+            rt := _tyo(&cs, f.ret)
+            rret := rt
+            if s.err == "neg":
+                rret = s.rawret
+            push(cs.fds, FD(nmf, s.pnames, pt, pio, psk, pv, rt, psz,
+                s.err, rret, s.opos, _abity(&cs, s.outt)))
+            continue
         opos := -1
         oret := ""
         for pp in f.params:
@@ -112,25 +157,7 @@ fn _collect2(cs: inout C, u: ast.Unit):
             push(pio, pp.is_inout)
             push(psk, pp.is_sink)
             push(psz, _sizep_of(pp.ty))
-        nmf := p + f.name
-        if f.is_extern:
-            nmf = f.name
-        err := ""
-        rret := ""
-        if f.is_extern and len(f.err) > 0 and len(f.ret) == 1:
-            # err=neg's raw return is the Result's Ok payload, taken off the AST
-            # before it is encoded away; with `out=` the Ok payload crosses as
-            # the hidden pointer instead and the raw return is E alone.
-            match f.ret[0]:
-                ast.TName(q, n, ta):
-                    if len(q) == 0 and n == "Result" and len(ta) == 2:
-                        rret = _ty(&cs, ta[0])
-                        if opos >= 0:
-                            oret = rret
-                            rret = _ty(&cs, ta[1])
-                _: pass
-            err = f.err
-        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, err, rret, opos, oret))
+        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, "", "", opos, oret))
     for c in u.consts:
         cc, ct := _ex(&cs, c.value)
         push(cs.cnames, p + c.name)
@@ -684,15 +711,18 @@ fn _nested_unit(u: ast.Unit, vs: [string: bool]) -> bool:
             return true
     return false
 
-fn program_in(program: types.Program, dbgf: string, entry_name: string) -> string:
-    return _program(program, dbgf, false, entry_name)
+fn program_in(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string) -> string:
+    return _program(program, sigs, dbgf, false, entry_name)
 
 # `tychoc --bounds-report`: emit as usual, return the bounds report instead of C.
-fn bounds_report(program: types.Program) -> string:
-    return _program(program, "", true, "")
+fn bounds_report(program: types.Program, sigs: [types.FSig]) -> string:
+    return _program(program, sigs, "", true, "")
 
-fn _program(program: types.Program, dbgf: string, brep: bool, entry_name: string) -> string:
+fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, entry_name: string) -> string:
     cs := _new()
+    cs.xsg = sigs
+    for i := 0; i < len(sigs); i += 1:
+        cs.xsi[sigs[i].name] = i
     cs.dbgfile = dbgf
     cs.trecon = len(getenv("TYCHO_TYPEAGREE")) > 0
     cs.brep_on = brep
