@@ -7,15 +7,22 @@ package tir
 # bytecode compiler is the first consumer.
 #
 # Types are the checker's encoding (compiler/types/tcheck.ty): int float bool
-# string, arr(T), @Name for a declared struct. A statement's ty is "".
+# string char, the sized scalars u8 u16 u32 u64 i8 i16 i32 i64 and f32,
+# arr(T), opt(T), res(T,E), @Name for a declared struct or enum. A statement's
+# ty is "".
 #
-# The script subset: int, float, bool and string scalars; structs; enums (with
-# payloads; not generic); arrays; functions (with inout parameters);
-# if/elif/else, `for cond`, three-clause `for`, `for x in array`,
-# break/continue/return; `match` on an enum, int, char or bool and `x is V`
-# (lowered to tests of TAG and literals: no match node); calls to user
-# functions and to the builtins. Anything else is refused by name, never
-# lowered wrongly.
+# The script subset: the scalars above; structs; enums (with payloads; not
+# generic); arrays; functions (with inout parameters); if/elif/else,
+# `for cond`, three-clause `for`, `for x in array`, break/continue/return;
+# `match` on an enum, int, char or bool and `x is V` (lowered to tests of TAG
+# and literals: no match node); calls to user functions and to the builtins.
+# Anything else is refused by name, never lowered wrongly.
+#
+# opt(T) and res(T,E) are SHAPES, not declarations: as with arr(T) no Enum
+# stands behind them, and the encoding fixes both tag and payload order --
+# opt(T) is None (tag 0, no payload) then Some(T) (tag 1); res(T,E) is Ok(T)
+# (tag 0) then Err(E) (tag 1), and Ok() carries nothing when T is void. A
+# VARIANT of one of these names the shape itself in s and needs no declaration.
 
 # Expressions
 const INT = 1                 # i: the value (a char literal is an INT)

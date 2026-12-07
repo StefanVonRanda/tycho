@@ -567,6 +567,60 @@ fn _lw_mkvariant(cs: inout C, lw: inout Lw, l: int, mv: string, args: [ast.Expr]
         push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], w), w))
     return n
 
+fn _lw_value_ok(cs: inout C, t: string) -> bool:
+    if _lw_scalar_ok(t) or _head(_base(&cs, t)) == "arr":
+        return true
+    if _lw_shape(t):
+        ok := true
+        for a in _targs(t):
+            if not _lw_value_ok(&cs, a):
+                ok = false
+        return ok
+    ti := _tdecl(&cs, t)
+    return ti >= 0 and _lw_typedecl_ok(&cs, ti)
+
+# Is `t` one of the checker's built-in shapes, `opt(T)` or `res(T,E)`, with no
+# part of it still unknown?
+fn _lw_shape(t: string) -> bool:
+    h := _head(t)
+    if h != "opt" and h != "res":
+        return false
+    for a in _targs(t):
+        if not known(a):
+            return false
+    return true
+
+# Option and Result are shapes, not declared enums, so -- as with arr(T) -- no
+# Enum declaration stands behind them: `opt(T)` is None (tag 0, no payload) then
+# Some(T) (tag 1), `res(T,E)` is Ok(T) (tag 0) then Err(E) (tag 1), and Ok()
+# carries nothing when T is void. A VARIANT whose s is the shape names it.
+fn _lw_shape_pay(t: string, vname: string) -> [string]:
+    a := _targs(t)
+    if _head(t) == "opt":
+        if vname == "Some" and len(a) > 0:
+            return [a[0]]
+        return []string
+    if vname == "Ok" and len(a) > 0 and a[0] != "void":
+        return [a[0]]
+    if vname == "Err" and len(a) > 1:
+        return [a[1]]
+    return []string
+
+fn _lw_shape_variant(cs: inout C, lw: inout Lw, l: int, t: string, vname: string, args: [ast.Expr]) -> tir.Node:
+    tag := 1
+    if vname == "None" or vname == "Ok":
+        tag = 0
+    n := tir.node(tir.VARIANT, t, l)
+    n.s = t
+    n.i = tag
+    pay := _lw_shape_pay(t, vname)
+    for i := 0; i < len(args); i += 1:
+        w := "?"
+        if i < len(pay):
+            w = pay[i]
+        push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], w), w))
+    return n
+
 # What may cross to the host: a scalar, a string, or a struct of int, float
 # and bool fields (a record the host copies field by field: a script VM's
 # entity fields).
@@ -583,8 +637,11 @@ fn _lw_cross_ok(cs: C, t: string) -> bool:
             return false
     return true
 
+# The scalars the IR names outright: the checker's `_is_int` (int and the
+# sized ints), the two floats, and bool/char/string/void.
 fn _lw_scalar_ok(t: string) -> bool:
-    return t == "int" or t == "float" or t == "bool" or t == "string" or t == "void"
+    return _is_int(t) or t == "float" or t == "f32" or t == "bool" or
+        t == "char" or t == "string" or t == "void"
 
 # Lowers an expression whose context expects `want` ("?" for none).
 fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
@@ -610,25 +667,42 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
         _: pass
     t := _ex2(&cs, e, want)
     cs.line = l
+    # The checker types `Ok(v)` as `res(T,?)` and `Err(e)` as `res(?,E)`: only
+    # the context writes the other half down. Complete it from `want`, which is
+    # the same rule the C emitter's _is_resT unifies by; with no context to
+    # complete it, the value is refused by its family name, as before.
+    th := _head(t)
+    if (th == "opt" or th == "res") and not known(t):
+        if _lw_shape(want) and _head(want) == th:
+            t = want
+        elif th == "opt":
+            _lw_err(&cs, &lw, l, "an Option")
+            return _lw_int(0, l)
+        else:
+            _lw_err(&cs, &lw, l, "a Result")
+            return _lw_int(0, l)
     if not known(t):
         _lw_err(&cs, &lw, l, "an expression the checker could not type")
         return tir.node(tir.INT, "int", l)
-    h := _head(_base(&cs, t))
-    if not _lw_scalar_ok(t) and h != "arr" and _tdecl(&cs, t) < 0:
-        _lw_err(&cs, &lw, l, "a value of type " + _show(&cs, t))
-    elif _tdecl(&cs, t) >= 0 and not _lw_typedecl_ok(&cs, _tdecl(&cs, t)):
-        _lw_err(&cs, &lw, l, "a value of " + cs.tds[_tdecl(&cs, t)].kind + " type " + _show(&cs, t))
+    if not _lw_value_ok(&cs, t):
+        ti := _tdecl(&cs, t)
+        if ti >= 0:
+            _lw_err(&cs, &lw, l, "a value of " + cs.tds[ti].kind + " type " + _show(&cs, t))
+        else:
+            _lw_err(&cs, &lw, l, "a value of type " + _show(&cs, t))
     match e:
         ast.IntLit(l2, v):
             n := tir.node(tir.INT, "int", l)
             n.i = v
             return _lw_conv(n, t)
         ast.CharLit(l2, v):
-            return _lw_int(v, l)
+            n := tir.node(tir.INT, "char", l)
+            n.i = v
+            return _lw_conv(n, t)
         ast.FloatLit(l2, v):
             n := tir.node(tir.FLOAT, "float", l)
             n.f = v
-            return n
+            return _lw_conv(n, t)
         ast.BoolLit(l2, v):
             n := tir.node(tir.BOOL, "bool", l)
             if v:
@@ -638,6 +712,14 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             n := tir.node(tir.STR, "string", l)
             n.s = v
             return n
+        ast.SomeE(l2, k):
+            return _lw_shape_variant(&cs, &lw, l, t, "Some", k)
+        ast.NoneE(l2):
+            return _lw_shape_variant(&cs, &lw, l, t, "None", []ast.Expr)
+        ast.OkE(l2, k):
+            return _lw_shape_variant(&cs, &lw, l, t, "Ok", k)
+        ast.ErrE(l2, k):
+            return _lw_shape_variant(&cs, &lw, l, t, "Err", k)
         ast.Name(l2, nm):
             slot := _lw_slot(lw, nm)
             if slot >= 0:
@@ -759,10 +841,6 @@ fn _expr_kind(e: ast.Expr) -> string:
         ast.Lambda(l, p, r, b): return "a lambda"
         ast.MapLit(l, k): return "a map"
         ast.EmptyMap(l, t): return "a map"
-        ast.SomeE(l, k): return "an Option"
-        ast.NoneE(l): return "an Option"
-        ast.OkE(l, k): return "a Result"
-        ast.ErrE(l, k): return "a Result"
         ast.OrRet(l, b, k): return "`or_return`/`or_else`"
         ast.SpawnE(l, k): return "`spawn`"
         ast.ChanE(l, t, k): return "a channel"
