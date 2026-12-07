@@ -1,0 +1,388 @@
+package main
+
+import "core:arrays"
+import "core:io"
+import "core:json"
+import "core:os"
+import "core:strings"
+
+# The host's word sizes, probed from clang itself. Never assumed: a type map
+# with a wrong width does not fail loudly, it reads the wrong bytes.
+struct Wid:
+    long_bytes: int
+    size_bytes: int
+    ptr_bytes: int
+
+struct Opts:
+    lib: string
+    out: string
+    adapters: bool
+    includes: [string]
+    header: string
+
+const USAGE = "usage: tycho-bindgen --lib NAME [-I dir]... [-o out.ty] [--adapters] HEADER"
+
+fn fail(msg: string):
+    eprint("tycho-bindgen: " + msg + "\n")
+    exit(2)
+
+# Single-quote for the shell, so a path with spaces reaches clang as one argv.
+fn shq(s: string) -> string:
+    return "'" + strings.replace(s, "'", "'\\''") + "'"
+
+fn parse_args() -> Opts:
+    av := args()
+    o := Opts("", "", false, []string, "")
+    seen: [string] = []
+    i := 1
+    for i < len(av):
+        a := av[i]
+        if a == "--adapters":
+            o.adapters = true
+        elif a == "--lib" or a == "-o" or a == "-I":
+            if i + 1 >= len(av):
+                fail(a + " needs a value")
+            i += 1
+            v := av[i]
+            if a == "--lib":
+                o.lib = v
+            elif a == "-o":
+                o.out = v
+            else:
+                push(o.includes, v)
+        elif strings.starts_with(a, "--lib="):
+            o.lib = a[6:len(a)]
+        elif strings.starts_with(a, "-I") and len(a) > 2:
+            push(o.includes, a[2:len(a)])
+        elif len(a) > 0 and a[0] == 45:
+            fail("unknown option: " + a + "\n" + USAGE)
+        else:
+            push(seen, a)
+        i += 1
+    if o.lib == "":
+        fail("--lib NAME is required\n" + USAGE)
+    if len(seen) != 1:
+        fail("exactly one HEADER is required\n" + USAGE)
+    o.header = seen[0]
+    return o
+
+# One preprocess run answers every width question. `-` reads stdin, which is
+# /dev/null here: only the predefined macros are wanted.
+fn host_widths() -> Wid:
+    r := os.run("clang -dM -E - </dev/null")
+    if r.code != 0:
+        fail("clang -dM -E failed (is clang installed?)")
+    w := Wid(0, 0, 0)
+    for line in split(r.out, "\n"):
+        # `#define __SIZEOF_LONG__ 8` -- fields split on whitespace.
+        f := split(strings.trim(line), " ")
+        if len(f) < 3:
+            continue
+        v := 0
+        match strings.parse_int(f[2]):
+            Ok(n): v = n
+            _: continue
+        if f[1] == "__SIZEOF_LONG__":
+            w.long_bytes = v
+        elif f[1] == "__SIZEOF_SIZE_T__":
+            w.size_bytes = v
+        elif f[1] == "__SIZEOF_POINTER__":
+            w.ptr_bytes = v
+    if w.long_bytes == 0 or w.size_bytes == 0 or w.ptr_bytes == 0:
+        fail("clang did not report __SIZEOF_LONG__/__SIZEOF_SIZE_T__/__SIZEOF_POINTER__")
+    return w
+
+# JSON of the header's AST, in a temp file so the (large) text never crosses a
+# pipe. Caller deletes it.
+fn dump_ast(o: Opts) -> string:
+    tmp := ""
+    match os.create_temp_file("tycho-bindgen"):
+        Some(p): tmp = p
+        None: fail("cannot create a temp file")
+    cmd := "clang -Xclang -ast-dump=json -fsyntax-only"
+    for d in o.includes:
+        cmd = cmd + " -I " + shq(d)
+    cmd = cmd + " " + shq(o.header) + " > " + shq(tmp)
+    if os.system(cmd) != 0:
+        _ := io.remove(tmp)
+        fail("clang could not parse " + o.header)
+    return tmp
+
+fn _norm(raw: string) -> string:
+    keep: [string] = []
+    for t0 in split(strings.trim(raw), " "):
+        if t0 == "const" or t0 == "volatile" or t0 == "restrict" or t0 == "__restrict" or t0 == "__restrict__":
+            continue
+        t := t0
+        if strings.starts_with(t, "*"):          # clang glues a top-level `int *const`
+            for q in ["const", "volatile", "restrict"]:
+                if strings.ends_with(t, q):
+                    t = t[0:len(t) - len(q)]
+        if t == "":
+            continue
+        push(keep, t)
+    return arrays.join(keep, " ")
+
+fn _int_by(n: int, signed: bool) -> string:
+    if n == 1:
+        if signed:
+            return "i8"
+        return "u8"
+    if n == 2:
+        if signed:
+            return "i16"
+        return "u16"
+    if n == 4:
+        if signed:
+            return "i32"
+        return "u32"
+    if signed:
+        return "i64"
+    return "u64"
+
+# THE type table. Widths come from the probe above because they are the HOST's
+# (LP64 here, not everywhere); `known` is the set of structs emitted as Tycho
+# structs, which is what decides `inout S` versus an opaque `ptr`.
+fn map_type(raw: string, w: Wid, known: [string]) -> Result(string, string):
+    t := _norm(raw)
+    if t == "void":
+        return Ok("void")
+    if strings.contains(t, "(*"):
+        return Err("function pointer")
+    if strings.contains(t, "["):
+        return Err("array")
+    if strings.contains(t, "*"):
+        if strings.contains(t, "* *") or strings.contains(t, "**"):
+            return Err("pointer to pointer")
+        base := strings.trim(t[0:len(t) - 1])
+        if base == "char":
+            return Ok("string")
+        if base == "void":
+            return Ok("ptr")
+        if strings.starts_with(base, "struct "):
+            nm := base[7:len(base)]
+            for k in known:
+                if k == nm:
+                    return Ok("inout " + nm)
+            return Ok("ptr")
+        return Err("pointer to " + base)
+    if t == "_Bool" or t == "bool":
+        return Ok("bool")
+    if t == "char" or t == "signed char":
+        return Ok("i8")
+    if t == "unsigned char":
+        return Ok("u8")
+    if t == "short" or t == "short int" or t == "signed short" or t == "signed short int":
+        return Ok("i16")
+    if t == "unsigned short" or t == "unsigned short int":
+        return Ok("u16")
+    if t == "int" or t == "signed" or t == "signed int":
+        return Ok("i32")
+    if t == "unsigned int" or t == "unsigned":
+        return Ok("u32")
+    if t == "long" or t == "long int" or t == "signed long" or t == "signed long int":
+        return Ok(_int_by(w.long_bytes, true))
+    if t == "unsigned long" or t == "unsigned long int":
+        return Ok(_int_by(w.long_bytes, false))
+    if t == "long long" or t == "long long int" or t == "signed long long" or t == "signed long long int":
+        return Ok("i64")
+    if t == "unsigned long long" or t == "unsigned long long int":
+        return Ok("u64")
+    if t == "size_t":
+        return Ok(_int_by(w.size_bytes, false))
+    if t == "ssize_t":
+        return Ok(_int_by(w.size_bytes, true))
+    if t == "ptrdiff_t":
+        return Ok(_int_by(w.ptr_bytes, true))
+    if t == "float":
+        return Ok("f32")
+    if t == "double":
+        return Ok("float")
+    if t == "long double":
+        return Err("long double has no Tycho width")
+    if strings.starts_with(t, "enum "):
+        return Err("enum")
+    if strings.starts_with(t, "union "):
+        return Err("union")
+    if strings.starts_with(t, "struct "):
+        return Err("struct by value")
+    return Err("unmapped C type '" + t + "'")
+
+fn inner(n: json.Json) -> [json.Json]:
+    out: [json.Json] = []
+    xs := json.get(n, "inner")
+    for i := 0; i < json.len_of(xs); i += 1:
+        push(out, json.at(xs, i))
+    return out
+
+fn parse_ast(text: string) -> json.Json:
+    match json.parse_checked(text):
+        Ok(j): return j
+        Err(e):
+            fail("cannot parse clang's AST JSON: " + json.err_str(e))
+            return json.JNull
+
+fn kind_of(n: json.Json) -> string:
+    return json.as_str(json.get(n, "kind"))
+
+fn name_of(n: json.Json) -> string:
+    return json.as_str(json.get(n, "name"))
+
+# clang names `loc.file` only when it CHANGED: the main header's declarations
+# carry none, and a second declaration in an included header carries none either
+# -- but that one has `loc.includedFrom`, which is what tells them apart.
+fn in_header(n: json.Json, header: string) -> bool:
+    loc := json.get(n, "loc")
+    f := json.as_str(json.get(loc, "file"))
+    if f != "":
+        return f == header
+    return json.kind(json.get(loc, "includedFrom")) != "obj"
+
+fn ctype_of(n: json.Json) -> string:
+    return json.as_str(json.get(json.get(n, "type"), "qualType"))
+
+# The return type of a FunctionDecl: qualType is `RET (params...)`, and RET may
+# end in `*` (`void *(size_t)`), so the cut is at the paren, not at ` (`.
+fn ret_of(n: json.Json) -> Result(string, string):
+    ft := ctype_of(n)
+    p := find(ft, "(")
+    if p < 0:
+        return Err("unparsed signature '" + ft + "'")
+    if p + 1 < len(ft) and ft[p + 1] == 42:      # `int (*(void))(int)`
+        return Err("function pointer return")
+    return Ok(strings.trim(ft[0:p]))
+
+fn is_scalar_int(t: string) -> bool:
+    return t == "i8" or t == "u8" or t == "i16" or t == "u16" or
+        t == "i32" or t == "u32" or t == "i64" or t == "u64"
+
+# A definition of a named struct with only scalar fields. Err carries the reason
+# the whole struct is skipped.
+fn struct_fields(n: json.Json, w: Wid) -> Result([string], string):
+    if not json.as_bool(json.get(n, "completeDefinition")):
+        return Err("not a definition")
+    if json.as_str(json.get(n, "tagUsed")) != "struct":
+        return Err("union")
+    fields: [string] = []
+    for f in inner(n):
+        if kind_of(f) != "FieldDecl":
+            return Err("nested declaration")
+        if json.as_bool(json.get(f, "isBitfield")):
+            return Err("bitfield '" + name_of(f) + "'")
+        ct := ctype_of(f)
+        match map_type(ct, w, []string):
+            Ok(t):
+                push(fields, name_of(f) + ": " + t)
+            Err(r):
+                return Err(r + " (field '" + name_of(f) + "')")
+    if len(fields) == 0:
+        return Err("no fields")
+    return Ok(fields)
+
+fn mapped_return(n: json.Json, w: Wid, known: [string]) -> Result(string, string):
+    t := ret_of(n) or_return
+    return map_type(t, w, known)
+
+fn fn_decl(o: Opts, n: json.Json, w: Wid, known: [string]) -> Result(string, string):
+    if json.as_bool(json.get(n, "variadic")):
+        return Err("variadic")
+    r := mapped_return(n, w, known) or_return
+    params: [string] = []
+    idx := 0
+    for p in inner(n):
+        if kind_of(p) != "ParmVarDecl":
+            continue
+        pn := name_of(p)
+        if pn == "":
+            pn = "a" + str(idx)
+        match map_type(ctype_of(p), w, known):
+            Ok(t):
+                push(params, pn + ": " + t)
+            Err(e):
+                return Err(e)
+        idx += 1
+    head := "extern \"" + o.lib + "\" fn " + name_of(n) + "(" + arrays.join(params, ", ") + ")"
+    if r != "void":
+        head = head + " -> " + r
+    return Ok(head)
+
+# stat shape: integer return, exactly one non-const pointer to an emitted
+# struct. Only a SUGGESTION -- applying it changes who owns the output buffer.
+fn adapter(o: Opts, n: json.Json, w: Wid, known: [string]) -> string:
+    if not o.adapters:
+        return ""
+    ret := mapped_return(n, w, known) or_else _: ""
+    if not is_scalar_int(ret):
+        return ""
+    ps := []json.Json
+    for p in inner(n):
+        if kind_of(p) == "ParmVarDecl":
+            push(ps, p)
+    if len(ps) != 1:
+        return ""
+    raw := ctype_of(ps[0])
+    if strings.contains(raw, "const") or not strings.contains(raw, "*"):
+        return ""
+    if not strings.starts_with(_norm(raw), "struct "):
+        return ""
+    b := strings.trim(raw[0:len(raw) - 1])
+    nm := strings.trim(b[7:len(b)])
+    for k in known:
+        if k == nm:
+            return "# suggest: out=" + nm + ", err=neg -> Result(" + nm + ", " + ret + ")"
+    return ""
+
+fn main():
+    o := parse_args()
+    w := host_widths()
+    tmp := dump_ast(o)
+    text := io.read(tmp)
+    _ := io.remove(tmp)
+    root := parse_ast(text)
+    lines: [string] = []
+    push(lines, "# generated by tycho-bindgen from " + o.header + " -- do not edit")
+
+    # pass 1: structs, which must precede the functions that name them
+    known: [string] = []
+    for n in inner(root):
+        if kind_of(n) != "RecordDecl" or not in_header(n, o.header):
+            continue
+        nm := name_of(n)
+        if nm == "":
+            continue
+        match struct_fields(n, w):
+            Ok(fs):
+                push(lines, "")
+                push(lines, "struct " + nm + ":")
+                for f in fs:
+                    push(lines, "    " + f)
+                push(known, nm)
+            Err(r):
+                push(lines, "")
+                push(lines, "# bindgen: skipped struct " + nm + " (" + r + ")")
+
+    # pass 2: functions
+    for n in inner(root):
+        if kind_of(n) != "FunctionDecl" or not in_header(n, o.header):
+            continue
+        nm := name_of(n)
+        if nm == "":
+            continue
+        match fn_decl(o, n, w, known):
+            Ok(d):
+                push(lines, "")
+                push(lines, d)
+                sg := adapter(o, n, w, known)
+                if sg != "":
+                    push(lines, sg)
+            Err(e):
+                push(lines, "")
+                push(lines, "# bindgen: skipped fn " + nm + " (" + e + ")")
+
+    out := arrays.join(lines, "\n") + "\n"
+    if o.out != "":
+        match io.write_text(o.out, out):
+            Ok: pass
+            Err(_): fail("cannot write " + o.out)
+    else:
+        print(out)
