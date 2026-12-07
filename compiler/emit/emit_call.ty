@@ -436,6 +436,24 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
                 out2 = out2 + ", " + _pack(&cs, _elem(pt), args, i)
                 continue
             if cs.fds[fi].pinout[i]:
+                # An extern `inout bytes` argument is (slot, length) and the
+                # callee may MOVE the buffer. Bind the place's address ONCE,
+                # make an immortal/view/literal value writable first, and read
+                # the callee's pointer/length back through the slot afterwards.
+                if xtn and pt == "bytes":
+                    xs := _fresh(&cs, "_xs")
+                    xo9 := _fresh(&cs, "_xo")
+                    xol := _fresh(&cs, "_xol")
+                    xl9 := _fresh(&cs, "_xl")
+                    packed_pre = packed_pre + "char **" + xs + " = " + _addr_of(&cs, args[i]) + "; " +
+                        "*" + xs + " = tycho_bytes_mutable(&_scope, *" + xs + "); " +
+                        "char *" + xo9 + " = *" + xs + "; tycho_int " + xol + " = " + xo9 +
+                        " ? tycho_str_len(" + xo9 + ") : 0; tycho_int " + xl9 + " = " + xol + "; "
+                    out2 = out2 + ", (unsigned char **)" + xs + ", &" + xl9
+                    packed_post = packed_post + "tycho_bytes_commit(&_scope, " + xs + ", &" +
+                        xl9 + ", " + xo9 + ", " + xol + "); "
+                    packed_any = true
+                    continue
                 packed_place := ""
                 if args[i] is ast.Addr:
                     packed_place = _packed_field_byteptr(&cs, ast.kids(args[i])[0])
@@ -449,7 +467,7 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
                     packed_any = true
                 else:
                     out2 = out2 + ", " + _addr_of(&cs, args[i])
-                if _heap(&cs, pt):
+                if not xtn and _heap(&cs, pt):
                     # The arena is the root's owner. A subscript call wraps
                     # the root (`&g.friends_of(a)` is Addr(Call)), so look
                     # through it exactly as the lvalue path does when it

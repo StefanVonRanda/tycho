@@ -246,8 +246,12 @@ fn _ffi_scalar(t: string) -> bool:
 
 # src/tychoc.c:5291. An out-param's address must be a clean T* the C side fills;
 # string is length-headered, so a char** out-param would hand tycho a raw pointer.
+# `bytes` is the exception: it crosses as (data slot, length slot) and the call
+# site commits the result, so the length header survives the round trip.
 fn _ffi_inout_ok(cs: inout C, t: string) -> bool:
     if not known(t):
+        return true
+    if t == "bytes":
         return true
     if _ffi_scalar(t) and t != "string":
         return true

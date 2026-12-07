@@ -2227,6 +2227,53 @@ void tycho_die(const char *msg) {
     TYCHO_EXIT();
 }
 
+/* FFI `inout bytes`: the value normally points at an arena block whose 8-byte
+ * header holds the length. A literal, interned or view value has no writable
+ * storage, and NULL means "empty", so an extern that writes through the
+ * buffer gets a mutable arena copy first. A NULL stays NULL. */
+static char *tycho_bytes_mutable(Arena *a, char *v) {
+    if (!v) return NULL;
+    if (tycho_str_is_view(v)) {
+        tycho_int n = tycho_str_view_of(v)->len;
+        char *r = tycho_str_alloc(a, n);
+        if (n > 0) memcpy(r, tycho_str_view_of(v)->data, (size_t)n);
+        return r;
+    }
+    tycho_int raw = ((const tycho_int *)v)[-1];
+    if (raw >= 0) return v;   /* ordinary arena block: already writable */
+    tycho_int n = ~raw;       /* immortal literal */
+    char *r = tycho_str_alloc(a, n);
+    if (n > 0) memcpy(r, v, (size_t)n);
+    return r;
+}
+
+/* FFI `inout bytes`: write the callee's result back through the caller's slot.
+ * The callee may shrink the buffer or hand back a slice of it, never grow it;
+ * a moved pointer is validated against the caller's span before the copy. */
+static void tycho_bytes_commit(Arena *a, char **slot, tycho_int *lenp, char *orig,
+        tycho_int origlen) {
+    tycho_int n = *lenp;
+    char *p = *slot;
+    if (n < 0) tycho_die("extern inout bytes: callee set a negative length");
+    if (!orig) {
+        if (n != 0)
+            tycho_die("extern inout bytes: callee returned a non-empty buffer for an empty input");
+        return;
+    }
+    if (p == orig) {
+        if (n > origlen)
+            tycho_die("extern inout bytes: callee grew the buffer in place");
+        if (n != origlen) ((tycho_int *)orig)[-1] = n;
+        return;
+    }
+    if (!p || (uintptr_t)p < (uintptr_t)orig ||
+            (uintptr_t)p + (uintptr_t)n > (uintptr_t)orig + (uintptr_t)origlen)
+        tycho_die("extern inout bytes: callee returned a pointer outside the caller's buffer");
+    char *r = tycho_str_alloc(a, n);
+    if (n > 0) memcpy(r, p, (size_t)n);
+    *slot = r;
+}
+
 char *tycho_int_to_str(Arena *a, tycho_int n) {
     /* hand-rolled itoa: no snprintf format parsing. Digits written backward then
      * copied out. Unsigned magnitude so LONG_MIN negates without UB. */

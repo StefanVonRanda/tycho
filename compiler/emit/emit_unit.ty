@@ -896,6 +896,12 @@ fn _program(program: types.Program, dbgf: string, brep: bool) -> string:
             if cs.fds[xi].ptypes[xj] == "bytes" and not cs.fds[xi].pinout[xj]:
                 xps = xps + "const unsigned char *, tycho_int"
                 continue
+            # An `inout bytes` parameter is (buffer slot, length), matching the
+            # call site: the callee may move the buffer, so the caller passes
+            # the place's own pointer plus a length the callee can rewrite.
+            if cs.fds[xi].ptypes[xj] == "bytes" and cs.fds[xi].pinout[xj]:
+                xps = xps + "unsigned char **, tycho_int *"
+                continue
             if _is_fn(cs.fds[xi].ptypes[xj]) and not cs.fds[xi].pinout[xj]:
                 xps = xps + _cb_fnty(&cs, cs.fds[xi].ptypes[xj])
                 continue
