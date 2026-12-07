@@ -1,0 +1,73 @@
+struct Node weight:int
+struct Graph nodes:arr(@Node)
+fn nextidx(inout c:int) -> int
+  local 1 r:int
+  block
+    let 1 r
+      local 0 c :int
+    set
+      local 0 c :int
+      bin + :int
+        local 0 c :int
+        int 1 :int
+    return
+      local 1 r :int
+fn main() -> void
+  local 0 g:@Graph
+  local 1 n:int
+  local 2 _mk2:int
+  block
+    let 0 g
+      new Graph :@Graph
+        array :arr(@Node)
+          new Node :@Node
+            int 1 :int
+          new Node :@Node
+            int 2 :int
+    set
+      field 0 weight :int
+        index :@Node
+          field 0 nodes :arr(@Node)
+            local 0 g :@Graph
+          int 1 :int
+      int 9 :int
+    expr
+      builtin println :void
+        builtin str :string
+          field 0 weight :int
+            index :@Node
+              field 0 nodes :arr(@Node)
+                local 0 g :@Graph
+              int 1 :int
+    let 1 n
+      int 0 :int
+    let 2 _mk2
+      call nextidx :int
+        addr :int
+          local 1 n :int
+    set
+      field 0 weight :int
+        index :@Node
+          field 0 nodes :arr(@Node)
+            local 0 g :@Graph
+          local 2 _mk2 :int
+      bin + :int
+        field 0 weight :int
+          index :@Node
+            field 0 nodes :arr(@Node)
+              local 0 g :@Graph
+            local 2 _mk2 :int
+        int 4 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              local 1 n :int
+            str " " :string
+          builtin str :string
+            field 0 weight :int
+              index :@Node
+                field 0 nodes :arr(@Node)
+                  local 0 g :@Graph
+                int 0 :int

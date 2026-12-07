@@ -1,0 +1,18 @@
+# `[$N]T` is a SIZE TEMPLATE: the checker keys the instance on the call's own
+# fixed-array argument type (`sumN$fix(3,int)`), and inside the instance `N` is
+# an int const, so it lowers to the literal that instance fixed.
+fn sumN(xs: [$N]int) -> int:
+    acc := 0
+    for i := 0; i < N; i += 1:
+        acc = acc + xs[i]
+    return acc
+
+fn firstOf(xs: [$N]$T) -> $T:
+    return xs[N - 1]
+
+fn main():
+    a: [3]int = [1, 2, 3]
+    b: [2]int = [7, 8]
+    println(str(sumN(a)) + " " + str(sumN(b)))
+    s: [2]string = ["x", "y"]
+    println(str(firstOf(a)) + " " + firstOf(s))

@@ -1,0 +1,75 @@
+fn sum(xs:arr(int)) -> int
+  local 1 acc:int
+  local 2 $c:arr(int)
+  local 3 $i:int
+  local 4 x:int
+  block
+    let 1 acc
+      int 0 :int
+    block
+      let 2 $c
+        local 0 xs :arr(int)
+      let 3 $i
+        int 0 :int
+      loop
+        bin < :bool
+          local 3 $i :int
+          builtin len :int
+            local 2 $c :arr(int)
+        block
+          let 4 x
+            index :int
+              local 2 $c :arr(int)
+              local 3 $i :int
+          set
+            local 1 acc :int
+            bin + :int
+              local 1 acc :int
+              local 4 x :int
+        block
+          set
+            local 3 $i :int
+            bin + :int
+              local 3 $i :int
+              int 1 :int
+    return
+      local 1 acc :int
+fn main() -> void
+  local 0 nums:arr(int)
+  block
+    let 0 nums
+      array :arr(int)
+        int 4 :int
+        int 5 :int
+        int 6 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              call sum :int
+                array :arr(int)
+                  int 1 :int
+                  int 2 :int
+            str " " :string
+          builtin str :string
+            call sum :int
+              array :arr(int)
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              call sum :int
+                local 0 nums :arr(int)
+            str " " :string
+          builtin str :string
+            call count$string :int
+              array :arr(string)
+                str "a" :string
+                str "b" :string
+fn count$string(xs:arr(string)) -> int
+  block
+    return
+      builtin len :int
+        local 0 xs :arr(string)

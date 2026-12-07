@@ -1,0 +1,17 @@
+# The builtins that take a TYPE argument: _explicit_call resolves each in place,
+# so there is no instance and no symbol. `zero$(T)` IS the zero literal a LET
+# stores; the other three are BUILTIN nodes whose `s` carries the type argument
+# (`size_of$@Ins`, `offset_of$@Regs,count`, `from_bytes$@Ins`) because the layout
+# belongs to the backend, which emits `sizeof`/`offsetof`.
+
+packed struct Ins:
+    op: u8
+    a: i32
+
+fn main():
+    println(str(zero$(int)) + " " + str(zero$(float)) + " " + str(zero$(bool)) + "[" + zero$(string) + "]")
+    println(str(size_of$(Ins)) + " " + str(offset_of$(Ins, a)))
+    i := Ins(to_u8(3), to_i32(-1))
+    b := to_bytes(i)
+    r := from_bytes$(Ins)(b)
+    println(str(r.op) + " " + str(r.a))

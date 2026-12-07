@@ -1,0 +1,113 @@
+fn main() -> void
+  local 0 a:fix(3,int)
+  local 1 b:fix(2,int)
+  local 2 s:fix(2,string)
+  block
+    let 0 a
+      array :fix(3,int)
+        int 1 :int
+        int 2 :int
+        int 3 :int
+    let 1 b
+      array :fix(2,int)
+        int 7 :int
+        int 8 :int
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              call sumN$fix(3,int) :int
+                local 0 a :fix(3,int)
+            str " " :string
+          builtin str :string
+            call sumN$fix(2,int) :int
+              local 1 b :fix(2,int)
+    let 2 s
+      array :fix(2,string)
+        str "x" :string
+        str "y" :string
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              call firstOf$int,fix(3,int) :int
+                local 0 a :fix(3,int)
+            str " " :string
+          call firstOf$string,fix(2,string) :string
+            local 2 s :fix(2,string)
+fn sumN$fix(3,int)(xs:fix(3,int)) -> int
+  local 1 acc:int
+  local 2 i:int
+  block
+    let 1 acc
+      int 0 :int
+    block
+      let 2 i
+        int 0 :int
+      loop
+        bin < :bool
+          local 2 i :int
+          int 3 :int
+        block
+          set
+            local 1 acc :int
+            bin + :int
+              local 1 acc :int
+              index :int
+                local 0 xs :fix(3,int)
+                local 2 i :int
+        block
+          set
+            local 2 i :int
+            bin + :int
+              local 2 i :int
+              int 1 :int
+    return
+      local 1 acc :int
+fn sumN$fix(2,int)(xs:fix(2,int)) -> int
+  local 1 acc:int
+  local 2 i:int
+  block
+    let 1 acc
+      int 0 :int
+    block
+      let 2 i
+        int 0 :int
+      loop
+        bin < :bool
+          local 2 i :int
+          int 2 :int
+        block
+          set
+            local 1 acc :int
+            bin + :int
+              local 1 acc :int
+              index :int
+                local 0 xs :fix(2,int)
+                local 2 i :int
+        block
+          set
+            local 2 i :int
+            bin + :int
+              local 2 i :int
+              int 1 :int
+    return
+      local 1 acc :int
+fn firstOf$int,fix(3,int)(xs:fix(3,int)) -> int
+  block
+    return
+      index :int
+        local 0 xs :fix(3,int)
+        bin - :int
+          int 3 :int
+          int 1 :int
+fn firstOf$string,fix(2,string)(xs:fix(2,string)) -> string
+  block
+    return
+      index :string
+        local 0 xs :fix(2,string)
+        bin - :int
+          int 2 :int
+          int 1 :int

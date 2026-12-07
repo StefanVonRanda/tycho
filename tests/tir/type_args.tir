@@ -1,0 +1,59 @@
+struct Ins op:u8 a:i32
+fn main() -> void
+  local 0 i:@Ins
+  local 1 b:bytes
+  local 2 r:@Ins
+  block
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            bin + :string
+              bin + :string
+                bin + :string
+                  bin + :string
+                    bin + :string
+                      builtin str :string
+                        int 0 :int
+                      str " " :string
+                    builtin str :string
+                      float 0.0 :float
+                  str " " :string
+                builtin str :string
+                  bool 0 :bool
+              str "[" :string
+            str "" :string
+          str "]" :string
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              builtin size_of$@Ins :int
+            str " " :string
+          builtin str :string
+            builtin offset_of$@Ins,a :int
+    let 0 i
+      new Ins :@Ins
+        builtin to_u8 :u8
+          int 3 :int
+        builtin to_i32 :i32
+          un - :int
+            int 1 :int
+    let 1 b
+      builtin to_bytes :bytes
+        local 0 i :@Ins
+    let 2 r
+      builtin from_bytes$@Ins :@Ins
+        local 1 b :bytes
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            builtin str :string
+              field 0 op :u8
+                local 2 r :@Ins
+            str " " :string
+          builtin str :string
+            field 1 a :i32
+              local 2 r :@Ins

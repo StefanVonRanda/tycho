@@ -1,0 +1,25 @@
+# A `subscript` has no runtime object: the call IS the place its `yield` names,
+# so a read, a write, an inout argument and a compound assign all inline to the
+# same FIELD/INDEX spine. `p op= e` puts the place on both sides, so its
+# side-effecting legs are hoisted into temps and evaluated once.
+struct Node:
+    weight: int
+
+struct Graph:
+    nodes: [Node]
+
+subscript edge(g: Graph, i: int) -> inout Node:
+    yield &g.nodes[i]
+
+fn nextidx(c: inout int) -> int:
+    r := c
+    c = c + 1
+    return r
+
+fn main():
+    g := Graph([Node(1), Node(2)])
+    g.edge(1).weight = 9
+    println(str(g.edge(1).weight))
+    n := 0
+    g.edge(nextidx(&n)).weight += 4
+    println(str(n) + " " + str(g.nodes[0].weight))

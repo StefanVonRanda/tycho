@@ -33,6 +33,12 @@ struct Lw:
     pendn: [string]           # the declared name
     pendix: [int]             # its LET's index among the block's kids
     pendslot: [int]           # and its slot
+    subs: [string: ast.SubscriptD]  # every declared `subscript`, by name (a call
+                                    # INLINES to the place its `yield` names)
+    alias: [string: tir.Node] # a subscript parameter bound to the caller's own
+                              # node while its yielded place lowers
+    sizes: [string: int]      # the `$N` size parameters of the instance being
+                              # lowered: int CONSTS of the body, not locals
 
 # The typed IR of a program, or the reasons it has none (checker errors first).
 fn lower(p: Program) -> tir.Module:
@@ -41,10 +47,13 @@ fn lower(p: Program) -> tir.Module:
     if len(check_errs(cs)) > 0:
         mod.errs = check_errs(cs)
         return mod
-    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool, []tir.Node, []string: bool, []string: [string], []string: string, []string, []int, []int)
+    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool, []tir.Node, []string: bool, []string: [string], []string: string, []string, []int, []int, []string: ast.SubscriptD, []string: tir.Node, []string: int)
     for f in p.files:
         for cd in f.unit.consts:
             lw.consts[f.prefix + cd.name] = cd.value
+        for sd in f.unit.subscripts:
+            if not (sd.name in lw.subs):
+                lw.subs[sd.name] = sd
     # Instances FIRST: a top-level call must know whether its callee's body
     # lowered, and a call never names a symbol the module does not hold.
     insts := _lower_insts(&cs, &lw)
@@ -148,7 +157,15 @@ fn _lower_insts(cs: inout C, lw: inout Lw) -> [tir.Func]:
 
 # The instance's template signature, its substituted parameter types and its
 # substituted return type; si < 0 when this key is not an instance the IR can
-# hold (a `[$N]T` or variadic template).
+# hold.
+#
+# Two kinds of instance share the checker's key. A `$T` binding is in the key
+# itself (`id|int`). A `[$N]T` size template has no `$N` in the key: _inst_body
+# appends the CALL'S ARGUMENT TYPE for every parameter whose pattern is not
+# ground, in parameter order (`sumN|fix(3,int)`), so the size is recorded as the
+# argument's own fixed-array type and is read back from there -- nothing is
+# re-inferred. A `...T` parameter's type in the signature is its ELEMENT type;
+# _lower_into wraps it into the `[T]` the parameter really is.
 fn _inst_desc(cs: inout C, key: string) -> (int, [string], string):
     nm := key
     for i := 0; i < len(key); i += 1:
@@ -159,27 +176,105 @@ fn _inst_desc(cs: inout C, key: string) -> (int, [string], string):
     if si < 0:
         return (-1, []string, "void")
     s := cs.sg[si]
-    if not s.generic or len(s.szs) > 0 or len(s.tps) == 0:
+    if not s.generic or (len(s.tps) == 0 and len(s.szs) == 0):
         return (-1, []string, "void")
     encs := _lw_keys(key)
-    if len(encs) != len(s.tps):
+    if len(encs) < len(s.tps):
         return (-1, []string, "void")
-    for fl in s.pflags:
-        if fl == "var":
-            return (-1, []string, "void")
     b := []string: string
     for i := 0; i < len(s.tps); i += 1:
         b[s.tps[i]] = encs[i]
+    tail := encs[len(s.tps):]
+    ti := 0
     ptypes := []string
     for i := 0; i < len(s.pnames); i += 1:
         pt := "?"
         if i < len(s.pty):
             pt = _subst(&cs, s, s.pty[i], b)
+        if i < len(s.ptypes) and not known(s.ptypes[i]) and ti < len(tail):
+            pt = tail[ti]              # the call's own type for a size pattern
+            ti += 1
         push(ptypes, pt)
     ret := "void"
     if len(s.rty) == 1:
         ret = _subst(&cs, s, s.rty[0], b)
     return (si, ptypes, ret)
+
+# The value each `$N` size parameter takes in this instance, read from the
+# argument types _inst_body recorded (see _inst_desc). The parameter PATTERN says
+# which `$N` names a given argument grounds, in order; the argument's encoded
+# type says what the sizes are.
+fn _inst_sz(cs: inout C, si: int, key: string) -> [string: int]:
+    out := []string: int
+    s := cs.sg[si]
+    if len(s.szs) == 0:
+        return out
+    tail := _lw_keys(key)
+    tail = tail[len(s.tps):]
+    ti := 0
+    for i := 0; i < len(s.ptypes) and i < len(s.pty); i += 1:
+        if known(s.ptypes[i]):
+            continue
+        if ti >= len(tail):
+            break
+        names := _lw_szn(s.pty[i], s.szs, []string)
+        vals := _lw_szv(tail[ti], []int)
+        ti += 1
+        for j := 0; j < len(names) and j < len(vals); j += 1:
+            out[names[j]] = vals[j]
+    return out
+
+fn _lw_has(xs: [string], n: string) -> bool:
+    for x in xs:
+        if x == n:
+            return true
+    return false
+
+# The `$N` size parameters a parameter pattern mentions, in order.
+fn _lw_szn(t: ast.Ty, szs: [string], acc: [string]) -> [string]:
+    out := acc
+    match t:
+        ast.TFix(sz, k):
+            if len(sz) > 1 and sz[0] == 36 and _lw_has(szs, sz[1:]):
+                push(out, sz[1:])
+            return _lw_szn(k[0], szs, out)
+        ast.TVec(sz, k):
+            if len(sz) > 1 and sz[0] == 36 and _lw_has(szs, sz[1:]):
+                push(out, sz[1:])
+            return _lw_szn(k[0], szs, out)
+        ast.TArr(k): return _lw_szn(k[0], szs, out)
+        ast.TTup(k):
+            for a in k:
+                out = _lw_szn(a, szs, out)
+            return out
+        ast.TName(q, n, targs):
+            for a in targs:
+                out = _lw_szn(a, szs, out)
+            return out
+        _: return out
+    return out
+
+# The sizes an encoded type spells, outermost first: `fix(3,int)` is 3, and
+# `fix(2,fix(3,int))` is 2 then 3.
+fn _lw_szv(t: string, acc: [int]) -> [int]:
+    out := acc
+    h := _head(t)
+    if h == "fix" or h == "vec" or h == "bnd":
+        a := _targs(t)
+        if len(a) >= 1:
+            push(out, _lw_atoi(a[0]))
+        if len(a) >= 2:
+            return _lw_szv(a[len(a) - 1], out)
+    return out
+
+fn _lw_atoi(s: string) -> int:
+    v := 0
+    for i := 0; i < len(s); i += 1:
+        c := s[i]
+        if c < 48 or c > 57:
+            return v
+        v = v * 10 + (c - 48)
+    return v
 
 fn _lower_inst(cs: inout C, lw: inout Lw, key: string, si: int, ptypes: [string], ret: string) -> (tir.Func, bool):
     s := cs.sg[si]
@@ -207,7 +302,8 @@ fn _lower_inst(cs: inout C, lw: inout Lw, key: string, si: int, ptypes: [string]
     # `$T` bound to void may be bound and passed to Ok (FRICTION 253), and
     # `to_float(float)` is the conversion the template needed (FRICTION 217).
     cs.instdepth += 1
-    f := _lower_into(&cs, &lw, sym, s.pnames, ptypes, s.pflags, ret, s.body, s.line)
+    szv := _inst_sz(&cs, si, key)
+    f := _lower_into(&cs, &lw, sym, s.pnames, ptypes, s.pflags, ret, s.body, s.line, szv)
     cs.instdepth -= 1
     ok := len(lw.errs) == r0
     cs.file = sf
@@ -221,9 +317,9 @@ fn _lower_inst(cs: inout C, lw: inout Lw, key: string, si: int, ptypes: [string]
 # Enters a function as check_on2 does, then lowers its body.
 fn _lower_fn(cs: inout C, lw: inout Lw, fd: ast.Fn, si: int) -> tir.Func:
     s := cs.sg[si]
-    return _lower_into(&cs, &lw, s.name, s.pnames, s.ptypes, s.pflags, s.ret, fd.body, fd.line)
+    return _lower_into(&cs, &lw, s.name, s.pnames, s.ptypes, s.pflags, s.ret, fd.body, fd.line, []string: int)
 
-fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes: [string], pflags: [string], ret: string, body: [ast.Stmt], line: int) -> tir.Func:
+fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes: [string], pflags: [string], ret: string, body: [ast.Stmt], line: int, szv: [string: int]) -> tir.Func:
     cs.line = line
     cs.symfn = line
     cs.symfnm = name
@@ -247,8 +343,7 @@ fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes
         if i < len(pflags):
             fl = pflags[i]
         if fl == "var":
-            _lw_err(&cs, &lw, line, "a variadic parameter")
-            t = "arr(" + t + ")"
+            t = "arr(" + t + ")"        # a variadic parameter IS its array
         _vpush(&cs, pnames[i], t, false)
         cs.vars[cs.nvars - 1].param = true
         _lw_local(&lw, pnames[i], t, fl == "inout")
@@ -257,6 +352,13 @@ fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes
     cs.paramset = []string: bool
     for pnm in pnames:
         cs.paramset[pnm] = true
+    # A `$N` size parameter is an int CONST in the body, exactly as
+    # zsema.ty@_inst_body pushes it, so a read of `N` types and lowers to the
+    # literal this instance fixed. It shadows a declared const of that name.
+    kept := lw.sizes
+    lw.sizes = szv
+    for nm in keys(szv):
+        _vpush(&cs, nm, "int", false)
     cs.npend = 0
     cs.pendok = ""
     cs.mbind = []string: bool
@@ -272,6 +374,7 @@ fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes
         for k := e0; k < len(cs.errs); k += 1:
             push(lw.errs, "tir: internal: re-typing " + name + " raised: " + cs.errs[k])
     cs.errs = cs.errs[0:e0]
+    lw.sizes = kept
     _vrestore(&cs, m)
     out := tir.Func(name, len(pnames), lw.locals, cs.ret, body_out, lw.file, line)
     cs.ret = "?"
@@ -438,10 +541,22 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             push(n.kids, _lw_conv(_lw_ex(&cs, &lw, rhs[0], vt), vt))
             push(b.kids, n)
         ast.PlaceSet(l, k):
-            pt := _place_ty(&cs, k[0])
+            place := k[0]
+            val := k[1]
+            # `p op= e` arrives as SET(p, BIN(op, [p, e])): the same place twice.
+            # Its side-effecting legs must run ONCE, so they are hoisted into
+            # temps first -- the emitter's _hoist_legs makes the same move, and
+            # tests/compound_subscript_eval.ty is what it is for.
+            match k[1]:
+                ast.Binop(bl, bo, bk):
+                    if len(bk) == 2 and _lw_same(place, bk[0]) and _lw_dirty(place):
+                        place = _lw_hoist(&cs, &lw, l, place, &b)
+                        val = ast.Binop(bl, bo, [place, bk[1]])
+                _: pass
+            pt := _place_ty(&cs, place)
             n := tir.node(tir.SET, "", l)
-            push(n.kids, _lw_ex(&cs, &lw, k[0], "?"))
-            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[1], pt), pt))
+            push(n.kids, _lw_ex(&cs, &lw, place, "?"))
+            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, val, pt), pt))
             push(b.kids, n)
         ast.PassS(l):
             pass
@@ -1430,14 +1545,10 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
                 # `m: [K: V] = []` is the empty map, as the emitter makes it.
                 return tir.node(tir.MAPLIT, want, l)
         ast.Call(l2, q, nm, ts, args):
+            if len(q) == 0 and len(ts) > 0 and _lw_tcall_ok(nm):
+                return _lw_tcall(&cs, &lw, l, nm, ts, args)
             if len(ts) > 0 and not _lw_inst_ok(&cs, q, nm):
-                # `zero$(T)`, `size_of$`, `offset_of$`, `from_bytes$`: a type
-                # argument on a BUILTIN, which _explicit_call resolves with no
-                # generic instance behind it, so there is no symbol to name.
                 _lw_err(&cs, &lw, l, "a call with explicit type arguments")
-                return _lw_int(0, l)
-            if nm in cs.subs:
-                _lw_err(&cs, &lw, l, "the subscript '" + nm + "'")
                 return _lw_int(0, l)
         _: pass
     cs.instd_last = ""
@@ -1508,6 +1619,13 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
         ast.ErrE(l2, k):
             return _lw_shape_variant(&cs, &lw, l, t, "Err", k)
         ast.Name(l2, nm):
+            if nm in lw.sizes:
+                # a `$N` size parameter: the int this instance fixed
+                return _lw_conv(_lw_int(lw.sizes[nm], l), t)
+            if nm in lw.alias:
+                # a subscript parameter: the caller's own node, bound once by
+                # the parser's at-most-once rule
+                return lw.alias[nm]
             slot := _lw_slot(lw, nm)
             if slot >= 0:
                 return _lw_ref(slot, nm, t, l)
@@ -1723,6 +1841,14 @@ fn _expr_kind(e: ast.Expr) -> string:
 # shape builtins, then the user's functions and structs, then the builtins.
 fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast.Expr], t: string, ik: string) -> tir.Node:
     if len(q) > 0 and not _is_pkg(&cs, q):
+        if nm in lw.subs:
+            # `x.f(a)` where f is a `subscript`: the receiver is this call's
+            # first argument, and the call IS the place the yield names.
+            a2 := []ast.Expr
+            push(a2, ast.Name(l, q))
+            for a in args:
+                push(a2, a)
+            return _lw_sub(&cs, &lw, l, lw.subs[nm], a2)
         # `m.get(k[, d])` on a map is the read with a default, not UFCS: the
         # checker resolves it before the user's functions (tcheck.ty:2797).
         rt0 := _base(&cs, _vtype(&cs, q))
@@ -1849,15 +1975,24 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
             for i := 0; i < len(args); i += 1:
                 push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], sg.ptypes[i]), sg.ptypes[i]))
             return n
-        if len(args) != len(sg.ptypes):
+        vel := _lw_varel(&cs, si)
+        nf := len(sg.ptypes)
+        if len(vel) > 0:
+            nf = nf - 1
+            if len(args) < nf:
+                _lw_err(&cs, &lw, l, "a call with a variable argument count")
+                return _lw_int(0, l)
+        elif len(args) != len(sg.ptypes):
             _lw_err(&cs, &lw, l, "a call with a variable argument count")
             return _lw_int(0, l)
         n := tir.node(tir.CALL, t, l)
         n.s = m
         keep := cs.in_arg
         cs.in_arg = true                   # `&x` is typed only as an argument, as in _check_args
-        for i := 0; i < len(args); i += 1:
+        for i := 0; i < nf; i += 1:
             push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], sg.ptypes[i]), sg.ptypes[i]))
+        if len(vel) > 0:
+            push(n.kids, _lw_pack(&cs, &lw, l, vel, args, nf))
         cs.in_arg = keep
         return n
     if m in cs.vowner:
@@ -1917,12 +2052,260 @@ fn _lw_instcall(cs: inout C, lw: inout Lw, l: int, nm: string, args: [ast.Expr],
     n.s = sym
     keep := cs.in_arg
     cs.in_arg = true
-    for i := 0; i < len(args); i += 1:
+    nf := len(pt)
+    vel := ""
+    if len(pt) > 0 and len(_lw_varel(&cs, _sigidx(&cs, base))) > 0:
+        vel = pt[len(pt) - 1]
+        nf = len(pt) - 1
+    for i := 0; i < nf and i < len(args); i += 1:
         w := "?"
         if i < len(pt):
             w = pt[i]
         push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], w), w))
+    if len(vel) > 0:
+        push(n.kids, _lw_pack(&cs, &lw, l, vel, args, nf))
     cs.in_arg = keep
+    return n
+
+# The element type of a `xs: ...T` parameter, "" when the signature has none.
+# The parameter is a `[T]` local (the checker types it so), and a call packs its
+# trailing arguments into one array, so the IR needs no flag: the callee reads a
+# plain array.
+fn _lw_varel(cs: inout C, si: int) -> string:
+    if si < 0 or len(cs.sg[si].pflags) == 0 or len(cs.sg[si].ptypes) == 0:
+        return ""
+    if cs.sg[si].pflags[len(cs.sg[si].pflags) - 1] != "var":
+        return ""
+    return cs.sg[si].ptypes[len(cs.sg[si].ptypes) - 1]
+
+# `f(a, b, c)` for `xs: ...T` is a fresh ARRAY of the tail; `f(xs...)` passes the
+# array through untouched -- the emitter's _pack makes exactly this split.
+fn _lw_pack(cs: inout C, lw: inout Lw, l: int, et: string, args: [ast.Expr], from: int) -> tir.Node:
+    n := tir.node(tir.ARRAY, "arr(" + et + ")", l)
+    if len(args) == from + 1:
+        sp := false
+        inner := ast.NullLit(l)
+        match args[from]:
+            ast.Spread(l2, k):
+                sp = true
+                inner = k[0]
+            _: pass
+        if sp:
+            return _lw_conv(_lw_ex(&cs, &lw, inner, n.ty), n.ty)
+    for i := from; i < len(args); i += 1:
+        push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], et), et))
+    return n
+
+# A `subscript` call IS the place its body yields, inlined: the arguments are
+# lowered once in the caller's scope, then each parameter name resolves to that
+# node while the yielded place lowers. `c.member(0).age = 5` therefore lowers to
+# the very FIELD/INDEX spine `c.members[0].age` writes. The parser already proved
+# the place is rooted in a parameter and mentions each at most once, so nothing
+# is evaluated twice and the projection cannot dangle. There is no symbol and no
+# CALL node: the C emitter inlines a subscript the same way
+# (compiler/emit/emit_expr.ty@_subinline).
+fn _lw_sub(cs: inout C, lw: inout Lw, l: int, sd: ast.SubscriptD, args: [ast.Expr]) -> tir.Node:
+    if len(args) != len(sd.params):
+        _lw_err(&cs, &lw, l, "the subscript '" + sd.name + "'")
+        return _lw_int(0, l)
+    ns := []tir.Node
+    for a in args:
+        push(ns, _lw_ex(&cs, &lw, a, "?"))
+    # The yielded place is written against the PARAMETERS: the checker scope
+    # needs them for the re-typing walk, the lowerer for the node it returns.
+    m := _vmark(&cs)
+    for i := 0; i < len(sd.params); i += 1:
+        _vpush(&cs, sd.params[i].name, ns[i].ty, true)
+    saved := []tir.Node
+    have := []bool
+    for i := 0; i < len(sd.params); i += 1:
+        pn := sd.params[i].name
+        push(have, pn in lw.alias)
+        if pn in lw.alias:
+            push(saved, lw.alias[pn])
+        else:
+            push(saved, ns[i])
+        lw.alias[pn] = ns[i]
+    inner := sd.place
+    match sd.place:
+        ast.Addr(l2, k): inner = k[0]
+        _: pass
+    out := _lw_ex(&cs, &lw, inner, "?")
+    for i := 0; i < len(sd.params); i += 1:
+        pn := sd.params[i].name
+        if have[i]:
+            lw.alias[pn] = saved[i]
+        else:
+            delete lw.alias[pn]
+    _vrestore(&cs, m)
+    return out
+
+# Can this expression change what a second evaluation of it does? A call can;
+# a read of a name, a literal, a field or an index cannot.
+fn _lw_dirty(e: ast.Expr) -> bool:
+    match e:
+        ast.Name(l, n): return false
+        ast.IntLit(l, v): return false
+        ast.CharLit(l, v): return false
+        ast.FloatLit(l, v): return false
+        ast.BoolLit(l, v): return false
+        ast.StrLit(l, v): return false
+        ast.Field(l, k, f): return _lw_dirty(k[0])
+        ast.TupIdx(l, k, i): return _lw_dirty(k[0])
+        ast.Index(l, k): return _lw_dirty(k[0]) or _lw_dirty(k[1])
+        ast.Unop(l, o, k): return _lw_dirty(k[0])
+        ast.Binop(l, o, k):
+            for x in k:
+                if _lw_dirty(x):
+                    return true
+            return false
+        _: return true
+    return true
+
+fn _lw_same_list(a: [ast.Expr], b: [ast.Expr]) -> bool:
+    if len(a) != len(b):
+        return false
+    for i := 0; i < len(a); i += 1:
+        if not _lw_same(a[i], b[i]):
+            return false
+    return true
+
+# Same expression, node for node: `p op= e` puts ONE place node on both sides
+# (parse.ty:1648) and the comparison is by structure, as the emitter's
+# _same_expr does. Comparing the type args by count only is deliberate: it is
+# what the emitter compares, and an explicit `m[f()] = m[f()] + 1` is the same
+# program there too.
+fn _lw_same(a: ast.Expr, b: ast.Expr) -> bool:
+    match a:
+        ast.Name(la, na):
+            match b:
+                ast.Name(lb, nb): return na == nb
+                _: return false
+        ast.IntLit(la, va):
+            match b:
+                ast.IntLit(lb, vb): return va == vb
+                _: return false
+        ast.CharLit(la, va):
+            match b:
+                ast.CharLit(lb, vb): return va == vb
+                _: return false
+        ast.FloatLit(la, va):
+            match b:
+                ast.FloatLit(lb, vb): return va == vb
+                _: return false
+        ast.BoolLit(la, va):
+            match b:
+                ast.BoolLit(lb, vb): return va == vb
+                _: return false
+        ast.StrLit(la, va):
+            match b:
+                ast.StrLit(lb, vb): return va == vb
+                _: return false
+        ast.Field(la, ka, fa):
+            match b:
+                ast.Field(lb, kb, fb): return fa == fb and _lw_same_list(ka, kb)
+                _: return false
+        ast.TupIdx(la, ka, ia):
+            match b:
+                ast.TupIdx(lb, kb, ib): return ia == ib and _lw_same_list(ka, kb)
+                _: return false
+        ast.Index(la, ka):
+            match b:
+                ast.Index(lb, kb): return _lw_same_list(ka, kb)
+                _: return false
+        ast.Call(la, qa, na, ta, ka):
+            match b:
+                ast.Call(lb, qb, nb, tb, kb):
+                    return qa == qb and na == nb and len(ta) == len(tb) and _lw_same_list(ka, kb)
+                _: return false
+        ast.CallVal(la, ka):
+            match b:
+                ast.CallVal(lb, kb): return _lw_same_list(ka, kb)
+                _: return false
+        ast.Addr(la, ka):
+            match b:
+                ast.Addr(lb, kb): return _lw_same_list(ka, kb)
+                _: return false
+        ast.Unop(la, oa, ka):
+            match b:
+                ast.Unop(lb, ob, kb): return oa == ob and _lw_same_list(ka, kb)
+                _: return false
+        ast.Binop(la, oa, ka):
+            match b:
+                ast.Binop(lb, ob, kb): return oa == ob and _lw_same_list(ka, kb)
+                _: return false
+        _: return false
+    return false
+
+# Every non-pure leg of a place hoisted into a temp, in source order, so the
+# place can be lowered twice with one evaluation of its arguments. The emitter
+# does the same before a compound assign (emit_expr.ty@_hoist_legs); Tycho's IR
+# has no address value, so the legs are what must be read once.
+fn _lw_hoist(cs: inout C, lw: inout Lw, l: int, e: ast.Expr, b: inout tir.Node) -> ast.Expr:
+    match e:
+        ast.Index(li, k):
+            base := _lw_hoist(&cs, &lw, l, k[0], &b)
+            if not _lw_dirty(k[1]):
+                return ast.Index(li, [base, k[1]])
+            return ast.Index(li, [base, _lw_temp(&cs, &lw, l, k[1], &b)])
+        ast.Field(lf, k, f):
+            return ast.Field(lf, [_lw_hoist(&cs, &lw, l, k[0], &b)], f)
+        ast.Call(lc, q, n, ts, args):
+            na := []ast.Expr
+            for a in args:
+                if _lw_dirty(a):
+                    push(na, _lw_temp(&cs, &lw, l, a, &b))
+                else:
+                    push(na, a)
+            return ast.Call(lc, q, n, ts, na)
+        _: return e
+    return e
+
+fn _lw_temp(cs: inout C, lw: inout Lw, l: int, e: ast.Expr, b: inout tir.Node) -> ast.Expr:
+    v := _lw_ex(&cs, &lw, e, "?")
+    nm := "_mk" + str(len(lw.locals))
+    _vpush(&cs, nm, v.ty, true)        # in scope for the rest of the block
+    n := tir.node(tir.LET, "", l)
+    n.i = _lw_local(&lw, nm, v.ty, false)
+    n.s = nm
+    push(n.kids, v)
+    push(b.kids, n)
+    return ast.Name(l, nm)
+
+# A builtin that takes a TYPE argument: `zero$(T)`, `size_of$(T)`,
+# `offset_of$(T, field)`, `from_bytes$(T)(b)`. _explicit_call (zsema.ty) resolves
+# each in place, so there is no instance and no symbol to name.
+fn _lw_tcall_ok(nm: string) -> bool:
+    return nm == "zero" or nm == "size_of" or nm == "offset_of" or nm == "from_bytes"
+
+# `zero$(T)` IS the zero value LET already stores, so it lowers to that literal.
+# The other three are the layout's: `size_of$`/`offset_of$` are int constants the
+# BACKEND reads off the struct it lays out (`sizeof`/`offsetof` are C's), and
+# `from_bytes$` is the length-checked unpack of the buffer -- a value built from
+# bytes, never a cast. All three are BUILTIN nodes whose `s` carries the type
+# argument(s) in this module's encoding, exactly as an instance's symbol does.
+fn _lw_tcall(cs: inout C, lw: inout Lw, l: int, nm: string, ts: [ast.Ty], args: [ast.Expr]) -> tir.Node:
+    t := _enc(&cs, ts[0])
+    if nm == "zero":
+        return _lw_zero(&cs, t, l)
+    n := tir.node(tir.BUILTIN, "int", l)
+    n.s = nm + "$" + t
+    if nm == "offset_of":
+        f := ""
+        match ts[1]:
+            ast.TName(q, n2, ta):
+                if len(q) == 0 and len(ta) == 0:
+                    f = n2
+            _: pass
+        if len(f) == 0:
+            _lw_err(&cs, &lw, l, "offset_of$ without a field name")
+            return _lw_int(0, l)
+        n.s = n.s + "," + f
+        return n
+    if nm == "size_of":
+        return n
+    n.ty = t
+    push(n.kids, _lw_ex(&cs, &lw, args[0], "bytes"))
     return n
 
 # A builtin by its name; its arguments typed against its signature when it has

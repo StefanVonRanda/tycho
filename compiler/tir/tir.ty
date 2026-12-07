@@ -25,13 +25,14 @@ package tir
 # arrays, fixed-size arrays and slices of an array, a string or bytes;
 # maps (a literal, `m[k]`, `k in m`, `len(m)`, `keys(m)`, `.get` and `delete`);
 # tuples (a literal, a constant `.N` index, and destructuring
-# a tuple into names); f-strings (the `str` concatenation they mean); functions (with inout
-# and sink parameters); if/elif/else, `for cond`, three-clause `for`, `for x in array`,
+# a tuple into names); f-strings (the `str` concatenation they mean); functions (with inout,
+# sink and `...` variadic parameters, and `[$N]T` size templates);
+# if/elif/else, `for cond`, three-clause `for`, `for x in array`,
 # break/continue/return; `match` on an enum, opt(T)/res(T,E), int, char or bool
 # and `x is V` (lowered to tests of TAG and literals: no match node); `x or_return`
 # and `x or_else b: h` (a TAG test and an early RETURN: no node); calls to
-# user functions and to the builtins. Anything else is refused by name, never
-# lowered wrongly.
+# user functions and to the builtins; a `subscript` call (inlined to the place
+# it yields). Anything else is refused by name, never lowered wrongly.
 #
 # opt(T) and res(T,E) are SHAPES, not declarations: as with arr(T) no Enum
 # stands behind them, and the encoding fixes both tag and payload order --
@@ -52,8 +53,40 @@ package tir
 # the node because the symbol carries them and the module holds the instance's
 # own signature. A generic function is lowered once per instance the checker
 # body-checked, whether the instance came from an argument's type or from an
-# explicit `f$(T)` call; a `[$N]T` size template or a variadic template is not
-# an instance and its calls stay refused.
+# explicit `f$(T)` call.
+#
+# A `[$N]T` SIZE TEMPLATE is an instance too, recorded the same way: _inst_body
+# appends the CALL'S ARGUMENT TYPE to the key for every parameter the pattern
+# leaves unground, in parameter order, so `fn sumN(xs: [$N]int)` called at
+# `[3]int` is `sumN$fix(3,int)` and the size is that type's -- nothing is
+# re-inferred here. Inside the instance `N` is an int CONST, so a read of it is
+# an INT literal of the value this instance fixed, as an int `const` lowers; it
+# is no local and there is no size node.
+#
+# A VARIADIC parameter `xs: ...T` IS its `[T]`: the parameter is an `arr(T)`
+# local, a call packs its trailing arguments into an ARRAY of T in source order,
+# and `f(xs...)` passes one array straight through. No variadic flag is needed:
+# the callee receives a plain array.
+#
+# A `subscript` (a user-defined projection) has NO runtime object: the call IS
+# the place its `yield &place` names, so `c.member(0).age = 5` lowers to the
+# very FIELD/INDEX spine `c.members[0].age` writes, rooted in the caller's own
+# node. The parser proved the place is rooted in a parameter and mentions each
+# at most once, so the inline evaluates nothing twice and cannot dangle; the
+# emitted place is a LOCAL/FIELD/INDEX/TUPIDX spine rooted in a place the checker
+# accepted, exactly what SET's first kid and ADDR's kid take. `p op= e` puts the
+# same place on both sides, so its side-effecting legs are hoisted into temp LETs
+# first (as the C emitter's _hoist_legs does) and the place is then read and
+# written once.
+#
+# A builtin that takes a TYPE argument has no instance behind it -- the checker
+# resolves it in place (zsema.ty@_explicit_call). `zero$(T)` IS the zero value a
+# LET stores (0, 0.0, false, ""). The other three are BUILTIN nodes whose `s` is
+# the builtin's name, `$`, and its type argument(s) in this same encoding:
+# `size_of$@Ins` and `offset_of$@Regs,count` are int constants of the layout the
+# BACKEND emits (`sizeof`/`offsetof` are C's; this IR states no layout), and
+# `from_bytes$@Ins` is the buffer's length-checked unpack into T -- a value built
+# from bytes, not a cast.
 #
 # NEWTYPES (`type Id = int`) are distinct TYPES with the base's representation:
 # a value of `@Id` is laid out and operated on exactly as its base (the checker

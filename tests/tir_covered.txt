@@ -1,6 +1,7 @@
 accum_in_match.ty
 accumulator_scope.ty
 aggregates.ty
+align_struct.ty
 append_alias.ty
 arena_stats_report.ty
 array_arith_fresh.ty
@@ -37,11 +38,13 @@ compiler_temp_forin.ty
 compiler_temp_multi.ty
 compound_assign.ty
 compound_index_eval.ty
+compound_subscript_eval.ty
 cond_paren.ty
 cond_stmt_expr.ty
 const_adapt.ty
 const_expr.ty
 const_fold_width.ty
+const_generic_size.ty
 const_local.ty
 const_negative.ty
 const_toplevel.ty
@@ -93,6 +96,7 @@ generic_build.ty
 generic_compose.ty
 generic_ctor_bare_arr.ty
 generic_ctor_realloc.ty
+generic_defaultable.ty
 generic_enum_array.ty
 generic_enum_param.ty
 generic_enum_tree.ty
@@ -100,6 +104,7 @@ generic_enum.ty
 generic_explicit.ty
 generic_explicit_typearg.ty
 generic_hashable.ty
+generic_many_typaram_names.ty
 generic_map.ty
 generic_nested.ty
 generic_newtype_param.ty
@@ -135,6 +140,7 @@ line_continuation.ty
 logic.ty
 loop_rebuild.ty
 loop_return.ty
+loop_temp_recycle.ty
 main_result.ty
 maparraykey.ty
 map_delete.ty
@@ -191,6 +197,7 @@ newtype_map_key.ty
 newtype_strbool.ty
 newtypes.ty
 newtype_tuple.ty
+offset_of.ty
 option_arrays.ty
 option_eq.ty
 option_fields.ty
@@ -204,9 +211,12 @@ or_else.ty
 or_return_frees.ty
 or_return_option.ty
 or_return.ty
+packed_inout.ty
+packed_struct.ty
 param_rebind_write.ty
 params_16_max.ty
 pass_stmt.ty
+place_eval_order.ty
 place_store_order.ty
 pop.ty
 presize_loop.ty
@@ -272,5 +282,6 @@ type_double_underscore.ty
 type_forward_ref.ty
 value_arm_nested_valdecl.ty
 value_semantics.ty
+variadic.ty
 while_loop.ty
 write_file.ty
