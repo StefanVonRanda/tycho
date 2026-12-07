@@ -80,8 +80,16 @@ def split(cmds):
 
 def run(cmd):
     r = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True)
-    tail = (r.stdout + r.stderr).strip().split("\n")[-1][:100] if r.returncode else ""
-    return r.returncode, tail
+    if not r.returncode:
+        return r.returncode, ""
+    # The last line of a red `make` lane is make's own banner (`make[1]: ***
+    # [Makefile:402: corelib] Error 1`), which names neither the test nor the
+    # cause; the `FAIL io` line above it is the report. Keep up to three of
+    # those, and fall back to the last three non-empty lines for a lane that
+    # reports in some other spelling.
+    lines = [l.strip() for l in (r.stdout + r.stderr).splitlines() if l.strip()]
+    fails = [l for l in lines if l.startswith("FAIL")][-3:]
+    return r.returncode, " | ".join(l[:100] for l in (fails or lines[-3:]))
 
 
 SELFCHECK = """### 1. A thing that broke — **FIXED 2026-01-01**
@@ -141,6 +149,11 @@ def selfcheck():
     deferred = [t for t, ps in only_heavy if not any(c in lightset for c in ps)]
     leg("[10] a suite-only entry is DEFERRED, not dropped", deferred,
         ["entry pinned only by suites"])
+    # The tail only ever shows up on a red lane, which is exactly when nobody
+    # can afford to read make's banner instead of the failed test.
+    leg("[11] a red lane reports FAIL, not make's banner",
+        run("echo 'FAIL io'; echo 'make[1]: *** [Makefile:402: corelib] Error 1'; exit 1")[1],
+        "FAIL io")
 
     print("friction selfcheck: %s" % ("ok" if ok else "FAILED"))
     return 0 if ok else 1
