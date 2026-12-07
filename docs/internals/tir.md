@@ -54,7 +54,12 @@ The subset is widened incrementally. `tests/tir_covered.txt`, pinned by
 shape it has today.
 
 Scalars (`int`, `float`, `bool`, `string`, `char`, `bytes`, `f32`, `u8..u64` and
-`i8..i64`); structs; enums with payloads; the `Option`/`Result` shapes; dynamic
+`i8..i64`); structs; enums with payloads; the `Option`/`Result` shapes; maps
+(`map(K,V)`: `MAPLIT`, a read as `INDEX` (a miss yields the value type's zero and
+never inserts), `m.get(k[, d])` as `MAPGET` (the omitted default written as that
+zero), `delete m[k]` as `MAPDEL` on a map place, `k in m` as `BIN in`, and
+`len`/`keys` as `BUILTIN`; iterating `keys(m)` is the array loop it means, and a
+`SET` on a map `INDEX` inserts-or-overwrites); dynamic
 arrays, fixed-size `[N]T` arrays (`ARRAY` at a `fix(N,T)` type, inline, `len` a
 constant), and `SLICE` — `xs[a:b]`, `xs[a:]`, `xs[:b]`, `xs[:]` over an array, a
 string or bytes (see the op's comment for bounds); tuples. `if`/`elif`/`else` and
