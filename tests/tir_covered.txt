@@ -10,6 +10,7 @@ array_bcast_fresh.ty
 array_bcast.ty
 array_of_maps.ty
 array_of_map_valued_map.ty
+arr_lit_adapt.ty
 bitops.ty
 bool_array.ty
 borrow_alias.ty
@@ -18,6 +19,10 @@ boundary_bits.ty
 boundary_fold.ty
 boundary_i2s.ty
 boundary_map_keys.ty
+bounded_const_cap.ty
+bounded_elems.ty
+bounded_local_cap.ty
+bounded.ty
 bounds_elision.ty
 bounds_noelide.ty
 break_continue.ty
@@ -47,6 +52,7 @@ const_fold_width.ty
 const_generic_size.ty
 const_local.ty
 const_negative.ty
+const_sized_arrays.ty
 const_toplevel.ty
 copy_elided.ty
 cow_maps.ty
@@ -72,6 +78,7 @@ eval_order.ty
 f32_widen_mixed.ty
 field_replace_scale.ty
 fixarr_aggregate.ty
+fixarr_iter.ty
 fixed_array.ty
 float_arrays.ty
 float_dot.ty
@@ -92,6 +99,7 @@ fstring_braces.ty
 fstring_eval_order.ty
 fstring_hole_whitespace.ty
 generic_arr_ret_where.ty
+generic_bounded_field.ty
 generic_build.ty
 generic_compose.ty
 generic_ctor_bare_arr.ty
@@ -129,6 +137,7 @@ if_expr_block.ty
 if_expr_die.ty
 if_expr.ty
 indexed_place_hoist.ty
+inline_arr_reassign_loop.ty
 inline_enum_ref.ty
 inout_string.ty
 int64_width.ty
@@ -136,6 +145,7 @@ int_maps.ty
 int_overflow.ty
 io_builtins.ty
 kw_contextual_names.ty
+lane_names.ty
 line_continuation.ty
 logic.ty
 loop_rebuild.ty
@@ -185,6 +195,7 @@ multi_assign.ty
 multiline_literals.ty
 named_fields.ty
 nan_str.ty
+neg_literal_adapt.ty
 nested_option_ctor.ty
 nested_pattern.ty
 newtype_agg_ops.ty
@@ -194,6 +205,7 @@ newtype_elem_identity.ty
 newtype_elem_unwrap.ty
 newtype_key.ty
 newtype_map_key.ty
+newtype_over_aggregate.ty
 newtype_strbool.ty
 newtypes.ty
 newtype_tuple.ty
@@ -211,6 +223,7 @@ or_else.ty
 or_return_frees.ty
 or_return_option.ty
 or_return.ty
+packed_array_bytes.ty
 packed_inout.ty
 packed_struct.ty
 param_rebind_write.ty
@@ -271,6 +284,7 @@ struct_defaults.ty
 struct_field_realloc.ty
 str_u_escape.ty
 sum_empty_payload.ty
+swizzle.ty
 tab_indent.ty
 to_bytes_escape.ty
 tracer.ty
@@ -283,5 +297,8 @@ type_forward_ref.ty
 value_arm_nested_valdecl.ty
 value_semantics.ty
 variadic.ty
+vector_ergonomics.ty
+vector_map_key.ty
+vector_type.ty
 while_loop.ty
 write_file.ty
