@@ -19,7 +19,9 @@ fail() { echo "freestanding-check: FAILED: $1"; exit 1; }
 
 cat >"$T/probe.ty" <<'TY'
 fn main():
-    println("freestanding entry: ok")
+    s := "freestanding entry: ok"
+    s = s + " args=" + str(len(args()))
+    println(s)
 TY
 
 cat >"$T/shim.c" <<'C'
@@ -57,7 +59,6 @@ long open(const char *p, int fl, int mode) { return sy3(2, (long)p, fl, mode); }
 void _exit(int st) __attribute__((noreturn));
 void _exit(int st) { sy1(60, st); __builtin_unreachable(); }
 void exit(int st) { _exit(st); }
-void abort(void) { _exit(134); }
 
 static unsigned char heap[1 << 20];
 static usize heap_off;
@@ -116,7 +117,6 @@ long time(long *t) {
     if (t) *t = ts.sec;
     return ts.sec;
 }
-int munmap(void *p, usize n) { return (int)sy2(11, (long)p, (long)n); }
 int getpid(void) { return (int)sy0(39); }
 
 /* stdout/stderr carry the program's output; the hash seed reads /dev/urandom
@@ -159,7 +159,6 @@ usize fread(void *p, usize sz, usize n, void *f) {
     return got / (sz ? sz : 1);
 }
 int fclose(void *f) { long fd = ((F9 *)f)->fd; free(f); return (int)close(fd); }
-void *stdin = 0;
 
 int fprintf(void *f, const char *fmt, ...) { (void)f; (void)fmt; return 0; }
 int snprintf(char *b, usize n, const char *fmt, ...) {
@@ -179,6 +178,8 @@ int sigaction(int s, const void *a, void *o) { (void)s; (void)a; (void)o; return
 int sigaltstack(const void *s, void *o) { (void)s; (void)o; return 0; }
 void (*signal(int s, void (*h)(int)))(int) { (void)s; return h; }
 int raise(int s) { (void)s; return 0; }
+int backtrace(void **b, int n) { (void)b; (void)n; return 0; }
+void backtrace_symbols_fd(void *const *b, int n, int fd) { (void)b; (void)n; (void)fd; }
 
 int pthread_mutex_lock(void *m) { (void)m; return 0; }
 int pthread_mutex_unlock(void *m) { (void)m; return 0; }
@@ -187,10 +188,50 @@ int pthread_getattr_np(unsigned long t, void *a) { (void)t; (void)a; return -1; 
 int pthread_attr_destroy(void *a) { (void)a; return 0; }
 int pthread_attr_getstack(const void *a, void **b, usize *s) { (void)a; (void)b; (void)s; return -1; }
 
+/* The runtime keeps __thread state (arena block pool, stats, trap site). A
+ * -nostdlib link has no loader to build the static TLS block, so build it from
+ * the executable's PT_TLS: copy the image, zero .tbss, point fs at the block end
+ * and put the self-pointer at fs. */
+typedef struct {
+    unsigned char id[16];
+    unsigned short type, machine;
+    unsigned int version;
+    unsigned long entry, phoff, shoff;
+    unsigned int flags;
+    unsigned short ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
+} Eh9;
+typedef struct {
+    unsigned int type, flags;
+    unsigned long off, vaddr, paddr, filesz, memsz, align;
+} Ph9;
+extern const Eh9 __ehdr_start;
+
+static unsigned char tls_area[65536] __attribute__((aligned(64)));
+
+static void tls_init(void) {
+    const unsigned char *ph = (const unsigned char *)&__ehdr_start + __ehdr_start.phoff;
+    unsigned int i;
+    for (i = 0; i < __ehdr_start.phnum; i += 1) {
+        const Ph9 *p9 = (const Ph9 *)(ph + (unsigned long)i * __ehdr_start.phentsize);
+        if (p9->type != 7) continue;   /* PT_TLS */
+        if (p9->memsz + 16 > sizeof tls_area || p9->align > 64) _exit(127);
+        memcpy(tls_area, (const void *)p9->vaddr, p9->filesz);
+        memset(tls_area + p9->filesz, 0, p9->memsz - p9->filesz);
+        {
+            unsigned char *tp = tls_area + p9->memsz;
+            *(void **)tp = tp;
+            if (sy2(158, 0x1002, (long)tp) != 0) _exit(127);   /* arch_prctl(ARCH_SET_FS) */
+        }
+        return;
+    }
+    _exit(127);
+}
+
 extern int tycho_probe(void);
 /* The kernel enters _start with rsp 16-byte aligned where the C ABI expects an
  * 8-byte return address above it; realign once, then run and exit by syscall. */
 __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
+    tls_init();
     _exit(tycho_probe());
 }
 C
@@ -202,7 +243,7 @@ C
 rc=0
 out="$("$T/probe" 2>"$T/err")" || rc=$?
 [ "$rc" -eq 0 ] || { cat "$T/err"; fail "freestanding binary exited $rc"; }
-[ "$out" = "freestanding entry: ok" ] || fail "stdout was '$out'"
+[ "$out" = "freestanding entry: ok args=0" ] || fail "stdout was '$out'"
 if [ -s "$T/err" ]; then cat "$T/err"; fail "freestanding binary wrote stderr"; fi
 
 if readelf -l "$T/probe" | grep -q 'INTERP'; then fail "binary has a dynamic interpreter"; fi
@@ -215,7 +256,7 @@ TYCHO_CFLAGS="-fno-lto" "$TYCHOC" "$T/probe.ty" --entry tycho_probe --freestandi
     --shim "$T/shim.c" -o "$T/probe_nl" >"$T/build_nl.log" 2>&1 \
     || { cat "$T/build_nl.log"; fail "-fno-lto lto-off build did not build"; }
 "$T/probe_nl" >"$T/out_nl" 2>&1 || fail "-fno-lto freestanding binary failed"
-[ "$(cat "$T/out_nl")" = "freestanding entry: ok" ] || fail "-fno-lto stdout differed"
+[ "$(cat "$T/out_nl")" = "freestanding entry: ok args=0" ] || fail "-fno-lto stdout differed"
 nm "$T/probe_nl" | grep -q ' T tycho_probe$' || fail "--entry symbol tycho_probe missing"
 if nm "$T/probe_nl" | grep -qE ' T main$'; then fail "freestanding binary still defines main"; fi
 
@@ -230,7 +271,7 @@ if nm "$T/hostent.o" | grep -qE ' T main$'; then fail "host unit still defines m
 # 4. The host-linked path is unchanged: a normal build still has main and runs.
 "$TYCHOC" "$T/probe.ty" -o "$T/host" >"$T/build_host.log" 2>&1 \
     || { cat "$T/build_host.log"; fail "host-linked build regressed"; }
-[ "$("$T/host")" = "freestanding entry: ok" ] || fail "host-linked binary output changed"
+[ "$("$T/host")" = "freestanding entry: ok args=1" ] || fail "host-linked binary output changed"
 nm "$T/host" | grep -q ' T main$' || fail "host-linked binary has no main"
 
 # --freestanding must not drop the user's --link flags: a missing library has

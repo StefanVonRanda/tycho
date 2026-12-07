@@ -126,9 +126,13 @@ longer includes crt startup, libc or `-lm`, so the program must supply `_start`
 and every symbol its code (and the runtime's retained paths) reference. A common
 shape is one shim providing raw syscalls plus allocation and string primitives;
 `--shim`, `-L` and `--link` still reach the C compiler, so that shim links
-normally. The runtime itself is not modified. `--entry` may be combined with it
-to name the C entry the shim calls; without `--freestanding` it is a callable
-named entry beside a normal host link, with no `main`.
+normally. The runtime itself is not modified. With no loader, the runtime's
+`__thread` state (the arena block pool, stats and trap site) is not set up
+either: a program that allocates must build the executable's static TLS block
+and set the thread pointer before calling the entry. `--entry` may be combined
+with `--freestanding` to name the C entry the shim calls; without
+`--freestanding` it is a callable named entry beside a normal host link, with no
+`main`.
 
 Worked bindings: [`examples/sqlite/`](../../examples/sqlite) drives libsqlite3
 through raw `ptr` and `inout` out-parameters, with no shim and `--pkg` for the
