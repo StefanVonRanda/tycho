@@ -1,0 +1,44 @@
+newtype Id int
+newtype Meters float
+struct Pt id:@Id d:@Meters
+fn main() -> void
+  local 0 m:map(@Id,int)
+  local 1 a:@Id
+  local 2 p:@Pt
+  block
+    let 0 m
+      maplit :map(@Id,int)
+    let 1 a
+      conv :@Id
+        int 1 :int
+    set
+      index :int
+        local 0 m :map(@Id,int)
+        local 1 a :@Id
+      int 10 :int
+    let 2 p
+      new Pt :@Pt
+        conv :@Id
+          int 2 :int
+        conv :@Meters
+          float 1.5 :float
+    expr
+      builtin println :void
+        bin + :string
+          bin + :string
+            bin + :string
+              bin + :string
+                builtin str :string
+                  builtin to_int :int
+                    field 0 id :@Id
+                      local 2 p :@Pt
+                str " " :string
+              builtin str :string
+                index :int
+                  local 0 m :map(@Id,int)
+                  local 1 a :@Id
+            str " " :string
+          builtin str :string
+            builtin to_float :float
+              field 1 d :@Meters
+                local 2 p :@Pt

@@ -1,0 +1,19 @@
+# A generic enum's instance is stamped like a struct's: the module holds it as a
+# declaration under its mangled name, and a VARIANT names the instance. `Tip$(int)`
+# is the explicit type-argument form of the same instance.
+enum Tree($T):
+    Tip
+    Leaf($T)
+    Node(Tree($T), Tree($T))
+
+fn total(t: Tree(int)) -> int:
+    match t:
+        Tip:
+            return 0
+        Leaf(v):
+            return v
+        Node(l, r):
+            return total(l) + total(r)
+
+fn main():
+    println(str(total(Node(Leaf(1), Tip$(int)))))

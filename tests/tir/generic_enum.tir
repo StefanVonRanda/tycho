@@ -1,0 +1,61 @@
+enum Tree$int Tip Leaf(int) Node(@Tree$int,@Tree$int)
+fn total(t:@Tree$int) -> int
+  local 1 $m:@Tree$int
+  local 2 v:int
+  local 3 l:@Tree$int
+  local 4 r:@Tree$int
+  block
+    block
+      let 1 $m
+        local 0 t :@Tree$int
+      block
+        if
+          bin == :bool
+            tag :int
+              local 1 $m :@Tree$int
+            int 0 :int
+          block
+            return
+              int 0 :int
+          block
+            if
+              bin == :bool
+                tag :int
+                  local 1 $m :@Tree$int
+                int 1 :int
+              block
+                let 2 v
+                  payload 0  :int
+                    local 1 $m :@Tree$int
+                return
+                  local 2 v :int
+              block
+                if
+                  bin == :bool
+                    tag :int
+                      local 1 $m :@Tree$int
+                    int 2 :int
+                  block
+                    let 3 l
+                      payload 0  :@Tree$int
+                        local 1 $m :@Tree$int
+                    let 4 r
+                      payload 1  :@Tree$int
+                        local 1 $m :@Tree$int
+                    return
+                      bin + :int
+                        call total :int
+                          local 3 l :@Tree$int
+                        call total :int
+                          local 4 r :@Tree$int
+                  block
+fn main() -> void
+  block
+    expr
+      builtin println :void
+        builtin str :string
+          call total :int
+            variant Tree$int 2 :@Tree$int
+              variant Tree$int 1 :@Tree$int
+                int 1 :int
+              variant Tree$int 0 :@Tree$int

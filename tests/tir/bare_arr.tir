@@ -1,0 +1,14 @@
+fn main() -> void
+  local 0 xs:arr(int)
+  block
+    let 0 xs
+      array :arr(int)
+    expr
+      builtin push :void
+        local 0 xs :arr(int)
+        int 1 :int
+    expr
+      builtin println :void
+        builtin str :string
+          builtin len :int
+            local 0 xs :arr(int)

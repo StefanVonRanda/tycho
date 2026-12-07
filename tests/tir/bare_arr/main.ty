@@ -1,4 +1,6 @@
-# expect: tir: an untyped `[]` (write []T) is not in the script subset
+# A bare `[]` has no type of its own: the checker grounds it from its first use
+# in the same block (tcheck.ty@_pend_ground), which lowers after the declaration,
+# so the LET's empty ARRAY and its slot carry that type.
 fn main():
     xs := []
     push(xs, 1)

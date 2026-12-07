@@ -1,0 +1,15 @@
+# A newtype is a distinct type with the base's representation: the module states
+# the base once, a value says `@Id`, and construction/unwrap are CONVs.
+type Id = int
+type Meters = float
+
+struct Pt:
+    id: Id
+    d: Meters
+
+fn main():
+    m := []Id: int
+    a := Id(1)
+    m[a] = 10
+    p := Pt(Id(2), Meters(1.5))
+    println(str(to_int(p.id)) + " " + str(m[a]) + " " + str(to_float(p.d)))
