@@ -30,6 +30,8 @@ extern "ffidemo" fn ffi_f32_arr_sum(xs: [f32]) -> float
 extern "ffidemo" fn ffi_u32_arr_last(xs: [u32]) -> int
 extern "ffidemo" fn ffi_u8_arr_sum(xs: [u8]) -> int
 extern "ffidemo" fn ffi_neg() -> i32                    # exact C int return type
+extern "ffidemo" fn ffi_neg_open(key: int, err=neg) -> Result(int, int)             # err=neg: raw return is Ok, <0 is Err
+extern "ffidemo" fn ffi_neg_read(fd: int, buf: inout bytes, err=neg) -> Result(int, int)  # the `read` shape
 extern "ffidemo" fn ffi_ptrval(p: ptr) -> int            # echoes a ptr's integer value (to_ptr round-trip)
 extern "ffidemo" fn ffi_isum(xs: [int]) -> int           # [int] param -> (const long*, long)
 extern "ffidemo" fn ffi_favg(xs: [float]) -> float       # [float] param -> (const double*, long)
@@ -209,3 +211,20 @@ fn main():
     bc := 0
     ffi_bmut(&bi[pick_idx(&bc, 1)])                                 # index evaluated exactly once
     println(f"inout idx={bc}/{to_str(bi[1])}/{len(bi[1])}")
+    # Stage R6 — `err=neg`: the declared Result(int, int) is synthesized at the
+    # call site from the raw C return. Both arms, then the `read` shape with an
+    # `inout bytes` buffer committed before the Result is built.
+    match ffi_neg_open(41):
+        Ok(n): println(f"neg_open=ok/{n}")
+        Err(e): println(f"neg_open=err/{e}")
+    match ffi_neg_open(0):
+        Ok(n): println(f"neg_open_bad=ok/{n}")
+        Err(e): println(f"neg_open_bad=err/{e}")
+    nb := to_bytes("cd")
+    match ffi_neg_read(7, &nb):
+        Ok(n): println(f"neg_read=ok/{n}/{to_str(nb)}")
+        Err(e): println(f"neg_read=err/{e}/{to_str(nb)}")
+    ne := to_bytes("cd")
+    match ffi_neg_read(-1, &ne):
+        Ok(n): println(f"neg_read_bad=ok/{n}/{to_str(ne)}")
+        Err(e): println(f"neg_read_bad=err/{e}/{to_str(ne)}")

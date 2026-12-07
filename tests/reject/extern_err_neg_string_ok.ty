@@ -1,0 +1,8 @@
+# `err=neg` is a SIGNED convention: the raw return is the Ok payload and a
+# negative value is the Err, so both payloads must be signed integers.
+# expect: `err=neg` needs a signed integer T and E
+# expect: extern_err_neg_string_ok.ty:5: error:
+extern fn ffi_err_str(x: int, err=neg) -> Result(string, int)
+
+fn main():
+    print("unreachable")

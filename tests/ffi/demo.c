@@ -188,3 +188,16 @@ int64_t ffi_u8_arr_sum(const uint8_t *v, int64_t n) {
     for (int64_t i = 0; i < n; i++) s += v[i];
     return s;
 }
+
+/* `err=neg` (FFI R6): Result(T, E) does not cross. The raw C return is the Ok
+ * payload T and a negative value is the Err, so the compiler synthesizes the
+ * Result at the call site. ffi_neg_open returns the key when positive, -1
+ * otherwise; ffi_neg_read pairs the adapter with `inout bytes` and answers the
+ * byte count or -9. */
+int64_t ffi_neg_open(int64_t key) { return key > 0 ? key : -1; }
+
+int64_t ffi_neg_read(int64_t fd, unsigned char **p, int64_t *n) {
+    if (fd < 0) return -9;
+    if (*p && *n >= 2) { (*p)[0] = 'O'; (*p)[1] = 'K'; }
+    return *n;
+}

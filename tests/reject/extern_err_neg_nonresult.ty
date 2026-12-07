@@ -1,0 +1,8 @@
+# `err=neg` synthesizes the declared Result from the raw C return, so the
+# declaration must BE a Result(T, E); a plain int has no Err arm to build.
+# expect: `err=neg` needs a Result(T, E) return
+# expect: extern_err_neg_nonresult.ty:5: error:
+extern fn ffi_err_only(x: int, err=neg) -> int
+
+fn main():
+    print(str(ffi_err_only(1)))

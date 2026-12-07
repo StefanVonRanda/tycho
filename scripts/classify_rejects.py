@@ -318,6 +318,14 @@ FALLBACK = [
     ("offset_of$(T, field) takes exactly", "TYPE"),
     ("the second argument is a bare field NAME", "TYPE"),
     ("no such field", "TYPE"),
+    # `err=` extern adapters (2026-12-07): newer than the frozen index, so the
+    # message is all there is. All four are raised by compiler/types/tcheck.ty
+    # @_sig_of's declaration pass -- measured on the four fixtures as --parse
+    # rc=0, --resolve rc=0, --typecheck rc=1, which is the SEMANTIC contract.
+    ("`err=neg` needs a Result(T, E) return", "SEMANTIC"),
+    ("`err=neg` needs a signed integer T and E", "SEMANTIC"),
+    ("`err=` annotates an extern fn's raw C return", "SEMANTIC"),
+    ("unknown adapter `err=", "SEMANTIC"),
 ]
 
 

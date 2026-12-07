@@ -32,3 +32,7 @@ inout moved=cd/2 prefix=1
 inout empty=0 flags=2
 inout lit=ZZcd/4
 inout idx=1/XY/2
+neg_open=ok/41
+neg_open_bad=err/-1
+neg_read=ok/2/OK
+neg_read_bad=err/-9/cd

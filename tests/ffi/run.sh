@@ -150,4 +150,17 @@ for t in trap trap_neg trap_grow; do
     fi
 done
 
+# (8) `err=neg` misuse is the TYPE CHECKER's refusal, in every case: a
+# non-Result return, a Tycho fn, a string Ok payload, an unsigned Ok payload.
+reject_err() {   # $1 = printf-escaped program, $2 = label
+    printf '%b' "$1" > "$T/rej_err.ty"
+    if "$TYCHOC" "$T/rej_err.ty" --emit-c -o "$T/rej_err" >/dev/null 2>&1; then
+        echo "FAIL: err-adapter ($2): tychoc accepted it"; fail=1
+    fi
+}
+reject_err 'extern fn eo(x: int, err=neg) -> int\nfn main():\n    print(str(eo(1)))\n' non-result
+reject_err 'fn en(x: int, err=neg) -> int:\n    return x\nfn main():\n    print(str(en(1)))\n' non-extern
+reject_err 'extern fn es(x: int, err=neg) -> Result(string, int)\nfn main():\n    print("x")\n' string-ok
+reject_err 'extern fn eu(x: int, err=neg) -> Result(u32, int)\nfn main():\n    print("x")\n' unsigned-ok
+
 [ "$fail" -eq 0 ] && echo "ffi: green (tychoc: ASan-clean, matches golden — scalars+string, sized ints, ptr handles, null/is_null, -L + --shim, package-scoped extern, inout bytes)" || { echo "ffi: FAIL"; exit 1; }

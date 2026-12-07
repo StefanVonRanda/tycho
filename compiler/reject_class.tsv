@@ -160,6 +160,10 @@ tests/reject/err_needs_concrete.ty	SEMANTIC	6952	Err(...) needs a concrete value
 tests/reject/explicit_count.ty	TYPE	3095	unknown type 'str'
 tests/reject/explicit_noarg.ty	SEMANTIC	10119	no argument fixes 'empty''s type parameter $T -- it appears only in the return type. Give it explicitly: empty$(<the type for $T>)(...)
 tests/reject/explicit_nongeneric.ty	SEMANTIC	8142	explicit type arguments given, but 'f' is not a generic function
+tests/reject/extern_err_neg_nonresult.ty	SEMANTIC	0	extern fn 'ffi_err_only': `err=neg` needs a Result(T, E) return, so the raw C return is T; this one is int
+tests/reject/extern_err_neg_string_ok.ty	SEMANTIC	0	extern fn 'ffi_err_str': `err=neg` needs a signed integer T and E -- the raw return is the Ok payload and a negative value is the Err; Result(string, int) does not
+tests/reject/extern_err_neg_unsigned_ok.ty	SEMANTIC	0	extern fn 'ffi_err_u32': `err=neg` needs a signed integer T and E -- the raw return is the Ok payload and a negative value is the Err; Result(u32, int) does not
+tests/reject/extern_err_non_extern.ty	SEMANTIC	0	'not_extern': `err=` annotates an extern fn's raw C return; a Tycho fn returns its Result directly
 tests/reject/extern_inout_string.ty	SEMANTIC	0	extern fn 'ffi_get': an `inout` (out) parameter 's' must be int/char/float/bool/ptr, bytes (a mutable buffer), or a plain scalar-field struct — string/handle/map/array have no out-param ABI
 tests/reject/extern_param_enum.ty	SEMANTIC	0	extern fn 'ffi_take': parameter 's' must be int/char/float/bool/string/ptr/bytes, an array of int/float/string/a sized scalar/a POD struct, a POD struct, or a handle (no other composites across the C boundary)
 tests/reject/extern_param_newtype.ty	SEMANTIC	0	extern fn 'ffi_take': parameter 's' must be int/char/float/bool/string/ptr/bytes, an array of int/float/string/a sized scalar/a POD struct, a POD struct, or a handle (no other composites across the C boundary)

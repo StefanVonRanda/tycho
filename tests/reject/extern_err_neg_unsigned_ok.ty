@@ -1,0 +1,7 @@
+# An unsigned Ok type has no negative range, so `err=neg` is meaningless over it.
+# expect: `err=neg` needs a signed integer T and E
+# expect: extern_err_neg_unsigned_ok.ty:4: error:
+extern fn ffi_err_u32(x: int, err=neg) -> Result(u32, int)
+
+fn main():
+    print("unreachable")
