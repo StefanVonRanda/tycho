@@ -81,9 +81,9 @@ struct (the `examples/gfx` `Event` decodes `SDL_Event` this way).
   C header; Tycho `int` is 64-bit and `float` is C `double`. As an `inout` it
   crosses as `S_Name *`.
 - **typed `handle`s** — §25.
-- **`inout` out-parameters** — a numeric scalar, `ptr`, or a **plain
-  scalar-field struct** (no `packed`/`align`, no string/array/map fields); a
-  `string`, `bytes`, handle, map, array, or non-POD struct `inout` is
+- **`inout` out-parameters** — a numeric scalar, `ptr`, `bytes` (below), or a
+  **plain scalar-field struct** (no `packed`/`align`, no string/array/map
+  fields); a `string`, handle, map, array, or non-POD struct `inout` is
   **rejected** (no trivial out-param ABI).
 
 Every value returned from C that carries storage (`string`, `bytes`, an array) is
@@ -147,6 +147,36 @@ back with `to_int` **sign-extends** the signed types (`i8`/`i16`/`i32`/`i64`) an
 `to_i32(2^32)` → `0`, `to_u8(-1)` → `255`, `to_u8(256)` → `0`, `to_i8(200)` →
 `-56`.
 
+#### `inout bytes`: a borrowed buffer with a length
+
+`extern fn f(b: inout bytes)` crosses as **`f(unsigned char **, tycho_int *)`**:
+the caller's slot and its length, in written order, so the callee can write back
+both. The buffer is **borrowed for the duration of the call**: the callee must not
+retain the pointer or the slot, realloc, or free, and must return before the
+caller reads the result. It must leave `0 <= n <= origlen` and either
+
+- keep `*p` and shrink `n` — the block's length header is rewritten, no copy;
+  `p == orig && n == origlen` is the zero-copy path; or
+- hand back a pointer **inside** `[orig, orig + origlen]`, usually `orig + k`
+  with `n = origlen - k` — the caller copies that span into its own arena, so
+  the callee's pointer is never freed.
+
+A value with no writable storage — an immortal literal, or a **view**, which
+`to_bytes(s)` produces as an alias of `s` — is first copied into the call's
+arena; that copy is what `orig` names, so the callee always gets writable
+storage and the original is untouched. A `NULL` input means empty and stays
+`NULL`; the caller traps if such a call returns a non-empty buffer. **`NULL`
+cannot be built from Tycho source today** (`n: bytes = null`, `return null` and
+struct literals all reject), so the empty case is reached as `to_bytes("")`,
+which arrives non-`NULL` with length `0`; the `NULL` branch is code-path-only.
+
+The commit traps before copying, with exit status `1`, when:
+
+- `n < 0` — `extern inout bytes: callee set a negative length`
+- the input was `NULL` and `n != 0` — `extern inout bytes: callee returned a non-empty buffer for an empty input`
+- `p == orig` and `n > origlen` — `extern inout bytes: callee grew the buffer in place`
+- `p` falls outside the caller's span — `extern inout bytes: callee returned a pointer outside the caller's buffer`
+
 ### 24.1.1 Returning a payload **and** a classification
 
 An `extern` return is one value, and `-> Result(T, E)` is **not** a crossable
@@ -190,8 +220,8 @@ Rules that follow from §24.1 and are not optional:
 
 - The classification parameter must be a **numeric scalar or `ptr`**. A plain
   scalar-field struct is also crossable as an `inout`, but it is a value, not a
-  status code; a `string`, `bytes`, handle, map, array or non-POD composite
-  `inout` is rejected, so the classification cannot be a message; it is a code.
+  status code; an array or non-POD composite `inout` is rejected, so the
+  classification cannot be a message; it is a code.
 - **Set it on every path, first.** The shim writes a failure code before anything
   can fail (`*status = TY_RD_ERR;` in `corelib/net/net_shim.c`) so an early
   `return` fails closed rather than leaving the caller's variable untouched.
@@ -205,9 +235,10 @@ Rules that follow from §24.1 and are not optional:
 **The mirror arrangement.** Which slot each half takes is settled by what can
 cross as an `inout`:
 
-- **A `bytes` or array payload cannot be an `inout`** (the compiler's diagnostic
-  says "string/bytes/handle/map/array have no trivial out-param ABI"), so it takes
-  the return and the classification takes the `inout` — the shape above.
+- **An array payload cannot be an `inout`** (no trivial out-param ABI), so it
+  takes the return and the classification takes the `inout` — the shape above.
+  A `bytes` payload *can* be an `inout` (below), but the two-slot shape stays
+  for a payload the callee **produces**: it needs no writable input.
 - **A scalar payload** could take either slot, but it must not share one
   integer's code space with the status (an epoch second or a byte count can take
   any value the codes use). So the classification keeps the return and the
