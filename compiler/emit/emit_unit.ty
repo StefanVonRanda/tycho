@@ -711,14 +711,60 @@ fn _nested_unit(u: ast.Unit, vs: [string: bool]) -> bool:
             return true
     return false
 
-fn program_in(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string) -> string:
-    return _program(program, sigs, dbgf, false, entry_name)
+fn program_in(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string, entry_section: string) -> string:
+    return _program(program, sigs, dbgf, false, entry_name, entry_section)
 
 # `tychoc --bounds-report`: emit as usual, return the bounds report instead of C.
 fn bounds_report(program: types.Program, sigs: [types.FSig]) -> string:
-    return _program(program, sigs, "", true, "")
+    return _program(program, sigs, "", true, "", "")
 
-fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, entry_name: string) -> string:
+# --entry's parameter crosses the C ABI BY VALUE, so it must be a scalar or a
+# struct of scalars. A pointer is opaque in Tycho: it could be passed to C but
+# never read, so string/bytes/ptr/array/handle -- and a struct holding one --
+# are refused rather than handed over unreadable.
+fn _entry_val(cs: inout C, t: string) -> bool:
+    if t == "int" or t == "float" or t == "bool" or t == "char" or _is_sized(t):
+        return true
+    if _is_enum(t):
+        return _inline_enum(&cs, _tname(t))
+    if _is_struct(t):
+        i := _sidx(&cs, _tname(t))
+        if i < 0:
+            return false
+        for ft in cs.sds[i].ftypes:
+            if not _entry_val(&cs, ft):
+                return false
+        return true
+    return false
+
+# `Result(void, string)`, the one shape main may return: an Err is printed
+# because the error type IS the message, so its payload must be a string.
+fn _res_void_str(cs: inout C, t: string) -> bool:
+    ei := _eidx(&cs, _tname(t))
+    if ei < 0 or len(cs.eds[ei].vpay) < 2:
+        return false
+    return len(cs.eds[ei].vpay[0].ptypes) == 0 and
+        len(cs.eds[ei].vpay[1].ptypes) == 1 and cs.eds[ei].vpay[1].ptypes[0] == "string"
+
+# The C entry's return mirrors the Tycho function's, and the root arena is the
+# first argument -- the same `h_NAME(&_root, ...)` shape main is called with.
+fn _entry_body(cs: inout C, fi: int, args: string) -> (string, string):
+    rt := cs.fds[fi].ret
+    call := "h_" + cs.fds[fi].name + "(" + args + ")"
+    if rt == "void":
+        return ("    " + call + ";\n", "    arena_free(&_root);\n    return 0;\n")
+    if rt == "int":
+        return ("    int _st = " + call + ";\n", "    arena_free(&_root);\n    return _st;\n")
+    if _is_resT(&cs, rt) and _res_void_str(&cs, rt):
+        return ("    " + _ctyz(&cs, rt) + "_r = " + call + ";\n" +
+            "    int _st = 0;\n" +
+            "    if (_r->tag == 1) { tycho_eprint(_r->u.V_Err.f0); tycho_eprint(\"\\n\"); _st = 1; }\n",
+            "    arena_free(&_root);\n    return _st;\n")
+    _bad("--entry: '" + cs.fds[fi].name + "' returns '" + rt +
+        "' (an entry returns void, int or Result(void, string))")
+    return ("", "")
+
+fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, entry_name: string, entry_section: string) -> string:
     cs := _new()
     cs.xsg = sigs
     for i := 0; i < len(sigs); i += 1:
@@ -801,6 +847,10 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
     # whatever it calls has to survive whether or not it ever is.
     used := []string: bool
     used["main"] = true
+    if len(entry_name) > 0:
+        # The C entry may call a function nothing else references: keeping the
+        # name live is what stops dead-code elimination from dropping its body.
+        used[entry_name] = true
     for i := 0; i < len(program.files); i += 1:
         for f in program.files[i].unit.fns:
             _ref_b(f.body, &used)
@@ -1132,20 +1182,49 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
             "    int _st = 0;\n" +
             "    if (_r->tag == 1) { tycho_eprint(_r->u.V_Err.f0); tycho_eprint(\"\\n\"); _st = 1; }\n"
         mtail = "    arena_free(&_root);\n    return _st;\n"
-    entry := "int main(int argc, char **argv) {\n" +
+    eattr := ""
+    if len(entry_section) > 0:
+        eattr = "__attribute__((section(\"" + entry_section + "\"))) "
+    entry := eattr + "int main(int argc, char **argv) {\n" +
         "    tycho_hash_seed_init();  /* random per-process map-hash seed, before any map use */\n" +
         "    tycho_argc = argc; tycho_argv = argv;  /* exposed to the program via args() */\n" +
         "    Arena _root = arena_new(0);  /* root arena; default block size */\n" +
         mcall + mtail + "}\n"
     if len(entry_name) > 0:
         # --entry: a callable C entry with no host startup and no argc/argv.
-        # The hash seed, root arena, h_main, arena free and Result error path
-        # are the same as main's; only the parameter list and args() differ.
-        entry = "int " + entry_name + "(void) {\n" +
+        # The hash seed, root arena, arena free and Result error path are the
+        # same as main's; only the parameter list and args() differ. A Tycho
+        # function named <name> with ONE by-value parameter is the entry: it
+        # receives that value and is called in main's place. Two or more, or a
+        # pointer-shaped one, are refused rather than guessed at.
+        earg := "void"
+        ecall := mcall
+        etail := mtail
+        efi := _fidx(&cs, entry_name)
+        if efi >= 0:
+            fd := cs.fds[efi]
+            if len(fd.pnames) > 1:
+                _bad("--entry: '" + entry_name + "' takes " + str(len(fd.pnames)) +
+                    " parameters (an entry takes at most one)")
+            if len(fd.pnames) == 1:
+                pt := fd.ptypes[0]
+                if fd.pinout[0]:
+                    pt = "inout " + pt
+                if fd.psink[0]:
+                    pt = "sink " + pt
+                if fd.pinout[0] or fd.psink[0] or not _entry_val(&cs, fd.ptypes[0]):
+                    _bad("--entry: '" + entry_name + "' parameter '" + fd.pnames[0] +
+                        "' has type '" + pt + "', which cannot cross the entry by value " +
+                        "(only a scalar or a plain scalar-field struct does; a pointer is " +
+                        "opaque in Tycho: it could be passed but never read)")
+                pn := "h_" + fd.pnames[0]
+                earg = _ctyz(&cs, fd.ptypes[0]) + pn
+                ecall, etail = _entry_body(&cs, efi, "&_root, " + pn)
+        entry = eattr + "int " + entry_name + "(" + earg + ") {\n" +
             "    tycho_hash_seed_init();  /* random per-process map-hash seed, before any map use */\n" +
             "    tycho_argc = 0; tycho_argv = NULL;  /* no process arguments in this entry */\n" +
             "    Arena _root = arena_new(0);  /* root arena; default block size */\n" +
-            mcall + mtail + "}\n"
+            ecall + etail + "}\n"
     hfd := "static int tycho_fn_is_heap(void *p) {\n"
     for nm in cs.fheap:
         hfd = hfd + "    if (p == (void *)" + nm + ") return 1;\n"

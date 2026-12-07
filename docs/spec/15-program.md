@@ -136,7 +136,25 @@ with these normative properties:
   while the hash seed, root arena, error reporting and arena teardown are the
   same. `<name>` must be a C identifier (`[A-Za-z_][A-Za-z0-9_]*`); anything
   else is a hard error. `--entry` without `--freestanding` produces a callable
-  named entry in a host-linked binary and no `main`.
+  named entry in a host-linked binary and no `main`. If the program also
+  defines `fn <name>(p: T)` -- a Tycho function with **exactly one**
+  parameter -- the entry takes that parameter by value, `int <name>(T p)`, and
+  calls the function in `main`'s place; the C return mirrors the Tycho one:
+  `void` exits `0`, `int` is the exit status, and `Result(void, string)`
+  prints an `Err` and exits non-zero. `T` MUST be a scalar or a struct whose
+  fields are all scalars, because a pointer is opaque in Tycho: it could be
+  passed to the entry but never read, so `string`, `bytes`, `ptr`, an array,
+  a map, a handle and an `inout` or `sink` parameter are hard errors, as is a
+  Tycho function with two or more parameters. With no such one-parameter
+  function the entry stays `int <name>(void)` and calls `main`, unchanged.
+- **`--entry-section <s>`** places the emitted entry function -- the one
+  `--entry` names, or the default `main` -- in section `<s>`:
+  `__attribute__((section("<s>")))` goes before its return type. `<s>` MUST be
+  non-empty and draw only on `[A-Za-z0-9._-]`; anything else is a hard error.
+  The attribute is a placement request to the C compiler, and a default linker
+  script still merges `.text.*` input sections into `.text`; a name outside
+  that pattern, or a linker script of the program's own, is what moves the
+  code.
 - **Optimization / debug:** `-O3` is the portable default; `-g` selects `-O0 -g`
   (unoptimized with debug info) instead.
 - **`-march=native` is opt-in** via `--native`. It is host-CPU-specific and MUST

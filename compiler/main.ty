@@ -47,7 +47,11 @@ fn _help() -> string:
         "  --shim <file.c>    compile and link a companion C file\n" +
         "  --pkg <name>       add pkg-config --cflags --libs for <name>\n" +
         "  --entry <name>     emit `int <name>(void)` as the C entry instead of\n" +
-        "                     main(argc, argv); no args() and no host startup\n" +
+        "                     main(argc, argv); no args() and no host startup. If\n" +
+        "                     the program defines fn <name> with one by-value\n" +
+        "                     parameter, the entry takes it and calls that fn\n" +
+        "  --entry-section <s> place the emitted entry in section <s>:\n" +
+        "                     __attribute__((section(<s>))); [A-Za-z0-9._-]+\n" +
         "  --freestanding     link with no host startup or libc: omits -pthread and\n" +
         "                     -lm and adds -ffreestanding -fno-builtin -nostdlib\n" +
         "                     and section GC. The program owns its libc surface;\n" +
@@ -90,6 +94,7 @@ fn main():
     tgt := ""
     freest := false
     entry := ""
+    esec := ""
     dbg := false
     mode := "compile"
     eof := false
@@ -154,6 +159,13 @@ fn main():
             entry = av[i]
             if not driver.entry_ok(entry):
                 die("tychoc: --entry: '" + entry + "' is not a C identifier (want [A-Za-z_][A-Za-z0-9_]*)")
+        elif a == "--entry-section":
+            i += 1
+            if i >= len(av):
+                die("tychoc: --entry-section: missing name (want a section name)")
+            esec = av[i]
+            if not driver.section_ok(esec):
+                die("tychoc: --entry-section: '" + esec + "' is not a section name (want [A-Za-z0-9._-]+)")
         elif a == "-g":
             dbg = true
         elif a == "--version":
@@ -267,10 +279,10 @@ fn main():
         base := out
         if len(base) == 0:
             base = _strip_ext(src)
-        driver.build(src, rt, base, av[0], cc9, xtra, shim9, nat, dbg, tgt, freest, entry)
+        driver.build(src, rt, base, av[0], cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec)
         return
     if len(out) == 0:
-        driver.compile(src, rt, "", av[0], dbg, tgt, nat, entry)      # to stdout
+        driver.compile(src, rt, "", av[0], dbg, tgt, nat, entry, esec)      # to stdout
         return
-    driver.compile(src, rt, out + ".c", av[0], dbg, tgt, nat, entry)
+    driver.compile(src, rt, out + ".c", av[0], dbg, tgt, nat, entry, esec)
     print("wrote " + out + ".c\n")

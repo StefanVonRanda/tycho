@@ -112,7 +112,8 @@ The flags, all on the `tychoc` command line (`tychoc --help` groups them the sam
 | `--shim <file.c>` | compile and link a companion C file |
 | `-L<dir>`, `-I<dir>` | library and include search paths |
 | `--cc <compiler>` | use another C compiler; may name a wrapper that adds `-fsanitize=address,undefined` |
-| `--entry <name>` | emit `int <name>(void)` instead of `main(argc, argv)`; no `args()`, still a callable C entry |
+| `--entry <name>` | emit `int <name>(void)` -- or `int <name>(T)` when `fn <name>` takes one by-value parameter -- instead of `main(argc, argv)`; no `args()`, still a callable C entry |
+| `--entry-section <s>` | place the emitted entry (the one `--entry` names, or `main`) in section `<s>` with `__attribute__((section("<s>")))` |
 | `--freestanding` | link with no C runtime startup: omits `-pthread`/`-lm`, adds `-ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wl,--gc-sections -nostdlib` |
 | `--print-shims` | print the `<pkg>_shim.c` files the program needs, transitively, and exit: what a hand-written `cc` line must pass |
 | `--print-deps` | print the pkg-config names it needs, transitively, and exit |
@@ -132,7 +133,10 @@ either: a program that allocates must build the executable's static TLS block
 and set the thread pointer before calling the entry. `--entry` may be combined
 with `--freestanding` to name the C entry the shim calls; without
 `--freestanding` it is a callable named entry beside a normal host link, with no
-`main`.
+`main`. `--entry-section` puts that entry, or the default `main`, in a named
+section; a one-parameter entry carries its value by value, so the parameter must
+be a scalar or a scalar-field struct -- a pointer is opaque in Tycho and is
+refused rather than handed over unreadable.
 
 Worked bindings: [`examples/sqlite/`](../../examples/sqlite) drives libsqlite3
 through raw `ptr` and `inout` out-parameters, with no shim and `--pkg` for the

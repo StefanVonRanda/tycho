@@ -56,13 +56,13 @@ fn _read_runtime(path: string, argv0: string) -> string:
 # detection -- so emit is handed every file with the package prefix the loader
 # gave it, and mangles against that (src/tychoc.c@pkg_prefix_for).
 # An empty `out_c` is stdout -- `--emit-c` with no -o, as ./tychoc does it.
-fn emit_to(p: types.Program, sigs: [types.FSig], runtime_path: string, argv0: string, out_c: string, dbgf: string, entry: string):
+fn emit_to(p: types.Program, sigs: [types.FSig], runtime_path: string, argv0: string, out_c: string, dbgf: string, entry: string, esec: string):
     if len(out_c) > 0:
         write_runtime(runtime_path, argv0, out_c)
     # The loaded graph already owns the units and their file metadata. Passing
     # it read-only avoids a second complete AST in a parallel-array adapter.
     # The checker's signatures travel with it: they are the extern ABI record.
-    prog := emit.program_in(p, sigs, dbgf, entry)
+    prog := emit.program_in(p, sigs, dbgf, entry, esec)
     if len(out_c) == 0:
         print(_read_runtime(runtime_path, argv0) + prog)
         return
@@ -170,6 +170,22 @@ fn entry_ok(s: string) -> bool:
 fn _check_entry(s: string):
     if len(s) > 0 and not entry_ok(s):
         die("tychoc: --entry: '" + s + "' is not a C identifier (want [A-Za-z_][A-Za-z0-9_]*)")
+
+# --entry-section's name is pasted into a C section attribute, so it is held to
+# the linker's own section charset: `"` or `\` would escape the emitted string.
+fn section_ok(s: string) -> bool:
+    if len(s) == 0:
+        return false
+    for i9 := 0; i9 < len(s); i9 += 1:
+        c9 := s[i9]
+        al := (c9 >= 65 and c9 <= 90) or (c9 >= 97 and c9 <= 122) or (c9 >= 48 and c9 <= 57)
+        if not (al or c9 == 46 or c9 == 95 or c9 == 45):
+            return false
+    return true
+
+fn _check_esec(s: string):
+    if len(s) > 0 and not section_ok(s):
+        die("tychoc: --entry-section: '" + s + "' is not a section name (want [A-Za-z0-9._-]+)")
 
 fn _links(p: types.Program) -> [string]:
     out := []string
@@ -294,8 +310,9 @@ fn cc_has_flto_auto(cc9: string) -> bool:
 # none, so an FFI build could not name its library at all.
 fn build(src_path: string, runtime_path: string, base: string, argv0: string,
          cc9: string, xtra: [string], shim9: [string], nat: bool, dbg: bool,
-         tgt: string, freest: bool, entry: string):
+         tgt: string, freest: bool, entry: string, esec: string):
     _check_entry(entry)
+    _check_esec(esec)
     c_path := base + ".c"
     _guard_c(c_path)
     p := types.Program([]types.File, "", "", "", "")
@@ -305,7 +322,7 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
-    emit_to(p, sigs, runtime_path, argv0, c_path, dbgf, entry)
+    emit_to(p, sigs, runtime_path, argv0, c_path, dbgf, entry, esec)
     # -O2 and -fno-semantic-interposition were measured here and neither pays:
     # compiling compiler/main.ty is 1181.3e6 Ir at -O2 against 1051.3e6 at -O3,
     # and -fno-semantic-interposition moves nothing (one static TU, nothing to
@@ -509,14 +526,15 @@ fn print_deps(src_path: string, argv0: string):
             Err(e): pass
     print(out)
 
-fn compile(src_path: string, runtime_path: string, out_c: string, argv0: string, dbg: bool, tgt: string, nat: bool, entry: string):
+fn compile(src_path: string, runtime_path: string, out_c: string, argv0: string, dbg: bool, tgt: string, nat: bool, entry: string, esec: string):
     _check_entry(entry)
+    _check_esec(esec)
     p := types.Program([]types.File, "", "", "", "")
     sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
-    emit_to(p, sigs, runtime_path, argv0, out_c, dbgf, entry)
+    emit_to(p, sigs, runtime_path, argv0, out_c, dbgf, entry, esec)
 
 # --bounds-report: check and emit exactly as a build does, then print which
 # array index sites kept their bounds check and which the emitter elided.
