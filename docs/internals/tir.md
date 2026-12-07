@@ -53,9 +53,12 @@ The subset is widened incrementally. `tests/tir_covered.txt`, pinned by
 `make tir-check`, is the truth about which programs lower; what follows is the
 shape it has today.
 
-Scalars (`int`, `float`, `bool`, `string`, `char`, `f32`, `u8..u64` and
+Scalars (`int`, `float`, `bool`, `string`, `char`, `bytes`, `f32`, `u8..u64` and
 `i8..i64`); structs; enums with payloads; the `Option`/`Result` shapes; dynamic
-arrays; tuples. `if`/`elif`/`else` and `match` in statement and value position;
+arrays, fixed-size `[N]T` arrays (`ARRAY` at a `fix(N,T)` type, inline, `len` a
+constant), and `SLICE` — `xs[a:b]`, `xs[a:]`, `xs[:b]`, `xs[:]` over an array, a
+string or bytes (see the op's comment for bounds); tuples. `if`/`elif`/`else` and
+`match` in statement and value position;
 three-clause `for`, `for cond`, `for x in`, `break`, `continue`, `return`;
 nested patterns, `_`, and `x is V`. `LET`/`SET`, tuple destructuring and
 multi-assign. An f-string is the `str` concatenation it means. Calls to user

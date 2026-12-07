@@ -1,5 +1,8 @@
+accumulator_scope.ty
 append_alias.ty
 arena_stats_report.ty
+array_arith_fresh.ty
+array_bcast_fresh.ty
 bitops.ty
 borrow_alias.ty
 boundary_arith.ty
@@ -9,6 +12,7 @@ boundary_i2s.ty
 bounds_elision.ty
 bounds_noelide.ty
 break_continue.ty
+bytes_slice_clamp.ty
 call_arg_scope.ty
 char_accum.ty
 char_at.ty
@@ -39,6 +43,7 @@ destructure_scope.ty
 die.ty
 early_return_main.ty
 elem_recycle.ty
+emitter_types.ty
 enum_bare_variant_local.ty
 enum_calc.ty
 enum_c_names.ty
@@ -47,6 +52,7 @@ enums.ty
 eprintln.ty
 eval_order.ty
 field_replace_scale.ty
+fixed_array.ty
 float_arrays.ty
 float_dot.ty
 float_exp.ty
@@ -54,8 +60,11 @@ float_floor.ty
 float_lit_locale.ty
 float_lit_range.ty
 float_roundtrip.ty
+float_str_locale.ty
 floats.ty
 for_bare.ty
+foreach.ty
+forin_bytes.ty
 for_range.ty
 fstring_braces.ty
 fstring_eval_order.ty
@@ -65,6 +74,7 @@ if_expr_die.ty
 if_expr.ty
 indexed_place_hoist.ty
 inline_enum_ref.ty
+inout_string.ty
 int64_width.ty
 int_overflow.ty
 io_builtins.ty
@@ -114,6 +124,7 @@ pass_stmt.ty
 pop.ty
 println.ty
 projections.ty
+push_bytes.ty
 push_fusion.ty
 range_negative_step.ty
 rawstring.ty
@@ -121,6 +132,7 @@ recursive_enum_array.ty
 recursive_structs.ty
 recycle_alias.ty
 recycle_reassign.ty
+recycle_rhs.ty
 recycle_strarray.ty
 recycle_structarray.ty
 reservecomposite.ty
@@ -130,6 +142,7 @@ result_void.ty
 ro_borrow.ty
 saccum_typed.ty
 scalar_elem_inout.ty
+self_truncate.ty
 shadow_call.ty
 shadow_string.ty
 shift_edge.ty
@@ -139,14 +152,21 @@ sized_array.ty
 sized_family.ty
 sized_float_total.ty
 sized_ints.ty
+slice_clamp.ty
+slice_once.ty
+slices.ty
+split_view.ty
 strbool.ty
 strbuild.ty
 str_fuse.ty
+str_index.ty
 string_accum.ty
 string_nul.ty
+string_slice.ty
 str_u_escape.ty
 sum_empty_payload.ty
 tab_indent.ty
+to_bytes_escape.ty
 tracer.ty
 tuple_adapt.ty
 tuple_assign.ty

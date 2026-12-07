@@ -609,16 +609,20 @@ fn _lw_if(cs: inout C, lw: inout Lw, arms: [ast.IfArm], i: int, els: [ast.Stmt],
         push(n.kids, _lw_block(&cs, &lw, els, l))
     return n
 
-# `for x in xs: body` over an array, as the loop it means:
+# `for x in xs: body` over an array (dynamic or fixed), a string or bytes, as
+# the loop it means:
 #   { $c := xs; $i := 0; loop($i < len($c)) { x := $c[$i]; body } post { $i += 1 } }
-# The collection is read once, as `for x in` reads it.
+# The collection is read once, as `for x in` reads it. A string or bytes yields
+# each byte as an int (spec §10), an array its element type.
 fn _lw_forin(cs: inout C, lw: inout Lw, l: int, v: string, coll: ast.Expr, body: [ast.Stmt], b: inout tir.Node):
     cn := _lw_ex(&cs, &lw, coll, "?")
     ct := _base(&cs, cn.ty)
-    if _head(ct) != "arr":
-        _lw_err(&cs, &lw, l, "`for x in` over " + _show(&cs, cn.ty) + " (only an array)")
-        return
     et := _elem_of(&cs, ct)
+    if ct == "string" or ct == "bytes":
+        et = "int"
+    if et == "?":
+        _lw_err(&cs, &lw, l, "`for x in` over " + _show(&cs, cn.ty) + " (only an array, a string or bytes)")
+        return
     outer := tir.node(tir.BLOCK, "", l)
     m := _vmark(&cs)
     nm := len(lw.names)
@@ -883,6 +887,9 @@ fn _lw_mkvariant(cs: inout C, lw: inout Lw, l: int, mv: string, args: [ast.Expr]
 fn _lw_value_ok(cs: inout C, t: string) -> bool:
     if _lw_scalar_ok(t) or _head(_base(&cs, t)) == "arr":
         return true
+    if _head(_base(&cs, t)) == "fix":
+        a := _targs(_base(&cs, t))
+        return len(a) == 2 and _lw_value_ok(&cs, a[1])
     if _head(_base(&cs, t)) == "tup":
         ok := true
         for a in _targs(t):
@@ -1106,10 +1113,11 @@ fn _lw_cross_ok(cs: C, t: string) -> bool:
     return true
 
 # The scalars the IR names outright: the checker's `_is_int` (int and the
-# sized ints), the two floats, and bool/char/string/void.
+# sized ints), the two floats, bool/char/string/void, and bytes (a heap value
+# like string, with no element type of its own).
 fn _lw_scalar_ok(t: string) -> bool:
     return _is_int(t) or t == "float" or t == "f32" or t == "bool" or
-        t == "char" or t == "string" or t == "void"
+        t == "char" or t == "string" or t == "bytes" or t == "void"
 
 # Lowers an expression whose context expects `want` ("?" for none).
 fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
@@ -1247,11 +1255,28 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             return n
         ast.Index(l2, k):
             recv := _lw_ex(&cs, &lw, k[0], "?")
-            if _head(_base(&cs, recv.ty)) != "arr" and recv.ty != "string":
-                _lw_err(&cs, &lw, l, "indexing " + _show(&cs, recv.ty) + " (only an array or a string)")
+            if not _is_arr(_base(&cs, recv.ty)) and recv.ty != "string" and recv.ty != "bytes":
+                _lw_err(&cs, &lw, l, "indexing " + _show(&cs, recv.ty) + " (only an array, a string or bytes)")
             n := tir.node(tir.INDEX, t, l)
             push(n.kids, recv)
-            push(n.kids, _lw_ex(&cs, &lw, k[1], "int"))
+            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[1], "int"), "int"))
+            return n
+        ast.Slice(l2, hl, hh, k):
+            # The subject is one kid, so it is read once; a missing end is not
+            # written down (the backend reads the current len), the checker has
+            # already refused a fixed/bounded/vector subject.
+            n := tir.node(tir.SLICE, t, l)
+            if hl:
+                n.i = n.i + 1
+            if hh:
+                n.i = n.i + 2
+            push(n.kids, _lw_ex(&cs, &lw, k[0], "?"))
+            j := 1
+            if hl:
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[j], "int"), "int"))
+                j += 1
+            if hh:
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[j], "int"), "int"))
             return n
         ast.Binop(l2, op, k):
             n := tir.node(tir.BIN, t, l)
@@ -1331,7 +1356,6 @@ fn _expr_kind(e: ast.Expr) -> string:
     match e:
         ast.FStrLit(l, s, h): return ""
         ast.NullLit(l): return "`null`"
-        ast.Slice(l, a, b, k): return "a slice"
         ast.CallVal(l, k): return "a call through a function value"
         ast.Lambda(l, p, r, b): return "a lambda"
         ast.MapLit(l, k): return "a map"
