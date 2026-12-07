@@ -9,7 +9,8 @@ package tir
 # Types are the checker's encoding (compiler/types/tcheck.ty): int float bool
 # string char bytes, the sized scalars u8 u16 u32 u64 i8 i16 i32 i64 and f32,
 # arr(T), fix(N,T) for an inline [N]T, map(K,V), opt(T), res(T,E), @Name for a
-# declared struct or enum. A statement's ty is "".
+# declared struct, enum or generic instance, and @Name for a declared newtype.
+# A statement's ty is "".
 #
 # map(K,V) is the checker's map type (compiler/types/tcheck.ty:528). Its keys
 # are a string, an int (directly or through a newtype), a fieldless enum, or a
@@ -19,8 +20,9 @@ package tir
 # order, updating a present key keeps its position, and a delete followed by a
 # re-insert appends the key at the tail.
 #
-# The script subset: the scalars above; bytes; structs; enums (with payloads; not
-# generic); arrays, fixed-size arrays and slices of an array, a string or bytes;
+# The script subset: the scalars above; bytes; structs; enums (with payloads,
+# generic instances included); newtypes (`type Id = int`) over a value type;
+# arrays, fixed-size arrays and slices of an array, a string or bytes;
 # maps (a literal, `m[k]`, `k in m`, `len(m)`, `keys(m)`, `.get` and `delete`);
 # tuples (a literal, a constant `.N` index, and destructuring
 # a tuple into names); f-strings (the `str` concatenation they mean); functions (with inout
@@ -42,11 +44,26 @@ package tir
 # mangled name, `$`, and its type arguments in this same encoding, separated by
 # `,` -- a function `id` at int is `id$int`, `pair` at int and string is
 # `pair$int,string`. A generic STRUCT's instance is also a type, `@Box$int`
-# (the checker's own encoding), and `NEW` names it without the `@`. The type
-# arguments need no separate field on the node because the symbol carries them
-# and the module holds the instance's own signature. A generic function is
-# lowered once per instance the checker body-checked; a `[$N]T` size template
-# or a variadic template is not an instance and its calls stay refused.
+# (the checker's own encoding), and `NEW` names it without the `@`. A generic
+# ENUM's instance is stamped by the same pass and is a declaration in `enums`
+# with the instance's mangled name -- `enum Tree$int Leaf Node(Tree$int,int,
+# Tree$int)` -- and its type is `@Tree$int`; a VARIANT's `s` and `ty` name the
+# instance exactly as `NEW`'s do. The type arguments need no separate field on
+# the node because the symbol carries them and the module holds the instance's
+# own signature. A generic function is lowered once per instance the checker
+# body-checked, whether the instance came from an argument's type or from an
+# explicit `f$(T)` call; a `[$N]T` size template or a variadic template is not
+# an instance and its calls stay refused.
+#
+# NEWTYPES (`type Id = int`) are distinct TYPES with the base's representation:
+# a value of `@Id` is laid out and operated on exactly as its base (the checker
+# sees through it for every field, index, array and map-key walk), and the
+# module states the base once, in a `newtype Name base` declaration. Nothing is
+# erased: a local, field, payload or map key of the type says `@Id`, and the
+# declaration is what a back end resolves it with. A construction `Id(x)` is a
+# CONV to `@Id` (`x` is already the base type -- `Id(1.5)` on `type Id = int` is
+# a checker error, not a truncation), and `to_under(x)` / `to_int(x)` read the
+# base and lower as a CONV when their result type is the base.
 #
 # A generic's `$T` may be bound to void (FRICTION 253): inside that instance the
 # void value is the empty placeholder. It is never stored -- a VARIANT payload
@@ -75,12 +92,17 @@ const INDEX = 11              # kids: the array (or string/bytes), the index; or
                               # is inserted, and a present key keeps its position
                               # (runtime/tycho_rt.c:3415 slotptr)
 const ARRAY = 12              # kids: the elements; ty: arr(T) or fix(N,T) -- an
-                              # inline fixed array at a `[N]T` context
+                              # inline fixed array at a `[N]T` context. With no
+                              # kids it is the empty array: the `[]T` annotation,
+                              # and the bare `[]` of `xs := []`, whose ty the
+                              # block's first use fixes (tcheck.ty@_pend_ground)
 const NEW = 13                # s: the struct's mangled name (`Box$int` for a generic
                               # instance); kids: the fields, in order
 const ADDR = 14               # kids: a place passed to an inout parameter
 const CONV = 15               # kids: a value converted to ty (an int literal at a float, ...)
-const VARIANT = 16            # s: the enum's mangled name; i: the variant's tag (its index); kids: the payload
+const VARIANT = 16            # s: the enum's mangled name (an instance's, for a
+                              # generic enum); i: the variant's tag (its index);
+                              # kids: the payload
 const TAG = 17                # kids: an enum value; ty int: its variant's tag
 const PAYLOAD = 18            # i: the payload's index; kids: an enum value (whose tag the code has tested)
 const EXTERN = 19             # s: an `extern fn`'s symbol; kids: its arguments -- a call out to the host
@@ -169,6 +191,13 @@ struct Enum:
     name: string              # mangled
     variants: [Variant]       # in declaration order: a variant's index is its tag
 
+# `type Name = base`: the declaration a `@Name` value is resolved with. The value
+# itself IS its base -- no node, field or copy differs from the base's -- so this
+# is the whole of a newtype in the IR.
+struct Newtype:
+    name: string              # mangled
+    base: string              # its underlying type, in this same encoding
+
 # One parameter of a foreign fn: the name the declaration gave it, its encoded
 # type, and how it crosses (`inval` by value, or `inout` / `sink` / `var`).
 struct ExternParam:
@@ -190,6 +219,7 @@ struct Extern:
     err: string               # the `err=` adapter, "" if none
 
 struct Module:
+    newtypes: [Newtype]
     structs: [Struct]
     enums: [Enum]
     externs: [Extern]         # in order of first call
@@ -211,6 +241,8 @@ fn op_name(op: int) -> string:
 # A readable dump: one function per header line, one node per line, indented.
 fn dump(m: Module) -> string:
     out := ""
+    for n in m.newtypes:
+        out = out + "newtype " + n.name + " " + n.base + "\n"
     for s in m.structs:
         out = out + "struct " + s.name
         for f in s.fields:

@@ -27,15 +27,21 @@ struct Lw:
     instfn: [string: bool]    # a generic INSTANCE whose body lowered: its symbol
     instpt: [string: [string]] # ... and that instance's substituted parameters
     instret: [string: string] # ... and its substituted return type
+    # A bare `[]` decl (`xs := []`) in the block being lowered: the checker types
+    # it from its first USE (tcheck.ty@_pend_ground), which lowers after the
+    # declaration, so the LET node and its slot are patched at block end.
+    pendn: [string]           # the declared name
+    pendix: [int]             # its LET's index among the block's kids
+    pendslot: [int]           # and its slot
 
 # The typed IR of a program, or the reasons it has none (checker errors first).
 fn lower(p: Program) -> tir.Module:
     cs := check(p)
-    mod := tir.Module([]tir.Struct, []tir.Enum, []tir.Extern, []tir.Func, []string)
+    mod := tir.Module([]tir.Newtype, []tir.Struct, []tir.Enum, []tir.Extern, []tir.Func, []string)
     if len(check_errs(cs)) > 0:
         mod.errs = check_errs(cs)
         return mod
-    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool, []tir.Node, []string: bool, []string: [string], []string: string)
+    lw := Lw([]string, []int, []tir.Local, []string, "", []string: ast.Expr, []tir.Extern, []string: bool, []tir.Node, []string: bool, []string: [string], []string: string, []string, []int, []int)
     for f in p.files:
         for cd in f.unit.consts:
             lw.consts[f.prefix + cd.name] = cd.value
@@ -60,6 +66,8 @@ fn lower(p: Program) -> tir.Module:
     # AFTER lowering, so a declaration an instance stamped on the way (a nested
     # generic aggregate) is in the module too.
     for td in cs.tds:
+        if td.kind == "newtype" and not td.generic and len(td.ftypes) > 0:
+            push(mod.newtypes, tir.Newtype(td.name, td.ftypes[0]))
         if td.kind == "struct" and not td.generic:
             fs := []tir.Field
             for k := 0; k < len(td.fnames); k += 1:
@@ -289,9 +297,30 @@ fn _lw_slot(lw: Lw, name: string) -> int:
 fn _lw_block(cs: inout C, lw: inout Lw, body: [ast.Stmt], line: int) -> tir.Node:
     m := _vmark(&cs)
     nm := len(lw.names)
+    p0 := len(lw.pendn)
+    pm := cs.npend
     b := tir.node(tir.BLOCK, "", line)
     for s in body:
         _lw_stmt(&cs, &lw, s, &b)
+    # a bare `[]` decl takes the type its first use in THIS block grounded
+    # (tcheck.ty@_pend_ground): the checker knows it only after the use, so the
+    # LET's ARRAY and the slot's declared type are patched once the block is
+    # walked -- every later read already reads the grounded type from cs.vars.
+    for i := p0; i < len(lw.pendn); i += 1:
+        vi := _vfind(&cs, lw.pendn[i])
+        if vi >= 0 and known(cs.vars[vi].ty):
+            t := cs.vars[vi].ty
+            lw.locals[lw.pendslot[i]].ty = t
+            k := b.kids[lw.pendix[i]]
+            if len(k.kids) > 0:
+                kk := k.kids[0]
+                kk.ty = t
+                k.kids[0] = kk
+                b.kids[lw.pendix[i]] = k
+    lw.pendn = lw.pendn[0:p0]
+    lw.pendix = lw.pendix[0:p0]
+    lw.pendslot = lw.pendslot[0:p0]
+    cs.npend = pm
     _vrestore(&cs, m)
     lw.names = lw.names[0:nm]
     lw.slots = lw.slots[0:nm]
@@ -360,6 +389,22 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             want := "?"
             if len(ty) == 1:
                 want = _enc(&cs, ty[0])
+            if len(ty) == 0 and _bare_empty_arr(rhs[0]):
+                # `xs := []` with no annotation: a pending decl, which the checker
+                # types from its first use in this block (tcheck.ty@_pend_ground).
+                # That use lowers after this statement, so the LET is written with
+                # "?" and _lw_block patches it and its slot once the block ends.
+                _vpush(&cs, name, "?", true)
+                _pend_add(&cs, name, l)
+                n := tir.node(tir.LET, "", l)
+                n.i = _lw_local(&lw, name, "?", false)
+                n.s = name
+                push(n.kids, tir.node(tir.ARRAY, "?", l))
+                push(b.kids, n)
+                push(lw.pendn, name)
+                push(lw.pendix, len(b.kids) - 1)
+                push(lw.pendslot, n.i)
+                return
             v := _lw_ex(&cs, &lw, rhs[0], want)
             t := v.ty
             if len(ty) == 1:
@@ -569,6 +614,9 @@ fn _lw_zero(cs: inout C, t: string, l: int) -> tir.Node:
             push(n.kids, _lw_zero(&cs, a, l))
         return n
     ti := _tdecl(&cs, t)
+    if ti >= 0 and cs.tds[ti].kind == "newtype":
+        # the base's zero, converted to the newtype: a CONV is the whole of it
+        return _lw_conv(_lw_zero(&cs, b, l), t)
     if ti >= 0 and cs.tds[ti].kind == "struct":
         n := tir.node(tir.NEW, t, l)
         n.s = cs.tds[ti].name
@@ -1069,6 +1117,13 @@ fn _lw_fsplit(body: string) -> ([string], [int]):
 fn _lw_mkvariant(cs: inout C, lw: inout Lw, l: int, mv: string, args: [ast.Expr], t: string) -> tir.Node:
     et := cs.vowner[mv]
     ti := _tdecl(&cs, et)
+    if ti >= 0 and cs.tds[ti].generic:
+        # A variant of a generic enum: the checker stamped (or found) the
+        # instance while typing THIS node, and `t` is its type -- so this is the
+        # same lookup _lw_inst_of does for a struct construction.
+        ti = _lw_inst_of(&cs, ti, t)
+        if ti >= 0:
+            et = _base(&cs, t)
     if ti < 0 or cs.tds[ti].generic:
         _lw_err(&cs, &lw, l, "a variant of a generic enum")
         return _lw_int(0, l)
@@ -1114,6 +1169,10 @@ fn _lw_value_ok(cs: inout C, t: string) -> bool:
                 ok = false
         return ok
     ti := _tdecl(&cs, t)
+    if ti >= 0 and cs.tds[ti].kind == "newtype":
+        # a newtype is a value exactly when its base is: the value IS the base,
+        # and the module's `newtype` line is what says so
+        return len(cs.tds[ti].ftypes) > 0 and _lw_value_ok(&cs, cs.tds[ti].ftypes[0])
     return ti >= 0 and _lw_typedecl_ok(&cs, ti)
 
 # Is `t` one of the checker's built-in shapes, `opt(T)` or `res(T,E)`, with no
@@ -1371,7 +1430,10 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
                 # `m: [K: V] = []` is the empty map, as the emitter makes it.
                 return tir.node(tir.MAPLIT, want, l)
         ast.Call(l2, q, nm, ts, args):
-            if len(ts) > 0:
+            if len(ts) > 0 and not _lw_inst_ok(&cs, q, nm):
+                # `zero$(T)`, `size_of$`, `offset_of$`, `from_bytes$`: a type
+                # argument on a BUILTIN, which _explicit_call resolves with no
+                # generic instance behind it, so there is no symbol to name.
                 _lw_err(&cs, &lw, l, "a call with explicit type arguments")
                 return _lw_int(0, l)
             if nm in cs.subs:
@@ -1616,6 +1678,32 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             return _lw_int(0, l)
     return _lw_int(0, l)
 
+# Does this call name a GENERIC declaration with a stamped instance behind it --
+# a function template (whose instance the checker records on the node's key) or a
+# generic ENUM VARIANT (whose instance the node's type names)? A builtin that
+# merely takes a type argument (`zero$`, `size_of$`, `offset_of$`,
+# `from_bytes$`) has none -- _explicit_call resolves it in place -- and neither
+# has a generic STRUCT construction, which that pass still types `?` (its 6c gap).
+fn _lw_inst_ok(cs: inout C, q: string, nm: string) -> bool:
+    if len(q) > 0 and not _is_pkg(&cs, q):
+        return false                   # UFCS with explicit type args types as `?`
+    names := []string
+    if len(q) > 0:
+        push(names, _prefix_of(&cs, q) + nm)
+    else:
+        if len(cs.prefix) > 0:
+            push(names, cs.prefix + nm)
+        push(names, nm)
+    for m in names:
+        si := _sigidx(&cs, m)
+        if si >= 0 and cs.sg[si].generic:
+            return true
+        if m in cs.vowner:
+            ti := _tdecl(&cs, cs.vowner[m])
+            if ti >= 0 and cs.tds[ti].generic:
+                return true
+    return false
+
 # What an expression outside the subset is, by name; "" for one inside it.
 fn _expr_kind(e: ast.Expr) -> string:
     match e:
@@ -1785,6 +1873,14 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
                 ft := cs.tds[ti].ftypes[i]
                 push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], ft), ft))
             return n
+        if cs.tds[ti].kind == "newtype" and len(args) == 1:
+            # `Id(x)`: zero-cost, so the value is x converted to the newtype's
+            # own type. The checker already required x to BE the base type
+            # (Id(1.5) on `type Id = int` is a checker error, not a truncation).
+            un := "?"
+            if len(cs.tds[ti].ftypes) > 0:
+                un = cs.tds[ti].ftypes[0]
+            return _lw_conv(_lw_ex(&cs, &lw, args[0], un), t)
         _lw_err(&cs, &lw, l, "constructing a " + cs.tds[ti].kind + " '" + nm + "'")
         return _lw_int(0, l)
     return _lw_builtin(&cs, &lw, l, nm, args, t, -1)
