@@ -515,6 +515,10 @@ ar-check: tychoc1
 bindgen-check: tychoc1
 	@sh tools/tycho-bindgen/run.sh
 
+# Needs SDL3 headers and libSDL3; not in `ci` (absent on the minimal hosts).
+bindgen-sdl: tychoc1
+	@sh tools/tycho-bindgen/sdl.sh
+
 image-ceiling: tychoc1
 	@sh scripts/image_ceiling.sh
 
