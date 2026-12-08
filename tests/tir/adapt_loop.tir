@@ -1,0 +1,114 @@
+extern demo_open(string) -> opt(string)
+fn drive() -> res(int,string)
+  local 0 n:int
+  local 1 total:int
+  local 2 $or2:opt(string)
+  local 3 $r3:string
+  local 4 $e4:opt(string)
+  local 5 $v5:string
+  block
+    let 0 n
+      int 0 :int
+    let 1 total
+      int 0 :int
+    loop
+      bool 1 :bool
+      block
+        let 3 $r3
+          extern demo_open :string
+            str "x" :string
+        let 4 $e4
+          variant opt(string) 0 :opt(string)
+        if
+          builtin is_null :bool
+            local 3 $r3 :string
+          block
+            set
+              local 4 $e4 :opt(string)
+              variant opt(string) 0 :opt(string)
+          block
+            set
+              local 4 $e4 :opt(string)
+              variant opt(string) 1 :opt(string)
+                local 3 $r3 :string
+        let 2 $or2
+          local 4 $e4 :opt(string)
+        if
+          bin == :bool
+            tag :int
+              local 2 $or2 :opt(string)
+            int 0 :int
+          block
+            return
+              variant res(int,string) 1 :res(int,string)
+                str "closed" :string
+          block
+        let 5 $v5
+          payload 0  :string
+            local 2 $or2 :opt(string)
+        if
+          un not :bool
+            bin > :bool
+              builtin len :int
+                local 5 $v5 :string
+              int 0 :int
+          block
+            break
+          block
+        set
+          local 1 total :int
+          bin + :int
+            local 1 total :int
+            local 0 n :int
+        set
+          local 0 n :int
+          bin + :int
+            local 0 n :int
+            int 1 :int
+        if
+          bin > :bool
+            local 0 n :int
+            int 2 :int
+          block
+            break
+          block
+      block
+    return
+      variant res(int,string) 0 :res(int,string)
+        local 1 total :int
+fn main() -> void
+  local 0 $m:res(int,string)
+  local 1 v:int
+  local 2 e:string
+  block
+    block
+      let 0 $m
+        call drive :res(int,string)
+      block
+        if
+          bin == :bool
+            tag :int
+              local 0 $m :res(int,string)
+            int 0 :int
+          block
+            let 1 v
+              payload 0  :int
+                local 0 $m :res(int,string)
+            expr
+              builtin println :void
+                builtin str :string
+                  local 1 v :int
+          block
+            if
+              bin == :bool
+                tag :int
+                  local 0 $m :res(int,string)
+                int 1 :int
+              block
+                let 2 e
+                  payload 0  :string
+                    local 0 $m :res(int,string)
+                expr
+                  builtin println :void
+                    local 2 e :string
+              block

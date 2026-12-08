@@ -625,15 +625,16 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             push(b.kids, _lw_if(&cs, &lw, arms, 0, els, l))
         ast.WhileS(l, c, body):
             n := tir.node(tir.LOOP, "", l)
+            p0 := len(lw.pre)
+            cond := tir.node(tir.BOOL, "bool", l)
+            cond.i = 1
             if len(c) == 1:
-                push(n.kids, _lw_ex(&cs, &lw, c[0], "bool"))
-            else:
-                t := tir.node(tir.BOOL, "bool", l)
-                t.i = 1
-                push(n.kids, t)
+                cond = _lw_ex(&cs, &lw, c[0], "bool")
             cs.loopd += 1
-            push(n.kids, _lw_block(&cs, &lw, body, l))
+            inner := _lw_block(&cs, &lw, body, l)
             cs.loopd -= 1
+            push(n.kids, _lw_loopcond(&lw, &inner, cond, p0, l))
+            push(n.kids, inner)
             push(n.kids, tir.node(tir.BLOCK, "", l))
             push(b.kids, n)
         ast.For3(l, ip, c, body):
@@ -644,15 +645,16 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             if len(ip) > 0:
                 _lw_stmt(&cs, &lw, ip[0], &outer)
             n := tir.node(tir.LOOP, "", l)
+            p0 := len(lw.pre)
+            cond := tir.node(tir.BOOL, "bool", l)
+            cond.i = 1
             if len(c) == 1:
-                push(n.kids, _lw_ex(&cs, &lw, c[0], "bool"))
-            else:
-                t := tir.node(tir.BOOL, "bool", l)
-                t.i = 1
-                push(n.kids, t)
+                cond = _lw_ex(&cs, &lw, c[0], "bool")
             cs.loopd += 1
-            push(n.kids, _lw_block(&cs, &lw, body, l))
+            inner := _lw_block(&cs, &lw, body, l)
             cs.loopd -= 1
+            push(n.kids, _lw_loopcond(&lw, &inner, cond, p0, l))
+            push(n.kids, inner)
             post := tir.node(tir.BLOCK, "", l)
             if len(ip) > 1:
                 _lw_stmt(&cs, &lw, ip[1], &post)
@@ -1023,6 +1025,35 @@ fn _lw_if(cs: inout C, lw: inout Lw, arms: [ast.IfArm], i: int, els: [ast.Stmt],
     else:
         push(n.kids, _lw_block(&cs, &lw, els, l))
     return n
+
+# A loop condition whose lowering emitted statements (an adapted extern,
+# `or_else`/`or_return`) must run them EVERY iteration, not once: they are put
+# at the front of the body block, followed by `if not (cond) break`, and the
+# loop condition becomes the constant true. With no such statements the
+# condition is returned unchanged and the dump is the plain `loop (cond)`.
+fn _lw_loopcond(lw: inout Lw, inner: inout tir.Node, cond: tir.Node, p0: int, l: int) -> tir.Node:
+    if len(lw.pre) == p0:
+        return cond
+    pre := tir.node(tir.BLOCK, "", l)
+    for i := p0; i < len(lw.pre); i += 1:
+        push(pre.kids, lw.pre[i])
+    lw.pre = lw.pre[0:p0]
+    brk := tir.node(tir.IF, "", l)
+    un := tir.node(tir.UN, "bool", l)
+    un.s = "not"
+    push(un.kids, cond)
+    push(brk.kids, un)
+    then := tir.node(tir.BLOCK, "", l)
+    push(then.kids, tir.node(tir.BREAK, "", l))
+    push(brk.kids, then)
+    push(brk.kids, tir.node(tir.BLOCK, "", l))
+    push(pre.kids, brk)
+    for k in inner.kids:
+        push(pre.kids, k)
+    inner.kids = pre.kids
+    t := tir.node(tir.BOOL, "bool", l)
+    t.i = 1
+    return t
 
 # `for x in xs: body` over an array (dynamic, fixed or bounded), an soa, a
 # string or bytes, as the loop it means:

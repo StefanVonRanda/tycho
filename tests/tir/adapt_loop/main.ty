@@ -1,0 +1,21 @@
+# A `for cond:` whose condition lowers to statements: the adapted extern call,
+# its NULL test and the `or_else` tag test must stay inside the loop body, in
+# front of `if not (cond): break`, so they run every iteration. The golden
+# fixes that placement; hoisting them in front of the loop would call
+# demo_open once.
+extern fn demo_open(name: string, err=null) -> Option(string)
+
+fn drive() -> Result(int, string):
+    n := 0
+    total := 0
+    for len(demo_open("x") or_else _: Err("closed")) > 0:
+        total = total + n
+        n += 1
+        if n > 2:
+            break
+    return Ok(total)
+
+fn main():
+    match drive():
+        Ok(v): println(str(v))
+        Err(e): println(e)
