@@ -107,17 +107,13 @@ EXPECT_MSG_RUNTIME = {
     r"tycho: [string:float] map exceeds 2^31 entries\n",
     r"tycho: [string:int] map exceeds 2^31 entries\n",
     # Both from `51dcb45b` (packed): from_bytes() validates the layout at RUN
-    # time rather than reinterpreting the bytes. runtime/tycho_rt.c:2438@width, runtime/tycho_rt.c:2442@sum.
+    # time rather than reinterpreting the bytes. runtime/tycho_rt.c:2485@width, runtime/tycho_rt.c:2489@sum.
     r"tycho: a packed field width is not 1, 2, 4 or 8",
     r"tycho: a packed struct's field widths do not sum to its size",
     # The bytes bridge: an append length and a packed array's byte size cannot
-    # wrap int64. runtime/tycho_rt.c:2558@overflow, runtime/tycho_rt.c:2495@range.
+    # wrap int64. runtime/tycho_rt.c:2605@overflow, runtime/tycho_rt.c:2542@range.
     r"tycho: array length overflow",
     r"tycho: packed array size out of range",
-    # Compact-array growth: cap * element size must stay addressable, and a
-    # caller can reach this with reserve/push on an absurd capacity.
-    # runtime/tycho_rt.c:2462@capacity.
-    r"tycho: array capacity out of range",
     r"tycho: channel already closed\n",
     r"tycho: channel capacity must be >= 1\n",
     # Reject an oversized ring before power-of-two growth or HCell allocation

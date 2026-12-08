@@ -35,7 +35,7 @@ package tir
 # are a string, an int (directly or through a newtype), a fieldless enum, or a
 # hashable struct/tuple/array; its values are any value type. A map is a VALUE
 # with a stable INSERTION ORDER, as the runtime states
-# (runtime/tycho_rt.c:3219): `keys(m)` lists the live keys in first-insertion
+# (runtime/tycho_rt.c:3151): `keys(m)` lists the live keys in first-insertion
 # order, updating a present key keeps its position, and a delete followed by a
 # re-insert appends the key at the tail.
 #
@@ -169,7 +169,7 @@ const INDEX = 11              # kids: the array (or string/bytes), the index; or
                               # inserting (compiler/emit/emit_expr.ty:354). As a
                               # PLACE (`m[k] = v`, SET's first kid) an absent key
                               # is inserted, and a present key keeps its position
-                              # (runtime/tycho_rt.c:3415 slotptr)
+                              # (runtime/tycho_rt.c:3347 slotptr)
 const ARRAY = 12              # kids: the elements; ty: arr(T) or fix(N,T) -- an
                               # inline fixed array at a `[N]T` context. With no
                               # kids it is the empty array: the `[]T` annotation,
@@ -216,7 +216,7 @@ const TUPIDX = 30             # i: the element's index; kids: the tuple; ty: tha
 const SLICE = 31              # i: has-start | has-end; kids: subject, [start], [end]
 # A map literal, `["a": 1, "b": 2]` or the empty `[]K: V`. kids: k0, v0, k1, v1,
 # ... -- the pairs in source order; ty: map(K,V). A duplicate key keeps the
-# position of its first insertion and the LAST value wins (runtime/tycho_rt.c:3407).
+# position of its first insertion and the LAST value wins (runtime/tycho_rt.c:3339).
 const MAPLIT = 32
 # The defaulted read `m.get(k)` / `m.get(k, d)`. kids: the map, the key, the
 # default -- always three: when the call wrote no default it is V's zero, which
@@ -225,7 +225,7 @@ const MAPLIT = 32
 const MAPGET = 33
 # `delete m[k]`, a statement. kids: the map PLACE (exactly as SET's first kid:
 # a LOCAL, a FIELD, or an INDEX that is itself a place), then the key. The map
-# stored there loses the key; a missing key is a no-op (runtime/tycho_rt.c:3424).
+# stored there loses the key; a missing key is a no-op (runtime/tycho_rt.c:3356).
 # Delete is the value operation: it never reaches a copy held by another binding.
 const MAPDEL = 34
 # A NAMED swizzle on a vector, `v.yzxw` / `v.xy` / `v.rgba`: the lanes the name
