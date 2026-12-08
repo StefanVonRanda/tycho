@@ -41,6 +41,9 @@ for ln in open(sys.argv[2]):
         want[("lay", p[1])] = (int(p[2]), int(p[3]))
     elif p[0] == "off":
         want[("off", p[1], p[2])] = int(p[3])
+if not want:
+    print("offset-of: FAILED — the C oracle printed no layout (--layout broken?)")
+    sys.exit(1)
 
 got = {}
 for ln in open(sys.argv[1]):

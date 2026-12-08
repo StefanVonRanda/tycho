@@ -14,7 +14,7 @@
 #define SZ(t, label) printf("%s.size %zu\n", label, sizeof(t))
 
 int main(int argc, char **argv) {
-    if (argc > 1 && argv[1][0] == 'l') {
+    if (argc > 1 && argv[1][0] == '-' && argv[1][2] == 'l') {
         printf("lay Regs %zu %zu\n", sizeof(S_Regs), _Alignof(S_Regs));
         printf("off Regs tag %zu\n", offsetof(S_Regs, f_tag));
         printf("off Regs count %zu\n", offsetof(S_Regs, f_count));
