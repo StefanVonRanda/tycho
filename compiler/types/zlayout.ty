@@ -1,0 +1,301 @@
+package types
+
+import "core:strings"
+
+import "../ast"
+
+# The C byte layout of a struct, computed from the checker's declarations so a
+# back end that is not C can state `size_of$` and `offset_of$` without a C
+# compiler. The C emitter keeps folding those two to `sizeof`/`offsetof`; this
+# is the independent second reading, and `tests/offset_of.sh` pins them equal.
+#
+# Every width and alignment is the C type emit_generics.ty@_cty names for the
+# field, in the struct body emit_unit.ty@_program writes:
+#
+#   int, char        tycho_int                          8 8
+#   float            double                             8 8
+#   bool             int                                4 4   (not 1: C's `int`)
+#   string, bytes    char *                             8 8
+#   ptr, handle      void *                             8 8
+#   u8/i8..u64/i64   1 1 / 2 2 / 4 4 / 8 8
+#   f32              float                              4 4
+#   arr, fix, bnd    a dynamic array POINTER            8 8   (emit.ty@_ty
+#                    lowers `[N]T` to `[T]`, so a fixed array field is NOT
+#                    inline in the C this layout describes)
+#   opt, res         heap pointer                       8 8
+#   chan/task        HChan */HTask *                    8 8
+#   map              TychoMapM { d; int32_t len }       16 8
+#   fun              FnC { call; c0; c1 }               24 8, or 8 8 when the
+#                    program is THIN (no extern, no lambda) -- _fat below
+#   vec(N,T)         T v[N] packed, aligned(8)          N*|T| rounded to 8, 8
+#   tup(A,B)         TychoTupN { A f0; B f1; }          natural
+#   soa(S)           Soa { T *f...; len; cap }          8*(fields+2), 8
+#   @struct          inline, with `packed` or `align(N)` as declared
+#   @enum            E_* POINTER, unless every payload is a scalar: then the
+#                    packed cell { unsigned char tag; union {...} u; }, 1 + the
+#                    largest payload struct.
+#   @newtype         its base's layout (lowering erases it).
+#
+# A declared struct with no fields gets emit_unit.ty's `char _empty`, so it is
+# 1 byte at alignment 1 in both shapes.
+
+# The width and alignment of one type in that layout; `offs` is per field, in
+# declaration order, and empty for a scalar or a pointer.
+fn lay_of(cs: inout C, t: string, fat: bool) -> (int, int, [int]):
+    if t == "int" or t == "char" or t == "float" or t == "string" or t == "bytes" or t == "ptr":
+        return (8, 8, []int)
+    if t == "bool":
+        return (4, 4, []int)
+    if t == "u8" or t == "i8":
+        return (1, 1, []int)
+    if t == "u16" or t == "i16":
+        return (2, 2, []int)
+    if t == "u32" or t == "i32" or t == "f32":
+        return (4, 4, []int)
+    if t == "u64" or t == "i64":
+        return (8, 8, []int)
+    if len(t) > 0 and t[0] == 64:
+        return _lay_decl(&cs, t, fat)
+    h := _head(t)
+    if h == "arr" or h == "fix" or h == "bnd" or h == "opt" or h == "res" or h == "chan" or h == "task":
+        return (8, 8, []int)
+    if h == "map":
+        return (16, 8, []int)
+    if h == "fun":
+        if fat:
+            return (24, 8, []int)
+        return (8, 8, []int)
+    if h == "vec":
+        n := strings.parse_int_prefix(_targs(t)[0])
+        es, _ea, _eo := lay_of(&cs, _targs(t)[1], fat)
+        return (_up(n * es, 8), 8, []int)
+    if h == "tup":
+        return _lay_tys(&cs, _targs(t), false, 0, fat)
+    if h == "soa":
+        e := _targs(t)[0]
+        di := _tdecl(&cs, e)
+        nf := 0
+        if di >= 0:
+            nf = len(cs.tds[di].fnames)
+        return (8 * (nf + 2), 8, []int)
+    return (8, 8, []int)        # `?` or a form with no C value: as a pointer
+
+fn _lay_decl(cs: inout C, t: string, fat: bool) -> (int, int, [int]):
+    di := _tdecl(&cs, t)
+    if di < 0:
+        return (8, 8, []int)
+    d := cs.tds[di]
+    if d.kind == "newtype":
+        if len(d.ftypes) == 0:
+            return (8, 8, []int)
+        return lay_of(&cs, d.ftypes[0], fat)
+    if d.kind == "handle":
+        return (8, 8, []int)
+    if d.kind == "enum":
+        return _lay_enum(&cs, d, fat)
+    if d.kind == "struct":
+        sz, al, offs := _lay_tys(&cs, d.ftypes, d.packed, d.aln, fat)
+        if len(d.fnames) == 0:
+            return (1, 1, []int)        # the emitted `char _empty`
+        return (sz, al, offs)
+    return (8, 8, []int)
+
+fn _lay_enum(cs: inout C, d: TDecl, fat: bool) -> (int, int, [int]):
+    if not _inline_enum_d(d):
+        return (8, 8, []int)            # E_* is a pointer in a field
+    big := 0
+    for k := 0; k < len(d.ftypes); k += 1:
+        if len(d.ftypes[k]) == 0:
+            continue
+        sz, _al, _offs := _lay_tys(&cs, split(d.ftypes[k], "|"), false, 0, fat)
+        if sz > big:
+            big = sz
+    return (1 + big, 1, []int)          # tag byte, then the union, packed
+
+# emit_support.ty@_inline_enum, on the checker's declarations: an enum whose
+# every payload is a fixed-width value is emitted as the packed cell, so it sits
+# INLINE in a field; anything else is an E_* pointer.
+fn _inline_enum_d(d: TDecl) -> bool:
+    if strings.starts_with(d.name, "_G") or strings.contains(d.name, "__"):
+        return false
+    any := false
+    for k := 0; k < len(d.ftypes); k += 1:
+        if len(d.ftypes[k]) == 0:
+            continue
+        for p in split(d.ftypes[k], "|"):
+            if not _lay_scalar(p):
+                return false
+            any = true
+    return any
+
+fn _lay_scalar(t: string) -> bool:
+    return t == "int" or t == "bool" or t == "float" or t == "char" or
+        t == "u8" or t == "u16" or t == "u32" or t == "u64" or
+        t == "i8" or t == "i16" or t == "i32" or t == "i64" or t == "f32"
+
+# The layout of a run of fields, laid out the way a C struct body is: natural
+# alignment and tail padding, or, with `packed`, no padding at all.
+fn _lay_tys(cs: inout C, tys: [string], packed: bool, aln: int, fat: bool) -> (int, int, [int]):
+    cur := 0
+    ma := 1
+    offs := []int
+    for t in tys:
+        sz, a, _o := lay_of(&cs, t, fat)
+        off := cur
+        if not packed:
+            off = _up(cur, a)
+            if a > ma:
+                ma = a
+        push(offs, off)
+        cur = off + sz
+    if packed:
+        return (cur, 1, offs)
+    if aln > ma:
+        ma = aln
+    return (_up(cur, ma), ma, offs)
+
+fn _up(n: int, a: int) -> int:
+    if a <= 1:
+        return n
+    return ((n + a - 1) / a) * a
+
+# A function value's C shape is program-wide: emit_unit.ty@_program calls a
+# program with no extern and no lambda THIN, and FnC there is one call pointer
+# instead of the 24-byte call + two capture slots. This is read from the same
+# two facts, so a struct layout is the C this module would emit.
+fn fat_program(p: Program) -> bool:
+    for f in p.files:
+        for fd in f.unit.fns:
+            if fd.is_extern:
+                return true
+        if _lam_unit(f.unit):
+            return true
+    return false
+
+# emit_unit.ty@_has_lambda_unit, repeated here because `types` cannot import the
+# emitter that owns it; keep the two walks identical.
+fn _lam_unit(u: ast.Unit) -> bool:
+    for f in u.fns:
+        if _lam_stmts(f.body):
+            return true
+    for c in u.consts:
+        if _lam_expr(c.value):
+            return true
+    for s in u.subscripts:
+        if _lam_expr(s.place):
+            return true
+    return false
+
+fn _lam_expr(e: ast.Expr) -> bool:
+    match e:
+        ast.Lambda(l, p, t, b): return true
+        _: pass
+    for k in ast.kids(e):
+        if _lam_expr(k):
+            return true
+    return false
+
+fn _lam_stmts(ss: [ast.Stmt]) -> bool:
+    for s in ss:
+        if _lam_stmt(s):
+            return true
+    return false
+
+fn _lam_arm(a: ast.Arm) -> bool:
+    if _lam_stmts(a.body):
+        return true
+    for c in a.ch:
+        if _lam_expr(c):
+            return true
+    return false
+
+fn _lam_stmt(s: ast.Stmt) -> bool:
+    match s:
+        ast.ExprStmt(l, k):
+            for e in k:
+                if _lam_expr(e):
+                    return true
+        ast.Decl(l, n, t, r, v):
+            for e in r:
+                if _lam_expr(e):
+                    return true
+            if _lam_stmts(v):
+                return true
+        ast.MDecl(l, d, ns, r):
+            for e in r:
+                if _lam_expr(e):
+                    return true
+        ast.Assign(l, n, r):
+            for e in r:
+                if _lam_expr(e):
+                    return true
+        ast.PlaceSet(l, k):
+            for e in k:
+                if _lam_expr(e):
+                    return true
+        ast.ConstS(l, n, k):
+            for e in k:
+                if _lam_expr(e):
+                    return true
+        ast.ReturnS(l, k):
+            for e in k:
+                if _lam_expr(e):
+                    return true
+        ast.IfS(l, arms, e):
+            for a in arms:
+                for c in a.cond:
+                    if _lam_expr(c):
+                        return true
+                if _lam_stmts(a.body):
+                    return true
+            if _lam_stmts(e):
+                return true
+        ast.WhileS(l, c, b):
+            for e in c:
+                if _lam_expr(e):
+                    return true
+            if _lam_stmts(b):
+                return true
+        ast.For3(l, ip, c, b):
+            if _lam_stmts(ip):
+                return true
+            for e in c:
+                if _lam_expr(e):
+                    return true
+            if _lam_stmts(b):
+                return true
+        ast.ForIn(l, n, c, b, p):
+            for e in c:
+                if _lam_expr(e):
+                    return true
+            if _lam_stmts(b):
+                return true
+        ast.ForRange(l, n, c, b):
+            for e in c:
+                if _lam_expr(e):
+                    return true
+            if _lam_stmts(b):
+                return true
+        ast.ParallelS(l, w, b):
+            for e in w:
+                if _lam_expr(e):
+                    return true
+            if _lam_stmts(b):
+                return true
+        ast.MatchS(l, c, arms):
+            for e in c:
+                if _lam_expr(e):
+                    return true
+            for a in arms:
+                if _lam_arm(a):
+                    return true
+        ast.SelectS(l, arms):
+            for a in arms:
+                if _lam_arm(a):
+                    return true
+        ast.DeleteS(l, k):
+            for e in k:
+                if _lam_expr(e):
+                    return true
+        _: pass
+    return false

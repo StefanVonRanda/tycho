@@ -81,14 +81,16 @@ fn lower(p: Program) -> tir.Module:
         push(mod.funcs, lf)
     # AFTER lowering, so a declaration an instance stamped on the way (a nested
     # generic aggregate) is in the module too.
+    fat := fat_program(p)
     for td in cs.tds:
         if td.kind == "newtype" and not td.generic and len(td.ftypes) > 0:
             push(mod.newtypes, tir.Newtype(td.name, td.ftypes[0]))
         if td.kind == "struct" and not td.generic:
+            sz, al, offs := lay_of(&cs, "@" + td.name, fat)
             fs := []tir.Field
             for k := 0; k < len(td.fnames); k += 1:
-                push(fs, tir.Field(td.fnames[k], td.ftypes[k]))
-            push(mod.structs, tir.Struct(td.name, fs))
+                push(fs, tir.Field(td.fnames[k], td.ftypes[k], offs[k]))
+            push(mod.structs, tir.Struct(td.name, fs, td.packed, al, sz))
         if td.kind == "enum" and not td.generic:
             vs := []tir.Variant
             for k := 0; k < len(td.fnames); k += 1:

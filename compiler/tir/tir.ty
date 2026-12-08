@@ -315,10 +315,14 @@ struct Func:
 struct Field:
     name: string
     ty: string
+    offset: int               # byte offset in the emitted C struct's layout
 
 struct Struct:
     name: string              # mangled
     fields: [Field]
+    packed: bool              # `packed struct`: alignment 1, no padding
+    align: int                # the emitted C struct's alignment, always >= 1
+    size: int                 # sizeof, including the tail padding
 
 struct Variant:
     name: string
@@ -383,8 +387,11 @@ fn dump(m: Module) -> string:
         out = out + "newtype " + n.name + " " + n.base + "\n"
     for s in m.structs:
         out = out + "struct " + s.name
+        if s.packed:
+            out = out + " packed"
+        out = out + " align=" + str(s.align) + " size=" + str(s.size)
         for f in s.fields:
-            out = out + " " + f.name + ":" + f.ty
+            out = out + " " + f.name + ":" + f.ty + "@" + str(f.offset)
         out = out + "\n"
     for x in m.externs:
         out = out + "extern " + x.name + "("
