@@ -1,0 +1,171 @@
+fn total(xs:arr(int)) -> int
+  local 1 t:int
+  local 2 $c2:arr(int)
+  local 3 $i3:int
+  local 4 x:int
+  block
+    let 1 t
+      int 0 :int
+    block
+      let 2 $c2
+        local 0 xs :arr(int)
+      parfor ncpu
+        int 0 :int
+        builtin len :int
+          local 2 $c2 :arr(int)
+        local 3 $i3 :int
+        block
+          let 4 x
+            index :int
+              local 2 $c2 :arr(int)
+              local 3 $i3 :int
+          set
+            local 1 t :int
+            bin + :int
+              local 1 t :int
+              local 4 x :int
+    return
+      local 1 t :int
+fn widen(v:fix(4,float)) -> float
+  local 1 t:float
+  local 2 $c2:fix(4,float)
+  local 3 $i3:int
+  local 4 x:float
+  block
+    let 1 t
+      float 0.0 :float
+    block
+      let 2 $c2
+        local 0 v :fix(4,float)
+      parfor ncpu
+        int 0 :int
+        builtin len :int
+          local 2 $c2 :fix(4,float)
+        local 3 $i3 :int
+        block
+          let 4 x
+            index :float
+              local 2 $c2 :fix(4,float)
+              local 3 $i3 :int
+          set
+            local 1 t :float
+            bin + :float
+              local 1 t :float
+              local 4 x :float
+    return
+      local 1 t :float
+fn until(ch:chan(int), cut:int) -> int
+  local 2 t:int
+  local 3 $c3:chan(int)
+  local 4 $r4:opt(int)
+  local 5 x:int
+  block
+    let 2 t
+      int 0 :int
+    block
+      let 3 $c3
+        local 0 ch :chan(int)
+      expr
+        int 2 :int
+      let 4 $r4
+        builtin recv :opt(int)
+          local 3 $c3 :chan(int)
+      loop
+        bin == :bool
+          tag :int
+            local 4 $r4 :opt(int)
+          int 1 :int
+        block
+          let 5 x
+            payload 0  :int
+              local 4 $r4 :opt(int)
+          if
+            bin > :bool
+              local 5 x :int
+              local 1 cut :int
+            block
+              break
+            block
+          set
+            local 2 t :int
+            bin + :int
+              local 2 t :int
+              local 5 x :int
+        block
+          set
+            local 4 $r4 :opt(int)
+            builtin recv :opt(int)
+              local 3 $c3 :chan(int)
+    return
+      local 2 t :int
+fn main() -> void
+  local 0 xs:arr(int)
+  local 1 $c1:arr(int)
+  local 2 $i2:int
+  local 3 x:int
+  local 4 v:fix(4,float)
+  local 5 ch:chan(int)
+  block
+    let 0 xs
+      array :arr(int)
+        int 1 :int
+        int 2 :int
+        int 3 :int
+    expr
+      builtin println :void
+        builtin str :string
+          call total :int
+            local 0 xs :arr(int)
+    block
+      let 1 $c1
+        local 0 xs :arr(int)
+      parfor 1
+        int 0 :int
+        builtin len :int
+          local 1 $c1 :arr(int)
+        int 2 :int
+        local 2 $i2 :int
+        block
+          let 3 x
+            index :int
+              local 1 $c1 :arr(int)
+              local 2 $i2 :int
+          expr
+            builtin println :void
+              builtin str :string
+                local 3 x :int
+    let 4 v
+      array :fix(4,float)
+        float 1.0 :float
+        float 2.0 :float
+        float 3.0 :float
+        float 4.0 :float
+    expr
+      builtin println :void
+        builtin str :string
+          call widen :float
+            local 4 v :fix(4,float)
+    let 5 ch
+      builtin channel :chan(int)
+        int 4 :int
+    expr
+      builtin send :void
+        local 5 ch :chan(int)
+        int 1 :int
+    expr
+      builtin send :void
+        local 5 ch :chan(int)
+        int 2 :int
+    expr
+      builtin send :void
+        local 5 ch :chan(int)
+        int 9 :int
+    expr
+      builtin close :void
+        local 5 ch :chan(int)
+    expr
+      builtin println :void
+        builtin str :string
+          call until :int
+            local 5 ch :chan(int)
+            int 5 :int

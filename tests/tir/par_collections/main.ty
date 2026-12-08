@@ -1,0 +1,42 @@
+# `parallel for` over a collection and over a channel. A collection source is a
+# PARFOR over its INDEX range: the collection is snapshotted into a hidden local
+# once, `len` of that snapshot is the slice bound, and each worker rebinds the
+# element from its index -- the same element rules `for x in` uses, so a fixed
+# array yields its element and a string its bytes as ints. A channel source is a
+# SEQUENTIAL LOOP draining recv's option: tag 0 (None) ends it, tag 1 (Some)
+# binds the payload and runs the body, and the post re-recv is what `continue`
+# reaches while `break` leaves the loop. Order-independent consumption makes one
+# worker a legal schedule for the channel form.
+fn total(xs: [int]) -> int:
+    t := 0
+    parallel for x in xs:
+        t = t + x
+    return t
+
+fn widen(v: [4]float) -> float:
+    t := 0.0
+    parallel for x in v:
+        t = t + x
+    return t
+
+fn until(ch: Channel(int), cut: int) -> int:
+    t := 0
+    parallel(2) for x in ch:
+        if x > cut:
+            break
+        t = t + x
+    return t
+
+fn main():
+    xs := [1, 2, 3]
+    println(str(total(xs)))
+    parallel(2) for x in xs:
+        println(str(x))
+    v: [4]float = [1.0, 2.0, 3.0, 4.0]
+    println(str(widen(v)))
+    ch := channel(int, 4)
+    send(ch, 1)
+    send(ch, 2)
+    send(ch, 9)
+    close(ch)
+    println(str(until(ch, 5)))
