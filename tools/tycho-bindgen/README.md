@@ -11,11 +11,14 @@ timestamps, and the header path exactly as written.
 
 ## Supported subset
 
-- `struct` definitions whose fields are all C scalars (`_Bool`, integer types,
+- struct definitions whose fields are all C scalars (`_Bool`, integer types,
   `float`, `double`, and enums by their underlying integer), in declaration
-  order.
+  order. A definition written inline in a `typedef` is emitted once under the
+  typedef's name -- that is the name a C user writes.
 - typedefs, resolved transitively before anything is mapped: the header's
-  `TypedefDecl`s decide that `color2_t` is `color_t` is `enum Color`.
+  `TypedefDecl`s decide that `color2_t` is `color_t` is `enum Color`. Typedefs
+  from included headers are used for resolution too (SDL's `Uint64` lives in
+  `SDL_stdinc.h`) but emit nothing of their own.
 - enums: every enumerator becomes a Tycho `const NAME = value` in declaration
   order, and implicit enumerators are numbered by C's rule (previous + 1). An
   enum parameter or return crosses as its underlying integer -- the fixed
@@ -23,10 +26,12 @@ timestamps, and the header path exactly as written.
   enum whose underlying type has no width in the table below is skipped, and
   the functions that take it are skipped with it.
 - functions whose parameters and return are scalars, plus `const char *` /
-  `char *` -> `string`, `void *` -> `ptr`, and a non-const `struct S *`
-  parameter -> `inout S` when `S` was emitted. Every other object pointer, and
-  every function pointer, becomes `ptr`; a `const struct S *` is `ptr` too,
-  since `inout` would hand the callee write access.
+  `char *` -> `string`, `void *` -> `ptr`, and a `struct S *` parameter ->
+  `inout S` when `S` was emitted. `const struct S *` also maps to `inout S`:
+  Tycho has no const borrow, and the callee promises not to write, so this is
+  what makes read-only APIs callable (a `ptr` cannot take a Tycho local's
+  address). Every other object pointer, and every function pointer, becomes
+  `ptr`.
 - `void` return is omitted; `double` -> `float`, since Tycho's `float` is 64-bit.
 
 ## What the widened subset means at the call site
@@ -36,7 +41,9 @@ timestamps, and the header path exactly as written.
   the enumerator's integer.
 - **Pointers.** `ptr` is opaque: Tycho can carry a pointer another extern
   returned, pass `to_ptr(n)` as a sentinel, or pass `null`, but it cannot
-  dereference one or form one from a Tycho array.
+  dereference one or form one from a Tycho array. A `const T *` that points at
+  an emitted POD struct is the exception: it crosses as `inout T`, so a local
+  can be passed with `&local`.
 - **Array parameters.** A C parameter `int a[4]` has already decayed to
   `int *` in the AST, so it becomes `ptr` with no length. The declaration
   cannot enforce the C signature's own length convention: the caller must
@@ -49,8 +56,16 @@ timestamps, and the header path exactly as written.
 Everything else is skipped rather than guessed, with a
 `# bindgen: skipped ... (reason)` line: unions, bitfields, arrays of arrays,
 pointer and function-pointer struct fields (a struct with one is no longer
-POD), variadic functions, `long double`, and every declaration from an
-included header.
+POD), variadic functions, `long double`, and declarations that belong to a
+header the requested one includes.
+
+## Attribution
+
+The header is compiled through a generated wrapper that `#include`s it, so a
+declaration is kept only when its `loc.file` is the header or its
+`loc.includedFrom.file` is the wrapper. Declarations from a library header the
+requested one includes name that library header in `includedFrom`; libc
+declarations can carry neither field. Both are out.
 
 ## `long double` is refused, not narrowed
 
@@ -81,4 +96,6 @@ shape -- the tool recognises an adapter opportunity.
   loop.
 
 `make bindgen-check` runs the harness and needs `clang` and `cc`; that is why it
-is not part of `make ci`.
+is not part of `make ci`. `make bindgen-sdl` additionally needs SDL3 headers
+and `libSDL3` and proves the generated SDL rectangle/timer declarations call and
+link, so it is also not in `ci`.

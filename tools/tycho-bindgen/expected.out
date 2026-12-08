@@ -26,7 +26,7 @@ extern "fx" fn wit_pair_add(p: inout Pair, d: i64) -> i64
 
 extern "fx" fn wit_stat(out: inout Pair) -> i32
 
-extern "fx" fn wit_statc(out: ptr) -> i32
+extern "fx" fn wit_statc(out: inout Pair) -> i32
 
 extern "fx" fn wit_clen(s: string) -> u64
 

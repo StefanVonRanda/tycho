@@ -120,21 +120,45 @@ fn host_widths() -> Wid:
         fail("clang did not report __SIZEOF_LONG__/__SIZEOF_SIZE_T__/__SIZEOF_POINTER__")
     return w
 
-# JSON of the header's AST, in a temp file so the (large) text never crosses a
-# pipe. Caller deletes it.
-fn dump_ast(o: Opts) -> string:
+struct Dump:
+    path: string
+    wrapper: string
+    header: string
+
+# Compile a generated wrapper that includes the header. `loc.file` inside the
+# requested header is then that header, while declarations it pulls in from a
+# library header say `includedFrom` that library header -- not the wrapper.
+# clang can leave both fields empty (some libc declarations), which used to let
+# them leak; the wrapper path makes the attribution exact.
+fn dump_ast(o: Opts) -> Dump:
     tmp := ""
     match os.create_temp_file("tycho-bindgen"):
         Some(p): tmp = p
         None: fail("cannot create a temp file")
-    cmd := "clang -Xclang -ast-dump=json -fsyntax-only"
+    wrap := ""
+    match os.create_temp_file("tycho-bindgen-wrap"):
+        Some(p): wrap = p
+        None: fail("cannot create a temp file")
+    cwd := ""
+    match os.cwd():
+        Ok(p): cwd = p
+        Err(_): fail("cannot read the working directory")
+    h := o.header
+    if not strings.starts_with(h, "/"):
+        h = cwd + "/" + h
+    match io.write_text(wrap, "#include \"" + h + "\"\n"):
+        Ok: pass
+        Err(_): fail("cannot write " + wrap)
+    cmd := "clang -x c -Xclang -ast-dump=json -fsyntax-only"
     for d in o.includes:
         cmd = cmd + " -I " + shq(d)
-    cmd = cmd + " " + shq(o.header) + " > " + shq(tmp)
-    if os.system(cmd) != 0:
+    cmd = cmd + " " + shq(wrap) + " > " + shq(tmp)
+    code := os.system(cmd)
+    _ := io.remove(wrap)
+    if code != 0:
         _ := io.remove(tmp)
         fail("clang could not parse " + o.header)
-    return tmp
+    return Dump(tmp, wrap, h)
 
 fn _norm(raw: string) -> string:
     keep: [string] = []
@@ -190,7 +214,9 @@ fn resolve(raw: string, c: Ctx) -> string:
         n += 1
     return t
 
-# `const struct S *` (the callee may not write) is not the v1 `inout S` slot.
+# `const struct S *`: the callee may not write through it. A parameter still
+# maps to `inout S` (Tycho has no const borrow); the stat adapter below needs a
+# writable out-pointer, so it excludes this shape.
 fn pointee_const(raw: string) -> bool:
     p := find(raw, "*")
     if p < 0:
@@ -220,7 +246,7 @@ fn map_type(raw: string, c: Ctx, slot: string) -> Result(string, string):
             return Ok("string")
         if base == "void":
             return Ok("ptr")
-        if strings.starts_with(base, "struct ") and slot == SLOT_PARAM and not pointee_const(raw):
+        if strings.starts_with(base, "struct ") and slot == SLOT_PARAM:
             nm := strings.trim(base[7:len(base)])
             if lookup(c.known, nm) >= 0:
                 return Ok("inout " + nm)
@@ -291,15 +317,18 @@ fn kind_of(n: json.Json) -> string:
 fn name_of(n: json.Json) -> string:
     return json.as_str(json.get(n, "name"))
 
-# clang names `loc.file` only when it CHANGED: the main header's declarations
-# carry none, and a second declaration in an included header carries none either
-# -- but that one has `loc.includedFrom`, which is what tells them apart.
-fn in_header(n: json.Json, header: string) -> bool:
+# With the wrapper, a declaration in the requested header is either named by
+# `loc.file` (the first one from that header) or by `loc.includedFrom.file`
+# (the wrapper, once the file does not change again). A declaration from a
+# header the requested one includes has `includedFrom` set to that library
+# header; a libc declaration can have neither field, so it fails both tests.
+fn in_header(n: json.Json, header: string, wrapper: string) -> bool:
     loc := json.get(n, "loc")
     f := json.as_str(json.get(loc, "file"))
     if f != "":
         return f == header
-    return json.kind(json.get(loc, "includedFrom")) != "obj"
+    inc := json.as_str(json.get(json.get(loc, "includedFrom"), "file"))
+    return inc != "" and inc == wrapper
 
 fn ctype_of(n: json.Json) -> string:
     return json.as_str(json.get(json.get(n, "type"), "qualType"))
@@ -368,6 +397,16 @@ fn enum_out(n: json.Json, c: Ctx) -> Result(EnumOut, string):
         return Err("no enumerators")
     return Ok(EnumOut(ty, consts))
 
+# A field name must be spellable in Tycho, or the struct cannot compile.
+fn tycho_keyword(s: string) -> bool:
+    ks := ["fn", "if", "or", "in", "is", "u8", "i8", "and", "not", "for",
+           "int", "ptr", "u16", "u32", "u64", "i16", "i32", "i64", "f32",
+           "elif", "else", "true", "null", "bool", "enum", "type", "match",
+           "break", "spawn", "false", "float", "bytes", "inout", "return",
+           "struct", "handle", "string", "select", "or_else", "continue",
+           "parallel", "or_return"]
+    return lookup(ks, s) >= 0
+
 # A definition of a named struct with only scalar fields. Err carries the reason
 # the whole struct is skipped.
 fn struct_fields(n: json.Json, c: Ctx) -> Result([string], string):
@@ -378,9 +417,13 @@ fn struct_fields(n: json.Json, c: Ctx) -> Result([string], string):
     fields: [string] = []
     for f in inner(n):
         if kind_of(f) != "FieldDecl":
+            if kind_of(f) == "FullComment":
+                continue
             return Err("nested declaration")
         if json.as_bool(json.get(f, "isBitfield")):
             return Err("bitfield '" + name_of(f) + "'")
+        if tycho_keyword(name_of(f)):
+            return Err("field '" + name_of(f) + "': Tycho keyword")
         match map_type(ctype_of(f), c, SLOT_FIELD):
             Ok(t):
                 push(fields, name_of(f) + ": " + t)
@@ -439,6 +482,8 @@ fn fn_decl(o: Opts, n: json.Json, c: Ctx) -> Result(string, string):
         pn := name_of(p)
         if pn == "":
             pn = "a" + str(idx)
+        if tycho_keyword(pn):
+            return Err("parameter '" + pn + "': Tycho keyword")
         if ap.name != "":
             # the stat shape is exactly one parameter: the out-pointer
             push(params, "out=" + ap.name)
@@ -468,17 +513,20 @@ fn fn_decl(o: Opts, n: json.Json, c: Ctx) -> Result(string, string):
 fn main():
     o := parse_args()
     w := host_widths()
-    tmp := dump_ast(o)
-    text := io.read(tmp)
-    _ := io.remove(tmp)
+    d := dump_ast(o)
+    text := io.read(d.path)
+    _ := io.remove(d.path)
     root := parse_ast(text)
     lines: [string] = []
     push(lines, "# generated by tycho-bindgen from " + o.header + " -- do not edit")
     ctx := Ctx(w, []string, []string, []string, []string, []string)
+    done: [string] = []
 
-    # pass 1: typedefs, so every later type is resolved before it is mapped
+    # pass 1: typedefs, so every later type is resolved before it is mapped.
+    # Resolution needs the included headers' typedefs too (SDL's Uint64 lives
+    # in SDL_stdinc.h); this table emits nothing, so taking all of them is safe.
     for n in inner(root):
-        if kind_of(n) != "TypedefDecl" or not in_header(n, o.header):
+        if kind_of(n) != "TypedefDecl":
             continue
         nm := name_of(n)
         if nm == "":
@@ -486,12 +534,47 @@ fn main():
         push(ctx.tname, nm)
         push(ctx.ttype, ctype_of(n))
 
-    # pass 2: enums -> Tycho constants + the integer their values cross as
+    # pass 2: collect enums in declaration order. A typedef'd definition is an
+    # unnamed TranslationUnit sibling named by the TypedefDecl that follows it
+    # (but a nested shape is accepted too), so the C name comes from the typedef.
+    enodes: [json.Json] = []
+    enames: [string] = []
+    pending_e := json.JNull
+    has_pe := false
     for n in inner(root):
-        if kind_of(n) != "EnumDecl" or not in_header(n, o.header):
+        k := kind_of(n)
+        if k == "TypedefDecl":
+            if not in_header(n, d.header, d.wrapper):
+                has_pe = false
+                continue
+            tn := name_of(n)
+            for c in inner(n):
+                if kind_of(c) == "EnumDecl" and in_header(c, d.header, d.wrapper):
+                    push(enodes, c)
+                    push(enames, tn)
+            if has_pe and strings.starts_with(_norm(ctype_of(n)), "enum "):
+                push(enodes, pending_e)
+                push(enames, tn)
+            has_pe = false
+            continue
+        if k != "EnumDecl" or not in_header(n, d.header, d.wrapper):
+            has_pe = false
             continue
         nm := name_of(n)
         if nm == "":
+            pending_e = n
+            has_pe = true
+            continue
+        has_pe = false
+        push(enodes, n)
+        push(enames, nm)
+
+    # enums -> Tycho constants + the integer their values cross as
+    i := 0
+    for n in enodes:
+        nm := enames[i]
+        i += 1
+        if lookup(done, nm) >= 0:
             continue
         match enum_out(n, ctx):
             Ok(e):
@@ -500,16 +583,52 @@ fn main():
                     push(lines, l)
                 push(ctx.ename, nm)
                 push(ctx.etype, e.ty)
+                push(done, nm)
             Err(r):
                 push(lines, "")
                 push(lines, "# bindgen: skipped enum " + nm + " (" + r + ")")
 
-    # pass 3: structs, which must precede the functions that name them
+    # pass 3: collect structs, same typedef shapes. They precede the functions
+    # that name them.
+    rnodes: [json.Json] = []
+    rnames: [string] = []
+    pending_r := json.JNull
+    has_pr := false
     for n in inner(root):
-        if kind_of(n) != "RecordDecl" or not in_header(n, o.header):
+        k := kind_of(n)
+        if k == "TypedefDecl":
+            if not in_header(n, d.header, d.wrapper):
+                has_pr = false
+                continue
+            tn := name_of(n)
+            for c in inner(n):
+                if kind_of(c) == "RecordDecl" and in_header(c, d.header, d.wrapper):
+                    push(rnodes, c)
+                    push(rnames, tn)
+            tq := _norm(ctype_of(n))
+            if has_pr and (strings.starts_with(tq, "struct ") or strings.starts_with(tq, "union ")):
+                push(rnodes, pending_r)
+                push(rnames, tn)
+            has_pr = false
+            continue
+        if k != "RecordDecl" or not in_header(n, d.header, d.wrapper):
+            has_pr = false
             continue
         nm := name_of(n)
         if nm == "":
+            if json.as_bool(json.get(n, "completeDefinition")):
+                pending_r = n
+                has_pr = true
+            continue
+        has_pr = false
+        push(rnodes, n)
+        push(rnames, nm)
+
+    i = 0
+    for n in rnodes:
+        nm := rnames[i]
+        i += 1
+        if lookup(done, nm) >= 0:
             continue
         match struct_fields(n, ctx):
             Ok(fs):
@@ -518,21 +637,22 @@ fn main():
                 for f in fs:
                     push(lines, "    " + f)
                 push(ctx.known, nm)
+                push(done, nm)
             Err(r):
                 push(lines, "")
                 push(lines, "# bindgen: skipped struct " + nm + " (" + r + ")")
 
     # pass 4: functions
     for n in inner(root):
-        if kind_of(n) != "FunctionDecl" or not in_header(n, o.header):
+        if kind_of(n) != "FunctionDecl" or not in_header(n, d.header, d.wrapper):
             continue
         nm := name_of(n)
         if nm == "":
             continue
         match fn_decl(o, n, ctx):
-            Ok(d):
+            Ok(fd):
                 push(lines, "")
-                push(lines, d)
+                push(lines, fd)
                 if o.adapters and not o.apply:
                     a := adapt_target(n, ctx)
                     if a.name != "":
