@@ -1,4 +1,4 @@
-struct Ins op:u8 a:i32
+struct Ins packed align=1 size=5 op:u8@0 a:i32@1
 fn main() -> void
   local 0 i:@Ins
   local 1 b:bytes

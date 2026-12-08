@@ -1,4 +1,4 @@
-struct Stat size:int mode:int
+struct Stat align=8 size=16 size:int@0 mode:int@8
 extern demo_open(string) -> res(int,int)
 extern demo_stat(string) -> res(@Stat,int)
 extern demo_env(string) -> opt(string)

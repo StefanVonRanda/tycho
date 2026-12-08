@@ -1,6 +1,6 @@
 newtype Id int
 newtype Meters float
-struct Pt id:@Id d:@Meters
+struct Pt align=8 size=16 id:@Id@0 d:@Meters@8
 fn main() -> void
   local 0 m:map(@Id,int)
   local 1 a:@Id

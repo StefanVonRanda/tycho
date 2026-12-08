@@ -1,6 +1,8 @@
-# offset_of$(T, field): the byte offset inside the same layout size_of$ measures.
-# Every number printed here is compared against <stddef.h>'s offsetof on the C
-# this backend emits for this very file -- tests/offset_of.sh owns that half.
+# offset_of$(T, field) and size_of$(T): the byte layout inside the same structs
+# the backend emits. Every number printed here is compared against <stddef.h>'s
+# offsetof/sizeof on the C this backend emits for this very file --
+# tests/offset_of.sh owns that half, and also pins the TIR's struct metadata to
+# the same answer.
 packed struct Regs:
     tag: u8
     count: u32
@@ -12,11 +14,53 @@ align(8) struct Slot:
     flag: u8
     addr: u64
 
+struct Pair:
+    lo: u16
+    hi: u64
+
+enum Color:
+    Red
+    Green
+    Blue
+
+enum Val:
+    Nil
+    One(int)
+
+# Every field kind a non-C backend must lay out: a C `int` bool, f32, a nested
+# struct, a fixed array (a pointer in the emitted C), a function value, a
+# string, a packed struct and an enum. The lambda in main makes the program
+# FAT, so the function value is the 24-byte FnC the C emitter writes there.
+align(8) struct Wide:
+    flag: bool
+    ratio: f32
+    inner: Pair
+    grid: [3]int
+    cb: fn(int) -> int
+    label: string
+    hd: Regs
+    shade: Color
+    val: Val
+
 fn main():
+    inc := fn(n: int) -> int: n + 1
+    _ := inc(41)
+    println("Regs.size " + str(size_of$(Regs)))
     println("Regs.tag " + str(offset_of$(Regs, tag)))
     println("Regs.count " + str(offset_of$(Regs, count)))
     println("Regs.kind " + str(offset_of$(Regs, kind)))
     println("Regs.stamp " + str(offset_of$(Regs, stamp)))
     println("Regs.scale " + str(offset_of$(Regs, scale)))
+    println("Slot.size " + str(size_of$(Slot)))
     println("Slot.flag " + str(offset_of$(Slot, flag)))
     println("Slot.addr " + str(offset_of$(Slot, addr)))
+    println("Wide.size " + str(size_of$(Wide)))
+    println("Wide.flag " + str(offset_of$(Wide, flag)))
+    println("Wide.ratio " + str(offset_of$(Wide, ratio)))
+    println("Wide.inner " + str(offset_of$(Wide, inner)))
+    println("Wide.grid " + str(offset_of$(Wide, grid)))
+    println("Wide.cb " + str(offset_of$(Wide, cb)))
+    println("Wide.label " + str(offset_of$(Wide, label)))
+    println("Wide.hd " + str(offset_of$(Wide, hd)))
+    println("Wide.shade " + str(offset_of$(Wide, shade)))
+    println("Wide.val " + str(offset_of$(Wide, val)))

@@ -1,4 +1,4 @@
-struct Item name:string shape:@Shape
+struct Item align=8 size=32 name:string@0 shape:@Shape@8
 enum Shape Circle(float) Rect(float,float) Dot
 fn area(s:@Shape) -> float
   local 1 $m:@Shape

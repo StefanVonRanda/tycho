@@ -1,4 +1,4 @@
-struct P x:int
+struct P align=8 size=8 x:int@0
 fn sum(ps:soa(@P)) -> int
   local 1 t:int
   local 2 $c:soa(@P)

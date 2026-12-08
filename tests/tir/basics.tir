@@ -1,4 +1,4 @@
-struct P x:float y:float
+struct P align=8 size=16 x:float@0 y:float@8
 fn scale(p:@P, k:float) -> @P
   block
     return

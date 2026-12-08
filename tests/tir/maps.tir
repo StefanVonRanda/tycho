@@ -1,4 +1,4 @@
-struct P x:int y:int
+struct P align=8 size=16 x:int@0 y:int@8
 fn main() -> void
   local 0 m:map(string,int)
   local 1 lit:map(string,int)

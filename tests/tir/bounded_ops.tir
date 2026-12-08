@@ -1,4 +1,4 @@
-struct Buf xs:bnd(2,int)
+struct Buf align=8 size=8 xs:bnd(2,int)@0
 fn fill() -> bnd(2,int)
   local 0 b:bnd(2,int)
   block

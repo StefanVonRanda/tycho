@@ -1,0 +1,30 @@
+struct Point:
+    x: f32
+    y: f32
+
+enum Kind:
+    A
+    B(int)
+
+packed struct Head:
+    tag: u8
+    n: u32
+    on: bool
+
+align(8) struct Row:
+    ok: bool
+    count: int
+    p: Point
+    xs: [4]u16
+    cb: fn(int) -> int
+    label: string
+    k: Kind
+    hd: Head
+
+fn ident(n: int) -> int:
+    return n
+
+fn main():
+    println(str(size_of$(Row)) + " " + str(size_of$(Head)))
+    println(str(offset_of$(Row, cb)))
+    println(str(ident(1)))

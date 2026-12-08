@@ -1,4 +1,4 @@
-struct Box$int v:int
+struct Box$int align=8 size=8 v:int@0
 fn main() -> void
   local 0 xs:soa(@Box$int)
   block

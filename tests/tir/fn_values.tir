@@ -1,4 +1,4 @@
-struct Op f:fun(int,int)
+struct Op align=8 size=24 f:fun(int,int)@0
 fn inc(x:int) -> int
   block
     return

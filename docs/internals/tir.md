@@ -62,6 +62,14 @@ never stored, so a `VARIANT` payload field of type void has no kid and
   `PAYLOAD` of the tested slot.
 - A named construction `S(y: 1, x: 2)` is in the declaration's field order by
   the time it is lowered, as the C emitter's `_reorder` puts it.
+- A `structs` entry carries the C layout it will be emitted with: `packed`,
+  `align`, `size`, and each field's byte `offset`. `types/zlayout.ty` computes
+  it from the declaration (`int` 8, `bool` 4, `float` 8, a pointer 8, a
+  fixed array the dynamic-array pointer, a packed struct alignment 1, `align(N)`
+  at least N) and `tests/offset_of.sh` holds it equal to the C compiler's
+  `sizeof`/`offsetof` on the same structs. A function value is the emitter's
+  `FnC`: 8 bytes in a program with no extern and no lambda, the 24-byte
+  call-plus-two-captures otherwise.
 
 The node kinds and their fields are listed in `compiler/tir/tir.ty`.
 

@@ -1,4 +1,4 @@
-struct Fields health:int glow:float lit:bool
+struct Fields align=8 size=24 health:int@0 glow:float@8 lit:bool@16
 extern ent_fields(int) -> @Fields
 extern set_ent_fields(int,@Fields) -> void
 fn main() -> void

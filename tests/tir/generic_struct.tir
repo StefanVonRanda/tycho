@@ -1,5 +1,5 @@
-struct Box$int v:int
-struct Box$string v:string
+struct Box$int align=8 size=8 v:int@0
+struct Box$string align=8 size=8 v:string@0
 fn main() -> void
   local 0 b:@Box$int
   block
