@@ -668,9 +668,9 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             _lw_mdecl(&cs, &lw, l, isd, ns, r, &b)
         ast.ForIn(l, v, coll, body, par):
             if par:
-                _lw_err(&cs, &lw, l, "`parallel for`")
-                return
-            _lw_forin(&cs, &lw, l, v, coll[0], body, &b)
+                _lw_parin(&cs, &lw, l, v, coll[0], body, []ast.Expr, &b)
+            else:
+                _lw_forin(&cs, &lw, l, v, coll[0], body, &b)
         ast.ParallelS(l, w, bs):
             _lw_parfor(&cs, &lw, l, w, bs, &b)
         ast.SelectS(l, arms):
@@ -1101,6 +1101,136 @@ fn _lw_forin(cs: inout C, lw: inout Lw, l: int, v: string, coll: ast.Expr, body:
     lw.slots = lw.slots[0:nm]
     push(b.kids, outer)
 
+# `parallel for x in xs:` / `parallel for x in ch:` -- the two collection forms.
+# An array, string or bytes source is a PARFOR over its INDEX range: the
+# collection is read ONCE into a hidden local before the workers start (the
+# snapshot a sequential loop binds, _lw_forin), `len` is the slice bound, and
+# each worker rebinds the element from its index with _lw_forin's element rules
+# (a string or bytes yields ints). A channel has no indexable slice, so it
+# lowers to a SEQUENTIAL LOOP: the contract is order-independent consumption,
+# and one worker draining the channel is a legal schedule for it (each emitter
+# worker drains until it is closed, compiler/emit/emit_conc.ty:400). `recv` is
+# opt(T): tag 0 (None) ends the loop, tag 1 (Some) binds its PAYLOAD and runs
+# the body; the post re-recv is what a `continue` reaches, a `break` skips.
+fn _lw_parin(cs: inout C, lw: inout Lw, l: int, v: string, coll: ast.Expr, body: [ast.Stmt], w: [ast.Expr], b: inout tir.Node):
+    cn := _lw_ex(&cs, &lw, coll, "?")
+    ct := _base(&cs, cn.ty)
+    et := "?"
+    ischan := _head(ct) == "chan"
+    if ischan:
+        ca := _targs(ct)
+        if len(ca) == 1:
+            et = ca[0]
+    else:
+        et = _elem_of(&cs, ct)
+        if ct == "string" or ct == "bytes":
+            et = "int"
+    if et == "?":
+        _lw_err(&cs, &lw, l, "`parallel for` over " + _show(&cs, cn.ty) + " (only an array, a string, bytes or a channel)")
+        return
+    outer := tir.node(tir.BLOCK, "", l)
+    m := _vmark(&cs)
+    nm := len(lw.names)
+    cname := "$c" + str(len(lw.locals))
+    cslot := _lw_local(&lw, cname, cn.ty, false)
+    lc := tir.node(tir.LET, "", l)
+    lc.i = cslot
+    lc.s = cname
+    push(lc.kids, cn)
+    push(outer.kids, lc)
+    if ischan:
+        if len(w) == 1:
+            # the width is a fan-out hint this one-worker schedule cannot use,
+            # but its evaluation stays: the emitter evaluates it once (pkw)
+            wk := tir.node(tir.EXPR, "", l)
+            push(wk.kids, _lw_conv(_lw_ex(&cs, &lw, w[0], "int"), "int"))
+            push(outer.kids, wk)
+        ot := "opt(" + et + ")"
+        vname := "$r" + str(len(lw.locals))
+        vslot := _lw_local(&lw, vname, ot, false)
+        lv := tir.node(tir.LET, "", l)
+        lv.i = vslot
+        lv.s = vname
+        push(lv.kids, _lw_recv(cslot, cname, cn.ty, ot, l))
+        push(outer.kids, lv)
+        loop := tir.node(tir.LOOP, "", l)
+        push(loop.kids, _lw_tag_eq(_lw_ref(vslot, vname, ot, l), 1, l))
+        cs.loopd += 1
+        bm := _vmark(&cs)
+        bnm := len(lw.names)
+        inner := tir.node(tir.BLOCK, "", l)
+        _vpush(&cs, v, et, true)
+        lx := tir.node(tir.LET, "", l)
+        lx.i = _lw_local(&lw, v, et, false)
+        lx.s = v
+        pay := tir.node(tir.PAYLOAD, et, l)
+        pay.i = 0
+        push(pay.kids, _lw_ref(vslot, vname, ot, l))
+        push(lx.kids, pay)
+        push(inner.kids, lx)
+        for s in body:
+            _lw_stmt(&cs, &lw, s, &inner)
+        _vrestore(&cs, bm)
+        lw.names = lw.names[0:bnm]
+        lw.slots = lw.slots[0:bnm]
+        cs.loopd -= 1
+        push(loop.kids, inner)
+        post := tir.node(tir.BLOCK, "", l)
+        st := tir.node(tir.SET, "", l)
+        push(st.kids, _lw_ref(vslot, vname, ot, l))
+        push(st.kids, _lw_recv(cslot, cname, cn.ty, ot, l))
+        push(post.kids, st)
+        push(loop.kids, post)
+        push(outer.kids, loop)
+    else:
+        n := tir.node(tir.PARFOR, "", l)
+        if len(w) == 1:
+            n.i = 1                    # a declared width: checked, not clamped
+        push(n.kids, _lw_int(0, l))
+        ln := tir.node(tir.BUILTIN, "int", l)
+        ln.s = "len"
+        push(ln.kids, _lw_ref(cslot, cname, cn.ty, l))
+        push(n.kids, ln)
+        if n.i == 1:
+            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, w[0], "int"), "int"))
+        iname := "$i" + str(len(lw.locals))
+        islot := _lw_local(&lw, iname, "int", false)
+        iv := tir.node(tir.LOCAL, "int", l)
+        iv.i = islot
+        iv.s = iname
+        push(n.kids, iv)
+        cs.loopd += 1
+        bm := _vmark(&cs)
+        bnm := len(lw.names)
+        inner := tir.node(tir.BLOCK, "", l)
+        _vpush(&cs, v, et, true)
+        lx := tir.node(tir.LET, "", l)
+        lx.i = _lw_local(&lw, v, et, false)
+        lx.s = v
+        ix := tir.node(tir.INDEX, et, l)
+        push(ix.kids, _lw_ref(cslot, cname, cn.ty, l))
+        push(ix.kids, _lw_ref(islot, iname, "int", l))
+        push(lx.kids, ix)
+        push(inner.kids, lx)
+        for s in body:
+            _lw_stmt(&cs, &lw, s, &inner)
+        _vrestore(&cs, bm)
+        lw.names = lw.names[0:bnm]
+        lw.slots = lw.slots[0:bnm]
+        cs.loopd -= 1
+        push(n.kids, inner)
+        push(outer.kids, n)
+    _vrestore(&cs, m)
+    lw.names = lw.names[0:nm]
+    lw.slots = lw.slots[0:nm]
+    push(b.kids, outer)
+
+fn _lw_recv(cslot: int, cname: string, cty: string, ot: string, l: int) -> tir.Node:
+    n := tir.node(tir.BUILTIN, ot, l)
+    n.s = "recv"
+    push(n.kids, _lw_ref(cslot, cname, cty, l))
+    return n
+
 # `select:` -- one SELECT node. Each recv arm keeps its channel, its binding and
 # its body: the channel is read ONCE, in the select's own frame, and the binding
 # is a slot of that arm alone, which is the scope the emitter's per-arm _push /
@@ -1151,7 +1281,8 @@ fn _lw_select(cs: inout C, lw: inout Lw, l: int, arms: [ast.Arm], b: inout tir.N
 # when the source declared one, the loop variable's own slot and the body. The
 # chunking, the per-worker copies and the join stay the backend's, exactly as the
 # emitter's _parfor (compiler/emit/emit_conc.ty:211) outlines them; the IR holds
-# what that outlining must be TOLD rather than infer back.
+# what that outlining must be TOLD rather than infer back. A collection or a
+# channel source is _lw_parin's, which uses this node or a LOOP.
 fn _lw_parfor(cs: inout C, lw: inout Lw, l: int, w: [ast.Expr], bs: [ast.Stmt], b: inout tir.Node):
     if len(bs) != 1:
         _lw_err(&cs, &lw, l, "`parallel`")
@@ -1184,8 +1315,10 @@ fn _lw_parfor(cs: inout C, lw: inout Lw, l: int, w: [ast.Expr], bs: [ast.Stmt], 
             lw.names = lw.names[0:nm]
             lw.slots = lw.slots[0:nm]
             push(b.kids, n)
+        ast.ForIn(l2, v, coll, body, zpf):
+            _lw_parin(&cs, &lw, l2, v, coll[0], body, w, &b)
         _:
-            _lw_err(&cs, &lw, l, "`parallel for` over a collection or a channel")
+            _lw_err(&cs, &lw, l, "`parallel`")
 
 # TAG(v) == tag
 fn _lw_tag_eq(v: tir.Node, tag: int, l: int) -> tir.Node:
