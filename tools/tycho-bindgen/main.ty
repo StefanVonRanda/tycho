@@ -20,6 +20,8 @@ struct Opts:
     apply: bool
     includes: [string]
     header: string
+    nolib: bool
+    package: string
 
 # Everything resolution needs: host widths, the structs already emitted, and
 # the header's own typedef and enum tables.
@@ -45,7 +47,7 @@ struct Adapt:
     name: string
     ret: string
 
-const USAGE = "usage: tycho-bindgen --lib NAME [-I dir]... [-o out.ty] [--adapters|--apply-adapters] HEADER"
+const USAGE = "usage: tycho-bindgen (--lib NAME | --no-lib) [--package NAME] [-I dir]... [-o out.ty] [--adapters|--apply-adapters] HEADER"
 
 fn fail(msg: string):
     eprint("tycho-bindgen: " + msg + "\n")
@@ -57,7 +59,7 @@ fn shq(s: string) -> string:
 
 fn parse_args() -> Opts:
     av := args()
-    o := Opts("", "", false, false, []string, "")
+    o := Opts("", "", false, false, []string, "", false, "")
     seen: [string] = []
     i := 1
     for i < len(av):
@@ -67,7 +69,9 @@ fn parse_args() -> Opts:
         elif a == "--apply-adapters":
             o.adapters = true
             o.apply = true
-        elif a == "--lib" or a == "-o" or a == "-I":
+        elif a == "--no-lib":
+            o.nolib = true
+        elif a == "--lib" or a == "-o" or a == "-I" or a == "--package":
             if i + 1 >= len(av):
                 fail(a + " needs a value")
             i += 1
@@ -76,6 +80,8 @@ fn parse_args() -> Opts:
                 o.lib = v
             elif a == "-o":
                 o.out = v
+            elif a == "--package":
+                o.package = v
             else:
                 push(o.includes, v)
         elif strings.starts_with(a, "--lib="):
@@ -87,8 +93,8 @@ fn parse_args() -> Opts:
         else:
             push(seen, a)
         i += 1
-    if o.lib == "":
-        fail("--lib NAME is required\n" + USAGE)
+    if o.lib == "" and not o.nolib:
+        fail("--lib NAME is required (or --no-lib)\n" + USAGE)
     if len(seen) != 1:
         fail("exactly one HEADER is required\n" + USAGE)
     o.header = seen[0]
@@ -149,7 +155,7 @@ fn dump_ast(o: Opts) -> Dump:
     match io.write_text(wrap, "#include \"" + h + "\"\n"):
         Ok: pass
         Err(_): fail("cannot write " + wrap)
-    cmd := "clang -x c -Xclang -ast-dump=json -fsyntax-only"
+    cmd := "clang -x c -fparse-all-comments -Xclang -ast-dump=json -fsyntax-only"
     for d in o.includes:
         cmd = cmd + " -I " + shq(d)
     cmd = cmd + " " + shq(wrap) + " > " + shq(tmp)
@@ -227,6 +233,17 @@ fn pointee_const(raw: string) -> bool:
 # (LP64 here, not everywhere); `c.known` is the set of structs emitted as Tycho
 # structs, which is what decides `inout S` versus an opaque `ptr`.
 fn map_type(raw: string, c: Ctx, slot: string) -> Result(string, string):
+    # `int64_t` is the FFI's word-sized integer, and which Tycho type reproduces
+    # a call site depends on the slot. A PARAMETER is what a caller passes, and
+    # lengths/counts are `int` (tycho_int is also int64_t, so the ABI is
+    # identical); a RETURN is stored in `i64`, and `int` there would force a
+    # conversion in every caller. `intptr_t` -- a pointer round-tripped through
+    # an integer -- maps by width to `i64` in both slots.
+    n64 := _norm(raw)
+    if n64 == "int64_t":
+        if slot == SLOT_PARAM:
+            return Ok("int")
+        return Ok("i64")
     t := resolve(raw, c)
     if t == "void":
         return Ok("void")
@@ -464,44 +481,113 @@ fn adapt_target(n: json.Json, c: Ctx) -> Adapt:
         return Adapt("", "")
     return Adapt(nm, ret)
 
+# The declaration's own doc comment, as one string. clang emits it as a
+# FullComment child only with -fparse-all-comments; the text lives in the
+# TextComment leaves. It carries annotations no C type can express.
+fn comment_texts(n: json.Json) -> string:
+    if kind_of(n) == "TextComment":
+        return " " + json.as_str(json.get(n, "text"))
+    out := ""
+    for c in inner(n):
+        out = out + comment_texts(c)
+    return out
+
+fn comment_text(n: json.Json) -> string:
+    out := ""
+    for c in inner(n):
+        if kind_of(c) == "FullComment":
+            out = out + comment_texts(c)
+    return out
+
+# `const T *p, int64_t n` is how a C API takes a Tycho array, so the pointer
+# crosses as `[T]`. The count stays declared: the caller passes it, as the
+# hand-written boundary did. Inferred only from a lone const pointer to a sized
+# scalar whose NEXT parameter is a signed integer count named n, count, len or
+# length -- anything else stays `ptr` rather than guessed.
+fn count_name(s: string) -> bool:
+    return s == "n" or s == "count" or s == "len" or s == "length"
+
+fn sized_scalar(t: string) -> bool:
+    return t == "i16" or t == "u16" or t == "i32" or t == "u32" or
+        t == "i64" or t == "u64" or t == "f32" or t == "float"
+
+fn array_elem(raw: string, c: Ctx) -> string:
+    if not pointee_const(raw):
+        return ""
+    t := resolve(raw, c)
+    if not strings.ends_with(t, "*"):
+        return ""
+    base := strings.trim(t[0:len(t) - 1])
+    if strings.contains(base, "*"):
+        return ""
+    match map_type(base, c, SLOT_PARAM):
+        Ok(et):
+            if sized_scalar(et):
+                return et
+            return ""
+        Err(_):
+            return ""
+
+fn extern_head(o: Opts) -> string:
+    if o.nolib:
+        return "extern fn "
+    return "extern \"" + o.lib + "\" fn "
+
 # The decl, plus one comment line per function-pointer parameter on its own
 # line: Tycho can pass such a pointer or NULL, never form one.
 fn fn_decl(o: Opts, n: json.Json, c: Ctx) -> Result(string, string):
     if json.as_bool(json.get(n, "variadic")):
         return Err("variadic")
     r := mapped_return(n, c) or_return
+    # `/* tycho: err=null */`: a string return whose NULL means "no value".
+    # The comment is the escape hatch for semantics no C type carries.
+    if r == "string" and strings.contains(comment_text(n), "tycho: err=null"):
+        r = "Option(string)"
     ap := Adapt("", "")
     if o.apply:
         ap = adapt_target(n, c)
+    ps: [json.Json] = []
+    for p in inner(n):
+        if kind_of(p) == "ParmVarDecl":
+            push(ps, p)
     params: [string] = []
     notes: [string] = []
-    idx := 0
-    for p in inner(n):
-        if kind_of(p) != "ParmVarDecl":
-            continue
+    i := 0
+    for p in ps:
         pn := name_of(p)
         if pn == "":
-            pn = "a" + str(idx)
+            pn = "a" + str(i)
         if tycho_keyword(pn):
             return Err("parameter '" + pn + "': Tycho keyword")
         if ap.name != "":
             # the stat shape is exactly one parameter: the out-pointer
             push(params, "out=" + ap.name)
-            idx += 1
+            i += 1
             continue
         ct := ctype_of(p)
-        match map_type(ct, c, SLOT_PARAM):
-            Ok(t):
-                push(params, pn + ": " + t)
-                if strings.contains(resolve(ct, c), "(*"):
-                    push(notes, "# bindgen: callback " + pn + " is a C function pointer; Tycho can pass it or NULL but cannot form one")
-            Err(e):
-                return Err(e)
-        idx += 1
+        el := ""
+        if i + 1 < len(ps) and count_name(name_of(ps[i + 1])):
+            cnt := ""
+            match map_type(ctype_of(ps[i + 1]), c, SLOT_PARAM):
+                Ok(t): cnt = t
+                Err(_): cnt = ""
+            if is_signed_int(cnt) or cnt == "int":
+                el = array_elem(ct, c)
+        if el != "":
+            push(params, pn + ": [" + el + "]")
+        else:
+            match map_type(ct, c, SLOT_PARAM):
+                Ok(t):
+                    push(params, pn + ": " + t)
+                    if strings.contains(resolve(ct, c), "(*"):
+                        push(notes, "# bindgen: callback " + pn + " is a C function pointer; Tycho can pass it or NULL but cannot form one")
+                Err(e):
+                    return Err(e)
+        i += 1
     tail := ""
     if ap.name != "":
         tail = ", err=neg"
-    head := "extern \"" + o.lib + "\" fn " + name_of(n) + "(" + arrays.join(params, ", ") + tail + ")"
+    head := extern_head(o) + name_of(n) + "(" + arrays.join(params, ", ") + tail + ")"
     if ap.name != "":
         head = head + " -> Result(" + ap.name + ", " + ap.ret + ")"
     elif r != "void":
@@ -518,6 +604,11 @@ fn main():
     _ := io.remove(d.path)
     root := parse_ast(text)
     lines: [string] = []
+    if o.package != "":
+        # A Tycho directory is one package with many files, so a generated file
+        # that is not concatenated into another starts with the package line.
+        push(lines, "package " + o.package)
+        push(lines, "")
     push(lines, "# generated by tycho-bindgen from " + o.header + " -- do not edit")
     ctx := Ctx(w, []string, []string, []string, []string, []string)
     done: [string] = []

@@ -1,13 +1,16 @@
 # tycho-bindgen
 
-Generates Tycho `struct`, `const` and `extern "lib" fn` declarations from a C
+Generates Tycho `struct`, `const` and `extern fn` declarations from a C
 header, so a C API is callable without hand-copied signatures.
 
-    tycho-bindgen --lib NAME [-I dir]... [-o out.ty] [--adapters|--apply-adapters] HEADER
+    tycho-bindgen (--lib NAME | --no-lib) [--package NAME] [-I dir]... [-o out.ty] [--adapters|--apply-adapters] HEADER
 
-`--lib` becomes the library named by every `extern`. Output goes to stdout
-unless `-o` is given, and it is deterministic: clang's declaration order, no
-timestamps, and the header path exactly as written.
+`--lib` becomes the library named by every `extern`. `--no-lib` emits the
+plain `extern fn` instead, for a boundary the compiler attaches itself
+(`<pkg>_shim.c`). `--package NAME` leads the file with `package NAME`, so the
+output is a package member rather than a fragment to concatenate. Output goes
+to stdout unless `-o` is given, and it is deterministic: clang's declaration
+order, no timestamps, and the header path exactly as written.
 
 ## Supported subset
 
@@ -34,6 +37,43 @@ timestamps, and the header path exactly as written.
   `ptr`.
 - `void` return is omitted; `double` -> `float`, since Tycho's `float` is 64-bit.
 
+## Boundary integers: `int64_t` and `intptr_t`
+
+A C `int64_t` crosses as Tycho `int` in a **parameter** and `i64` in a
+**return**. Both are 64-bit (`tycho_int` is `int64_t`), so the ABI is the same;
+the Tycho side is not, and a declaration must match its callers. Parameters are
+passed lengths and counts, which Tycho spells `int`, and a caller holding an
+`int` cannot pass it to an `i64` parameter without a conversion. A return is
+stored in an `i64` (a handle, a size), and returning `int` would force the
+conversion onto every caller instead. `intptr_t` -- a pointer round-tripped
+through an integer -- maps by width to `i64` in both slots.
+
+## Array parameters
+
+A `const T *p` parameter whose **next** parameter is an integer count named
+`n`, `count`, `len` or `length` crosses as `[T]`, provided `T` is a sized
+scalar (`i16`, `i32`, `i64`, `u16`, `u32`, `u64`, `f32`, `float`). The count
+stays a declared parameter: Tycho passes the pointer and its length at the
+pointer's position, so the C side sees `(T *, length, count, ...)`. That is
+what a hand-written boundary declares when its C function also takes the
+length, and it is why the count is not folded away. A pointer without such a
+count, a non-const pointer, a multi-level pointer, and an array parameter with
+no count all stay `ptr`.
+
+## `/* tycho: err=null */`
+
+The escape hatch for semantics no C type carries. A `const char *` return of
+NULL means "no value", but the type cannot say so; writing the comment on the
+declaration
+
+    /* tycho: err=null */
+    const char *driver(void);
+
+makes it `-> Option(string)` instead of `-> string`. The tool reads the
+declaration's own comment through clang's `FullComment`, which is why it dumps
+with `-fparse-all-comments`. The annotation applies only to a `string` return;
+on anything else it is ignored.
+
 ## What the widened subset means at the call site
 
 - **Enums.** The enumerators are plain Tycho `const`s, so
@@ -45,9 +85,10 @@ timestamps, and the header path exactly as written.
   an emitted POD struct is the exception: it crosses as `inout T`, so a local
   can be passed with `&local`.
 - **Array parameters.** A C parameter `int a[4]` has already decayed to
-  `int *` in the AST, so it becomes `ptr` with no length. The declaration
-  cannot enforce the C signature's own length convention: the caller must
-  follow it, and must not pass a Tycho array where the ABI expects `T *`.
+  `int *` in the AST and has no count beside it, so it stays `ptr`: the
+  declaration cannot enforce a length the signature does not carry. The
+  `const T *p, n` shape crosses as `[T]` (above) because there the count is
+  part of the signature.
 - **Callbacks.** A function-pointer parameter is `ptr` plus a
   `# bindgen: callback ...` comment. Tycho can pass an existing pointer or
   `NULL`, never form a function to point at. A function that *returns* a

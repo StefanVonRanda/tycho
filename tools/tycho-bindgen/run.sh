@@ -25,6 +25,7 @@ int dep_fn(int x);
 HDR
 cat > "$T/fx.h" <<'HDR'
 #include <stddef.h>
+#include <stdint.h>
 #include <dep.h>
 
 struct Pair { int lo; long hi; unsigned char tag; };
@@ -69,6 +70,10 @@ int wit_constp(int *const p);
 int wit_ptr_read(int *p);
 int *wit_buf(void);
 int wit_sum4(int a[4]);
+/* tycho: err=null */
+const char *wit_maybe(int64_t ok);
+int64_t wit_count(int64_t n);
+int64_t wit_arr_sum(int64_t h, const int16_t *xs, int64_t n, int64_t tag);
 HDR
 
 # [1] stdout, twice: deterministic, and == the golden. Run from $T so the
@@ -107,6 +112,25 @@ grep -q '^# suggest:' "$T/a.ty" && bad "a suggestion leaked into the plain run"
 grep -q '^# suggest:' "$T/apply.ty" && bad "--apply-adapters kept the suggestion comment"
 grep -qx 'extern "fx" fn wit_stat(out=Pair, err=neg) -> Result(Pair, i32)' "$T/apply.ty" \
     || bad "--apply-adapters did not apply out=Pair/err=neg"
+
+# [4b] the boundary rules, as text: an int64_t PARAMETER is `int` and an
+# int64_t RETURN is `i64`; a const pointer followed by a count named `n` is
+# [i16]; the err=null annotation makes the string return an Option.
+grep -qx 'extern "fx" fn wit_count(n: int) -> i64' "$T/a.ty" \
+    || bad "int64_t did not cross as int (param) / i64 (return)"
+grep -qxF 'extern "fx" fn wit_arr_sum(h: int, xs: [i16], n: int, tag: int) -> i64' "$T/a.ty" \
+    || bad "the const-pointer/count pair did not cross as [i16]"
+grep -qx 'extern "fx" fn wit_maybe(ok: int) -> Option(string)' "$T/a.ty" \
+    || bad "the err=null annotation did not produce Option(string)"
+
+# [4c] --no-lib: the plain `extern fn` the auto-attached <pkg>_shim.c needs,
+# and --package: a generated file that is a package member, not a fragment.
+( cd "$T" && "$B" --no-lib --package fx -I inc fx.h ) >"$T/plain.ty" 2>&1 \
+    || bad "--no-lib/--package exited $?"
+grep -qx 'extern fn wit_echo_int(v: i32) -> i32' "$T/plain.ty" \
+    || bad "--no-lib did not emit the plain extern form"
+grep -q 'extern "' "$T/plain.ty" && bad "--no-lib named a library"
+[ "$(sed -n '1p' "$T/plain.ty")" = "package fx" ] || bad "--package did not lead with the package line"
 
 if [ "$RECORD" = 1 ]; then
     [ "$fail" -eq 0 ] || { echo "FAIL: refusing to RECORD from a failed run"; exit 1; }
@@ -172,6 +196,17 @@ int *wit_buf(void) { return gbuf; }
 int wit_ptr_read(int *p) { assert(p == gbuf); return p[0]; }
 int wit_sum4(int a[4]) { return a ? a[0] + a[1] + a[2] + a[3] : -1; }
 int wit_fnptr(int (*cb)(int)) { assert(cb == 0); return 4242; }
+
+/* int64_t params cross as Tycho int, an int64_t return as i64; a `const
+   int16_t *, int64_t n` pair crosses as [i16] with the count left declared, so
+   C sees (h, pointer, length, tag) -- the boundary's own shape. */
+int64_t wit_count(int64_t n) { return n + 1; }
+const char *wit_maybe(int64_t ok) { return ok ? "yes" : 0; }
+int64_t wit_arr_sum(int64_t h, const int16_t *xs, int64_t n, int64_t tag) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < n; i++) s += xs[i];
+    return s + h * 1000 + tag * 10000;
+}
 SHIM
 
 mkdir -p "$T/prog" "$T/prog_apply"
@@ -206,6 +241,18 @@ fn main():
     println("sum4=" + str(wit_sum4(buf)))
     println("sum4null=" + str(wit_sum4(null)))
     println("fnptr=" + str(wit_fnptr(null)))
+    xs := []i16
+    push(xs, to_i16(10))
+    push(xs, to_i16(-20))
+    push(xs, to_i16(30))
+    println("arr=" + str(wit_arr_sum(7, xs, 9, 11)))
+    println("count=" + str(wit_count(4294967296)))
+    match wit_maybe(1):
+        Some(s): println("maybe=" + s)
+        None: println("maybe=none")
+    match wit_maybe(0):
+        Some(s): println("maybe2=" + s)
+        None: println("maybe2=none")
 DRIVER
 } > "$T/prog/main.ty"
 
@@ -242,6 +289,10 @@ ptr_read=10
 sum4=105
 sum4null=-1
 fnptr=4242
+arr=97020
+count=4294967297
+maybe=yes
+maybe2=none
 WANT
 
 cat > "$T/want_apply.txt" <<'WANT'
@@ -268,7 +319,7 @@ else
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "tycho-bindgen: green (== golden twice; -o == stdout; suggestions exact; --apply-adapters decl builds and runs; temp file cleaned; CLI exit 2 without --lib; generated decls + driver link against the C shim and print the pinned widths, enum values and pointer addresses)"
+    echo "tycho-bindgen: green (== golden twice; -o == stdout; suggestions exact; --apply-adapters decl builds and runs; --no-lib/--package exact; int64_t/array/err=null rules pinned; temp file cleaned; CLI exit 2 without --lib; generated decls + driver link against the C shim and print the pinned widths, enum values and pointer addresses)"
 else
     echo "tycho-bindgen: FAIL"; exit 1
 fi

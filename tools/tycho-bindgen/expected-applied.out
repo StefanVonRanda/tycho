@@ -84,3 +84,9 @@ extern "fx" fn wit_ptr_read(p: ptr) -> i32
 extern "fx" fn wit_buf() -> ptr
 
 extern "fx" fn wit_sum4(a: ptr) -> i32
+
+extern "fx" fn wit_maybe(ok: int) -> Option(string)
+
+extern "fx" fn wit_count(n: int) -> i64
+
+extern "fx" fn wit_arr_sum(h: int, xs: [i16], n: int, tag: int) -> i64
