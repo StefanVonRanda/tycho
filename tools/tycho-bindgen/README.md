@@ -34,7 +34,9 @@ order, no timestamps, and the header path exactly as written.
   Tycho has no const borrow, and the callee promises not to write, so this is
   what makes read-only APIs callable (a `ptr` cannot take a Tycho local's
   address). Every other object pointer, and every function pointer, becomes
-  `ptr`.
+  `ptr`. A POD struct as a parameter or return crosses **by value** under its
+  emitted Tycho name, and a pointer typedef annotated `tycho: handle` crosses
+  as that handle instead of `ptr` (both below).
 - `void` return is omitted; `double` -> `float`, since Tycho's `float` is 64-bit.
 
 ## Boundary integers: `int64_t` and `intptr_t`
@@ -73,6 +75,59 @@ makes it `-> Option(string)` instead of `-> string`. The tool reads the
 declaration's own comment through clang's `FullComment`, which is why it dumps
 with `-fparse-all-comments`. The annotation applies only to a `string` return;
 on anything else it is ignored.
+
+## `/* tycho: handle free=FN */`
+
+An opaque pointer with an owner is written once, on the typedef:
+
+    /* tycho: handle free=platformx_close */
+    typedef void *Window;
+
+That emits
+
+    handle Window:
+        free: platformx_close
+
+and every parameter or return that uses `Window` (through any chain of
+typedefs) crosses as `Window` instead of `ptr`, including an opener's return:
+`extern fn platformx_open(...) -> Window`. The free function runs at the
+owner's scope exit, as it does for a hand-written handle. Without the
+annotation a pointer typedef stays `ptr`.
+
+## POD structs by value, and `/* tycho: name=T */`
+
+A struct whose fields are all scalars crosses **by value** when it is a
+parameter or a return, under the name it was emitted as. `return e;` and
+`take(e)` are then ordinary Tycho code, no `ptr` and no `inout`. A struct
+field still cannot hold a struct: only a scalar-field struct is POD.
+
+The C tag and that Tycho name need not match. The annotation on the typedef
+chooses the Tycho name, so the C side keeps its own:
+
+    /* tycho: name=Event */
+    typedef struct { int32_t kind; float x, y; } PlatEvent;
+
+emits `struct Event:` and `extern fn platformx_poll(...) -> Event`. Without
+it the typedef's own name is used. A pointer to the same struct still crosses
+as `inout Event` (a parameter) or `ptr` (a return).
+
+Typedef annotations are read from the header's own text: clang's C AST gives a
+`TypedefDecl` no `FullComment`, so the tool reads the comment block directly
+above the declaration and requires the declaration itself to begin at
+`typedef` (a comment left over from an earlier declaration is not reused).
+
+## `/* tycho: ret=int */`
+
+An `int64_t` return crosses as `i64` (above). Where the Tycho callers already
+hold an `int` -- a boundary whose hand-written declarations were `-> int` --
+the annotation on the declaration keeps that spelling:
+
+    /* tycho: ret=int */
+    int64_t platformx_close(Window w);
+
+emits `extern fn platformx_close(w: Window) -> int`. The ABI is unchanged
+(`int` and `i64` are both 64-bit); only the Tycho type at the call site is.
+It is ignored on any other return.
 
 ## What the widened subset means at the call site
 
