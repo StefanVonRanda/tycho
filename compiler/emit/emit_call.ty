@@ -280,10 +280,14 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
             ct := _cty(&cs, ta[0])
             v2 := _fresh(&cs, "_pkr")
             bsrc := _fresh(&cs, "_pkb")
-            return ("(__extension__ ({ char *" + bsrc + " = " + bc + "; " + ct + " " + v2 +
-                " = (" + ct + ")tycho_unpack_arr(" + cs.arena + ", " + bsrc +
+            nlen := _fresh(&cs, "_pkn")
+            dp := _fresh(&cs, "_pkd")
+            return ("(__extension__ ({ char *" + bsrc + " = " + bc + "; tycho_int " + nlen +
+                " = 0; void *" + dp + " = tycho_unpack_arr(" + cs.arena + ", " + bsrc +
                 ", " + _pk_table(&cs, e) + ", " + str(_pk_n(&cs, e)) + ", (tycho_int)sizeof(" +
-                _cty(&cs, e) + "), \"[" + _pk_name(e) + "]\"); " + v2 + "; }))", ta[0])
+                _cty(&cs, e) + "), \"[" + _pk_name(e) + "]\", &" + nlen + "); " +
+                ct + " " + v2 + "; " + v2 + ".data = (" + _cty(&cs, e) + " *)" + dp + "; " +
+                v2 + ".len = " + nlen + "; " + v2 + ".cap = " + nlen + "; " + v2 + "; }))", ta[0])
         v2 := _fresh(&cs, "_pkr")
         return ("(__extension__ ({ " + _ctyz(&cs, ta[0]) + v2 + "; tycho_unpack(&" + v2 +
             ", Pk_" + _tname(ta[0]) + "_, " + str(_pk_n(&cs, ta[0])) +
@@ -559,8 +563,7 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
                     cast9 = "(const char *const *)"
                 packed_pre = packed_pre + _ctyz(&cs, pt) + xa + " = " + ac + "; "
                 packed_any = true
-                out2 = out2 + ", " + cast9 + "TY_ADATA(" + _cty(&cs, _elem(pt)) + ", " +
-                    xa + "), TY_ALEN(" + xa + ")"
+                out2 = out2 + ", " + cast9 + xa + ".data, " + xa + ".len"
                 continue
             if xtn and pt == "bytes":
                 xb := _fresh(&cs, "_xb")
@@ -981,8 +984,8 @@ fn _pack(cs: inout C, et: string, args: [ast.Expr], from: int) -> string:
             ac = "(double)(" + ac + ")"
         if _place(args[i]) and _heap(&cs, et) and not _canmove(&cs, args[i], arena):
             ac = _copy(&cs, ac, et, arena)
-        out = out + "TY_ADATA(" + _cty(&cs, et) + ", " + v + ")[" + str(i - from) + "] = " + ac + "; "
-    return out + "TY_SETLEN(" + v + ", " + str(n) + "LL); " + v + "; })"
+        out = out + v + ".data[" + str(i - from) + "] = " + ac + "; "
+    return out + v + ".len = " + str(n) + "LL; " + v + "; })"
 
 # A `name: value` argument is positional once the declared names are known.
 fn _reorder(cs: inout C, names: [string], args: [ast.Expr], who: string) -> [ast.Expr]:
@@ -1077,9 +1080,7 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
         if _is_vec(t):
             # a constant: the count is in the TYPE, so no field is read
             return ("((void)(" + c + "), (tycho_int)" + str(_vn(&cs, t)) + ")", "int")
-        if _is_arr(t):
-            return ("TY_ALEN(" + c + ")", "int")
-        if _is_map(t) or _is_soa(t):
+        if _is_arr(t) or _is_map(t) or _is_soa(t):
             return ("((" + c + ").len)", "int")
         _bad("len() of unsupported type '" + t + "'")
     if n == "print" and len(args) == 1:
@@ -1186,15 +1187,13 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
             pa := _fresh(&cs, "_pa")
             pneed := _fresh(&cs, "_pneed")
             pcap := _fresh(&cs, "_pcap")
-            plen := _fresh(&cs, "_plen")
             return (_with_pre(hp, "(__extension__ ({ char *" + pb + " = " + vc + "; " + fsy0 + "tycho_int " + pn +
                 " = tycho_str_len(" + pb + "); " + _cty(&cs, rt) + " *" + pa + " = &(" + rc + "); if (" + pn +
-                " > 0) { tycho_int " + plen + " = TY_ALEN(*" + pa + "); tycho_int " + pneed + " = " + plen + " + " + pn +
-                "; if (" + pneed + " < " + plen + ") tycho_die(\"tycho: array length overflow\"); if (" + pneed +
-                " > TY_ACAP(*" + pa + ")) { tycho_int " + pcap + " = TY_ACAP(*" + pa + ") * 2; if (" + pcap + " < " + pneed +
-                ") " + pcap + " = " + pneed + "; " + _arrf(&cs, et, "_reserve") + "(" + ow + ", " + pa + ", " + pcap +
-                "); } memcpy(TY_ADATA(" + _cty(&cs, et) + ", *" + pa + ") + TY_ALEN(*" + pa + "), " + pb + ", (size_t)" + pn +
-                "); TY_SETLEN(*" + pa + ", " + pneed + "); } " + fsy1 + "}))"), "void")
+                " > 0) { tycho_int " + pneed + " = " + pa + "->len + " + pn + "; if (" + pneed + " < " + pa +
+                "->len) tycho_die(\"tycho: array length overflow\"); if (" + pneed + " > " + pa + "->cap) { tycho_int " +
+                pcap + " = " + pa + "->cap * 2; if (" + pcap + " < " + pneed + ") " + pcap + " = " + pneed + "; " +
+                _arrf(&cs, et, "_reserve") + "(" + ow + ", " + pa + ", " + pcap + "); } memcpy(" + pa + "->data + " +
+                pa + "->len, " + pb + ", (size_t)" + pn + "); " + pa + "->len = " + pneed + "; } " + fsy1 + "}))"), "void")
         mv := _canmove_push(&cs, args[0], args[1], et)
         if elscr:
             # the value sits in the scratch, not the owner: it must be copied
@@ -1247,9 +1246,8 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
             tgt := _pname(args[0])
             if len(tgt) > 0 and _pcap(&cs, _vcname(&cs, tgt)):
                 return ("({ " + fdn + "[" + fdn + "l++] = " + vc + "; })", "void")
-            an := _vcname(&cs, cs.fua[fi9])
             return ("({ if (" + fdn + "l == " + fdn + "c) " + _arrf(&cs, et, "_grow") +
-                "(" + ow + ", &" + an + ", &" + fdn + ", &" + fdn + "c, " + fdn + "l); " +
+                "(" + ow + ", &" + fdn + ", &" + fdn + "c, " + fdn + "l); " +
                 fdn + "[" + fdn + "l++] = " + vc + "; })", "void")
         pfn := _arrf(&cs, et, "_push")
         if et == "string" and mv:
@@ -1258,14 +1256,14 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
         if mapidx and cap9 == 0 and fi9 < 0:
             apt9 := _ctyz(&cs, rt) + " *"
             mb9 := _vcname(&cs, _rootname(args[0]))
-            cond9 := "(" + mb9 + ").len < 8192 && TY_ALEN(*_mapv) == 0"
+            cond9 := "(" + mb9 + ").len < 8192 && _mapv->len == 0"
             return (_with_pre(hp, "({ " + apt9 + "_mapv = &(" + rc + "); if (" + cond9 + ") " +
                 _arrf(&cs, et, "_reserve") + "(" + ow + ", _mapv, 768); " +
                 pfn + "(" + ow + ", _mapv, " + vc + "); })"), "void")
         if cap9 > 0:
             # the capacity trap: a bounded array refuses the push that would
             # exceed its declared N (src/tychoc.c's per-capacity push helper)
-            pc9 = "({ if (TY_ALEN(" + rc + ") >= " + str(cap9) + "LL) { " +
+            pc9 = "({ if ((" + rc + ").len >= " + str(cap9) + "LL) { " +
                 "fprintf(stderr, \"tycho: push to a full bounded[" + str(cap9) + "]\\n\"); TYCHO_EXIT_HERE(); } " +
                 pc9 + "; })"
         return (_with_pre(hp, pc9), "void")
@@ -1347,8 +1345,7 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
             ct := _cty(&cs, t)
             v := _fresh(&cs, "_pka")
             return ("(__extension__ ({ " + ct + " " + v + " = " + c +
-                "; tycho_pack_arr(" + cs.arena + ", TY_ADATA(" + _cty(&cs, e) + ", " + v +
-                "), TY_ALEN(" + v + "), " +
+                "; tycho_pack_arr(" + cs.arena + ", " + v + ".data, " + v + ".len, " +
                 _pk_table(&cs, e) + ", " + str(_pk_n(&cs, e)) + ", (tycho_int)sizeof(" +
                 _cty(&cs, e) + ")); }))", "bytes")
         if _is_struct(t):

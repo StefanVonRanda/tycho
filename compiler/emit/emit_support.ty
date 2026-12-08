@@ -117,57 +117,56 @@ fn _arr_defs(cs: inout C) -> (string, string, string, string):
         et := _cty(&cs, e)
         p := "tycho_arr_" + k
         if _once(&cs, "def_" + k):
-            td = td + "typedef TychoArrHdr *" + ct + ";\n"
+            td = td + "typedef struct " + ct + "_ " + ct + ";\n"
+            sb = sb + "struct " + ct + "_ { " + et + " *data; tycho_int len; tycho_int cap; };\n"
         if _need(&cs, p + "_with_cap"):
             pr = pr + "static " + ct + " " + p + "_with_cap(Arena *, tycho_int);\n"
             fb = fb + "static " + ct + " " + p + "_with_cap(Arena *a, tycho_int cap) {\n" +
-                "    return (" + ct + ")tycho_arr_new(a, cap, sizeof(" + et + "));\n}\n"
+                "    " + ct + " r; r.len = 0; r.cap = cap;\n" +
+                "    r.data = cap > 0 ? (" + et + " *)arena_alloc(a, (size_t)cap * sizeof(" + et + ")) : 0;\n" +
+                "    return r;\n}\n"
         if _need(&cs, p + "_push"):
             pr = pr + "static void " + p + "_push(Arena *, " + ct + " *, " + et + ");\n"
             fb = fb + "static void " + p + "_push(Arena *a, " + ct + " *xs, " + et + " v) {\n" +
-                "    TychoArrHdr *h = *xs;\n" +
-                "    if (h && h->len < h->cap) { TY_ADATA(" + et + ", h)[h->len++] = v; return; }\n" +
-                "    tycho_int len = h ? h->len : 0, oldcap = h ? h->cap : 0;\n" +
-                "    tycho_int nc = oldcap ? oldcap * 2 : 4;\n" +
-                "    TychoArrHdr *nh = tycho_arr_new(a, nc, sizeof(" + et + "));\n" +
-                "    if (len) memcpy(TY_ADATA(" + et + ", nh), TY_ADATA(" + et + ", h), (size_t)len * sizeof(" + et + "));\n" +
-                "    if (oldcap) arena_recycle(a, h, tycho_arr_bytes(oldcap, sizeof(" + et + ")));\n" +
-                "    TY_ADATA(" + et + ", nh)[len] = v; nh->len = len + 1; *xs = nh;\n}\n"
+                "    if (xs->len == xs->cap) {\n" +
+                "        tycho_int nc = xs->cap ? xs->cap * 2 : 4;\n" +
+                "        " + et + " *nd = (" + et + " *)arena_alloc(a, (size_t)nc * sizeof(" + et + "));\n" +
+                "        for (tycho_int i = 0; i < xs->len; i++) nd[i] = xs->data[i];\n" +
+                "        if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(" + et + "));\n" +
+                "        xs->data = nd; xs->cap = nc;\n    }\n" +
+                "    xs->data[xs->len++] = v;\n}\n"
         if _need(&cs, p + "_grow"):
-            etp := et + "**"
-            pr = pr + "static void " + p + "_grow(Arena *, TychoArrHdr **, " + etp + "data, tycho_int *, tycho_int);\n"
-            fb = fb + "static void " + p + "_grow(Arena *a, TychoArrHdr **xp, " + etp + "data, tycho_int *cap, tycho_int len) {\n" +
-                "    tycho_int oldcap = *cap, nc = oldcap ? oldcap * 2 : 4;\n" +
-                "    TychoArrHdr *nh = tycho_arr_new(a, nc, sizeof(" + et + "));\n" +
-                "    if (len) memcpy(TY_ADATA(" + et + ", nh), *data, (size_t)len * sizeof(" + et + "));\n" +
-                "    if (oldcap) arena_recycle(a, *xp, tycho_arr_bytes(oldcap, sizeof(" + et + ")));\n" +
-                "    nh->len = len; *xp = nh; *data = TY_ADATA(" + et + ", nh); *cap = nc;\n}\n"
+            pr = pr + "static void " + p + "_grow(Arena *, " + et + " **, tycho_int *, tycho_int);\n"
+            fb = fb + "static void " + p + "_grow(Arena *a, " + et + " **data, tycho_int *cap, tycho_int len) {\n" +
+                "    tycho_int nc = *cap ? *cap * 2 : 4;\n" +
+                "    " + et + " *nd = (" + et + " *)arena_alloc(a, (size_t)nc * sizeof(" + et + "));\n" +
+                "    for (tycho_int i = 0; i < len; i++) nd[i] = (*data)[i];\n" +
+                "    if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(" + et + "));\n" +
+                "    *data = nd; *cap = nc;\n}\n"
         if _need(&cs, p + "_reserve"):
             pr = pr + "static void " + p + "_reserve(Arena *, " + ct + " *, tycho_int);\n"
             fb = fb + "static void " + p + "_reserve(Arena *a, " + ct + " *xs, tycho_int n) {\n" +
                 "    tycho_cap_check(n, sizeof(" + et + "));\n" +
-                "    if (n <= TY_ACAP(*xs)) return;\n" +
-                "    tycho_int oldcap = TY_ACAP(*xs), len = TY_ALEN(*xs);\n" +
-                "    TychoArrHdr *nh = tycho_arr_new(a, n, sizeof(" + et + "));\n" +
-                "    if (len) memcpy(TY_ADATA(" + et + ", nh), TY_ADATA(" + et + ", *xs), (size_t)len * sizeof(" + et + "));\n" +
-                "    if (oldcap) arena_recycle(a, *xs, tycho_arr_bytes(oldcap, sizeof(" + et + ")));\n" +
-                "    nh->len = len; *xs = nh;\n}\n"
+                "    if (n <= xs->cap) return;\n" +
+                "    " + et + " *nd = (" + et + " *)arena_alloc(a, (size_t)n * sizeof(" + et + "));\n" +
+                "    for (tycho_int i = 0; i < xs->len; i++) nd[i] = xs->data[i];\n" +
+                "    if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(" + et + "));\n" +
+                "    xs->data = nd; xs->cap = n;\n}\n"
         if _need(&cs, p + "_pop"):
             pr = pr + "static " + et + " " + p + "_pop_at(Arena *, " + ct + " *, const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_pop")
             fb = fb + "static " + et + " " + p + "_pop_at(Arena *a, " + ct + " *xs, const char *tycho_sf, int tycho_sl) {\n" +
-                "    TychoArrHdr *h = *xs;\n" +
-                "    if (!h || h->len == 0) { fprintf(stderr, \"tycho: pop from an empty array\\n\"); TYCHO_EXIT(); }\n" +
-                "    h->len--;\n    return TY_ADATA(" + et + ", h)[h->len];\n}\n"
+                "    if (xs->len == 0) { fprintf(stderr, \"tycho: pop from an empty array\\n\"); TYCHO_EXIT(); }\n" +
+                "    xs->len--;\n    return xs->data[xs->len];\n}\n"
         if _need(&cs, p + "_get"):
             pr = pr + "static " + et + " " + p + "_get_at(" + ct + ", tycho_int, const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_get")
             fb = fb + "static " + et + " " + p + "_get_at(" + ct + " xs, tycho_int i, const char *tycho_sf, int tycho_sl) {\n" +
-                "    if (i < 0 || i >= TY_ALEN(xs)) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, TY_ALEN(xs)); TYCHO_EXIT(); }\n" +
-                "    return TY_ADATA(" + et + ", xs)[i];\n}\n"
+                "    if (i < 0 || i >= xs.len) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, xs.len); TYCHO_EXIT(); }\n" +
+                "    return xs.data[i];\n}\n"
         if _need(&cs, p + "_ptr"):
             pr = pr + "static " + et + " *" + p + "_ptr_at(" + ct + " *, tycho_int, const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_ptr")
             fb = fb + "static " + et + " *" + p + "_ptr_at(" + ct + " *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {\n" +
-                "    if (i < 0 || i >= TY_ALEN(*xs)) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, TY_ALEN(*xs)); TYCHO_EXIT(); }\n" +
-                "    return &TY_ADATA(" + et + ", *xs)[i];\n}\n"
+                "    if (i < 0 || i >= xs->len) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, xs->len); TYCHO_EXIT(); }\n" +
+                "    return &xs->data[i];\n}\n"
         if _need(&cs, p + "_set"):
             pr = pr + "static void " + p + "_set_at(Arena *, " + ct + " *, tycho_int, " + et + ", const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_set")
             rc := _recycle_call(&cs, "a", "_old", e)
@@ -175,46 +174,43 @@ fn _arr_defs(cs: inout C) -> (string, string, string, string):
             if len(rc) > 0:
                 recy = "    " + rc + "\n"
             fb = fb + "static void " + p + "_set_at(Arena *a, " + ct + " *xs, tycho_int i, " + et + " v, const char *tycho_sf, int tycho_sl) {\n" +
-                "    if (i < 0 || i >= TY_ALEN(*xs)) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, TY_ALEN(*xs)); TYCHO_EXIT(); }\n" +
+                "    if (i < 0 || i >= xs->len) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, xs->len); TYCHO_EXIT(); }\n" +
                 "    " + et + " _new = " + _copy(&cs, "v", e, "a") + ";\n" +
-                "    " + et + " _old = TY_ADATA(" + et + ", *xs)[i]; TY_ADATA(" + et + ", *xs)[i] = _new;\n" + recy + "}\n"
+                "    " + et + " _old = xs->data[i]; xs->data[i] = _new;\n" + recy + "}\n"
         if _need(&cs, p + "_copy"):
             wc := _u(&cs, p + "_with_cap")
             pr = pr + "static " + ct + " " + p + "_copy(Arena *, " + ct + ");\n"
             fb = fb + "static " + ct + " " + p + "_copy(Arena *a, " + ct + " src) {\n" +
-                "    " + ct + " r = " + wc + "(a, TY_ALEN(src));\n" +
-                "    for (tycho_int i = 0; i < TY_ALEN(src); i++) TY_ADATA(" + et + ", r)[i] = " +
-                _copy(&cs, "TY_ADATA(" + et + ", src)[i]", e, "a") + ";\n" +
-                "    TY_SETLEN(r, TY_ALEN(src)); return r;\n}\n"
+                "    " + ct + " r = " + wc + "(a, src.len); r.len = src.len;\n" +
+                "    for (tycho_int i = 0; i < src.len; i++) r.data[i] = " +
+                _copy(&cs, "src.data[i]", e, "a") + ";\n    return r;\n}\n"
         if _need(&cs, p + "_eq"):
             pr = pr + "static int " + p + "_eq(" + ct + ", " + ct + ");\n"
             fb = fb + "static int " + p + "_eq(" + ct + " x, " + ct + " y) {\n" +
-                "    if (TY_ALEN(x) != TY_ALEN(y)) return 0;\n" +
-                "    for (tycho_int i = 0; i < TY_ALEN(x); i++) if (!" +
-                _eq(&cs, "TY_ADATA(" + et + ", x)[i]", "TY_ADATA(" + et + ", y)[i]", e) +
-                ") return 0;\n    return 1;\n}\n"
+                "    if (x.len != y.len) return 0;\n" +
+                "    for (tycho_int i = 0; i < x.len; i++) if (!" +
+                _eq(&cs, "x.data[i]", "y.data[i]", e) + ") return 0;\n    return 1;\n}\n"
         if _need(&cs, "tycho_str_arr_" + k):
             pr = pr + "static char *tycho_str_arr_" + k + "(Arena *, " + ct + ");\n"
             fb = fb + "static char *tycho_str_arr_" + k + "(Arena *a, " + ct + " xs) {\n" +
                 "    char *r = tycho_str_from_c(a, \"[\");\n" +
-                "    for (tycho_int i = 0; i < TY_ALEN(xs); i++) {\n" +
+                "    for (tycho_int i = 0; i < xs.len; i++) {\n" +
                 "        if (i) r = tycho_str_concat(a, r, tycho_str_from_c(a, \", \"));\n" +
-                "        r = tycho_str_concat(a, r, " +
-                _tostr_a(&cs, "TY_ADATA(" + et + ", xs)[i]", e) + ");\n    }\n" +
+                "        r = tycho_str_concat(a, r, " + _tostr_a(&cs, "xs.data[i]", e) + ");\n    }\n" +
                 "    return tycho_str_concat(a, r, tycho_str_from_c(a, \"]\"));\n}\n"
         if _hashable(&cs, e):
             if _need(&cs, p + "_hash"):
                 pr = pr + "static uint64_t " + p + "_hash(" + ct + ");\n"
                 fb = fb + "static uint64_t " + p + "_hash(" + ct + " x) {\n" +
                     "    uint64_t h = tycho_hash_k0;\n" +
-                    "    for (tycho_int i = 0; i < TY_ALEN(x); i++) h = h * UINT64_C(1099511628211) ^ " +
-                    _hash(&cs, e, "TY_ADATA(" + et + ", x)[i]") + ";\n    return h;\n}\n"
+                    "    for (tycho_int i = 0; i < x.len; i++) h = h * UINT64_C(1099511628211) ^ " +
+                    _hash(&cs, e, "x.data[i]") + ";\n    return h;\n}\n"
             if _need(&cs, p + "_dhash"):
                 pr = pr + "static uint64_t " + p + "_dhash(" + ct + ");\n"
                 fb = fb + "static uint64_t " + p + "_dhash(" + ct + " x) {\n" +
                     "    uint64_t h = UINT64_C(0x9e3779b97f4a7c15);\n" +
-                    "    for (tycho_int i = 0; i < TY_ALEN(x); i++) h = h * UINT64_C(1099511628211) ^ " +
-                    _hash_det(&cs, e, "TY_ADATA(" + et + ", x)[i]") + ";\n    return h;\n}\n"
+                    "    for (tycho_int i = 0; i < x.len; i++) h = h * UINT64_C(1099511628211) ^ " +
+                    _hash_det(&cs, e, "x.data[i]") + ";\n    return h;\n}\n"
         i += 1
     return (td, sb, pr, fb)
 
@@ -564,13 +560,12 @@ fn _recycle_defs(cs: inout C) -> (string, string):
             if not _need(&cs, nm):
                 continue
             ct := "TychoArrK" + str(i)
-            cte := _cty(&cs, et)
             proto = proto + "static void " + nm + "(Arena *, " + ct + ");\n"
             b := "static void " + nm + "(Arena *a, " + ct + " xs) {\n"
             if _heap(&cs, et):
-                b = b + "    for (tycho_int i = 0; i < TY_ALEN(xs); i++) { " +
-                    _recycle_call(&cs, "a", "TY_ADATA(" + cte + ", xs)[i]", et) + " }\n"
-            b = b + "    if (TY_ACAP(xs) > 0) arena_recycle(a, xs, tycho_arr_bytes(TY_ACAP(xs), sizeof(" + cte + ")));\n}\n"
+                b = b + "    for (tycho_int i = 0; i < xs.len; i++) { " +
+                    _recycle_call(&cs, "a", "xs.data[i]", et) + " }\n"
+            b = b + "    if (xs.cap > 0) arena_recycle(a, xs.data, (size_t)xs.cap * sizeof(*xs.data));\n}\n"
             body = body + b
         for i := 0; i < len(cs.sds); i += 1:
             nm := "tycho_recycle_S_" + cs.sds[i].name

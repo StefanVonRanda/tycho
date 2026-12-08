@@ -41,16 +41,16 @@ done
 
 "$TYCHOC" bench/prongB/arr_pipeline.ty --emit-c -o "$T/ap" >"$T/emit.log" 2>&1 \
   || { echo "bench-guard: FAILED -- $TYCHOC cannot compile bench/prongB/arr_pipeline.ty"; sed 's/^/      /' "$T/emit.log"; exit 1; }
-# Reads reach the emitted loop in two forms: the direct `TY_ADATA(...)[i]`, and
+# Reads reach the emitted loop in two forms: the direct `.data[i]`, and
 # the hoisted cursor `_fdN[_fdNl++]` when the projection pass lifts the pointer
 # and length out of the loop body. Both are unchecked element access; either
 # spelling satisfies the elision assertion.
-el=$(grep -cE 'TY_ADATA\(tycho_int, h_[A-Za-z0-9_]*\)\[h_i\]|_fd[0-9]+\[_fd[0-9]+l' "$T/ap.c" || true)
+el=$(grep -cE '\.data\[h_i\]|_fd[0-9]+\[_fd[0-9]+l' "$T/ap.c" || true)
 ck=$(grep -c 'tycho_arr_int_get(h_' "$T/ap.c" || true)
 if [ "$el" -ge 2 ] && [ "$ck" -eq 0 ]; then
-  printf '  ok    %-14s %s inline element reads, %s checked calls (bounds-check elision live)\n' "arr_pipeline" "$el" "$ck"
+  printf '  ok    %-14s %s raw .data[i], %s checked calls (bounds-check elision live)\n' "arr_pipeline" "$el" "$ck"
 else
-  printf '  FAIL  %-14s %s inline element reads, %s checked calls -- bounds-check elision no longer reaches `for i := 0; i < len(A); i += 1:`\n' "arr_pipeline" "$el" "$ck"
+  printf '  FAIL  %-14s %s raw .data[i], %s checked calls -- bounds-check elision no longer reaches `for i := 0; i < len(A); i += 1:`\n' "arr_pipeline" "$el" "$ck"
   rc=1
 fi
 

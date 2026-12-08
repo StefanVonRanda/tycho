@@ -93,11 +93,10 @@ with tempfile.TemporaryDirectory(prefix='tycho-dir-pack-') as tmp:
     # Mutate only copies; an order or relocation defect must fail its own check.
     rt = Path('runtime/tycho_rt.c').read_text()
     mutations = {
-        'order': ('data[j] = p + 8;',
-                  'data[b->len - 1 - j] = p + 8;', 'entries/order differ'),
-        'relocation': ('data[j] = p + 8;',
-                       'data[j] = (out + sizeof(TychoArrHdr) == base) ? p + 8 : base + 8 + (p - (nb + bytes));',
-                       'relocation broke name pointer'),
+        'order': ('for (tycho_int i = 0; i < b->len / 2; i++) {',
+                  'for (tycho_int i = 0; i < 0; i++) {', 'entries/order differ'),
+        'relocation': ('r.data[i] = out + (r.data[i] - base);',
+                       'r.data[i] = r.data[i];', 'relocation broke name pointer'),
     }
     for name, (old, new, why) in mutations.items():
         if rt.count(old) != 1:

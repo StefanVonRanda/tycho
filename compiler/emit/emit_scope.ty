@@ -324,14 +324,12 @@ fn _fuse_sync(cs: inout C, target: ast.Expr) -> (string, string):
     match target:
         ast.Name(l, nm):
             fi := _fuse_idx(&cs, nm)
-            if fi < 0:
+            if fi < 0 or not cs.fuw[fi]:
                 return ("", "")
             id := cs.fuid[fi]
-            ect := _cty(&cs, cs.fuel[fi])
             cn := _vcname(&cs, nm)
-            return ("if (" + cn + ") " + cn + "->len = " + id + "l; ",
-                id + " = TY_ADATA(" + ect + ", " + cn + "); " + id + "l = TY_ALEN(" + cn + "); " +
-                id + "c = TY_ACAP(" + cn + "); ")
+            return (cn + ".data = " + id + "; " + cn + ".len = " + id + "l; " + cn + ".cap = " + id + "c; ",
+                id + " = " + cn + ".data; " + id + "l = " + cn + ".len; " + id + "c = " + cn + ".cap; ")
         _: pass
     return ("", "")
 
@@ -730,12 +728,11 @@ fn _fuse_open(cs: inout C, b: [ast.Stmt], ind: string, guard: [ast.Expr], post: 
         et := _elem(t)
         id := _fresh(&cs, "_fd")
         cn := _vcname(&cs, nm)
-        ect := _cty(&cs, et)
-        capd := ""
+        out = out + ind + _cty(&cs, et) + " *" + id + " = " + cn + ".data; tycho_int " +
+            id + "l = " + cn + ".len"
         if wr:
-            capd = ", " + id + "c = TY_ACAP(" + cn + ")"
-        out = out + ind + ect + " *" + id + " = TY_ADATA(" + ect + ", " + cn + "); tycho_int " +
-            id + "l = TY_ALEN(" + cn + ")" + capd + ";\n"
+            out = out + ", " + id + "c = " + cn + ".cap"
+        out = out + ";\n"
         push(cs.fua, nm)
         push(cs.fuid, id)
         push(cs.fuel, et)
@@ -791,8 +788,8 @@ fn _fuse_open(cs: inout C, b: [ast.Stmt], ind: string, guard: [ast.Expr], post: 
             id := _fresh(&cs, "_fd")
             ect := _cty(&cs, et)
             at := "(" + rc + "[" + ic + "]).f_" + fld
-            out = out + ind + ect + " *" + id + " = TY_ADATA(" + ect + ", " + at +
-                "); tycho_int " + id + "l = TY_ALEN(" + at + ");\n"
+            out = out + ind + ect + " *" + id + " = " + at + ".data; tycho_int " +
+                id + "l = " + at + ".len;\n"
             push(cs.fua, key)
             push(cs.fuid, id)
             push(cs.fuel, et)
@@ -807,7 +804,8 @@ fn _fuse_close(cs: inout C, opened: int, ind: string) -> string:
         cn := _vcname(&cs, cs.fua[j])
         id := cs.fuid[j]
         if cs.fuw[j]:
-            out = out + ind + "if (" + cn + ") " + cn + "->len = " + id + "l;\n"
+            out = out + ind + cn + ".data = " + id + "; " + cn + ".len = " + id + "l; " +
+                cn + ".cap = " + id + "c;\n"
         pop(cs.fua)
         pop(cs.fuid)
         pop(cs.fuel)

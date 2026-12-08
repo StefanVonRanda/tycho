@@ -91,12 +91,11 @@ def main_region(stem):
 for compiler in ('tychoc1', 'tychoc'):
     stem = emit(compiler, 'cached', cached)
     body = main_region(stem)
-    m = re.search(r'tycho_int \*_fd(\d+) = TY_ADATA\(tycho_int, '
-                  r'\(_fd\d+\[h_pi\]\)\.f_freqs\); '
-                  r'tycho_int _fd\1l = TY_ALEN\(\(_fd\d+\[h_pi\]\)\.f_freqs\);', body)
+    m = re.search(r'tycho_int \*_fd(\d+) = \(_fd\d+\[h_pi\]\)\.f_freqs\.data; '
+                  r'tycho_int _fd\1l = \(_fd\d+\[h_pi\]\)\.f_freqs\.len;', body)
     assert m, f'{compiler} cached: no projection cursor\n{body}'
     fd = m.group(1)
-    assert body.count('TY_ADATA(tycho_int') == 1, f'{compiler} cached: extra int cursor'
+    assert body.count('.f_freqs.data') == 1, f'{compiler} cached: extra int cursor'
     assert f'while (h_j < _fd{fd}l)' in body, f'{compiler} cached: guard not hoisted\n{body}'
     assert f'_fd{fd}[h_j]' in body, f'{compiler} cached: body not hoisted\n{body}'
     assert 'tycho_arr_int_get' not in body, f'{compiler} cached: checked get remains\n{body}'
@@ -104,7 +103,7 @@ for compiler in ('tychoc1', 'tychoc'):
 
     stem = emit(compiler, 'declined', declined)
     body = main_region(stem)
-    assert 'TY_ADATA(tycho_int' not in body, f'{compiler} declined: cursor opened\n{body}'
+    assert '.f_freqs.data' not in body, f'{compiler} declined: cursor opened\n{body}'
     assert body.count('tycho_arr_int_get') == 2, f'{compiler} declined: fallback missing\n{body}'
     run(stem, 'walk 60\ngrow 5 6\n')
     print(f'projection-cursor: {compiler}: cached + declined')

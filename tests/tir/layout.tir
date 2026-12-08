@@ -1,6 +1,6 @@
 struct Point align=4 size=8 x:f32@0 y:f32@4
 struct Head packed align=1 size=9 tag:u8@0 n:u32@1 on:bool@5
-struct Row align=8 size=72 ok:bool@0 count:int@8 p:@Point@16 xs:fix(4,u16)@24 cb:fun(int,int)@32 label:string@40 k:@Kind@48 hd:@Head@57
+struct Row align=8 size=88 ok:bool@0 count:int@8 p:@Point@16 xs:fix(4,u16)@24 cb:fun(int,int)@48 label:string@56 k:@Kind@64 hd:@Head@73
 enum Kind A B(int)
 fn ident(n:int) -> int
   block

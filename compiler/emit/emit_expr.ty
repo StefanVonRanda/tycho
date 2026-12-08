@@ -400,7 +400,7 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                     fi := _fuse_idx(&cs, bk)
                     if fi >= 0:
                         return (cs.fuid[fi] + "[" + ic + "]", et)
-                return ("TY_ADATA(" + _cty(&cs, et) + ", " + rc + ")[" + ic + "]", et)
+                return ("(" + rc + ").data[" + ic + "]", et)
             _bnote(&cs, l, "kept get")
             return (_arrf(&cs, et, "_get") + "(" + rc + ", " + ic + ")", et)
         ast.Slice(l, hl, hh, k):
@@ -459,25 +459,16 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                 _bad("slicing '" + rt + "'")
             sv := "_sv" + sid9
             act := _cty(&cs, rt)
-            aet := _elem(rt)
-            acet := _cty(&cs, aet)
-            sr := "_sr" + sid9
+            if len(hi) == 0:
+                hi = sv + ".len"
             alo := "_lo" + sid9
             ahi := "_hi" + sid9
-            an := "_n" + sid9
-            ai := "_i" + sid9
-            if len(hi) == 0:
-                hi = "TY_ALEN(" + sv + ")"
             sl := "({ " + act + " " + sv + " = " + rc + "; tycho_int " + alo + " = " + lo +
-                ", " + ahi + " = " + hi + "; if (" + alo + " < 0 || " + ahi + " > TY_ALEN(" + sv +
-                ") || " + alo + " > " + ahi + ") { fprintf(stderr, \"tycho: slice [%\" TY_PRId \":%\" TY_PRId \"] out of bounds (len %\" TY_PRId \")\\n\", " +
-                alo + ", " + ahi + ", TY_ALEN(" + sv + ")); TYCHO_EXIT_HERE(); } tycho_int " + an + " = " +
-                ahi + " - " + alo + "; " + act + " " + sr + " = " + _arrf(&cs, aet, "_with_cap") +
-                "(" + cs.arena + ", " + an + "); for (tycho_int " + ai + " = 0; " + ai + " < " + an +
-                "; " + ai + "++) TY_ADATA(" + acet + ", " + sr + ")[" + ai + "] = " +
-                _copy(&cs, "TY_ADATA(" + acet + ", " + sv + ")[" + alo + " + " + ai + "]", aet, cs.arena) +
-                "; TY_SETLEN(" + sr + ", " + an + "); " + sr + "; })"
-            return (sl, rt)
+                ", " + ahi + " = " + hi + "; if (" + alo + " < 0 || " + ahi + " > " + sv +
+                ".len || " + alo + " > " + ahi + ") { fprintf(stderr, \"tycho: slice [%\" TY_PRId \":%\" TY_PRId \"] out of bounds (len %\" TY_PRId \")\\n\", " +
+                alo + ", " + ahi + ", " + sv + ".len); TYCHO_EXIT_HERE(); } (" + act + "){ " + sv +
+                ".data + " + alo + ", " + ahi + " - " + alo + ", 0 }; })"
+            return (_copy(&cs, sl, rt, cs.arena), rt)
         ast.Unop(l, op, k):
             c, t := _ex(&cs, k[0])
             if op == "not":
@@ -522,7 +513,7 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
             # charged to the whole function. An ASSIGNMENT to an outer name is
             # unaffected -- the Assign arm sets cs.arena to the TARGET's owner.
             return ("({ " + ct + " " + v + " = " + _arrf(&cs, et, "_with_cap") +
-                "(" + cs.arena + ", 0); " + v + "; })", "[" + et + "]")
+                "(" + cs.arena + ", 0); " + v + ".len = 0; " + v + "; })", "[" + et + "]")
         ast.IsVar(l, k, q, vn):
             sc, st := _ex(&cs, k[0])
             if not _is_enum(st):
@@ -1352,9 +1343,8 @@ fn _arrlit(cs: inout C, k: [ast.Expr]) -> (string, string):
                 push(pieces, ", ")
             push(pieces, ac)
         push(pieces, "}; " + ct + " " + v + " = " + _arrf(&cs, et, "_with_cap") + "(" +
-            cs.arena + ", " + str(len(k)) + "L); memcpy(TY_ADATA(" + _cty(&cs, et) + ", " + v +
-            "), " + lit + ", sizeof " + lit + "); TY_SETLEN(" + v + ", " + str(len(k)) +
-            "L); " + v + "; })")
+            cs.arena + ", " + str(len(k)) + "L); memcpy(" + v + ".data, " + lit +
+            ", sizeof " + lit + "); " + v + ".len = " + str(len(k)) + "L; " + v + "; })")
         cs.want = sw
         return (_join_code(pieces), "[" + et + "]")
     pieces2 := ["({ " + ct + " " + v + " = " + _arrf(&cs, et, "_with_cap") + "(" +
@@ -1366,8 +1356,8 @@ fn _arrlit(cs: inout C, k: [ast.Expr]) -> (string, string):
         if _place(k[i]) and _heap(&cs, et) and not _shares(&cs, k[i], et, cs.arena) and
                 not _canmove(&cs, k[i], cs.arena):
             ac = _copy(&cs, ac, et, cs.arena)
-        push(pieces2, "TY_ADATA(" + _cty(&cs, et) + ", " + v + ")[" + str(i) + "] = " + ac + "; ")
-    push(pieces2, "TY_SETLEN(" + v + ", " + str(len(k)) + "L); " + v + "; })")
+        push(pieces2, v + ".data[" + str(i) + "] = " + ac + "; ")
+    push(pieces2, v + ".len = " + str(len(k)) + "L; " + v + "; })")
     cs.want = sw
     return (_join_code(pieces2), "[" + et + "]")
 
@@ -1729,29 +1719,28 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
             rhs := ""
             if ewa and ewb:
                 hd = ct + " " + va + " = (" + a + "); " + ct + " " + vb + " = (" + b + ");\n" +
-                    "   if (TY_ALEN(" + va + ") != TY_ALEN(" + vb + ")) tycho_ew_len(TY_ALEN(" +
-                    va + "), TY_ALEN(" + vb + "));\n"
-                ln = "TY_ALEN(" + va + ")"
-                lhs = "TY_ADATA(" + ce + ", " + va + ")[" + vi + "]"
-                rhs = "TY_ADATA(" + ce + ", " + vb + ")[" + vi + "]"
+                    "   if (" + va + ".len != " + vb + ".len) tycho_ew_len(" + va + ".len, " + vb + ".len);\n"
+                ln = va + ".len"
+                lhs = va + ".data[" + vi + "]"
+                rhs = vb + ".data[" + vi + "]"
             elif ewa:
                 hd = ct + " " + va + " = (" + a + "); " + ce + " " + vb + " = (" + b + ");\n"
-                ln = "TY_ALEN(" + va + ")"
-                lhs = "TY_ADATA(" + ce + ", " + va + ")[" + vi + "]"
+                ln = va + ".len"
+                lhs = va + ".data[" + vi + "]"
                 rhs = vb
             else:
                 hd = ce + " " + va + " = (" + a + "); " + ct + " " + vb + " = (" + b + ");\n"
-                ln = "TY_ALEN(" + vb + ")"
+                ln = vb + ".len"
                 lhs = va
-                rhs = "TY_ADATA(" + ce + ", " + vb + ")[" + vi + "]"
+                rhs = vb + ".data[" + vi + "]"
             rt2 := "[" + et + "]"
             return ("({ " + hd +
-                "   " + ct + " " + vr + " = " + _arrf(&cs, et, "_with_cap") + "(" + cs.arena +
-                ", " + ln + ");\n" +
-                "   for (tycho_int " + vi + " = 0; " + vi + " < " + ln + "; " + vi + "++) " +
-                "TY_ADATA(" + ce + ", " + vr + ")[" + vi + "] = " +
-                _ew_lane(&cs, et, op, lhs, rhs) + ";\n" +
-                "   TY_SETLEN(" + vr + ", " + ln + "); " + vr + "; })", rt2)
+                "   " + ct + " " + vr + "; " + vr + ".len = " + ln + "; " + vr + ".cap = " + ln + ";\n" +
+                "   " + vr + ".data = " + vr + ".len ? (" + ce + " *)arena_alloc(" + cs.arena +
+                ", (size_t)" + vr + ".len * sizeof(" + ce + " )) : 0;\n" +
+                "   for (tycho_int " + vi + " = 0; " + vi + " < " + vr + ".len; " + vi + "++) " +
+                vr + ".data[" + vi + "] = " + _ew_lane(&cs, et, op, lhs, rhs) + ";\n" +
+                "   " + vr + "; })", rt2)
     if op == "+" and (at == "string" or at == "bytes"):
         if bt == "char":
             return ("tycho_str_concat_char(" + cs.arena + ", " + a + ", " + b + ")", at)

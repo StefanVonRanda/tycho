@@ -1,5 +1,5 @@
 struct Node align=8 size=8 weight:int@0
-struct Graph align=8 size=8 nodes:arr(@Node)@0
+struct Graph align=8 size=24 nodes:arr(@Node)@0
 fn nextidx(inout c:int) -> int
   local 1 r:int
   block

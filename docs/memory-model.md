@@ -81,26 +81,6 @@ site*: `outer = e` targets `outer`'s home block, `push(outer, v)` targets
 caller. So the transpiler decides where each allocation lives by reading
 signatures and scopes — a local routing decision, not a dataflow trace.
 
-### Array values
-
-A `[T]` value is one pointer (8 bytes) to an arena block laid out as
-`[TychoArrHdr{len,cap}][elements…]`; `NULL` is the empty array, so an empty
-array allocates nothing. Construction and growth allocate one such block and
-return the previous one to the arena for reuse. Generated code reads length,
-indexes and iterates through `TY_ALEN`/`TY_ADATA`
-(`runtime/tycho_rt.c:2445@TychoArrHdr`), so the block layout is confined to the
-runtime accessors.
-
-### Why arena migration is sound incrementally
-
-`arena_free` reclaims only memory that was `arena_alloc`'d into that arena; heap
-that is still `malloc`'d (for a type not yet placed on an arena) is untouched and
-leaks, exactly as a non-arena allocator would. So placing one type family
-on arenas while the rest stay on `malloc` is sound: no use-after-free, the placed
-type stops leaking, the rest leak as they did. The one irreducible, all-at-once
-piece is the threading spine — once any function takes `Arena *_parent`, every
-caller must pass one.
-
 ## Reclamation techniques
 
 Per-scope release alone isn't enough to match hand-written C or beat a GC.

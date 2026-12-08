@@ -230,16 +230,10 @@ int main(void) {
         m = re.search(r'    TychoArrInt h_out = [^\n]+;', part)
         if not m:
             raise RuntimeError('historical ZIP vector anchor drifted')
-        am = re.search(r'h_zip__create_checked\([^)]*\b(TychoArrK\d+) h_entries\)', part)
-        if not am:
-            raise RuntimeError('ZIP entry array anchor drifted')
-        get = am.group(1).replace('TychoArr', 'tycho_arr_') + '_get'
         reserve = '''
     tycho_int upper = 22;
-    for (tycho_int j = 0; j < TY_ALEN(h_entries); j++) {
-        __auto_type e = ''' + get + '''(h_entries, j);
-        upper += 76 + 2 * tycho_str_len(e.f_name) + tycho_str_len(e.f_data);
-    }
+    for (tycho_int j = 0; j < h_entries.len; j++)
+        upper += 76 + 2 * tycho_str_len(h_entries.data[j].f_name) + tycho_str_len(h_entries.data[j].f_data);
     /* Validated entry count/field sizes keep upper below 2^49. Fall back for
        huge compressible inputs rather than reject a valid classic archive. */
     if (upper <= 4294967295LL && (uint64_t)upper <= SIZE_MAX / sizeof(tycho_int))

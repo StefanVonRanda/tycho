@@ -19,7 +19,7 @@ import "../ast"
 #   ptr, handle      void *                             8 8
 #   u8/i8..u64/i64   1 1 / 2 2 / 4 4 / 8 8
 #   f32              float                              4 4
-#   arr, fix, bnd    a dynamic array POINTER            8 8   (emit.ty@_ty
+#   arr, fix, bnd    TychoArrX { data; len; cap }     24 8   (emit.ty@_ty
 #                    lowers `[N]T` to `[T]`, so a fixed array field is NOT
 #                    inline in the C this layout describes)
 #   opt, res         heap pointer                       8 8
@@ -57,7 +57,9 @@ fn lay_of(cs: inout C, t: string, fat: bool) -> (int, int, [int]):
     if len(t) > 0 and t[0] == 64:
         return _lay_decl(&cs, t, fat)
     h := _head(t)
-    if h == "arr" or h == "fix" or h == "bnd" or h == "opt" or h == "res" or h == "chan" or h == "task":
+    if h == "arr" or h == "fix" or h == "bnd":
+        return (24, 8, []int)
+    if h == "opt" or h == "res" or h == "chan" or h == "task":
         return (8, 8, []int)
     if h == "map":
         return (16, 8, []int)

@@ -175,7 +175,6 @@ for TYCHOC in ./tychoc ./tychoc1; do
     # against TychoArrK0, a typedef here and a bare tag there), so the sweep reads
     # typedef names AND struct tags rather than one compiler's convention.
     { sed -n 's/^typedef struct .*[ *]\([A-Za-z0-9_]*\);$/\1/p' "$T/q/q.c"
-      sed -n 's/^typedef .* \*\([A-Za-z0-9_]*\);$/\1/p' "$T/q/q.c"
       sed -n 's/^struct \([A-Za-z0-9_]*\) {.*/struct \1/p' "$T/q/q.c"
     } | grep -E '^(struct )?(S_|E_|Env_|TychoArr|TychoMap|TychoVec)' | sort -u > "$T/q/names"
     n6="$(wc -l < "$T/q/names" | tr -d ' ')"

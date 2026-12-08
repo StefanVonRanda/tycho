@@ -538,7 +538,7 @@ fn _parchan(cs: inout C, l: int, v: string, coll: [ast.Expr], body: [ast.Stmt], 
     cc, ct := _ex(&cs, coll[0])
     if _is_arr(ct):
         et := _elem(ct)
-        return _pararr(&cs, cc, ct, et, "TY_ALEN(_parr)",
+        return _pararr(&cs, cc, ct, et, "(_parr).len",
             _arrf(&cs, et, "_get") + "(_parr, _pi)", v, body, ind, pkw, pkg)
     # bytes share string's C form and its byte reads (FRICTION 244): the
     # snapshot is the string itself, read once before the workers start.

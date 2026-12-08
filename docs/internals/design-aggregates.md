@@ -77,13 +77,6 @@ No `null`: "maybe a value" is `Option(T)`.
 
 ### 4. Arena mechanics, worked
 
-An array value is one pointer (8 bytes) to an arena block laid out
-`[TychoArrHdr{len,cap}][elements…]`; `NULL` is the empty array, so an empty
-array needs no allocation. Header and elements are one allocation, and `push`
-replaces the block with a larger one, leaving the old block to the arena.
-Emitted code reads the length and elements only through the runtime's
-`TY_ALEN`/`TY_ADATA` accessors, so no emitted code depends on this layout.
-
 ```tycho
 fn read_lines() -> [string]:
     lines := []string

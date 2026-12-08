@@ -1,6 +1,9 @@
 # Compact array representation
 
-Status: design for plan phase 3.1 ([plan-goose-transfers.md](plan-goose-transfers.md)),
+Status: **part 1 was reverted** (see §12). The representation in the tree is the
+24-byte `{data,len,cap}` value; this note stays as the design and the record of
+the measurement that failed the "same or better" bar. It was a design for plan
+phase 3.1 ([plan-goose-transfers.md](plan-goose-transfers.md)),
 written against `main` at `12cfdc85`. This note decides the representation,
 the parameter ABI, the conversion rule, the accessor centralization and the
 migration; the measurement probe is
@@ -646,3 +649,32 @@ fixture that asserts no allocation on a read-only slice argument, plus a
 `TYCHOC_NO_ARR_VIEW=1` control; (6) the full gate. The control is cheap here
 because the view is a call-site ABI, not a storage layout — unlike
 `TYCHOC_NO_COMPACT_ARRAY`.
+
+## 12. Part 1 was reverted (2026-12-08)
+
+The Urani engine costs 20–25% more frame time under the one-pointer descriptor:
+4.8 → 6.0 ms at 640×400, bisected. Hoisting the generated copy helpers back to
+`memcpy`/locals recovered 83% (6.0 → 5.0 ms), but a diffuse ~4% at 640×400 and
+~8–10% at 1920×1080 remained, so part 1 was reverted and the 24-byte
+`{data,len,cap}` value restored. The read-only and projection cursor passes
+(`e89c008e`, `03fc1d09`) stay: they are independent of the descriptor and the
+restored emission is `TychoArrX ` + `.data`/`.len`(`/`.cap`) locals.
+
+The restored copy path is already the efficient one and needed no change:
+`tycho_arr_int_copy`/`tycho_arr_float_copy` are a single `memcpy`, and
+`tycho_arr_str_copy`'s per-element loop is register-hoisted by the C compiler
+(`len` and `data` live in callee-saved registers, no reload), so a
+representation without `TY_ALEN`/`TY_ADATA` has no reload pattern to fix.
+
+Measured on the reverted tree against `/tmp/opencode/u-6c7b89a` (`24004f50^`)
+and a compact build carrying the helper fix, interleaved, same pack:
+
+| resolution | pre-compact | reverted | compact + helper fix |
+| --- | ---: | ---: | ---: |
+| 640×400 | 4.8 ms, 207–209 fps | 4.7–4.8 ms, 208–213 fps | 5.0–5.1 ms, 195–201 fps |
+| 1920×1080 | 6.4–6.5 ms | 6.2–6.5 ms (6.6–6.7 when run after the baseline) | 6.7–6.8 ms |
+
+The 1080p gap tracks run order, not the binary: reversing the order puts the
+reverted build at or below the baseline in every pair. A `--layout` fix was
+needed with the revert: `compiler/types/zlayout.ty` had hard-coded the dynamic
+array at 8 bytes, which `tests/offset_of.sh` and the TIR `layout` goldens pin.
