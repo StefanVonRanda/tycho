@@ -18,15 +18,29 @@ struct Pair:
 
 # bindgen: skipped struct Bad (field 'p': pointer)
 
+# bindgen: skipped struct Kw (field 'type': Tycho keyword)
+
 # bindgen: skipped struct Fwd (not a definition)
 
 # bindgen: skipped struct U (union)
+
+struct Box:
+    w: i32
+
+struct Anon:
+    q: i32
 
 extern "fx" fn wit_pair_add(p: inout Pair, d: i64) -> i64
 
 extern "fx" fn wit_stat(out=Pair, err=neg) -> Result(Pair, i32)
 
 extern "fx" fn wit_statc(out: inout Pair) -> i32
+
+extern "fx" fn wit_box_area(b: inout Box) -> i32
+
+extern "fx" fn wit_anon_area(a: inout Anon) -> i32
+
+# bindgen: skipped fn wit_kw (parameter 'type': Tycho keyword)
 
 extern "fx" fn wit_clen(s: string) -> u64
 

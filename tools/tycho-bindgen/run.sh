@@ -29,6 +29,7 @@ cat > "$T/fx.h" <<'HDR'
 
 struct Pair { int lo; long hi; unsigned char tag; };
 struct Bad  { int *p; };
+struct Kw   { int type; };
 struct Fwd;
 union U { int x; };
 enum E { E_A };
@@ -38,10 +39,15 @@ enum Huge : __int128 { HUGE_A = 1 };
 typedef enum Color color_t;
 typedef color_t color2_t;
 typedef long double ld_t;
+typedef struct Box { int w; } Box;
+typedef struct { int q; } Anon;
 
 long wit_pair_add(struct Pair *p, long d);
 int wit_stat(struct Pair *out);
 int wit_statc(const struct Pair *out);
+int wit_box_area(const Box *b);
+int wit_anon_area(const Anon *a);
+int wit_kw(int type);
 size_t wit_clen(const char *s);
 size_t wit_sz(size_t v);
 unsigned long long wit_big(unsigned long long v);
@@ -139,6 +145,9 @@ int wit_stat(struct Pair *out) {
     out->tag = 200;
     return 0;
 }
+int wit_statc(const struct Pair *out) { return out->lo + (int)out->tag; }
+int wit_box_area(const Box *b) { return b->w * 2; }
+int wit_anon_area(const Anon *a) { return a->q + 1; }
 size_t wit_clen(const char *s) { return strlen(s); }
 size_t wit_sz(size_t v) { return v; }
 unsigned long long wit_big(unsigned long long v) { return v + 1; }
@@ -176,6 +185,11 @@ fn main():
     q := Pair(to_i32(0), to_i64(0), to_u8(0))
     println("stat_ret=" + str(wit_stat(&q)))
     println("stat=" + str(q.lo) + "," + str(q.hi) + "," + str(q.tag))
+    println("statc=" + str(wit_statc(&q)))
+    b := Box(to_i32(21))
+    println("box=" + str(wit_box_area(&b)))
+    an := Anon(to_i32(41))
+    println("anon=" + str(wit_anon_area(&an)))
     println("clen=" + str(wit_clen("hello, bindgen")))
     println("sz=" + str(wit_sz(to_u64(4294967297))))
     println("big=" + str(wit_big(to_u64(9007199254740993))))
@@ -210,6 +224,9 @@ cat > "$T/want.txt" <<'WANT'
 pair_add=4294967314
 stat_ret=0
 stat=-2147483648,9007199254740993,200
+statc=-2147483448
+box=42
+anon=42
 clen=14
 sz=4294967297
 big=9007199254740994
