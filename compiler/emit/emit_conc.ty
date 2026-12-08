@@ -208,6 +208,13 @@ fn _red_op(b: [ast.Stmt], n: string) -> string:
             _: pass
     return ""
 
+# A worker is named from the list's length, so its slot must exist BEFORE its
+# body is emitted: a nested parallel loop appends its own worker first.
+fn _parslot(cs: inout C) -> int:
+    i := len(cs.lamd)
+    push(cs.lamd, "")
+    return i
+
 fn _parfor(cs: inout C, b: [ast.Stmt], ind: string, w: [ast.Expr]) -> string:
     pkw := "tycho_ncpu()"
     if len(w) == 1:
@@ -250,7 +257,8 @@ fn _parfor(cs: inout C, b: [ast.Stmt], ind: string, w: [ast.Expr]) -> string:
             elif len(wr) > 1:
                 rn = wr[0]
                 rt = _tup_of(&cs, rts)
-            id := str(len(cs.lamd))
+            pi := _parslot(&cs)
+            id := str(pi)
             wnm := "h___par" + id
             # the worker's signature
             sig := _ctyz(&cs, rt) + "" + wnm + "(Arena *_parent, tycho_int h___plo, tycho_int h___phi"
@@ -321,7 +329,7 @@ fn _parfor(cs: inout C, b: [ast.Stmt], ind: string, w: [ast.Expr]) -> string:
             cs.loopdepth = sldp
             cs.cur_ret = scr
             push(cs.lamp, sig + ";\n")
-            push(cs.lamd, wbody)
+            cs.lamd[pi] = wbody
             # the spawn thunk for this worker
             sid := str(len(cs.spawnd))
             fields := "HTask *t; tycho_int a0; tycho_int a1;"
@@ -408,7 +416,8 @@ fn _pararr(cs: inout C, cc: string, ct: string, v: string, body: [ast.Stmt], ind
         rt = rts[0]
     elif len(wr) > 1:
         rt = _tup_of(&cs, rts)
-    id := str(len(cs.lamd))
+    pi := _parslot(&cs)
+    id := str(pi)
     wnm := "h___par" + id
     sig := _ctyz(&cs, rt) + "" + wnm + "(Arena *_parent, " + _cty(&cs, ct) +
         " _parr, tycho_int h___plo, tycho_int h___phi"
@@ -459,7 +468,7 @@ fn _pararr(cs: inout C, cc: string, ct: string, v: string, body: [ast.Stmt], ind
             mk = mk + " _r.f" + str(j) + " = " + _vcname(&cs, wr[j]) + ";"
         ret = mk + " arena_free(&_scope); return _r; }\n"
     push(cs.lamp, sig + ";\n")
-    push(cs.lamd, sig + " {\n    Arena _scope = arena_child(_parent);\n" + decl + loop + ret + "}\n")
+    cs.lamd[pi] = sig + " {\n    Arena _scope = arena_child(_parent);\n" + decl + loop + ret + "}\n"
     cs.vnames = sv
     cs.vtypes = svt
     cs.vcn = svc
@@ -548,7 +557,8 @@ fn _parchan(cs: inout C, l: int, v: string, coll: [ast.Expr], body: [ast.Stmt], 
     elif len(wr) > 1:
         rn = wr[0]
         rt = _tup_of(&cs, rts)
-    id := str(len(cs.lamd))
+    pi := _parslot(&cs)
+    id := str(pi)
     wnm := "h___par" + id
     sig := _ctyz(&cs, rt) + "" + wnm + "(Arena *_parent, HChan *_pch"
     for i := 0; i < len(caps); i += 1:
@@ -610,7 +620,7 @@ fn _parchan(cs: inout C, l: int, v: string, coll: [ast.Expr], body: [ast.Stmt], 
             mk = mk + " _r.f" + str(j) + " = " + _vcname(&cs, wr[j]) + ";"
         ret = mk + " arena_free(&_scope); return _r; }\n"
     push(cs.lamp, sig + ";\n")
-    push(cs.lamd, sig + " {\n    Arena _scope = arena_child(_parent);\n" + decl + loop + ret + "}\n")
+    cs.lamd[pi] = sig + " {\n    Arena _scope = arena_child(_parent);\n" + decl + loop + ret + "}\n"
     cs.vnames = sv
     cs.vtypes = svt
     cs.vcn = svc

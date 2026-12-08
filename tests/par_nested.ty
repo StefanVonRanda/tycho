@@ -1,0 +1,29 @@
+# Nested `parallel for`: both loops emit a worker, and each worker's name must
+# be reserved before the inner body can emit its own. The inner range is empty,
+# so the outer worker exists but runs no iteration.
+fn main():
+    parallel for i in 0..<3:
+        parallel for j in 0..<0:
+            println("x")
+    println("ok")
+
+    # The array form reaches the same reservation.
+    xs := []int
+    parallel for x in xs:
+        parallel for y in xs:
+            println("y")
+    println("ok2")
+
+    # The channel form nested inside a range loop: the total is the sum of the
+    # closed channel's items, independent of chunking.
+    ch := channel(int, 8)
+    send(ch, 1)
+    send(ch, 2)
+    send(ch, 3)
+    send(ch, 4)
+    close(ch)
+    total := 0
+    parallel for i in 0..<2:
+        parallel for v in ch:
+            total = total + v
+    println(str(total))
