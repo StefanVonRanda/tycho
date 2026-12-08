@@ -403,8 +403,7 @@ fn _parfor(cs: inout C, b: [ast.Stmt], ind: string, w: [ast.Expr]) -> string:
 # `parallel for x in xs:` over an ARRAY -- the third form. Each worker takes a
 # half-open slice of the INDEX range and binds the element itself, so the array
 # is a capture like any other and the chunking is the range form's.
-fn _pararr(cs: inout C, cc: string, ct: string, v: string, body: [ast.Stmt], ind: string, pkw: string, pkg: string) -> string:
-    et := _elem(ct)
+fn _pararr(cs: inout C, cc: string, ct: string, et: string, ln: string, ge: string, v: string, body: [ast.Stmt], ind: string, pkw: string, pkg: string) -> string:
     free := []string
     wr := []string
     bs := [v]
@@ -464,7 +463,7 @@ fn _pararr(cs: inout C, cc: string, ct: string, v: string, body: [ast.Stmt], ind
         decl = decl + "    " + _ctyz(&cs, rts[j]) + "" + cnr + " = " + _zero(&cs, rts[j]) + ";\n"
     ecn := _push(&cs, v, et)
     loop := "    for (tycho_int _pi = h___plo; _pi < h___phi; _pi += 1) {\n" +
-        "        " + _ctyz(&cs, et) + "" + ecn + " = " + _arrf(&cs, et, "_get") + "(_parr, _pi);\n" +
+        "        " + _ctyz(&cs, et) + "" + ecn + " = " + ge + ";\n" +
         _block(&cs, body, "        ") + "    }\n"
     ret := "    arena_free(&_scope); return 0;\n"
     if len(wr) == 1:
@@ -504,7 +503,7 @@ fn _pararr(cs: inout C, cc: string, ct: string, v: string, body: [ast.Stmt], ind
         "tycho_pool_flush(); return 0; }\n")
     out := ind + "{\n" +
         ind + "    " + _ctyz(&cs, ct) + "_parr = " + cc + ";\n" +
-        ind + "    tycho_int _plo = 0, _phi = TY_ALEN(_parr);\n" +
+        ind + "    tycho_int _plo = 0, _phi = " + ln + ";\n" +
         ind + "    tycho_int _pk = " + pkw + ";\n" + ind + pkg +
         ind + "    if (_pk > _phi - _plo) _pk = _phi - _plo;\n" +
         ind + "    if (_pk < 1) _pk = 1; if (_pk > 64) _pk = 64;\n" +
@@ -538,7 +537,14 @@ fn _pararr(cs: inout C, cc: string, ct: string, v: string, body: [ast.Stmt], ind
 fn _parchan(cs: inout C, l: int, v: string, coll: [ast.Expr], body: [ast.Stmt], ind: string, pkw: string, pkg: string) -> string:
     cc, ct := _ex(&cs, coll[0])
     if _is_arr(ct):
-        return _pararr(&cs, cc, ct, v, body, ind, pkw, pkg)
+        et := _elem(ct)
+        return _pararr(&cs, cc, ct, et, "TY_ALEN(_parr)",
+            _arrf(&cs, et, "_get") + "(_parr, _pi)", v, body, ind, pkw, pkg)
+    # bytes share string's C form and its byte reads (FRICTION 244): the
+    # snapshot is the string itself, read once before the workers start.
+    if ct == "string" or ct == "bytes":
+        return _pararr(&cs, cc, ct, "int", "tycho_str_len(_parr)",
+            "tycho_str_get(_parr, _pi)", v, body, ind, pkw, pkg)
     if not _is_chan(ct):
         _bad("parallel requires `for i in lo..<hi:`, `for x in xs:` or `for x in ch:`")
     et := _cinner(ct)

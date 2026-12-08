@@ -1,0 +1,21 @@
+# `parallel for c in s`: the string is snapshotted once before the workers
+# start, and each byte is bound as an int exactly as `for c in s` binds it, so
+# an order-independent reduction over the bytes is deterministic under any
+# chunking.
+fn total(s: string) -> int:
+    t := 0
+    parallel for c in s:
+        t = t + c
+    return t
+
+fn main():
+    s := "abcd"
+    println(str(total(s)))
+
+    # Nested: the same string iterated in both dimensions, still a sum of
+    # independent products -- (sum of bytes) squared, whatever the schedule.
+    acc := 0
+    parallel for c in s:
+        parallel for d in s:
+            acc = acc + c * d
+    println(str(acc))

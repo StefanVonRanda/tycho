@@ -256,6 +256,7 @@ packed_array_bytes.ty
 packed_inout.ty
 packed_struct.ty
 par_nested.ty
+par_string.ty
 param_rebind_write.ty
 params_16_max.ty
 pass_stmt.ty
