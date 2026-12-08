@@ -1,0 +1,11 @@
+# A spawn inside another spawn's argument: the inner thunk is generated while
+# the outer call's arguments are still being emitted, so each needs its own slot.
+fn g() -> int:
+    return 1
+
+fn f(t: $T) -> int:
+    return 2
+
+fn main():
+    x := spawn f(spawn g())
+    println(str(wait(x)))

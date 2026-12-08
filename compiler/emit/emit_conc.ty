@@ -82,7 +82,8 @@ fn _spawn(cs: inout C, e: ast.Expr) -> (string, string):
                 _bad("spawn requires a direct call to a declared procedure")
             fd := cs.fds[fi]
             rt := fd.ret
-            id := str(len(cs.spawnd))
+            pi := _spslot(&cs)
+            id := str(pi)
             fields := "HTask *t;"
             init := ""
             call := "h_" + fd.name + "(&_a->t->root"
@@ -117,7 +118,7 @@ fn _spawn(cs: inout C, e: ast.Expr) -> (string, string):
                     " *_s = (" + _ctyz(&cs, rt) + "*)arena_alloc(&_a->t->root, sizeof(" +
                     _cty(&cs, rt) + ")); *_s = _r; _a->t->ret = _s; "
             body = body + "tycho_pool_flush(); return 0; }\n"
-            push(cs.spawnd, "typedef struct { " + fields + " } HSpawnA_" + id + ";\n" + body)
+            cs.spawnd[pi] = "typedef struct { " + fields + " } HSpawnA_" + id + ";\n" + body
             mk := "({ HTask *_tk = tycho_task_new(); HSpawnA_" + id + " *_sa = (HSpawnA_" + id +
                 " *)arena_alloc(&_tk->root, sizeof(HSpawnA_" + id + ")); _sa->t = _tk; " + init +
                 "tycho_task_start(_tk, tycho_spawn_" + id + ", _sa); _tk; })"
@@ -213,6 +214,13 @@ fn _red_op(b: [ast.Stmt], n: string) -> string:
 fn _parslot(cs: inout C) -> int:
     i := len(cs.lamd)
     push(cs.lamd, "")
+    return i
+
+# A spawn thunk has the same naming rule, and `spawn f(spawn g())` emits the
+# inner thunk while the outer's arguments are still being built.
+fn _spslot(cs: inout C) -> int:
+    i := len(cs.spawnd)
+    push(cs.spawnd, "")
     return i
 
 fn _parfor(cs: inout C, b: [ast.Stmt], ind: string, w: [ast.Expr]) -> string:

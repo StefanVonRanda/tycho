@@ -310,6 +310,7 @@ soa_scatter_heap.ty
 soa_scatter.ty
 soa.ty
 spawn_generic.ty
+spawn_nested.ty
 split_view.ty
 store_discipline.ty
 str_aggregate.ty
