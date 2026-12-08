@@ -1486,21 +1486,28 @@ fn _callfv(cs: inout C, k: [ast.Expr]) -> (string, string):
     # the inline environment out of the copy.
     direct := _simple_call_place(k[0]) and _place(k[0])
     fv := _fresh(&cs, "_fv")
+    # A NULL function value -- a map miss, an Option-initialised field -- has
+    # no descriptor: trap with the VM's own message rather than segfault at
+    # the raw call. `fv->call` / `fv.call` is the pointer this variant calls.
+    sel := "."
+    if direct:
+        sel = "->"
+    nul := "if (!" + fv + sel + "call) tycho_die(\"tycho: call of a null function value\"); "
     out := ""
     if cs.thin:
         if direct:
             lv, _lt := _lvalue(&cs, k[0])
             out = "({ " + _ctyz(&cs, ft) + " *" + fv + " = &(" + lv + "); " +
-                fv + "->call(" + cs.arena
+                nul + fv + "->call(" + cs.arena
         else:
-            out = "({ " + _ctyz(&cs, ft) + "" + fv + " = " + fc + "; " + fv +
+            out = "({ " + _ctyz(&cs, ft) + "" + fv + " = " + fc + "; " + nul + fv +
                 ".call(" + cs.arena
     elif direct:
         lv, _lt := _lvalue(&cs, k[0])
         out = "({ " + _ctyz(&cs, ft) + " *" + fv + " = &(" + lv + "); " +
-            fv + "->call((void *)&" + fv + "->c0, " + cs.arena
+            nul + fv + "->call((void *)&" + fv + "->c0, " + cs.arena
     else:
-        out = "({ " + _ctyz(&cs, ft) + "" + fv + " = " + fc + "; " + fv +
+        out = "({ " + _ctyz(&cs, ft) + "" + fv + " = " + fc + "; " + nul + fv +
             ".call((void *)&" + fv + ".c0, " + cs.arena
     fps := _fps(&cs, ft)
     sw := cs.want

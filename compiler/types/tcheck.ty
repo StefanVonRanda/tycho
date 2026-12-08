@@ -2820,7 +2820,7 @@ fn _call(cs: inout C, l: int, q: string, n: string, ts: [ast.Ty], args: [ast.Exp
                             cs.line = ast.line_of(args[1])
                             _cerr(&cs, "map default must be " + _show(&cs, mt[1]) + ", got " + _show(&cs, vt))
                     return mt[1]
-            if _shape_builtin(n) or n == "send" or n == "wait" or n == "recv" or n == "close":
+            if _shape_builtin(n):
                 args2 := []ast.Expr
                 push(args2, ast.Name(l, q))
                 for a in args:
@@ -4171,6 +4171,11 @@ fn _place_ty(cs: inout C, e: ast.Expr) -> string:
 # one with a signature -- unless a user function of that name takes over UFCS.
 fn _method_builtin(cs: inout C, n: string) -> bool:
     if _shape_builtin(n) or _pure_builtin(n):
+        return true
+    # The concurrency builtins are method-callable too: `ch.send(v)`,
+    # `ch.recv()`, `ch.close()`, `t.wait()`. Listed here so the checker and the
+    # TIR lowering (lower.ty) share one rule instead of two.
+    if n == "send" or n == "recv" or n == "close" or n == "wait":
         return true
     si := _sigidx(&cs, n)
     return si >= 0 and cs.sg[si].builtin
