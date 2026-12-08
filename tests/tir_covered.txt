@@ -198,6 +198,7 @@ map_param_value.ty
 map_reserve_map.ty
 map_reserve.ty
 mapstructkey.ty
+method_channel.ty
 maps.ty
 maptuplekey.ty
 map_valued_map.ty

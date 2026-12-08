@@ -1,0 +1,9 @@
+# A map miss yields a NULL function value. Calling it must trap with the VM's
+# own message, not segfault at the emitted `->call` (FRICTION: native exit 139).
+fn add1(x: int) -> int:
+    return x + 1
+
+fn main():
+    m: [string: fn(int) -> int] = ["a": add1]
+    f := m["nope"]
+    println(str(f(1)))

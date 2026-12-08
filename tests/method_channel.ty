@@ -1,0 +1,20 @@
+# The concurrency builtins are method-callable as well as free: the checker
+# resolves `ch.send(v)`, `ch.recv()`, `ch.close()` and `t.wait()` through its
+# method-builtin rule, so the TIR lowering resolves them through the same one.
+fn work(n: int) -> int:
+    return n * 2
+
+fn main():
+    ch := channel(int, 4)
+    ch.send(20)
+    ch.send(22)
+    ch.close()
+    match ch.recv():
+        Some(v): println("got " + str(v))
+        None: println("got none")
+    println(str(ch.recv()))
+    match ch.recv():
+        Some(v): println("extra " + str(v))
+        None: println("drained")
+    t := spawn work(21)
+    println("task " + str(t.wait()))
