@@ -1679,6 +1679,94 @@ fn _lw_cross_ok(cs: C, t: string) -> bool:
             return false
     return true
 
+# An adapted extern call: C sees `rawret` and, for `out=`, a hidden pointer at
+# `opos`; the declared Result/Option is built here from the test and arms the C
+# emitter's ternary means. The call is bound ONCE (a side-effecting C function
+# must not run twice), and the statements land in `lw.pre` where `or_return`'s
+# do; the value is the hidden result local.
+fn _lw_extadapt(cs: inout C, lw: inout Lw, l: int, sg: FSig, args: [ast.Expr]) -> tir.Node:
+    a := _targs(sg.ret)
+    if (sg.err == "null" and len(a) != 1) or (sg.err != "null" and len(a) != 2):
+        _lw_err(&cs, &lw, l, "the extern '" + sg.name + "' `err=` adapter")
+        return _lw_int(0, l)
+    onm := ""
+    oslot := -1
+    if len(sg.outt) > 0:
+        onm = "$o" + str(len(lw.locals))
+        oslot = _lw_local(&lw, onm, sg.outt, false)
+        lo := tir.node(tir.LET, "", l)
+        lo.i = oslot
+        lo.s = onm
+        push(lo.kids, _lw_zero(&cs, sg.outt, l))
+        _lw_pre(&lw, lo)
+    raw := tir.node(tir.EXTERN, sg.rawret, l)
+    raw.s = sg.name
+    for i := 0; i <= len(args); i += 1:
+        if i == sg.opos:
+            ad := tir.node(tir.ADDR, sg.outt, l)
+            push(ad.kids, _lw_ref(oslot, onm, sg.outt, l))
+            push(raw.kids, ad)
+        if i < len(args):
+            push(raw.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], sg.ptypes[i]), sg.ptypes[i]))
+    rnm := "$r" + str(len(lw.locals))
+    rslot := _lw_local(&lw, rnm, sg.rawret, false)
+    lr := tir.node(tir.LET, "", l)
+    lr.i = rslot
+    lr.s = rnm
+    push(lr.kids, raw)
+    _lw_pre(&lw, lr)
+    rv := _lw_ref(rslot, rnm, sg.rawret, l)
+    enm := "$e" + str(len(lw.locals))
+    eslot := _lw_local(&lw, enm, sg.ret, false)
+    le := tir.node(tir.LET, "", l)
+    le.i = eslot
+    le.s = enm
+    push(le.kids, _lw_zero(&cs, sg.ret, l))
+    _lw_pre(&lw, le)
+    cond := tir.node(tir.BIN, "bool", l)
+    bad := 1
+    good := 0
+    if sg.err == "null":
+        bad = 0
+        good = 1
+        cond = tir.node(tir.BUILTIN, "bool", l)
+        cond.s = "is_null"          # the raw crossing value's `== 0`
+        push(cond.kids, rv)
+    else:
+        cond.s = "<"
+        push(cond.kids, rv)
+        push(cond.kids, _lw_int(0, l))
+    badv := tir.node(tir.VARIANT, sg.ret, l)
+    badv.s = sg.ret
+    badv.i = bad
+    okv := tir.node(tir.VARIANT, sg.ret, l)
+    okv.s = sg.ret
+    okv.i = good
+    if sg.err == "null":
+        push(okv.kids, _lw_conv(rv, a[0]))
+    else:
+        push(badv.kids, _lw_conv(rv, a[1]))
+        if oslot >= 0:
+            push(okv.kids, _lw_ref(oslot, onm, sg.outt, l))
+        else:
+            push(okv.kids, _lw_conv(rv, a[0]))
+    then := tir.node(tir.BLOCK, "", l)
+    els := tir.node(tir.BLOCK, "", l)
+    st := tir.node(tir.SET, "", l)
+    push(st.kids, _lw_ref(eslot, enm, sg.ret, l))
+    push(st.kids, badv)
+    push(then.kids, st)
+    se := tir.node(tir.SET, "", l)
+    push(se.kids, _lw_ref(eslot, enm, sg.ret, l))
+    push(se.kids, okv)
+    push(els.kids, se)
+    iff := tir.node(tir.IF, "", l)
+    push(iff.kids, cond)
+    push(iff.kids, then)
+    push(iff.kids, els)
+    _lw_pre(&lw, iff)
+    return _lw_ref(eslot, enm, sg.ret, l)
+
 # The scalars the IR names outright: the checker's `_is_int` (int and the
 # sized ints), the two floats, bool/char/string/void, and bytes (a heap value
 # like string, with no element type of its own).
@@ -2300,7 +2388,7 @@ fn _lw_lambda(cs: inout C, lw: inout Lw, l: int, ps: [ast.Param], rtys: [ast.Ty]
         push(r.kids, _lw_conv(v, rt))
         push(b.kids, r)
     if len(lw.pre) > p0:
-        _lw_err(&cs, &lw, l, "an `or_return` inside a lambda")
+        _lw_err(&cs, &lw, l, "an `or_return` or an adapted extern inside a lambda")
     fl := lw.locals
     _vrestore(&cs, vm)
     cs.ret = scr
@@ -2386,13 +2474,18 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
         if sg.builtin:
             return _lw_builtin(&cs, &lw, l, nm, args, t, si)
         if m in cs.extfn or nm in cs.extfn:
-            # a call out to the host: scalars, strings and records of scalars cross
+            # a call out to the host: scalars, strings and records of scalars
+            # cross. An adapter's visible Result/Option never does: C sees
+            # `rawret`, plus the hidden `out=` pointer, so THOSE must cross.
             for k := 0; k < len(sg.ptypes); k += 1:
                 if not _lw_cross_ok(cs, sg.ptypes[k]) or sg.pflags[k] != "":
                     _lw_err(&cs, &lw, l, "the extern '" + nm + "' taking " + _show(&cs, sg.ptypes[k]))
                     return _lw_int(0, l)
-            if not _lw_cross_ok(cs, sg.ret) and sg.ret != "void":
-                _lw_err(&cs, &lw, l, "the extern '" + nm + "' returning " + _show(&cs, sg.ret))
+            if not _lw_cross_ok(cs, sg.rawret) and sg.rawret != "void":
+                _lw_err(&cs, &lw, l, "the extern '" + nm + "' returning " + _show(&cs, sg.rawret))
+                return _lw_int(0, l)
+            if len(sg.outt) > 0 and not _lw_cross_ok(cs, sg.outt):
+                _lw_err(&cs, &lw, l, "the extern '" + nm + "' taking out=" + _show(&cs, sg.outt))
                 return _lw_int(0, l)
             if not (sg.name in lw.extseen):
                 lw.extseen[sg.name] = true
@@ -2403,6 +2496,8 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
                         md = "inval"        # by value
                     push(eps, tir.ExternParam(sg.pnames[k], sg.ptypes[k], md))
                 push(lw.externs, tir.Extern(sg.name, sg.lib, eps, sg.ret, sg.rawret, sg.outt, sg.opos, sg.err))
+            if len(sg.err) > 0:
+                return _lw_extadapt(&cs, &lw, l, sg, args)
             n := tir.node(tir.EXTERN, t, l)
             n.s = sg.name
             for i := 0; i < len(args); i += 1:
