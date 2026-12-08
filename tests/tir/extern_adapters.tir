@@ -1,0 +1,189 @@
+struct Stat size:int mode:int
+extern demo_open(string) -> res(int,int)
+extern demo_stat(string) -> res(@Stat,int)
+extern demo_env(string) -> opt(string)
+fn main() -> void
+  local 0 $r0:int
+  local 1 $e1:res(int,int)
+  local 2 r:res(int,int)
+  local 3 $m:res(int,int)
+  local 4 n:int
+  local 5 e:int
+  local 6 $o6:@Stat
+  local 7 $r7:int
+  local 8 $e8:res(@Stat,int)
+  local 9 s:res(@Stat,int)
+  local 10 $m:res(@Stat,int)
+  local 11 st:@Stat
+  local 12 e:int
+  local 13 $r13:string
+  local 14 $e14:opt(string)
+  local 15 p:opt(string)
+  local 16 $m:opt(string)
+  local 17 v:string
+  block
+    let 0 $r0
+      extern demo_open :int
+        str "x" :string
+    let 1 $e1
+      variant res(int,int) 0 :res(int,int)
+        int 0 :int
+    if
+      bin < :bool
+        local 0 $r0 :int
+        int 0 :int
+      block
+        set
+          local 1 $e1 :res(int,int)
+          variant res(int,int) 1 :res(int,int)
+            local 0 $r0 :int
+      block
+        set
+          local 1 $e1 :res(int,int)
+          variant res(int,int) 0 :res(int,int)
+            local 0 $r0 :int
+    let 2 r
+      local 1 $e1 :res(int,int)
+    block
+      let 3 $m
+        local 2 r :res(int,int)
+      block
+        if
+          bin == :bool
+            tag :int
+              local 3 $m :res(int,int)
+            int 0 :int
+          block
+            let 4 n
+              payload 0  :int
+                local 3 $m :res(int,int)
+            expr
+              builtin println :void
+                builtin str :string
+                  local 4 n :int
+          block
+            if
+              bin == :bool
+                tag :int
+                  local 3 $m :res(int,int)
+                int 1 :int
+              block
+                let 5 e
+                  payload 0  :int
+                    local 3 $m :res(int,int)
+                expr
+                  builtin println :void
+                    bin + :string
+                      str "err " :string
+                      builtin str :string
+                        local 5 e :int
+              block
+    let 6 $o6
+      new Stat :@Stat
+        int 0 :int
+        int 0 :int
+    let 7 $r7
+      extern demo_stat :int
+        addr :@Stat
+          local 6 $o6 :@Stat
+        str "x" :string
+    let 8 $e8
+      variant res(@Stat,int) 0 :res(@Stat,int)
+        new Stat :@Stat
+          int 0 :int
+          int 0 :int
+    if
+      bin < :bool
+        local 7 $r7 :int
+        int 0 :int
+      block
+        set
+          local 8 $e8 :res(@Stat,int)
+          variant res(@Stat,int) 1 :res(@Stat,int)
+            local 7 $r7 :int
+      block
+        set
+          local 8 $e8 :res(@Stat,int)
+          variant res(@Stat,int) 0 :res(@Stat,int)
+            local 6 $o6 :@Stat
+    let 9 s
+      local 8 $e8 :res(@Stat,int)
+    block
+      let 10 $m
+        local 9 s :res(@Stat,int)
+      block
+        if
+          bin == :bool
+            tag :int
+              local 10 $m :res(@Stat,int)
+            int 0 :int
+          block
+            let 11 st
+              payload 0  :@Stat
+                local 10 $m :res(@Stat,int)
+            expr
+              builtin println :void
+                builtin str :string
+                  field 0 size :int
+                    local 11 st :@Stat
+          block
+            if
+              bin == :bool
+                tag :int
+                  local 10 $m :res(@Stat,int)
+                int 1 :int
+              block
+                let 12 e
+                  payload 0  :int
+                    local 10 $m :res(@Stat,int)
+                expr
+                  builtin println :void
+                    builtin str :string
+                      local 12 e :int
+              block
+    let 13 $r13
+      extern demo_env :string
+        str "x" :string
+    let 14 $e14
+      variant opt(string) 0 :opt(string)
+    if
+      builtin is_null :bool
+        local 13 $r13 :string
+      block
+        set
+          local 14 $e14 :opt(string)
+          variant opt(string) 0 :opt(string)
+      block
+        set
+          local 14 $e14 :opt(string)
+          variant opt(string) 1 :opt(string)
+            local 13 $r13 :string
+    let 15 p
+      local 14 $e14 :opt(string)
+    block
+      let 16 $m
+        local 15 p :opt(string)
+      block
+        if
+          bin == :bool
+            tag :int
+              local 16 $m :opt(string)
+            int 1 :int
+          block
+            let 17 v
+              payload 0  :string
+                local 16 $m :opt(string)
+            expr
+              builtin println :void
+                local 17 v :string
+          block
+            if
+              bin == :bool
+                tag :int
+                  local 16 $m :opt(string)
+                int 0 :int
+              block
+                expr
+                  builtin println :void
+                    str "none" :string
+              block

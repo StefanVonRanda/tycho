@@ -1,0 +1,23 @@
+package main
+
+struct Stat:
+    size: int
+    mode: int
+
+extern "c" fn demo_open(path: string, err=neg) -> Result(int, int)
+extern "c" fn demo_stat(out=Stat, path: string, err=neg) -> Result(Stat, int)
+extern "c" fn demo_env(name: string, err=null) -> Option(string)
+
+fn main():
+    r := demo_open("x")
+    match r:
+        Ok(n): println(str(n))
+        Err(e): println("err " + str(e))
+    s := demo_stat("x")
+    match s:
+        Ok(st): println(str(st.size))
+        Err(e): println(str(e))
+    p := demo_env("x")
+    match p:
+        Some(v): println(v)
+        None: println("none")
