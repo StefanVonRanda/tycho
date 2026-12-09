@@ -11,6 +11,9 @@ const SMALL_B = 200
 
 # bindgen: skipped enum Huge (underlying type '__int128' has no Tycho width)
 
+handle WitWin:
+    free: wit_win_close
+
 struct Pair:
     lo: i32
     hi: i64
@@ -29,6 +32,13 @@ struct Box:
 
 struct Anon:
     q: i32
+
+struct WitBox:
+    w: i32
+
+struct LitEvent:
+    kind: i32
+    x: f32
 
 extern "fx" fn wit_pair_add(p: inout Pair, d: i64) -> i64
 
@@ -90,3 +100,17 @@ extern "fx" fn wit_maybe(ok: int) -> Option(string)
 extern "fx" fn wit_count(n: int) -> i64
 
 extern "fx" fn wit_arr_sum(h: int, xs: [i16], n: int, tag: int) -> i64
+
+extern "fx" fn wit_win_open(w: i32) -> WitWin
+
+extern "fx" fn wit_win_close(w: WitWin) -> i32
+
+extern "fx" fn wit_win_width(w: WitWin) -> i32
+
+extern "fx" fn wit_win_closed() -> i32
+
+extern "fx" fn wit_ev() -> LitEvent
+
+extern "fx" fn wit_take_ev(e: LitEvent) -> i32
+
+extern "fx" fn wit_ret_int() -> int

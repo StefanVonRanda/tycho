@@ -32,9 +32,13 @@ struct Ctx:
     ttype: [string]
     ename: [string]
     etype: [string]
+    hname: [string]                    # C typedefs annotated `tycho: handle`
+    hty: [string]                      # the Tycho handle name each emits
+    stype: [string]                    # resolved C type of each emitted POD struct
+    sname: [string]                    # the Tycho name it was emitted under
 
-# A pointer crosses as `ptr`, except for the two v1 exceptions. The slot is
-# what separates them: a field must stay POD, a return cannot be `inout`.
+# A pointer crosses as `ptr`, except for the exceptions below. The slot is what
+# separates them: a field must stay POD, a return cannot be `inout`.
 const SLOT_FIELD = "field"
 const SLOT_PARAM = "param"
 const SLOT_RETURN = "return"
@@ -130,6 +134,7 @@ struct Dump:
     path: string
     wrapper: string
     header: string
+    src: string                        # the header's text: typedef comments live there
 
 # Compile a generated wrapper that includes the header. `loc.file` inside the
 # requested header is then that header, while declarations it pulls in from a
@@ -164,7 +169,7 @@ fn dump_ast(o: Opts) -> Dump:
     if code != 0:
         _ := io.remove(tmp)
         fail("clang could not parse " + o.header)
-    return Dump(tmp, wrap, h)
+    return Dump(tmp, wrap, h, io.read(h))
 
 fn _norm(raw: string) -> string:
     keep: [string] = []
@@ -229,6 +234,79 @@ fn pointee_const(raw: string) -> bool:
         return false
     return strings.contains(raw[0:p], "const")
 
+# Typedefs carry no FullComment in clang's C AST, so the annotations that name a
+# handle or a POD's Tycho type are read from the header's own text: the block
+# comment immediately above the declaration, and only when the declaration
+# itself begins at `typedef` (so a comment above an earlier declaration is not
+# mistaken for this one). `off0` is the declaration's range-begin, not the name.
+fn source_anno(src: string, off0: int) -> string:
+    p := off0 - 1                        # clang's offsets are 1-based
+    if p <= 0 or p > len(src):
+        return ""
+    i := p
+    for i > 0:
+        c := src[i - 1]
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            i -= 1
+        else:
+            break
+    if i < 4 or src[i - 1] != 47 or src[i - 2] != 42:      # `*/`
+        return ""
+    k := i
+    for k < len(src):
+        c := src[k]
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            k += 1
+        else:
+            break
+    if not strings.starts_with(src[k:len(src)], "typedef"):
+        return ""
+    j := i - 3
+    for j >= 1:
+        if src[j - 1] == 47 and src[j] == 42:              # `/*`
+            body := src[j + 1:i - 2]
+            if not strings.contains(body, "tycho:"):
+                return ""
+            return body
+        j -= 1
+    return ""
+
+fn decl_start(n: json.Json) -> int:
+    return json.as_num(json.get(json.get(json.get(n, "range"), "begin"), "offset"))
+
+# One `key=value` token of an annotation body, e.g. `free=take_free(name)`.
+fn anno_arg(anno: string, key: string) -> string:
+    for tok in split(anno, " "):
+        if strings.starts_with(tok, key):
+            return strings.trim(tok[len(key):len(tok)])
+    return ""
+
+fn handle_of(raw: string, c: Ctx) -> string:
+    t := _norm(raw)
+    n := 0
+    for n < 16:
+        i := lookup(c.hname, t)
+        if i >= 0:
+            return c.hty[i]
+        j := lookup(c.tname, t)
+        if j < 0:
+            return ""
+        t = _norm(c.ttype[j])
+        n += 1
+    return ""
+
+# The Tycho name an emitted POD struct crossed under, keyed by the C type a
+# typedef resolves to. A `tycho: name=Event` on the typedef is why the key is
+# the resolved type and not the typedef spelling.
+fn tycho_struct(base: string, c: Ctx) -> string:
+    nm := strings.trim(base[7:len(base)])
+    if lookup(c.known, nm) >= 0:
+        return nm
+    k := lookup(c.stype, base)
+    if k >= 0:
+        return c.sname[k]
+    return ""
+
 # THE type table. Widths come from the probe above because they are the HOST's
 # (LP64 here, not everywhere); `c.known` is the set of structs emitted as Tycho
 # structs, which is what decides `inout S` versus an opaque `ptr`.
@@ -247,6 +325,11 @@ fn map_type(raw: string, c: Ctx, slot: string) -> Result(string, string):
     t := resolve(raw, c)
     if t == "void":
         return Ok("void")
+    h := handle_of(raw, c)
+    if h != "":
+        if slot == SLOT_FIELD:
+            return Err("handle field")
+        return Ok(h)
     if strings.contains(t, "(*"):
         if slot == SLOT_RETURN:
             return Err("function pointer return")
@@ -264,9 +347,9 @@ fn map_type(raw: string, c: Ctx, slot: string) -> Result(string, string):
         if base == "void":
             return Ok("ptr")
         if strings.starts_with(base, "struct ") and slot == SLOT_PARAM:
-            nm := strings.trim(base[7:len(base)])
-            if lookup(c.known, nm) >= 0:
-                return Ok("inout " + nm)
+            sn := tycho_struct(base, c)
+            if sn != "":
+                return Ok("inout " + sn)
         return Ok("ptr")
     if t == "_Bool" or t == "bool":
         return Ok("bool")
@@ -311,6 +394,12 @@ fn map_type(raw: string, c: Ctx, slot: string) -> Result(string, string):
     if strings.starts_with(t, "union "):
         return Err("union")
     if strings.starts_with(t, "struct "):
+        # A POD struct returned or taken BY VALUE crosses as the struct's Tycho
+        # name; the C tag and the Tycho name may differ via `tycho: name=`.
+        if slot != SLOT_FIELD:
+            sn := tycho_struct(t, c)
+            if sn != "":
+                return Ok(sn)
         return Err("struct by value")
     return Err("unmapped C type '" + t + "'")
 
@@ -475,11 +564,11 @@ fn adapt_target(n: json.Json, c: Ctx) -> Adapt:
     t := resolve(raw, c)
     if not strings.starts_with(t, "struct "):
         return Adapt("", "")
-    b := strings.trim(t[0:len(t) - 1])
-    nm := strings.trim(b[7:len(b)])
-    if lookup(c.known, nm) < 0:
+    b := strings.trim(t[0:len(t) - 1])          # drop the `*`
+    sn := tycho_struct(b, c)
+    if sn == "":
         return Adapt("", "")
-    return Adapt(nm, ret)
+    return Adapt(sn, ret)
 
 # The declaration's own doc comment, as one string. clang emits it as a
 # FullComment child only with -fparse-all-comments; the text lives in the
@@ -543,6 +632,10 @@ fn fn_decl(o: Opts, n: json.Json, c: Ctx) -> Result(string, string):
     # The comment is the escape hatch for semantics no C type carries.
     if r == "string" and strings.contains(comment_text(n), "tycho: err=null"):
         r = "Option(string)"
+    # `/* tycho: ret=int */`: an int64_t return the Tycho callers already hold
+    # as `int`. Same 64-bit ABI, so this only picks the Tycho spelling.
+    if r == "i64" and strings.contains(comment_text(n), "tycho: ret=int"):
+        r = "int"
     ap := Adapt("", "")
     if o.apply:
         ap = adapt_target(n, c)
@@ -610,7 +703,7 @@ fn main():
         push(lines, "package " + o.package)
         push(lines, "")
     push(lines, "# generated by tycho-bindgen from " + o.header + " -- do not edit")
-    ctx := Ctx(w, []string, []string, []string, []string, []string)
+    ctx := Ctx(w, []string, []string, []string, []string, []string, []string, []string, []string, []string)
     done: [string] = []
 
     # pass 1: typedefs, so every later type is resolved before it is mapped.
@@ -624,6 +717,37 @@ fn main():
             continue
         push(ctx.tname, nm)
         push(ctx.ttype, ctype_of(n))
+
+    # pass 1.5: the annotations on typedefs -- a handle, and a POD's Tycho name.
+    # Both are read from the header's text (source_anno): clang's C AST gives a
+    # TypedefDecl no FullComment to read.
+    hfn: [string] = []
+    rnm: [string] = []
+    rty: [string] = []
+    for n in inner(root):
+        if kind_of(n) != "TypedefDecl" or not in_header(n, d.header, d.wrapper):
+            continue
+        nm := name_of(n)
+        if nm == "":
+            continue
+        a := source_anno(d.src, decl_start(n))
+        if a == "":
+            continue
+        if strings.contains(a, "tycho: handle"):
+            fr := anno_arg(a, "free=")
+            t := resolve(ctype_of(n), ctx)
+            if fr == "" or not strings.contains(t, "*") or strings.contains(t, "(*"):
+                push(lines, "")
+                push(lines, "# bindgen: skipped handle " + nm + " (needs a pointer typedef and `tycho: handle free=<fn>`)")
+                continue
+            push(ctx.hname, nm)
+            push(ctx.hty, nm)
+            push(hfn, fr)
+            continue
+        nv := anno_arg(a, "name=")
+        if nv != "":
+            push(rnm, nm)
+            push(rty, nv)
 
     # pass 2: collect enums in declaration order. A typedef'd definition is an
     # unnamed TranslationUnit sibling named by the TypedefDecl that follows it
@@ -679,10 +803,17 @@ fn main():
                 push(lines, "")
                 push(lines, "# bindgen: skipped enum " + nm + " (" + r + ")")
 
+    # pass 2.5: the handles, before the structs and functions that name them.
+    for k := 0; k < len(ctx.hname); k += 1:
+        push(lines, "")
+        push(lines, "handle " + ctx.hty[k] + ":")
+        push(lines, "    free: " + hfn[k])
+
     # pass 3: collect structs, same typedef shapes. They precede the functions
     # that name them.
     rnodes: [json.Json] = []
     rnames: [string] = []
+    rcts: [string] = []                 # the C type each one crosses under
     pending_r := json.JNull
     has_pr := false
     for n in inner(root):
@@ -692,14 +823,16 @@ fn main():
                 has_pr = false
                 continue
             tn := name_of(n)
+            tq := resolve(ctype_of(n), ctx)
             for c in inner(n):
                 if kind_of(c) == "RecordDecl" and in_header(c, d.header, d.wrapper):
                     push(rnodes, c)
                     push(rnames, tn)
-            tq := _norm(ctype_of(n))
+                    push(rcts, tq)
             if has_pr and (strings.starts_with(tq, "struct ") or strings.starts_with(tq, "union ")):
                 push(rnodes, pending_r)
                 push(rnames, tn)
+                push(rcts, tq)
             has_pr = false
             continue
         if k != "RecordDecl" or not in_header(n, d.header, d.wrapper):
@@ -714,6 +847,7 @@ fn main():
         has_pr = false
         push(rnodes, n)
         push(rnames, nm)
+        push(rcts, "struct " + nm)
 
     i = 0
     for n in rnodes:
@@ -721,17 +855,25 @@ fn main():
         i += 1
         if lookup(done, nm) >= 0:
             continue
+        sn := nm
+        k := lookup(rnm, nm)
+        if k >= 0:
+            sn = rty[k]
         match struct_fields(n, ctx):
             Ok(fs):
                 push(lines, "")
-                push(lines, "struct " + nm + ":")
+                push(lines, "struct " + sn + ":")
                 for f in fs:
                     push(lines, "    " + f)
-                push(ctx.known, nm)
+                push(ctx.known, sn)
+                push(ctx.stype, rcts[i - 1])
+                push(ctx.sname, sn)
                 push(done, nm)
+                if sn != nm:
+                    push(done, sn)
             Err(r):
                 push(lines, "")
-                push(lines, "# bindgen: skipped struct " + nm + " (" + r + ")")
+                push(lines, "# bindgen: skipped struct " + sn + " (" + r + ")")
 
     # pass 4: functions
     for n in inner(root):

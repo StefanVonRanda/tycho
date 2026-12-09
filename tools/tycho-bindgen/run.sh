@@ -42,6 +42,11 @@ typedef color_t color2_t;
 typedef long double ld_t;
 typedef struct Box { int w; } Box;
 typedef struct { int q; } Anon;
+struct WitBox { int w; };
+/* tycho: handle free=wit_win_close */
+typedef struct WitBox *WitWin;
+/* tycho: name=LitEvent */
+typedef struct { int32_t kind; float x; } PlatEv;
 
 long wit_pair_add(struct Pair *p, long d);
 int wit_stat(struct Pair *out);
@@ -74,6 +79,14 @@ int wit_sum4(int a[4]);
 const char *wit_maybe(int64_t ok);
 int64_t wit_count(int64_t n);
 int64_t wit_arr_sum(int64_t h, const int16_t *xs, int64_t n, int64_t tag);
+WitWin wit_win_open(int32_t w);
+int32_t wit_win_close(WitWin w);
+int32_t wit_win_width(WitWin w);
+int32_t wit_win_closed(void);
+PlatEv wit_ev(void);
+int32_t wit_take_ev(PlatEv e);
+/* tycho: ret=int */
+int64_t wit_ret_int(void);
 HDR
 
 # [1] stdout, twice: deterministic, and == the golden. Run from $T so the
@@ -123,6 +136,25 @@ grep -qxF 'extern "fx" fn wit_arr_sum(h: int, xs: [i16], n: int, tag: int) -> i6
 grep -qx 'extern "fx" fn wit_maybe(ok: int) -> Option(string)' "$T/a.ty" \
     || bad "the err=null annotation did not produce Option(string)"
 
+# [4b'] handles and POD structs by value: the annotation on a pointer typedef
+# emits the handle block and names every use of the typedef; a struct returned
+# or taken by value crosses under its Tycho name (`name=` renames it); ret=int
+# keeps an int64_t return spelled `int` for the callers written against it.
+grep -qx 'handle WitWin:' "$T/a.ty" || bad "the handle typedef emitted no handle"
+grep -qx '    free: wit_win_close' "$T/a.ty" || bad "the handle block lost its free fn"
+grep -qx 'extern "fx" fn wit_win_open(w: i32) -> WitWin' "$T/a.ty" \
+    || bad "the handle typedef did not map a return to WitWin"
+grep -qx 'extern "fx" fn wit_win_width(w: WitWin) -> i32' "$T/a.ty" \
+    || bad "the handle typedef did not map a parameter to WitWin"
+grep -qx 'struct LitEvent:' "$T/a.ty" || bad "the name= annotation did not rename the POD struct"
+grep -qx 'extern "fx" fn wit_ev() -> LitEvent' "$T/a.ty" \
+    || bad "a POD struct return did not cross by value"
+grep -qx 'extern "fx" fn wit_take_ev(e: LitEvent) -> i32' "$T/a.ty" \
+    || bad "a POD struct parameter did not cross by value"
+grep -qx 'extern "fx" fn wit_ret_int() -> int' "$T/a.ty" \
+    || bad "the ret=int annotation did not keep the return Tycho int"
+grep -q 'PlatEv' "$T/a.ty" && bad "the C tag leaked instead of the annotated Tycho name"
+
 # [4c] --no-lib: the plain `extern fn` the auto-attached <pkg>_shim.c needs,
 # and --package: a generated file that is a package member, not a fragment.
 ( cd "$T" && "$B" --no-lib --package fx -I inc fx.h ) >"$T/plain.ty" 2>&1 \
@@ -157,6 +189,7 @@ grep -q 'lib NAME is required' "$T/nolib.err" || bad "missing --lib did not say 
 # width, a wrong struct layout, or a lost enum value changes them.
 cat > "$T/shim.c" <<'SHIM'
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 #include "fx.h"
 
@@ -207,6 +240,26 @@ int64_t wit_arr_sum(int64_t h, const int16_t *xs, int64_t n, int64_t tag) {
     for (int64_t i = 0; i < n; i++) s += xs[i];
     return s + h * 1000 + tag * 10000;
 }
+
+/* A handle is the C pointer the opener returned; the free fn runs at the
+   owner's scope exit, which wit_win_closed observes from a later call. */
+static int wit_closed;
+WitWin wit_win_open(int32_t w) {
+    WitWin b = (WitWin)calloc(1, sizeof *b);
+    b->w = w;
+    return b;
+}
+int32_t wit_win_close(WitWin w) { wit_closed += 1; free(w); return 0; }
+int32_t wit_win_width(WitWin w) { return w->w; }
+int32_t wit_win_closed(void) { return wit_closed; }
+
+/* By value, both ways: the same ten-scalar-shape ABI the platform poll uses. */
+PlatEv wit_ev(void) {
+    PlatEv e = { 7, 2.5f };
+    return e;
+}
+int32_t wit_take_ev(PlatEv e) { return e.kind + (int32_t)e.x; }
+int64_t wit_ret_int(void) { return 4294967296LL; }
 SHIM
 
 mkdir -p "$T/prog" "$T/prog_apply"
@@ -253,6 +306,16 @@ fn main():
     match wit_maybe(0):
         Some(s): println("maybe2=" + s)
         None: println("maybe2=none")
+    println("winw=" + str(win_probe()))
+    println("winclosed=" + str(wit_win_closed()))
+    ev := wit_ev()
+    println("ev=" + str(ev.kind) + "," + str(ev.x))
+    println("takeev=" + str(wit_take_ev(ev)))
+    println("retint=" + str(wit_ret_int()))
+
+fn win_probe() -> i32:
+    h := wit_win_open(to_i32(42))
+    return wit_win_width(h)
 DRIVER
 } > "$T/prog/main.ty"
 
@@ -293,6 +356,11 @@ arr=97020
 count=4294967297
 maybe=yes
 maybe2=none
+winw=42
+winclosed=1
+ev=7,2.5
+takeev=9
+retint=4294967296
 WANT
 
 cat > "$T/want_apply.txt" <<'WANT'
@@ -319,7 +387,7 @@ else
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "tycho-bindgen: green (== golden twice; -o == stdout; suggestions exact; --apply-adapters decl builds and runs; --no-lib/--package exact; int64_t/array/err=null rules pinned; temp file cleaned; CLI exit 2 without --lib; generated decls + driver link against the C shim and print the pinned widths, enum values and pointer addresses)"
+    echo "tycho-bindgen: green (== golden twice; -o == stdout; suggestions exact; --apply-adapters decl builds and runs; --no-lib/--package exact; int64_t/array/err=null rules pinned; handle typedef + free, POD struct by value/return, name= and ret=int pinned; temp file cleaned; CLI exit 2 without --lib; generated decls + driver link against the C shim and print the pinned widths, enum values, handle free and pointer addresses)"
 else
     echo "tycho-bindgen: FAIL"; exit 1
 fi
