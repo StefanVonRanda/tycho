@@ -61,6 +61,15 @@ Foundation before feature breadth. In rough priority:
    and gated against recorded goldens before shipping. Ongoing, not a milestone.
 3. **Overloading — open, demand-gated.** A name may have exactly one definition.
    The trigger is a real program that needs it, not a design impulse.
+4. **A proper Tycho debugger.** [`make tycho-debug`](docs/debugging.md) is a gdb
+   adapter over the emitted C: breakpoints are Tycho lines, but values print as
+   the C spellings (`h_x`, `*h_x`, `{data,len,cap}`), hidden arena arguments
+   appear on every frame, and compiler passes cannot be inspected at all. A
+   source-level debugger over the AST/IR is needed — Tycho expressions,
+   array/struct/handle values, stepping that skips statement temporaries, and
+   breakpoints inside a pass. Tracing this week's read-only-borrow refusal meant
+   instrumenting an emitter with `eprintln`; that is the tool gap, not a
+   one-off.
 
 ## Benchmark follow-ups (2026-10-22)
 
