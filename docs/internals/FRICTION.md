@@ -1612,7 +1612,9 @@ word, and value semantics make the copies unobservable, so the compiler may drop
   scope -- f and the source's root variable each appear afterwards only as the base of a field
   or index read; a bare use, an assignment, a store, `&`, a method call, a mutating builtin on a
   chain rooted there, a re-declaration or a mention in a lambda keeps the copy, as does any
-  spawn or parallel in the function (`TYCHOC_NO_RO_BORROW=1` turns it off);
+  spawn or parallel in the function (`TYCHOC_NO_RO_BORROW=1` turns it off). A mutating builtin
+  writes only its container, the first argument: `push(out, src.x)` reads the source and still
+  borrows; `push(src.x, v)` writes it and copies;
 - `xs = xs[0:n]` (or `xs[:n]`) on an array is a length change where xs stands, trapping as the
   slice does when n is outside 0..len.
 Urani's VM written the natural way (`d := vm.p.descs[...]`) now runs as fast as the hand-made

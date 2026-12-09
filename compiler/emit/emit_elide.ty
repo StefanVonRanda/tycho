@@ -967,9 +967,8 @@ fn _rb_ok_e(cs: inout C, e: ast.Expr, n: string) -> bool:
                 return false                  # a method call may take the receiver inout
             if nm == "push" or nm == "pop" or nm == "reserve" or nm == "insert" or nm == "remove" or
                     nm == "clear" or nm == "sort" or nm == "swap":
-                for a in args:
-                    if _rb_root(a) == n:
-                        return false          # a mutating builtin on a chain rooted at n
+                if len(args) > 0 and _rb_root(args[0]) == n:
+                    return false              # the first argument is the container it writes
             for i := 0; i < len(args); i += 1:
                 bare := false
                 match args[i]:

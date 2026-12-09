@@ -254,6 +254,7 @@ test: tychoc
 	@sh tests/field_rebuild.sh
 	@sh tests/return_projection.sh
 	@sh tests/projection_cursor.sh
+	@sh tests/ro_borrow_push.sh
 	@sh tests/allocator_contract.sh
 	@sh tests/arena_stats_threads.sh
 	@sh tests/arena_stats_report.sh
