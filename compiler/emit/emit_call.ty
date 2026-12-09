@@ -390,8 +390,11 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
             cs.want = sw
             if _place(args[i]) and _heap(&cs, ft) and not _shares(&cs, args[i], ft, cs.arena) and
                     not _own_path_ok(&cs, args[i]) and not _shared_get_expr(&cs, args[i]) and
-                    not _take_rebuild_field(&cs, args[i]) and not _canmove(&cs, args[i], cs.arena):
-                ac = _copy(&cs, ac, ft, cs.arena)
+                    not _take_rebuild_field(&cs, args[i]):
+                if _canmove(&cs, args[i], cs.arena):
+                    _cnote(&cs, "move", ft)
+                else:
+                    ac = _copy(&cs, ac, ft, cs.arena)
             cs.arena = pa4
             cs.projection = path4
             if i > 0:
@@ -453,9 +456,12 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
             packed_pre = packed_pre + _ctyz(&cs, cs.fds[fi].oret) + otemp + " = {0}; "
         # the first inout place that steps through an index, for _hoist_arg
         ixp := -1
-        for i := 0; i < np and ixp < 0; i += 1:
-            if cs.fds[fi].pinout[i] and types.place_indexed(args[i]):
-                ixp = i
+        any_io := false
+        for i := 0; i < np; i += 1:
+            if cs.fds[fi].pinout[i]:
+                any_io = true
+                if ixp < 0 and types.place_indexed(args[i]):
+                    ixp = i
         nraw := np
         if op9 >= 0:
             nraw = nraw + 1
@@ -534,12 +540,17 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
                 continue
             sw := cs.want
             cs.want = pt
+            sbm := cs.borrow_map
+            cs.borrow_map = not xtn and not any_io and not cs.fds[fi].psink[i] and
+                cs.own_idxv[cs.fds[fi].name] == 0 and len(cs.force_own) == 0 and
+                args[i] is ast.Index
             ac := ""
             at := ""
             if not xtn and pt == "string":
                 ac, at = _ex_view(&cs, args[i])
             else:
                 ac, at = _ex(&cs, args[i])
+            cs.borrow_map = sbm
             cs.want = sw
             if xtn and pt == "string":
                 ac = "tycho_str_cstr(" + cs.arena + ", " + ac + ")"
@@ -587,9 +598,11 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
             # may mutate it in place, so it must NOT alias the caller's value
             # (src/tychoc.c@sink_arg_into). A place that cannot be adopted is
             # copied; a fresh value already owns its bytes.
-            if cs.fds[fi].psink[i] and _heap(&cs, pt) and _place(args[i]) and
-                    not _canmove_sink(&cs, args[i]):
-                ac = _copy(&cs, ac, pt, "&_scope")
+            if cs.fds[fi].psink[i] and _heap(&cs, pt) and _place(args[i]):
+                if _canmove_sink(&cs, args[i]):
+                    _cnote(&cs, "move", pt)
+                else:
+                    ac = _copy(&cs, ac, pt, "&_scope")
             out2 = out2 + ", " + ac
         cs.arena = sarg
         if xtn:
@@ -982,8 +995,11 @@ fn _pack(cs: inout C, et: string, args: [ast.Expr], from: int) -> string:
         cs.want = sw
         if et == "float" and at == "int":
             ac = "(double)(" + ac + ")"
-        if _place(args[i]) and _heap(&cs, et) and not _canmove(&cs, args[i], arena):
-            ac = _copy(&cs, ac, et, arena)
+        if _place(args[i]) and _heap(&cs, et):
+            if _canmove(&cs, args[i], arena):
+                _cnote(&cs, "move", et)
+            else:
+                ac = _copy(&cs, ac, et, arena)
         out = out + v + ".data[" + str(i - from) + "] = " + ac + "; "
     return out + v + ".len = " + str(n) + "LL; " + v + "; })"
 
@@ -1198,6 +1214,8 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
         if elscr:
             # the value sits in the scratch, not the owner: it must be copied
             mv = false
+        if mv and _place(args[1]):
+            _cnote(&cs, "move", et)
         # A CONSTRUCTED value needs the copy as much as a place does: its
         # interior strings/arrays were allocated in the caller's temporary
         # scope, and pushing the struct by value leaves them dangling once that
@@ -1242,6 +1260,7 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
             # scratch was stored by pointer and dangled at the next reset --
             # corelib zip, tycho-ledger and tycho-snap, all string pushes.
             if _apfx(&cs, et) == "tycho_arr_str" and not didcp and not mv:
+                _cnote(&cs, "copy", et)
                 vc = "tycho_str_copy(" + ow + ", " + vc + ")"
             tgt := _pname(args[0])
             if len(tgt) > 0 and _pcap(&cs, _vcname(&cs, tgt)):
@@ -1252,6 +1271,8 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
         pfn := _arrf(&cs, et, "_push")
         if et == "string" and mv:
             pfn = _arrf(&cs, et, "_push_move")
+        elif helpercp and not mv and not didcp and not _islit(vc):
+            _cnote(&cs, "copy", et)
         pc9 := pfn + "(" + ow + ", &(" + rc + "), " + vc + ")"
         if mapidx and cap9 == 0 and fi9 < 0:
             apt9 := _ctyz(&cs, rt) + " *"

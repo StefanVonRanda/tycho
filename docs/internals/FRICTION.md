@@ -159,10 +159,10 @@ replaces a `string` field twice, a `[string]` field, and reslices that field
 every iteration, checking the aliased locals byte-for-byte;
 `field_replace_scale.sh` still passes.
 
-**Still open:** the copy `a = b` and `x = []T` pay on assignment is documented
-operationally -- the displaced value is recycled when it is string-plain -- but
-has no cost-model statement. Inline temporaries in a push, including composite
-elements, are closed in entry 277. The one-element 8-byte array class is gone:
+**Cost model documented** in [memory-model.md](../memory-model.md#assignment-and-overwrite-cost-model),
+with `tychoc --copy-report` exposing copy/move/borrow/recycle decisions per site.
+Inline temporaries in a push, including composite elements, are closed in entry 277.
+The one-element 8-byte array class is gone:
 a compact array block is a 16-byte header plus the payload, so `arena_recycle`
 never sees an 8-byte array request (plan 3.1, commit `24004f50`).
 

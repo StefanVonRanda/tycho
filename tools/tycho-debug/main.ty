@@ -254,8 +254,8 @@ fn help():
     println("  n          next -- step over")
     println("  s          step into")
     println("  c          continue")
-    println("  p <expr>   print a C expression (locals are h_x; inout are *h_x)")
-    println("  loc        show the current function's locals (h_ stripped)")
+    println("  p <expr>   print a Tycho expression (e.g. p x, p pt.x, p xs[0]; C spellings work too)")
+    println("  loc        show the current function's locals (Tycho names & values)")
     println("  bt         backtrace (demangled, .ty file:line)")
     println("  l          show source around the current line")
     println("  $ <cmd>    pass a command straight to gdb")
@@ -400,16 +400,216 @@ fn cmd_break(s: inout Sess, rest: string):
         num = field(blob_fields(bk), "number")
     println("breakpoint " + num + " at " + base_name(file) + ":" + line)
 
+struct VarInfo:
+    cname: string
+    tname: string
+    ctype: string
+    is_inout: bool
+    is_arr: bool
+
+fn is_ident_start(c: int) -> bool:
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+
+fn is_ident_char(c: int) -> bool:
+    return is_ident_start(c) or (c >= 48 and c <= 57)
+
+# An `inout` parameter arrives as a pointer to the Tycho value's C type, except
+# for `char *` (string), `void *` (ptr/handle), and `E_* *` (boxed enum), which
+# are already pointers by value (so `inout` of those is `**`).
+fn is_inout_param(arg: string, ty: string) -> bool:
+    if arg != "1":
+        return false
+    t := strings.trim(ty)
+    if not strings.ends_with(t, "*"):
+        return false
+    if strings.ends_with(t, "**"):
+        return true
+    if t == "char *" or t == "const char *" or t == "void *" or strings.starts_with(t, "E_"):
+        return false
+    return true
+
+fn deref_type(ty: string) -> string:
+    t := strings.trim(ty)
+    if strings.ends_with(t, "*"):
+        return strings.trim(substr(t, 0, len(t) - 1))
+    return t
+
+fn is_arr_type(ty: string) -> bool:
+    return strings.starts_with(strings.trim(ty), "TychoArr")
+
+# Strip GDB's hex/symbol prefix before a C string literal (`0x4025a8 <_l.1+8> "hi"` -> `"hi"`)
+# and strip Tycho's `f_` prefix from struct field names (`{f_x = 1}` -> `{x = 1}`).
+fn clean_val(v: string) -> string:
+    s := strings.trim(v)
+    if len(s) >= 2 and s[0] == 123 and s[len(s) - 1] == 125:
+        inner := substr(s, 1, len(s) - 1)
+        parts := split_top(inner, 44)
+        out := "{"
+        for i := 0; i < len(parts); i += 1:
+            if i > 0:
+                out = out + ", "
+            p := strings.trim(parts[i])
+            eq := find(p, " = ")
+            if eq > 0:
+                k := substr(p, 0, eq)
+                if strings.starts_with(k, "f_") and len(k) > 2:
+                    k = substr(k, 2, len(k))
+                out = out + k + " = " + clean_val(substr(p, eq + 3, len(p)))
+            else:
+                out = out + clean_val(p)
+        return out + "}"
+    if strings.starts_with(s, "0x"):
+        q := find(s, "\"")
+        if q > 0 and s[len(s) - 1] == 34:
+            return substr(s, q, len(s))
+    return s
+
+fn eval_raw(s: inout Sess, cexpr: string) -> string:
+    payload := mi(&s, "-data-evaluate-expression \"" + c_quote(cexpr) + "\"", false)
+    if payload == "":
+        return ""
+    return field(rec_fields(payload), "value")
+
+fn format_arr(s: inout Sess, cexpr: string, raw: string) -> string:
+    if not strings.starts_with(raw, "{data = "):
+        return clean_val(raw)
+    inner := substr(raw, 1, len(raw) - 1)
+    parts := split_top(inner, 44)
+    n := -1
+    for p in parts:
+        t := strings.trim(p)
+        if strings.starts_with(t, "len = "):
+            n = strings.parse_int_prefix(substr(t, 6, len(t)))
+    if n < 0:
+        return clean_val(raw)
+    if n == 0:
+        return "[]"
+    show := n
+    if show > 16:
+        show = 16
+    elems := eval_raw(&s, "(*(" + cexpr + ").data)@" + str(show))
+    if len(elems) >= 2 and elems[0] == 123 and elems[len(elems) - 1] == 125:
+        body := clean_val(elems)
+        body = "[" + substr(body, 1, len(body) - 1)
+        if n > show:
+            body = body + ", ... (len=" + str(n) + ")"
+        return body + "]"
+    return clean_val(raw)
+
+fn frame_vars(s: inout Sess) -> [VarInfo]:
+    out := []VarInfo
+    payload := mi(&s, "-stack-list-variables --simple-values", false)
+    if payload == "":
+        return out
+    vs := field(rec_fields(payload), "variables")
+    if len(vs) < 2:
+        return out
+    for it in split_top(substr(vs, 1, len(vs) - 1), 44):
+        vp := blob_fields(it)
+        cn := field(vp, "name")
+        if cn == "" or strings.starts_with(cn, "_"):
+            continue
+        ty := field(vp, "type")
+        io := is_inout_param(field(vp, "arg"), ty)
+        bty := ty
+        if io:
+            bty = deref_type(ty)
+        push(out, VarInfo(cn, strip_h(cn), bty, io, is_arr_type(bty)))
+    return out
+
+fn find_var(vs: [VarInfo], name: string) -> int:
+    for i := 0; i < len(vs); i += 1:
+        if vs[i].tname == name:
+            return i
+    return -1
+
+# Translate Tycho spellings (`x`, `pt.x`, `xs[0]`, `inout` params) into the
+# emitted C expression while leaving explicit C spellings (`h_x`, `f_x`) intact.
+fn rewrite_expr(expr: string, vs: [VarInfo]) -> string:
+    out := ""
+    i := 0
+    n := len(expr)
+    inq := false
+    after_dot := false
+    while_ok := true
+    for i < n and while_ok:
+        c := expr[i]
+        if inq:
+            out = out + expr[i:i + 1]
+            if c == 92 and i + 1 < n:
+                out = out + expr[i + 1:i + 2]
+                i += 2
+                continue
+            if c == 34:
+                inq = false
+            i += 1
+            continue
+        if c == 34:
+            inq = true
+            after_dot = false
+            out = out + "\""
+            i += 1
+            continue
+        if c == 46:
+            after_dot = true
+            out = out + "."
+            i += 1
+            continue
+        if c == 45 and i + 1 < n and expr[i + 1] == 62:
+            after_dot = true
+            out = out + "->"
+            i += 2
+            continue
+        if is_ident_start(c):
+            j := i + 1
+            for j < n and is_ident_char(expr[j]):
+                j += 1
+            tok := substr(expr, i, j)
+            if after_dot:
+                if tok != "data" and tok != "len" and tok != "cap" and tok != "tag" and
+                        tok != "u" and tok != "v" and not strings.starts_with(tok, "f_"):
+                    out = out + "f_" + tok
+                else:
+                    out = out + tok
+                after_dot = false
+            else:
+                vi := find_var(vs, tok)
+                if vi >= 0:
+                    rep := vs[vi].cname
+                    if vs[vi].is_inout:
+                        rep = "(*" + rep + ")"
+                    k := j
+                    for k < n and expr[k] == 32:
+                        k += 1
+                    if vs[vi].is_arr and k < n and expr[k] == 91:
+                        rep = rep + ".data"
+                    out = out + rep
+                else:
+                    out = out + tok
+            i = j
+            continue
+        if c != 32 and c != 9:
+            after_dot = false
+        out = out + expr[i:i + 1]
+        i += 1
+    return out
+
 fn cmd_print(s: inout Sess, expr: string):
     if expr == "":
-        println("print: expression expected, e.g.  p h_x   (locals are h_ + name)")
+        println("print: expression expected, e.g.  p x")
         return
-    payload := mi(&s, "-data-evaluate-expression \"" + c_quote(expr) + "\"", false)
-    if payload == "":
+    vs := frame_vars(&s)
+    cexpr := rewrite_expr(expr, vs)
+    val := eval_raw(&s, cexpr)
+    if val == "":
         return
-    println(field(rec_fields(payload), "value"))
+    if strings.starts_with(val, "{data = "):
+        println(format_arr(&s, cexpr, val))
+    else:
+        println(clean_val(val))
 
 fn cmd_locals(s: inout Sess):
+    fvars := frame_vars(&s)
     payload := mi(&s, "-stack-list-variables --all-values", false)
     if payload == "":
         return
@@ -422,11 +622,25 @@ fn cmd_locals(s: inout Sess):
     for it in items:
         vparts := blob_fields(it)
         name := field(vparts, "name")
-        if name == "":
-            continue
-        if strings.starts_with(name, "_"):
+        if name == "" or strings.starts_with(name, "_"):
             continue                   # arena machinery: _parent _scope _t _scr* ...
-        println("  " + strip_h(name) + " = " + field(vparts, "value"))
+        tname := strip_h(name)
+        val := field(vparts, "value")
+        cexpr := name
+        is_arr := false
+        vi := find_var(fvars, tname)
+        if vi >= 0:
+            is_arr = fvars[vi].is_arr
+            if fvars[vi].is_inout:
+                cexpr = "(*" + name + ")"
+                dv := eval_raw(&s, cexpr)
+                if dv != "":
+                    val = dv
+        if is_arr or strings.starts_with(val, "{data = "):
+            val = format_arr(&s, cexpr, val)
+        else:
+            val = clean_val(val)
+        println("  " + tname + " = " + val)
         shown = shown + 1
     if shown == 0:
         println("(no user locals)")

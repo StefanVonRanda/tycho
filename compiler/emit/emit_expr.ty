@@ -365,6 +365,8 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                     return ("((" + rc + ").f_" + f + ")", cs.sds[si].ftypes[i])
             _bad("no field '" + f + "' on " + _tname(rt))
         ast.Index(l, k):
+            bm := cs.borrow_map
+            cs.borrow_map = false
             rc, rt := _ex(&cs, k[0])
             ic, it := _ex(&cs, k[1])
             if rt == "string" or rt == "bytes":
@@ -373,6 +375,12 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                 return (_spfx(&cs, rt) + "_get(&(" + rc + "), " + ic + ")", _selem(&cs, rt))
             if _is_map(rt):
                 vt := _mval(&cs, rt)
+                if bm:
+                    g0 := _mpfx(&cs, rt) + "_get(" + rc + ", " +
+                        _keyrt(&cs, _mkey(&cs, rt), ic) + ", " + _zero(&cs, vt) + ")"
+                    if _heap(&cs, vt):
+                        _cnote(&cs, "borrow", vt)
+                    return (g0, vt)
                 if _shared_get_ok(&cs, k[0], rt, cs.arena):
                     lv, _lt := _lvalue(&cs, k[0])
                     g2 := _mpfx(&cs, rt) + "_get_share(" + cs.arena + ", &(" + lv + "), " +
@@ -449,6 +457,7 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                 # Copied, not returned as a view: the sliced Soa's field
                 # pointers alias the SOURCE buffers, so `sl[0].x = -1` would
                 # write through to q[1].x. ./tychoc wraps the same way.
+                _cnote(&cs, "copy", rt)
                 return (_spfx(&cs, rt) + "_copy(" + cs.arena + ", ({ " + _ctyz(&cs, rt) + "" + ss + " = " + rc + "; tycho_int " +
                     sl + " = " + lo + ", " + sh + " = " + hi + "; if (" + sl + " < 0 || " +
                     sh + " > " + ss + ".len || " + sl + " > " + sh + ") { fprintf(stderr, " +
@@ -569,9 +578,11 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                 # and which is cleared for every nested expression -- a tuple
                 # built mid-function must still copy, since its source stays
                 # live and an array is written in place.
-                if _place(x) and _heap(&cs, xt) and not _canmove(&cs, x, cs.arena) and
-                        not (rs8 and _inparent(&cs, x)):
-                    xc = _copy(&cs, xc, xt, cs.arena)
+                if _place(x) and _heap(&cs, xt) and not (rs8 and _inparent(&cs, x)):
+                    if _canmove(&cs, x, cs.arena):
+                        _cnote(&cs, "move", xt)
+                    else:
+                        xc = _copy(&cs, xc, xt, cs.arena)
                 push(ecs, xc)
                 push(ets, xt)
             tuple_types := ets
@@ -1028,9 +1039,11 @@ fn _variant(cs: inout C, ei: int, vn: string, args: [ast.Expr]) -> (string, stri
             _ownerof(&cs, args[i]) == cs.arena
         if _place(args[i]) and _heap(&cs, pay[i]) and not _shares(&cs, args[i], pay[i], cs.arena) and
                 not _own_path_ok(&cs, args[i]) and not _shared_get_expr(&cs, args[i]) and
-                not _canmove(&cs, args[i], cs.arena) and
                 not _move_same_array(&cs, args[i], pay[i], cs.arena) and not same_enum:
-            ac = _copy(&cs, ac, pay[i], cs.arena)
+            if _canmove(&cs, args[i], cs.arena):
+                _cnote(&cs, "move", pay[i])
+            else:
+                ac = _copy(&cs, ac, pay[i], cs.arena)
         push(acs, ac)
         push(ats, at)
     return _variant_vals(&cs, ei, vn, v, acs, ats)
@@ -1353,9 +1366,11 @@ fn _arrlit(cs: inout C, k: [ast.Expr]) -> (string, string):
         ac := codes[i]
         if tys[i] != et and not _heap(&cs, et):
             ac = "((" + _cty(&cs, et) + ")(" + ac + "))"
-        if _place(k[i]) and _heap(&cs, et) and not _shares(&cs, k[i], et, cs.arena) and
-                not _canmove(&cs, k[i], cs.arena):
-            ac = _copy(&cs, ac, et, cs.arena)
+        if _place(k[i]) and _heap(&cs, et) and not _shares(&cs, k[i], et, cs.arena):
+            if _canmove(&cs, k[i], cs.arena):
+                _cnote(&cs, "move", et)
+            else:
+                ac = _copy(&cs, ac, et, cs.arena)
         push(pieces2, v + ".data[" + str(i) + "] = " + ac + "; ")
     push(pieces2, v + ".len = " + str(len(k)) + "L; " + v + "; })")
     cs.want = sw

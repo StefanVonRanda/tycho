@@ -990,7 +990,10 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
             cs.arena = dest
         elif enumdst:
             cs.arena = "_parent"
+        oldline := cs.cline
+        cs.cline = ast.sline_of(s)
         out = out + _stmt(&cs, s, ind)
+        cs.cline = oldline
         cs.arena = oldarena
         if enumdst:
             for j := len(cs.vnames) - 1; j >= 0; j -= 1:

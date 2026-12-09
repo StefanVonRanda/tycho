@@ -76,7 +76,7 @@ tycho-debug> r
 tycho-debug> loc
   x = 41
   y = 42
-tycho-debug> p h_x         # raw C names for expressions
+tycho-debug> p x             # Tycho names/fields/indices (raw C h_x works too)
 41
 tycho-debug> n
 [stepped]
@@ -84,7 +84,10 @@ tycho-debug> n
 ```
 
 Commands: `b <line>` break, `r` run, `n` next, `s` step, `c` continue,
-`p <expr>` print a C expression, `loc` locals, `bt` a backtrace
+`p <expr>` print a Tycho expression (`x`, `pt.x`, `xs[0]`, `inout` params
+dereferenced; raw C spellings also work), `loc` locals formatted as Tycho values
+(structs without `f_`, strings without pointer prefixes, arrays as `[...]`,
+`inout` params dereferenced), `bt` a backtrace
 with demangled `pkg.name` symbols and `.ty` file:line, `l` source around the
 current line, `$ <gdb cmd>` raw gdb passthrough, `q` quit. Ctrl-C interrupts
 the running program (the tool forwards SIGINT to the inferior); Ctrl-D quits.
@@ -147,6 +150,24 @@ the verdicts with `# bounds: keep` / `# bounds: elide` on its lines;
 disagrees with them or reports an unannotated line (default fixture:
 `tests/bounds_report/main.ty`). Strings, maps, `soa` and `vector[N]T` reads are
 not listed; they use their own checked accessors.
+
+## Where copies, moves and recycles happen: `--copy-report`
+
+`tychoc --copy-report file.ty` emits the program and prints every heap-value
+ownership decision per function instead of building: `copy` (deep copy), `move`
+(return-slot, last-use, push or sink move), `borrow` (read-only borrow),
+`recycle` (reclaimed overwrite), and `append-inplace` (`acc = acc + x`).
+
+```text
+fn copy_vs_move:
+  tests/copy_report/main.ty:14: copy [int]
+  tests/copy_report/main.ty:17: move [int]
+  copy_vs_move: 1 copy, 1 move, 0 borrow, 0 recycle, 0 append-inplace
+```
+
+A fixture can pin verdicts with `# copy: copy|move|borrow|recycle|append-inplace`;
+`scripts/copy_report_check.sh [compiler] [fixture]` checks them (default fixture:
+`tests/copy_report/main.ty`).
 
 ## What the frames look like
 

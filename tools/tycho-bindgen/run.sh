@@ -79,6 +79,9 @@ int wit_sum4(int a[4]);
 const char *wit_maybe(int64_t ok);
 int64_t wit_count(int64_t n);
 int64_t wit_arr_sum(int64_t h, const int16_t *xs, int64_t n, int64_t tag);
+int64_t wit_arr_i64(const int64_t *xs, int64_t n, int64_t bias);
+int64_t wit_arr_u8(const uint8_t *bs, int64_t len);
+int64_t wit_arr_n32(const int16_t *xs, int32_t n);
 WitWin wit_win_open(int32_t w);
 int32_t wit_win_close(WitWin w);
 int32_t wit_win_width(WitWin w);
@@ -87,6 +90,12 @@ PlatEv wit_ev(void);
 int32_t wit_take_ev(PlatEv e);
 /* tycho: ret=int */
 int64_t wit_ret_int(void);
+/* tycho: ret=int bytes=a,b */
+int64_t wit_bytes_sum(const uint8_t *a, int64_t alen, const char *b, int64_t blen);
+/* tycho: ret=[int] */
+void wit_ret_ints(int64_t n, int64_t **out, int64_t *outlen);
+/* tycho: bytes=src ret=bytes */
+void wit_echo_bytes(const uint8_t *src, int64_t slen, uint8_t **out, int64_t *outlen);
 HDR
 
 # [1] stdout, twice: deterministic, and == the golden. Run from $T so the
@@ -131,8 +140,14 @@ grep -qx 'extern "fx" fn wit_stat(out=Pair, err=neg) -> Result(Pair, i32)' "$T/a
 # [i16]; the err=null annotation makes the string return an Option.
 grep -qx 'extern "fx" fn wit_count(n: int) -> i64' "$T/a.ty" \
     || bad "int64_t did not cross as int (param) / i64 (return)"
-grep -qxF 'extern "fx" fn wit_arr_sum(h: int, xs: [i16], n: int, tag: int) -> i64' "$T/a.ty" \
-    || bad "the const-pointer/count pair did not cross as [i16]"
+grep -qxF 'extern "fx" fn wit_arr_sum(h: int, xs: [i16], tag: int) -> i64' "$T/a.ty" \
+    || bad "the const-pointer/count pair did not fold into [i16]"
+grep -qxF 'extern "fx" fn wit_arr_i64(xs: [int], bias: int) -> i64' "$T/a.ty" \
+    || bad "const int64_t * + count did not cross as [int]"
+grep -qxF 'extern "fx" fn wit_arr_u8(bs: [u8]) -> i64' "$T/a.ty" \
+    || bad "const uint8_t * + len did not cross as [u8]"
+grep -qxF 'extern "fx" fn wit_arr_n32(xs: ptr, n: i32) -> i64' "$T/a.ty" \
+    || bad "a 32-bit count wrongly folded into a 64-bit Tycho slice"
 grep -qx 'extern "fx" fn wit_maybe(ok: int) -> Option(string)' "$T/a.ty" \
     || bad "the err=null annotation did not produce Option(string)"
 
@@ -153,6 +168,12 @@ grep -qx 'extern "fx" fn wit_take_ev(e: LitEvent) -> i32' "$T/a.ty" \
     || bad "a POD struct parameter did not cross by value"
 grep -qx 'extern "fx" fn wit_ret_int() -> int' "$T/a.ty" \
     || bad "the ret=int annotation did not keep the return Tycho int"
+grep -qx 'extern "fx" fn wit_bytes_sum(a: bytes, b: bytes) -> int' "$T/a.ty" \
+    || bad "bytes= annotation did not fold (ptr, len) pairs into bytes"
+grep -qx 'extern "fx" fn wit_ret_ints(n: int) -> \[int\]' "$T/a.ty" \
+    || bad "ret=[int] annotation did not fold out-params into -> [int]"
+grep -qx 'extern "fx" fn wit_echo_bytes(src: bytes) -> bytes' "$T/a.ty" \
+    || bad "bytes= + ret=bytes did not produce (src: bytes) -> bytes"
 grep -q 'PlatEv' "$T/a.ty" && bad "the C tag leaked instead of the annotated Tycho name"
 
 # [4c] --no-lib: the plain `extern fn` the auto-attached <pkg>_shim.c needs,
@@ -231,14 +252,26 @@ int wit_sum4(int a[4]) { return a ? a[0] + a[1] + a[2] + a[3] : -1; }
 int wit_fnptr(int (*cb)(int)) { assert(cb == 0); return 4242; }
 
 /* int64_t params cross as Tycho int, an int64_t return as i64; a `const
-   int16_t *, int64_t n` pair crosses as [i16] with the count left declared, so
-   C sees (h, pointer, length, tag) -- the boundary's own shape. */
+   T *, int64_t n` pair folds into `[T]`, so C sees `(h, ptr, len, tag)`. */
 int64_t wit_count(int64_t n) { return n + 1; }
 const char *wit_maybe(int64_t ok) { return ok ? "yes" : 0; }
 int64_t wit_arr_sum(int64_t h, const int16_t *xs, int64_t n, int64_t tag) {
     int64_t s = 0;
     for (int64_t i = 0; i < n; i++) s += xs[i];
     return s + h * 1000 + tag * 10000;
+}
+int64_t wit_arr_i64(const int64_t *xs, int64_t n, int64_t bias) {
+    int64_t s = bias;
+    for (int64_t i = 0; i < n; i++) s += xs[i];
+    return s;
+}
+int64_t wit_arr_u8(const uint8_t *bs, int64_t len) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < len; i++) s += bs[i];
+    return s;
+}
+int64_t wit_arr_n32(const int16_t *xs, int32_t n) {
+    return xs ? (int64_t)n : -(int64_t)n;
 }
 
 /* A handle is the C pointer the opener returned; the free fn runs at the
@@ -260,6 +293,24 @@ PlatEv wit_ev(void) {
 }
 int32_t wit_take_ev(PlatEv e) { return e.kind + (int32_t)e.x; }
 int64_t wit_ret_int(void) { return 4294967296LL; }
+int64_t wit_bytes_sum(const uint8_t *a, int64_t alen, const char *b, int64_t blen) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < alen; i++) s += a[i];
+    for (int64_t i = 0; i < blen; i++) s += (unsigned char)b[i];
+    return s;
+}
+void wit_ret_ints(int64_t n, int64_t **out, int64_t *outlen) {
+    int64_t *p = (int64_t *)malloc((size_t)n * sizeof(int64_t));
+    for (int64_t i = 0; i < n; i++) p[i] = (i + 1) * 10;
+    *out = p;
+    *outlen = n;
+}
+void wit_echo_bytes(const uint8_t *src, int64_t slen, uint8_t **out, int64_t *outlen) {
+    uint8_t *p = (uint8_t *)malloc((size_t)slen);
+    memcpy(p, src, (size_t)slen);
+    *out = p;
+    *outlen = slen;
+}
 SHIM
 
 mkdir -p "$T/prog" "$T/prog_apply"
@@ -298,7 +349,13 @@ fn main():
     push(xs, to_i16(10))
     push(xs, to_i16(-20))
     push(xs, to_i16(30))
-    println("arr=" + str(wit_arr_sum(7, xs, 9, 11)))
+    println("arr=" + str(wit_arr_sum(7, xs, 11)))
+    println("arri64=" + str(wit_arr_i64([100, 200, 300], 5)))
+    bs := []u8
+    push(bs, to_u8(1))
+    push(bs, to_u8(200))
+    println("arru8=" + str(wit_arr_u8(bs)))
+    println("arrn32=" + str(wit_arr_n32(null, to_i32(4))))
     println("count=" + str(wit_count(4294967296)))
     match wit_maybe(1):
         Some(s): println("maybe=" + s)
@@ -312,6 +369,11 @@ fn main():
     println("ev=" + str(ev.kind) + "," + str(ev.x))
     println("takeev=" + str(wit_take_ev(ev)))
     println("retint=" + str(wit_ret_int()))
+    println("bsum=" + str(wit_bytes_sum(to_bytes("AB"), to_bytes("a" + chr(0) + "b"))))
+    ri := wit_ret_ints(3)
+    println("retints=" + str(len(ri)) + ":" + str(ri[0]) + "," + str(ri[2]))
+    eb := wit_echo_bytes(to_bytes("x" + chr(0) + "y"))
+    println("echob=" + str(len(eb)) + ":" + str(eb[0]) + "," + str(eb[1]) + "," + str(eb[2]))
 
 fn win_probe() -> i32:
     h := wit_win_open(to_i32(42))
@@ -352,7 +414,10 @@ ptr_read=10
 sum4=105
 sum4null=-1
 fnptr=4242
-arr=97020
+arr=117020
+arri64=605
+arru8=201
+arrn32=-4
 count=4294967297
 maybe=yes
 maybe2=none
@@ -361,6 +426,9 @@ winclosed=1
 ev=7,2.5
 takeev=9
 retint=4294967296
+bsum=326
+retints=3:10,30
+echob=3:120,0,121
 WANT
 
 cat > "$T/want_apply.txt" <<'WANT'

@@ -52,15 +52,15 @@ through an integer -- maps by width to `i64` in both slots.
 
 ## Array parameters
 
-A `const T *p` parameter whose **next** parameter is an integer count named
-`n`, `count`, `len` or `length` crosses as `[T]`, provided `T` is a sized
-scalar (`i16`, `i32`, `i64`, `u16`, `u32`, `u64`, `f32`, `float`). The count
-stays a declared parameter: Tycho passes the pointer and its length at the
-pointer's position, so the C side sees `(T *, length, count, ...)`. That is
-what a hand-written boundary declares when its C function also takes the
-length, and it is why the count is not folded away. A pointer without such a
-count, a non-const pointer, a multi-level pointer, and an array parameter with
-no count all stay `ptr`.
+A `const T *p` parameter whose **next** parameter is a 64-bit signed integer
+count (`int64_t` / `i64`) named `n`, `count`, `len` or `length` crosses as
+`[T]` with the count parameter folded away, provided `T` is a crossable scalar
+(`int`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `f32`, `float`;
+plain `const char *` stays `string`). Tycho expands `[T]` to `(const T *,
+tycho_int)` at the C ABI, so the folded signature matches the C header without
+shifting trailing arguments. A pointer without a 64-bit count, a non-const
+pointer, a multi-level pointer, and an array parameter with no count all stay
+`ptr`.
 
 ## `/* tycho: err=null */`
 
@@ -116,7 +116,7 @@ Typedef annotations are read from the header's own text: clang's C AST gives a
 above the declaration and requires the declaration itself to begin at
 `typedef` (a comment left over from an earlier declaration is not reused).
 
-## `/* tycho: ret=int */`
+## `/* tycho: ret=int */`, `bytes=...`, and slice/`bytes` returns
 
 An `int64_t` return crosses as `i64` (above). Where the Tycho callers already
 hold an `int` -- a boundary whose hand-written declarations were `-> int` --
@@ -127,7 +127,16 @@ the annotation on the declaration keeps that spelling:
 
 emits `extern fn platformx_close(w: Window) -> int`. The ABI is unchanged
 (`int` and `i64` are both 64-bit); only the Tycho type at the call site is.
-It is ignored on any other return.
+
+For `bytes` parameters (`const uint8_t *` or `const char *` followed by a
+64-bit count parameter of any name), `/* tycho: bytes=p1,p2 */` maps each named
+parameter to `bytes` and folds its length parameter away.
+
+For C functions returning a heap-allocated slice or buffer via trailing
+out-parameters (`void f(..., T **out, int64_t *outlen)`), `/* tycho: ret=[int] */`,
+`/* tycho: ret=[float] */`, or `/* tycho: ret=bytes */` folds those two trailing
+parameters into the matching Tycho return type (opt-in because Tycho `free()`s
+`*out` after copying). Annotations are ignored when the C types do not match.
 
 ## What the widened subset means at the call site
 

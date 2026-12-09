@@ -422,6 +422,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.ela = []string
     pm := len(cs.pk)
     cs.pname = nm
+    cs.cline = 0
     cs.lbl = 0
     cs.lpost = []int
     b := append_init + _block(&cs, body, "    ")
@@ -712,11 +713,15 @@ fn _nested_unit(u: ast.Unit, vs: [string: bool]) -> bool:
     return false
 
 fn program_in(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string, entry_section: string) -> string:
-    return _program(program, sigs, dbgf, false, entry_name, entry_section)
+    return _program(program, sigs, dbgf, false, false, entry_name, entry_section)
 
 # `tychoc --bounds-report`: emit as usual, return the bounds report instead of C.
 fn bounds_report(program: types.Program, sigs: [types.FSig]) -> string:
-    return _program(program, sigs, "", true, "", "")
+    return _program(program, sigs, "", true, false, "", "")
+
+# `tychoc --copy-report`: emit as usual, return the copy/move/recycle report.
+fn copy_report(program: types.Program, sigs: [types.FSig]) -> string:
+    return _program(program, sigs, "", false, true, "", "")
 
 # --entry's parameter crosses the C ABI BY VALUE, so it must be a scalar or a
 # struct of scalars. A pointer is opaque in Tycho: it could be passed to C but
@@ -764,7 +769,7 @@ fn _entry_body(cs: inout C, fi: int, args: string) -> (string, string):
         "' (an entry returns void, int or Result(void, string))")
     return ("", "")
 
-fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, entry_name: string, entry_section: string) -> string:
+fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, crep: bool, entry_name: string, entry_section: string) -> string:
     cs := _new()
     cs.xsg = sigs
     for i := 0; i < len(sigs); i += 1:
@@ -772,6 +777,7 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
     cs.dbgfile = dbgf
     cs.trecon = len(getenv("TYCHO_TYPEAGREE")) > 0
     cs.brep_on = brep
+    cs.crep_on = crep
     # A function value carries a 24-byte descriptor (call + two inline capture
     # slots) because it MAY be a closure. A program with no lambda and no extern
     # cannot create one: every value is a top-level function, which already has
@@ -1231,6 +1237,8 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
     hfd = hfd + "    return 0;\n}\n"
     if brep:
         return _brep_text(&cs)
+    if crep:
+        return _crep_text(&cs)
     if cs.trecon and len(cs.trec) > 0:
         tout := ""
         for r in cs.trec:

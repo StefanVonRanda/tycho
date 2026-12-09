@@ -588,17 +588,17 @@ fn comment_text(n: json.Json) -> string:
             out = out + comment_texts(c)
     return out
 
-# `const T *p, int64_t n` is how a C API takes a Tycho array, so the pointer
-# crosses as `[T]`. The count stays declared: the caller passes it, as the
-# hand-written boundary did. Inferred only from a lone const pointer to a sized
-# scalar whose NEXT parameter is a signed integer count named n, count, len or
-# length -- anything else stays `ptr` rather than guessed.
+# `const T *p, int64_t n` crosses as `[T]` with `n` folded in: Tycho emits
+# `(const T *, tycho_int)` at the call ABI, so keeping `n` would shift every
+# later C argument by one slot. Restricted to 64-bit signed counts to match
+# `tycho_int` width; plain `const char *` stays `string` rather than `[i8]`.
 fn count_name(s: string) -> bool:
     return s == "n" or s == "count" or s == "len" or s == "length"
 
-fn sized_scalar(t: string) -> bool:
-    return t == "i16" or t == "u16" or t == "i32" or t == "u32" or
-        t == "i64" or t == "u64" or t == "f32" or t == "float"
+fn array_scalar(t: string) -> bool:
+    return t == "int" or t == "i8" or t == "u8" or t == "i16" or t == "u16" or
+        t == "i32" or t == "u32" or t == "i64" or t == "u64" or
+        t == "f32" or t == "float"
 
 fn array_elem(raw: string, c: Ctx) -> string:
     if not pointee_const(raw):
@@ -607,11 +607,11 @@ fn array_elem(raw: string, c: Ctx) -> string:
     if not strings.ends_with(t, "*"):
         return ""
     base := strings.trim(t[0:len(t) - 1])
-    if strings.contains(base, "*"):
+    if strings.contains(base, "*") or resolve(base, c) == "char":
         return ""
     match map_type(base, c, SLOT_PARAM):
         Ok(et):
-            if sized_scalar(et):
+            if array_scalar(et):
                 return et
             return ""
         Err(_):
@@ -624,18 +624,72 @@ fn extern_head(o: Opts) -> string:
 
 # The decl, plus one comment line per function-pointer parameter on its own
 # line: Tycho can pass such a pointer or NULL, never form one.
+fn is_i64_count(raw: string, c: Ctx) -> bool:
+    match map_type(raw, c, SLOT_PARAM):
+        Ok(t): return t == "int" or t == "i64"
+        Err(_): return false
+    return false
+
+fn is_byte_ptr(raw: string, c: Ctx) -> bool:
+    if not pointee_const(raw):
+        return false
+    t := resolve(raw, c)
+    if not strings.ends_with(t, "*"):
+        return false
+    base := strings.trim(t[0:len(t) - 1])
+    if strings.contains(base, "*"):
+        return false
+    rb := resolve(base, c)
+    return rb == "char" or rb == "unsigned char" or rb == "signed char"
+
+fn out_slice_ok(want: string, p_out: string, p_len: string, c: Ctx) -> bool:
+    tl := resolve(p_len, c)
+    if not strings.ends_with(tl, "*") or pointee_const(p_len):
+        return false
+    bl := strings.trim(tl[0:len(tl) - 1])
+    if strings.contains(bl, "*") or not is_i64_count(bl, c):
+        return false
+    to := resolve(p_out, c)
+    if not strings.ends_with(to, "**") or pointee_const(p_out):
+        return false
+    bo := strings.trim(to[0:len(to) - 2])
+    if strings.contains(bo, "*"):
+        return false
+    if want == "bytes":
+        rb := resolve(bo, c)
+        return rb == "unsigned char" or rb == "char"
+    match map_type(bo, c, SLOT_PARAM):
+        Ok(et):
+            if want == "[int]":
+                return et == "int" or et == "i64"
+            if want == "[float]":
+                return et == "float"
+        Err(_): pass
+    return false
+
+fn list_has(csv: string, name: string) -> bool:
+    if csv == "":
+        return false
+    for tok in split(csv, ","):
+        if strings.trim(tok) == name:
+            return true
+    return false
+
 fn fn_decl(o: Opts, n: json.Json, c: Ctx) -> Result(string, string):
     if json.as_bool(json.get(n, "variadic")):
         return Err("variadic")
     r := mapped_return(n, c) or_return
+    ctext := comment_text(n)
     # `/* tycho: err=null */`: a string return whose NULL means "no value".
-    # The comment is the escape hatch for semantics no C type carries.
-    if r == "string" and strings.contains(comment_text(n), "tycho: err=null"):
+    if r == "string" and strings.contains(ctext, "tycho: err=null"):
         r = "Option(string)"
     # `/* tycho: ret=int */`: an int64_t return the Tycho callers already hold
     # as `int`. Same 64-bit ABI, so this only picks the Tycho spelling.
-    if r == "i64" and strings.contains(comment_text(n), "tycho: ret=int"):
+    if r == "i64" and strings.contains(ctext, "tycho: ret=int"):
         r = "int"
+    bytes_csv := ""
+    if strings.contains(ctext, "tycho:"):
+        bytes_csv = anno_arg(ctext, "bytes=")
     ap := Adapt("", "")
     if o.apply:
         ap = adapt_target(n, c)
@@ -643,39 +697,48 @@ fn fn_decl(o: Opts, n: json.Json, c: Ctx) -> Result(string, string):
     for p in inner(n):
         if kind_of(p) == "ParmVarDecl":
             push(ps, p)
+    nparams := len(ps)
+    if r == "void" and strings.contains(ctext, "tycho:") and nparams >= 2:
+        want_ret := anno_arg(ctext, "ret=")
+        if (want_ret == "[int]" or want_ret == "[float]" or want_ret == "bytes") and
+                out_slice_ok(want_ret, ctype_of(ps[nparams - 2]), ctype_of(ps[nparams - 1]), c):
+            r = want_ret
+            nparams -= 2
     params: [string] = []
     notes: [string] = []
     i := 0
-    for p in ps:
+    for i < nparams:
+        p := ps[i]
         pn := name_of(p)
         if pn == "":
             pn = "a" + str(i)
         if tycho_keyword(pn):
             return Err("parameter '" + pn + "': Tycho keyword")
         if ap.name != "":
-            # the stat shape is exactly one parameter: the out-pointer
             push(params, "out=" + ap.name)
             i += 1
             continue
         ct := ctype_of(p)
+        if list_has(bytes_csv, pn) and i + 1 < nparams and
+                is_byte_ptr(ct, c) and is_i64_count(ctype_of(ps[i + 1]), c):
+            push(params, pn + ": bytes")
+            i += 2
+            continue
         el := ""
-        if i + 1 < len(ps) and count_name(name_of(ps[i + 1])):
-            cnt := ""
-            match map_type(ctype_of(ps[i + 1]), c, SLOT_PARAM):
-                Ok(t): cnt = t
-                Err(_): cnt = ""
-            if is_signed_int(cnt) or cnt == "int":
-                el = array_elem(ct, c)
+        if i + 1 < nparams and count_name(name_of(ps[i + 1])) and
+                is_i64_count(ctype_of(ps[i + 1]), c):
+            el = array_elem(ct, c)
         if el != "":
             push(params, pn + ": [" + el + "]")
-        else:
-            match map_type(ct, c, SLOT_PARAM):
-                Ok(t):
-                    push(params, pn + ": " + t)
-                    if strings.contains(resolve(ct, c), "(*"):
-                        push(notes, "# bindgen: callback " + pn + " is a C function pointer; Tycho can pass it or NULL but cannot form one")
-                Err(e):
-                    return Err(e)
+            i += 2
+            continue
+        match map_type(ct, c, SLOT_PARAM):
+            Ok(t):
+                push(params, pn + ": " + t)
+                if strings.contains(resolve(ct, c), "(*"):
+                    push(notes, "# bindgen: callback " + pn + " is a C function pointer; Tycho can pass it or NULL but cannot form one")
+            Err(e):
+                return Err(e)
         i += 1
     tail := ""
     if ap.name != "":

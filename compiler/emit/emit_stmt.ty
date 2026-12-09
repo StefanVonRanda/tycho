@@ -321,6 +321,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 cs.vcaps[len(cs.vcaps) - 1] = _capof(&cs, ann[0])
             if own5 == "_parent" and _heap(&cs, t):
                 cs.vown[len(cs.vown) - 1] = "_parent"
+                _cnote(&cs, "move", t)
             elif len(promoted) > 0:
                 cs.vown[len(cs.vown) - 1] = promoted
             elif _place(rhs[0]) and _heap(&cs, t):
@@ -440,6 +441,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                                 # the grown value. The ids are reserved before any
                                 # operand is generated, because generating one can
                                 # itself take numbers off the same counter.
+                                _cnote(&cs, "append-inplace", t)
                                 if len(terms) >= 2:
                                     id0 := cs.tmp
                                     cs.tmp += len(terms)
@@ -545,6 +547,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                         ind + "if (" + cn4 + ".data && " + cn4 + ".data != " + rid +
                         ".data) " + _recycle_call(&cs, ow4, cn4, t) + "\n" +
                         ind + cn4 + " = " + rid + ";\n"
+                _cnote(&cs, "recycle", t)
                 return ind + _cty(&cs, t) + " " + rid + " = " + rc + ";\n" +
                     ind + "if (" + cn4 + ".data && " + cn4 + ".data != " + rid +
                     ".data) arena_recycle(" + ow4 + ", " + cn4 + ".data, (size_t)" +
@@ -1051,8 +1054,11 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 # declared further out, which outlives this arena: `h_mtd =
                 # (_ds.f0)` read after arena_free(&_scr) hands str_append a
                 # garbage length header and it doubles nc until it overflows.
+                owm := "&_scope"
+                if not d:
+                    owm = _ownerof(&cs, ast.Name(l, ns[i]))
                 if _heap(&cs, es[i]) and (_place(r[0]) or not d):
-                    v = _copy(&cs, v, es[i], "&_scope")
+                    v = _copy(&cs, v, es[i], owm)
                 if d:
                     cn := _push(&cs, ns[i], es[i])
                     out = out + ind + _ctyz(&cs, es[i]) + "" + cn + " = " + v + ";\n"

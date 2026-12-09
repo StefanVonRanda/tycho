@@ -243,6 +243,71 @@ fn _brep_text(cs: inout C) -> string:
         out = out + "fn " + f + ":\n" + rows[f] + "  " + f + ": " + str(nk[f]) + " kept, " + str(ne[f]) + " elided\n"
     return out
 
+fn _ty_disp(cs: inout C, t: string) -> string:
+    if _is_arr(t):
+        return "[" + _ty_disp(&cs, _elem(t)) + "]"
+    if _is_struct(t) or _is_enum(t):
+        return _tname(t)
+    if _is_map(t):
+        return "[" + _ty_disp(&cs, _mkey(&cs, t)) + ": " + _ty_disp(&cs, _mval(&cs, t)) + "]"
+    if _is_tup(t):
+        es := _telems(&cs, t)
+        s := "("
+        for i := 0; i < len(es); i += 1:
+            if i > 0:
+                s = s + ", "
+            s = s + _ty_disp(&cs, es[i])
+        return s + ")"
+    if _is_soa(t):
+        return "soa [" + _ty_disp(&cs, _selem(&cs, t)) + "]"
+    if _is_fn(t):
+        return "fn"
+    return t
+
+fn _cnote(cs: inout C, what: string, t: string):
+    if not cs.crep_on or len(cs.pname) == 0 or cs.cline <= 0:
+        return
+    path := "?"
+    if cs.cf >= 0 and cs.cf < len(cs.fpath):
+        path = cs.fpath[cs.cf]
+    push(cs.crep, cs.pname + "\t" + path + ":" + str(cs.cline) + ": " + what + " " + _ty_disp(&cs, t))
+
+fn _crep_text(cs: inout C) -> string:
+    seen := []string: bool
+    fns := []string
+    rows := []string: string
+    nc := []string: int
+    nm := []string: int
+    nb := []string: int
+    nr := []string: int
+    na := []string: int
+    for r in cs.crep:
+        if seen[r]:
+            continue
+        seen[r] = true
+        t := find(r, "\t")
+        f := r[0:t]
+        row := r[t + 1:len(r)]
+        if nc[f] + nm[f] + nb[f] + nr[f] + na[f] == 0:
+            push(fns, f)
+        rows[f] = rows[f] + "  " + row + "\n"
+        if strings.contains(row, ": copy "):
+            nc[f] = nc[f] + 1
+        elif strings.contains(row, ": move "):
+            nm[f] = nm[f] + 1
+        elif strings.contains(row, ": borrow "):
+            nb[f] = nb[f] + 1
+        elif strings.contains(row, ": recycle "):
+            nr[f] = nr[f] + 1
+        else:
+            na[f] = na[f] + 1
+    out := ""
+    for f in fns:
+        out = out + "fn " + f + ":\n" + rows[f] + "  " + f + ": " + str(nc[f]) + " copy, " +
+            str(nm[f]) + " move, " + str(nb[f]) + " borrow, " + str(nr[f]) + " recycle, " +
+            str(na[f]) + " append-inplace\n"
+    return out
+
 # A projection place `base[i].field` with a plain array name and a plain
 # index name. `$` cannot occur in an identifier, so a projection key never
 # collides with a plain array name.
@@ -393,7 +458,20 @@ fn _cwrites_b(b: [ast.Stmt], nm: string) -> int:
 # can hand off its buffers.
 fn _cvreads_s(s: ast.Stmt, nm: string) -> int:
     match s:
-        ast.ExprStmt(l, k): return _creads_l(k, nm)
+        ast.ExprStmt(l, k):
+            # In-place array mutations (`push`/`reserve`/`pop`) write through the
+            # target without escaping it, matching `PlaceSet` for maps below.
+            if len(k) == 1:
+                match k[0]:
+                    ast.Call(cl, cq, cn, cts, cargs):
+                        if len(cq) == 0 and (cn == "push" or cn == "reserve" or cn == "pop") and len(cargs) >= 1:
+                            match cargs[0]:
+                                ast.Name(nl, nn):
+                                    if nn == nm:
+                                        return _creads_l(cargs[1:], nm)
+                                _: pass
+                    _: pass
+            return _creads_l(k, nm)
         ast.Decl(l, n, t, r, v): return _creads_l(r, nm) + _cvreads_b(v, nm)
         ast.MDecl(l, d, ns, r): return _creads_l(r, nm)
         ast.Assign(l, n, r): return _creads_l(r, nm)
@@ -719,22 +797,21 @@ fn _rhs3(cs: inout C, e: ast.Expr, want: string, arena: string, mv: bool) -> (st
         return (c, t)
     if _place(e) and _heap(&cs, t):
         if cs.ro_borrow:
+            _cnote(&cs, "borrow", t)
             return (c, t)                     # a read-only borrow: nothing can change either side
         if _own_path_ok(&cs, e):
             return (c, t)
         if _shared_get_expr(&cs, e):
+            _cnote(&cs, "borrow", t)
             return (c, t)
         if cs.share_place and _share_bind_ok(&cs, e, t, arena):
+            _cnote(&cs, "borrow", t)
             return (c, t)
-        # A STRING already in the destination arena is shared, not copied. The
-        # copy exists so a later write to the destination cannot be seen through
-        # the source, and a string has no in-place write: `s = s + x` concatenates
-        # into a fresh buffer, and the accumulator starts at cap 0 ("not yet
-        # owned") so its first append reallocates too. Same arena means the two
-        # also die together, so there is no lifetime to extend. Arrays and maps
-        # ARE mutable and still copy.
-        if not _shares(&cs, e, t, arena) and not (mv and _canmove(&cs, e, arena)):
-            c = _copy(&cs, c, t, arena)
+        if not _shares(&cs, e, t, arena):
+            if mv and _canmove(&cs, e, arena):
+                _cnote(&cs, "move", t)
+            else:
+                c = _copy(&cs, c, t, arena)
     if len(want) > 0 and want == "float" and t == "int":
         c = _tofloat(c)
         t = "float"

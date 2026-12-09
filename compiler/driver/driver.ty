@@ -543,6 +543,13 @@ fn bounds_report(src_path: string, argv0: string, tgt: string, nat: bool):
     sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
     print(emit.bounds_report(p, sigs))
 
+# --copy-report: check and emit as usual, then print heap copy, move, borrow,
+# recycle and in-place append decisions per function.
+fn copy_report(src_path: string, argv0: string, tgt: string, nat: bool):
+    p := types.Program([]types.File, "", "", "", "")
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    print(emit.copy_report(p, sigs))
+
 # --- --dump-tokens ----------------------------------------------------------
 # The lexer's own gate. One line per token so a disagreement names a position
 # rather than a file.

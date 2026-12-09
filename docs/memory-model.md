@@ -138,6 +138,24 @@ and sliding-window patterns; they do not eliminate all rebuild copies or lower
 the block pool's high-water mark. See [the thesis](thesis.md) and the
 [value-semantics limits note](internals/value-semantics-limits.md).
 
+### Assignment and overwrite cost model
+
+What an ordinary assignment pays in time and space:
+
+| Form | Time | Displaced storage |
+|---|---|---|
+| `b := a` (read-only borrow or last-use move) | O(1) | none |
+| `b := a` / `a = b` (both live, heap-bearing) | O(size of `b`) deep copy | recycled for plain-heap field/`inout` overwrites and loop-carried array rebinds; otherwise held until scope exit |
+| `x = []T` / `s.f = make()` (fresh RHS) | O(size of new value) | old plain-heap buffer recycled into its owning arena |
+| `arr[k] = v` / `m[k] = v` (heap element) | O(size of `v`) copy into owner | evicted element recursively recycled |
+| `acc = acc + x` (self-append) | amortized O(len(`x`)) in place | geometric growth recycles old buffer |
+
+Recycling bounds arena growth when a long-lived value is replaced repeatedly,
+but it never refunds the O(size) copy of rebuilding a whole value on every
+operation — mutate in place (`arr[k] = v`, `arrays.truncate`) on hot paths. Run
+`tychoc --copy-report file.ty` ([debugging.md](debugging.md)) to see which
+sites copy, move, borrow, recycle, or append in place.
+
 ## Verification
 
 The memory model is checked by complementary mechanisms. These are finite

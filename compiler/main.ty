@@ -64,6 +64,8 @@ fn _help() -> string:
         "                     what a build probes to decide whether to skip\n" +
         "  --bounds-report    every array index site, per function: `path:line: kept\n" +
         "                     <get|set>` or `path:line: elided monotone`, plus a count\n" +
+        "  --copy-report      heap copy, move, borrow, recycle and append-inplace sites\n" +
+        "                     per function, plus counts\n" +
         "  --symbols          a symbol index for the language server; no code generated\n" +
         "  --bundle           the whole import graph as one post-order source stream\n" +
         "  --version          print the version and exit\n" +
@@ -135,6 +137,8 @@ fn main():
             mode = "deps"
         elif a == "--bounds-report":
             mode = "bounds"
+        elif a == "--copy-report":
+            mode = "copy"
         elif a == "-o":
             i += 1
             if i >= len(av):
@@ -273,6 +277,9 @@ fn main():
         return
     if mode == "bounds":
         driver.bounds_report(src, av[0], tgt, nat)
+        return
+    if mode == "copy":
+        driver.copy_report(src, av[0], tgt, nat)
         return
     if not emit_c:
         # The default is a BINARY: emit the C beside it, run cc, remove the C.

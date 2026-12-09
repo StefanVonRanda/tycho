@@ -1,0 +1,38 @@
+# Fixture for scripts/copy_report_check.sh: each annotated line must get
+# that verdict from `tychoc --copy-report`, and no other line may report.
+
+struct Box:
+    xs: [int]
+
+fn make_box() -> [int]:
+    out := []int                     # copy: move
+    push(out, 1)
+    return out
+
+fn copy_vs_move(n: int) -> int:
+    a := [1, 2, 3]
+    b := a                           # copy: copy
+    push(b, 9)
+    c := [4, 5]
+    d := c                           # copy: move
+    push(d, 9)
+    return len(a) + len(b) + len(d) + n
+
+fn read_borrow(bs: [Box]) -> int:
+    b := bs[0]                       # copy: borrow
+    return b.xs[0]
+
+fn replace_field(b: inout Box):
+    b.xs = [7, 8]                    # copy: recycle
+
+fn grow(n: int) -> string:
+    acc := ""                        # copy: move
+    for i := 0; i < n; i += 1:
+        acc = acc + "x"              # copy: append-inplace
+    return acc
+
+fn main():
+    b := Box(make_box())
+    replace_field(&b)
+    bs := [b]                        # copy: copy
+    println(str(copy_vs_move(1)) + " " + str(read_borrow(bs)) + " " + grow(3))

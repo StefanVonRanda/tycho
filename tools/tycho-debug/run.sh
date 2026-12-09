@@ -172,7 +172,35 @@ if echo "$out" | grep -q '#0  lib.ty:4  (lib.hi)' \
     echo "  [9] bt: .ty frames, demangled names, runtime glue ok"
 else echo "FAIL [9] bt"; echo "$out" | sed 's/^/    /' | head -20; fail=1; fi
 
+# [10] Tycho-level values & expressions: loc pretty-prints inout, structs,
+# arrays and strings, and `p` accepts Tycho spellings (`p n`, `p pt.x`, `p xs[1]`).
+cat > "$FIX/vals.ty" <<'EOF'
+struct Pt:
+    x: int
+    name: string
+fn bump(n: inout int, pt: Pt, xs: [int]):
+    s := "hi"
+    n = n + pt.x + len(xs) + len(s)
+fn main():
+    k := 10
+    bump(&k, Pt(3, "ok"), [1, 2, 3])
+    println(str(k))
+EOF
+out=$(printf 'b 6\nr\nloc\np n\np pt.x\np pt.name\np xs\np xs[1]\nq\n' | TYCHOC="$PWD/tychoc" "$TD" "$FIX/vals.ty" 2>&1); rc=$?
+if echo "$out" | grep -q '  n = 10' \
+   && echo "$out" | grep -q '  pt = {x = 3, name = "ok"}' \
+   && echo "$out" | grep -q '  xs = \[1, 2, 3\]' \
+   && echo "$out" | grep -q '  s = "hi"' \
+   && echo "$out" | grep -q '^tycho-debug> 10$' \
+   && echo "$out" | grep -q '^tycho-debug> 3$' \
+   && echo "$out" | grep -q '^tycho-debug> "ok"$' \
+   && echo "$out" | grep -q '^tycho-debug> \[1, 2, 3\]$' \
+   && echo "$out" | grep -q '^tycho-debug> 2$' \
+   && [ "$rc" -eq 0 ]; then
+    echo "  [10] Tycho values & expressions: inout/struct/array/string ok"
+else echo "FAIL [10] Tycho values"; echo "$out" | sed 's/^/    /' | head -30; fail=1; fi
+
 [ "$fail" -ne 0 ] && { echo "tycho-debug: FAIL"; exit 1; }
-[ "$skipped" -eq 0 ] && echo "tycho-debug: all green (9 legs)" \
-                     || echo "tycho-debug: green ($((9 - skipped)) legs, $skipped skipped -- see the SKIP line above)"
+[ "$skipped" -eq 0 ] && echo "tycho-debug: all green (10 legs)" \
+                     || echo "tycho-debug: green ($((10 - skipped)) legs, $skipped skipped -- see the SKIP line above)"
 exit 0

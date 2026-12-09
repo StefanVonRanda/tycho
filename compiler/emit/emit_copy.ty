@@ -25,32 +25,46 @@ fn _islit(s: string) -> bool:
         i += 1
     return false
 
+# Payloadless boxed enum singletons live in static storage for the program's
+# lifetime and are never recycled, so copying them is a no-op.
+fn _issing(s: string) -> bool:
+    return strings.starts_with(s, "(&_sing_") and strings.ends_with(s, ")") and
+        not strings.contains(s, " ")
+
 fn _copy(cs: inout C, code: string, t: string, arena: string) -> string:
     if t == "string" or t == "bytes":
         if _islit(code):
             return code
+        _cnote(&cs, "copy", t)
         return "tycho_str_copy(" + arena + ", " + code + ")"
     if _is_fn(t):
         # re-home a returned closure's captures; a plain fn ref has c0/c1 == 0
         if cs.thin:
             return code
+        _cnote(&cs, "copy", t)
         return "({ " + _ctyz(&cs, t) + "_fcp = (" + code + "); tycho_fn_copy(" + arena +
             ", (void *)_fcp.call, &_fcp.c0); _fcp; })"
     if _is_arr(t):
+        _cnote(&cs, "copy", t)
         return _arrf(&cs, _elem(t), "_copy") + "(" + arena + ", " + code + ")"
     if _is_enum(t):
-        if _inline_enum(&cs, _tname(t)):
+        if _inline_enum(&cs, _tname(t)) or _issing(code):
             return code
+        _cnote(&cs, "copy", t)
         cen := _u(&cs, "tycho_copy_E_" + _tname(t))
         return cen + "(" + arena + ", " + code + ")"
     if _is_map(t):
+        _cnote(&cs, "copy", t)
         return _mpfx(&cs, t) + "_copy(" + arena + ", " + code + ")"
     if _is_soa(t):
+        _cnote(&cs, "copy", t)
         return _spfx(&cs, t) + "_copy(" + arena + ", " + code + ")"
     if _is_struct(t) and _heap(&cs, t):
+        _cnote(&cs, "copy", t)
         csn := _u(&cs, "tycho_copy_S_" + _tname(t))
         return csn + "(" + arena + ", " + code + ")"
     if _is_tup(t) and _heap(&cs, t):
+        _cnote(&cs, "copy", t)
         ctn := _u(&cs, "tycho_copy_T" + _tname(t))
         return ctn + "(" + arena + ", " + code + ")"
     return code
@@ -117,6 +131,7 @@ fn _recycle_mark(cs: inout C, t: string):
 fn _recycle_call(cs: inout C, arena: string, value: string, t: string) -> string:
     if not _heap(&cs, t):
         return ""
+    _cnote(&cs, "recycle", t)
     _recycle_mark(&cs, t)
     return _recycle_name(&cs, t) + "(" + arena + ", " + value + ");"
 

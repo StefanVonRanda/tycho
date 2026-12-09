@@ -99,7 +99,13 @@ extern "fx" fn wit_maybe(ok: int) -> Option(string)
 
 extern "fx" fn wit_count(n: int) -> i64
 
-extern "fx" fn wit_arr_sum(h: int, xs: [i16], n: int, tag: int) -> i64
+extern "fx" fn wit_arr_sum(h: int, xs: [i16], tag: int) -> i64
+
+extern "fx" fn wit_arr_i64(xs: [int], bias: int) -> i64
+
+extern "fx" fn wit_arr_u8(bs: [u8]) -> i64
+
+extern "fx" fn wit_arr_n32(xs: ptr, n: i32) -> i64
 
 extern "fx" fn wit_win_open(w: i32) -> WitWin
 
@@ -114,3 +120,9 @@ extern "fx" fn wit_ev() -> LitEvent
 extern "fx" fn wit_take_ev(e: LitEvent) -> i32
 
 extern "fx" fn wit_ret_int() -> int
+
+extern "fx" fn wit_bytes_sum(a: bytes, b: bytes) -> int
+
+extern "fx" fn wit_ret_ints(n: int) -> [int]
+
+extern "fx" fn wit_echo_bytes(src: bytes) -> bytes
