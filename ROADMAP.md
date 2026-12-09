@@ -21,8 +21,8 @@ another person.
 
 ## The self-hosted compiler
 
-`compiler/` is Tycho written in Tycho — 26,036 lines in six packages (`lex`,
-`parse`, `ast`, `types`, `emit`, `driver`), built as `tychoc1` and installed as
+`compiler/` is Tycho written in Tycho — 33,850 lines in seven packages (`lex`,
+`parse`, `ast`, `tir`, `types`, `emit`, `driver`), built as `tychoc1` and installed as
 `tychoc`. The test, corelib, example and server runners default to it, so the
 gates run on the self-hosted compiler. `bootstrap/tycho_compiler.c` is the
 generated cold-start artifact, not a second implementation.

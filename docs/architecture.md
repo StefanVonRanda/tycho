@@ -7,8 +7,8 @@ and what's a decided non-goal. The argument for the model is in
 ## The pieces
 
 **One compiler ships.** `compiler/` is 33,850 lines of Tycho across 29 files,
-built as `tychoc1` and installed as `tychoc`. Six packages: `lex`, `parse`,
-`ast`, `types`, `emit`, `driver`. The [spec](spec/) is normative; the compiler
+built as `tychoc1` and installed as `tychoc`. Seven packages: `lex`, `parse`,
+`ast`, `tir`, `types`, `emit`, `driver`. The [spec](spec/) is normative; the compiler
 is the reference implementation in practice, and every suite here defaults to
 it (`tests/run.sh:183@TYCHOC`).
 
@@ -108,7 +108,8 @@ These are settled — please don't propose them:
 - Hindley-Milner inference
 - Copy-on-write / reference counting
 - Manual memory-management escape hatches as the *idiomatic* path
-- FFI variadics / callbacks-into-Tycho / struct-by-value / auto-bindgen
+- FFI variadics / callbacks-into-Tycho (declaration generation, including POD
+  structs by value, is `tools/tycho-bindgen`'s job, not the compiler's)
 - Hosted CI
 
 ### Traits / typeclasses — reopened 2026-09-11, re-closed the same day
