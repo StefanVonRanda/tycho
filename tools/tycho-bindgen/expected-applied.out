@@ -126,3 +126,9 @@ extern "fx" fn wit_bytes_sum(a: bytes, b: bytes) -> int
 extern "fx" fn wit_ret_ints(n: int) -> [int]
 
 extern "fx" fn wit_echo_bytes(src: bytes) -> bytes
+
+extern "fx" fn wit_dims(win: WitWin, w: inout int, h: inout int)
+
+extern "fx" fn wit_boxes_sum(bs: [Box]) -> i64
+
+extern "fx" fn wit_strs_len(ss: [string]) -> i64

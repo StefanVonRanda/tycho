@@ -45,6 +45,8 @@ typedef struct { int q; } Anon;
 struct WitBox { int w; };
 /* tycho: handle free=wit_win_close */
 typedef struct WitBox *WitWin;
+/* tycho: handle type=WitWin */
+typedef void *ExtWin;
 /* tycho: name=LitEvent */
 typedef struct { int32_t kind; float x; } PlatEv;
 
@@ -96,6 +98,10 @@ int64_t wit_bytes_sum(const uint8_t *a, int64_t alen, const char *b, int64_t ble
 void wit_ret_ints(int64_t n, int64_t **out, int64_t *outlen);
 /* tycho: bytes=src ret=bytes */
 void wit_echo_bytes(const uint8_t *src, int64_t slen, uint8_t **out, int64_t *outlen);
+/* tycho: inout=w,h */
+void wit_dims(ExtWin win, int64_t *w, int64_t *h);
+int64_t wit_boxes_sum(const Box *bs, int64_t n);
+int64_t wit_strs_len(const char *const *ss, int64_t len);
 HDR
 
 # [1] stdout, twice: deterministic, and == the golden. Run from $T so the
@@ -174,6 +180,13 @@ grep -qx 'extern "fx" fn wit_ret_ints(n: int) -> \[int\]' "$T/a.ty" \
     || bad "ret=[int] annotation did not fold out-params into -> [int]"
 grep -qx 'extern "fx" fn wit_echo_bytes(src: bytes) -> bytes' "$T/a.ty" \
     || bad "bytes= + ret=bytes did not produce (src: bytes) -> bytes"
+grep -qx 'extern "fx" fn wit_dims(win: WitWin, w: inout int, h: inout int)' "$T/a.ty" \
+    || bad "handle type= + inout= did not produce (win: WitWin, w: inout int, h: inout int)"
+grep -qx 'extern "fx" fn wit_boxes_sum(bs: \[Box\]) -> i64' "$T/a.ty" \
+    || bad "const Box * + n did not fold into [Box]"
+grep -qx 'extern "fx" fn wit_strs_len(ss: \[string\]) -> i64' "$T/a.ty" \
+    || bad "const char *const * + len did not fold into [string]"
+grep -q 'handle ExtWin' "$T/a.ty" && bad "handle type= emitted a duplicate handle block"
 grep -q 'PlatEv' "$T/a.ty" && bad "the C tag leaked instead of the annotated Tycho name"
 
 # [4c] --no-lib: the plain `extern fn` the auto-attached <pkg>_shim.c needs,
@@ -311,6 +324,21 @@ void wit_echo_bytes(const uint8_t *src, int64_t slen, uint8_t **out, int64_t *ou
     *out = p;
     *outlen = slen;
 }
+void wit_dims(ExtWin win, int64_t *w, int64_t *h) {
+    WitWin b = (WitWin)win;
+    *w = b->w;
+    *h = b->w * 2;
+}
+int64_t wit_boxes_sum(const Box *bs, int64_t n) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < n; i++) s += bs[i].w;
+    return s;
+}
+int64_t wit_strs_len(const char *const *ss, int64_t len) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < len; i++) s += (int64_t)strlen(ss[i]);
+    return s;
+}
 SHIM
 
 mkdir -p "$T/prog" "$T/prog_apply"
@@ -374,9 +402,15 @@ fn main():
     println("retints=" + str(len(ri)) + ":" + str(ri[0]) + "," + str(ri[2]))
     eb := wit_echo_bytes(to_bytes("x" + chr(0) + "y"))
     println("echob=" + str(len(eb)) + ":" + str(eb[0]) + "," + str(eb[1]) + "," + str(eb[2]))
+    println("boxes=" + str(wit_boxes_sum([Box(to_i32(3)), Box(to_i32(4))])))
+    println("strslen=" + str(wit_strs_len(["ab", "cde"])))
 
 fn win_probe() -> i32:
     h := wit_win_open(to_i32(42))
+    dw := 0
+    dh := 0
+    wit_dims(h, &dw, &dh)
+    println("dims=" + str(dw) + "x" + str(dh))
     return wit_win_width(h)
 DRIVER
 } > "$T/prog/main.ty"
@@ -421,6 +455,7 @@ arrn32=-4
 count=4294967297
 maybe=yes
 maybe2=none
+dims=42x84
 winw=42
 winclosed=1
 ev=7,2.5
@@ -429,6 +464,8 @@ retint=4294967296
 bsum=326
 retints=3:10,30
 echob=3:120,0,121
+boxes=7
+strslen=5
 WANT
 
 cat > "$T/want_apply.txt" <<'WANT'

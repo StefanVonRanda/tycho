@@ -200,7 +200,38 @@ if echo "$out" | grep -q '  n = 10' \
     echo "  [10] Tycho values & expressions: inout/struct/array/string ok"
 else echo "FAIL [10] Tycho values"; echo "$out" | sed 's/^/    /' | head -30; fail=1; fi
 
+# [11] Enums (inline & boxed Option) and maps pretty-print cleanly in loc and p.
+cat > "$FIX/em.ty" <<'EOF'
+enum Shape:
+    Empty
+    Circle(float)
+    Rect(int, int)
+fn main():
+    e0 := Empty
+    e1 := Circle(2.5)
+    e2 := Rect(3, 4)
+    o0: Option(int) = None
+    o1 := Some(42)
+    m := ["a": 10, "b": 20]
+    m0 := []int: string
+    println(str(e0) + str(e1) + str(e2) + str(o0) + str(o1) + str(len(m)) + str(len(m0)))
+EOF
+out=$(printf 'b 13\nr\nloc\np e0\np e1\np e2\np o0\np o1\np m\np m0\nq\n' | TYCHOC="$PWD/tychoc1" "$TD" "$FIX/em.ty" 2>&1); rc=$?
+if echo "$out" | grep -q '  e0 = Empty' \
+   && echo "$out" | grep -q '  e1 = Circle(2.5)' \
+   && echo "$out" | grep -q '  e2 = Rect(3, 4)' \
+   && echo "$out" | grep -q '  o0 = None' \
+   && echo "$out" | grep -q '  o1 = Some(42)' \
+   && echo "$out" | grep -q '  m = \["a": 10, "b": 20\]' \
+   && echo "$out" | grep -q '  m0 = \[:\]' \
+   && echo "$out" | grep -q '^tycho-debug> Circle(2.5)$' \
+   && echo "$out" | grep -q '^tycho-debug> Some(42)$' \
+   && echo "$out" | grep -q '^tycho-debug> \["a": 10, "b": 20\]$' \
+   && [ "$rc" -eq 0 ]; then
+    echo "  [11] Tycho enums & maps: inline/boxed/Option/map ok"
+else echo "FAIL [11] Tycho enums & maps"; echo "$out" | sed 's/^/    /' | head -35; fail=1; fi
+
 [ "$fail" -ne 0 ] && { echo "tycho-debug: FAIL"; exit 1; }
-[ "$skipped" -eq 0 ] && echo "tycho-debug: all green (10 legs)" \
-                     || echo "tycho-debug: green ($((10 - skipped)) legs, $skipped skipped -- see the SKIP line above)"
+[ "$skipped" -eq 0 ] && echo "tycho-debug: all green (11 legs)" \
+                     || echo "tycho-debug: green ($((11 - skipped)) legs, $skipped skipped -- see the SKIP line above)"
 exit 0

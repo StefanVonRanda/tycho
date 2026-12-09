@@ -35,6 +35,21 @@ was not measured that way is an observation, not a measurement. Not
 investigated: the cause. Finding it needs pinned frequency, a dropped page cache
 and an idle box.
 
+## Closed
+
+### 280. Read-only borrows from `inout` structs copied whenever any unrelated field was mutated — **FIXED 2026-12-09** (found in Urani)
+
+> Pinned-by: sh scripts/copy_report_check.sh
+
+`_ro_borrow` (`compiler/emit/emit_elide.ty@_ro_borrow`) checked whether the
+source's root variable was written anywhere later in the block, so mutating
+`m.voices[i]`, `vm.sp`, or `ents.gaze_at[i]` forced deep copies of read-only
+bindings from `m.sounds[si]`, `vm.p.code`, and `ents.pos[i]`. `_rb_fpath` and
+`_rb_overlaps` now track the leading `.field` projection from the root (stopping
+at any index), allowing borrows when later stores, deletes, `&` addresses, and
+mutating builtins touch only disjoint fields while still copying on same-field,
+parent, or whole-root mutations.
+
 ### 97. 34 of the compiler's 335 diagnostics have no pinned wording — **CLOSED 2026-12-06**
 
 > Pinned-by: python3 scripts/diag_pins.py
@@ -77,7 +92,7 @@ The reachable gaps the re-measurement found are now pinned:
 A new user-facing diagnostic in `compiler/types/` without a fixture now fails
 the pin; so does an excuse that no longer matches.
 
-### 274. A long-lived arena grew without bound when a program kept replacing what it held — **PARTLY CLOSED 2026-12-06** (found in Urani)
+### 274. A long-lived arena grew without bound when a program kept replacing what it held — **CLOSED 2026-12-09** (found in Urani)
 
 > Pinned-by: sh tests/field_replace_scale.sh
 > Pinned-by: sh tests/arrays_truncate_scale.sh
@@ -240,8 +255,6 @@ through the real C shim and asserts exactly one call, so the test fails on the
 old compiler with `once=2/60`.
 
 > Pinned-by: sh tests/ffi/run.sh
-
-## Closed
 
 ### 275. ~~`TYCHO_ARENA_STATS` could not say who holds memory now, and its arena counts did not add up without a leak~~ — **CLOSED 2026-12-01**
 
@@ -1931,16 +1944,6 @@ power-of-two squares. There was no resample in `core:image`; the engine refused 
 (it drew white). `image.resize(img, w, h)` resamples any RGBA image: a box filter shrinking
 (each pixel the mean of the area it covers, partial edges weighted), linear growing,
 separable, channels as stored.
-
-> Pinned-by: grep -q "^resize_down=2x1 50,50 100,100,255$" corelib/test/image.out
-
-### 271. `core:image` could not resize, so a material's maps had to match by hand — **FIXED 2026-11-30**
-
-Urani, Bistro's materials: a material's maps share one texture-array layer, so one size,
-but Bistro ships a 16 x 16 flat Specular beside a 2048 base colour, and the arrays take
-power-of-two squares. `core:image` had no resample, so the engine refused the material (it
-drew white). `image.resize(img, w, h)` resamples RGBA to any size: a box filter shrinking,
-linear growing, separable, channels as stored.
 
 > Pinned-by: grep -q "^resize_down=2x1 50,50 100,100,255$" corelib/test/image.out
 

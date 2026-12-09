@@ -417,6 +417,7 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
         push(argv, "-march=" + tgt)
     if dbg:
         push(argv, "-g")
+        push(argv, "-DTYCHO_DEBUG")
     for f in split(getenv("TYCHO_CFLAGS"), " "):
         if len(f) > 0:
             push(argv, f)

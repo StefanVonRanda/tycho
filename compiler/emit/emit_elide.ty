@@ -843,7 +843,41 @@ fn _ro_borrow(cs: inout C, n: string, rhs: ast.Expr, line: int) -> bool:
     rest, found := _rb_after(cs.pbody, n, line)
     if not found:
         return false
-    return _rb_ok_b(&cs, rest, n) and _rb_ok_b(&cs, rest, r)
+    fp, _ := _rb_fpath(rhs, r)
+    return _rb_ok_b(&cs, rest, n, "") and _rb_ok_b(&cs, rest, r, fp)
+
+fn _rb_has_idx(e: ast.Expr) -> bool:
+    match e:
+        ast.Index(l, k): return true
+        ast.TupIdx(l, k, i): return true
+        ast.Field(l, k, f): return _rb_has_idx(k[0])
+        _: return false
+    return false
+
+# Leading `.f1.f2` field prefix from root `r`, stopping at any Index/TupIdx;
+# whole-root accesses yield an empty prefix so overlap checks stay conservative.
+fn _rb_fpath(e: ast.Expr, r: string) -> (string, bool):
+    match e:
+        ast.Name(l, n):
+            if n == r:
+                return ("", true)
+            return ("", false)
+        ast.Field(l, k, f):
+            p, ok := _rb_fpath(k[0], r)
+            if not ok:
+                return ("", false)
+            if _rb_has_idx(k[0]):
+                return (p, true)
+            return (p + "." + f, true)
+        ast.Index(l, k): return _rb_fpath(k[0], r)
+        ast.TupIdx(l, k, i): return _rb_fpath(k[0], r)
+        _: return ("", false)
+    return ("", false)
+
+fn _rb_overlaps(a: string, b: string) -> bool:
+    if len(a) == 0 or len(b) == 0 or a == b:
+        return true
+    return strings.starts_with(a, b + ".") or strings.starts_with(b, a + ".")
 
 # The variable a place reads from: the Name at the base of a Field/Index/TupIdx
 # chain, or "".
@@ -978,7 +1012,7 @@ fn _rb_binds(s: ast.Stmt) -> [string]:
         _: return []string
     return []string
 
-fn _rb_ok_b(cs: inout C, b: [ast.Stmt], n: string) -> bool:
+fn _rb_ok_b(cs: inout C, b: [ast.Stmt], n: string, fp: string) -> bool:
     for s in b:
         for x in _rb_binds(s):
             if x == n:
@@ -992,17 +1026,19 @@ fn _rb_ok_b(cs: inout C, b: [ast.Stmt], n: string) -> bool:
                     if x == n:
                         return false
             ast.PlaceSet(l, k):
-                if _rb_root(k[0]) == n:
-                    return false              # a store into it
+                pp, pok := _rb_fpath(k[0], n)
+                if pok and _rb_overlaps(pp, fp):
+                    return false              # a store into it or an overlapping field
             ast.DeleteS(l, k):
-                if _rb_root(k[0]) == n:
+                dp, dok := _rb_fpath(k[0], n)
+                if dok and _rb_overlaps(dp, fp):
                     return false
             _: pass
         for e in _rb_exprs(s):
-            if not _rb_ok_e(&cs, e, n):
+            if not _rb_ok_e(&cs, e, n, fp):
                 return false
         for sub in _rb_blocks(s):
-            if not _rb_ok_b(&cs, sub, n):
+            if not _rb_ok_b(&cs, sub, n, fp):
                 return false
     return true
 
@@ -1022,30 +1058,35 @@ fn _rb_byval_arg(cs: inout C, q: string, nm: string, i: int) -> bool:
     fd := cs.fds[fi]
     return not fd.pinout[i] and not fd.psink[i] and not (fd.pvar and i == len(fd.ptypes) - 1)
 
-# Does every mention of n in e read through a field or index chain, or pass it
-# whole to a by-value parameter?
-fn _rb_ok_e(cs: inout C, e: ast.Expr, n: string) -> bool:
+# Does every mention of n in e read through a field or index chain, pass it
+# whole to a by-value parameter, or mutate only fields disjoint from fp?
+fn _rb_ok_e(cs: inout C, e: ast.Expr, n: string, fp: string) -> bool:
     match e:
         ast.Name(l, m): return m != n         # bare: could be moved, returned, consumed
         ast.Field(l, k, f):
             if _rb_root(e) == n:
-                return _rb_chain_ok(&cs, e, n)
+                return _rb_chain_ok(&cs, e, n, fp)
         ast.Index(l, k):
             if _rb_root(e) == n:
-                return _rb_chain_ok(&cs, e, n)
+                return _rb_chain_ok(&cs, e, n, fp)
         ast.TupIdx(l, k, i):
             if _rb_root(e) == n:
-                return _rb_chain_ok(&cs, e, n)
+                return _rb_chain_ok(&cs, e, n, fp)
         ast.Addr(l, k):
-            if _rb_root(k[0]) == n:
-                return false                  # &n...: an inout argument writes it
+            ap, aok := _rb_fpath(k[0], n)
+            if aok:
+                if _rb_overlaps(ap, fp):
+                    return false              # &n... overlapping fp: an inout argument writes it
+                return _rb_chain_ok(&cs, k[0], n, fp)
         ast.Call(l, q, nm, ts, args):
             if q == n:
                 return false                  # a method call may take the receiver inout
             if nm == "push" or nm == "pop" or nm == "reserve" or nm == "insert" or nm == "remove" or
                     nm == "clear" or nm == "sort" or nm == "swap":
-                if len(args) > 0 and _rb_root(args[0]) == n:
-                    return false              # the first argument is the container it writes
+                if len(args) > 0:
+                    cp, cok := _rb_fpath(args[0], n)
+                    if cok and _rb_overlaps(cp, fp):
+                        return false          # the first argument is the container it writes
             for i := 0; i < len(args); i += 1:
                 bare := false
                 match args[i]:
@@ -1055,30 +1096,31 @@ fn _rb_ok_e(cs: inout C, e: ast.Expr, n: string) -> bool:
                 if bare:
                     if not _rb_byval_arg(&cs, q, nm, i):
                         return false
-                elif not _rb_ok_e(&cs, args[i], n):
+                elif not _rb_ok_e(&cs, args[i], n, fp):
                     return false
             return true
         ast.CallVal(l, k):
             match k[0]:
                 ast.Field(l2, fk, fnm):
-                    if _rb_root(fk[0]) == n:
-                        return false          # a method call through a chain rooted at n
+                    mp, mok := _rb_fpath(fk[0], n)
+                    if mok and _rb_overlaps(mp, fp):
+                        return false          # a method call through an overlapping chain rooted at n
                 _: pass
         ast.Lambda(l, ps, rt, body):
             return not _rb_mentions(body, n)
         _: pass
     for k in _rb_kids(e):
-        if not _rb_ok_e(&cs, k, n):
+        if not _rb_ok_e(&cs, k, n, fp):
             return false
     return true
 
 # A read chain rooted at n: only its index expressions need checking.
-fn _rb_chain_ok(cs: inout C, e: ast.Expr, n: string) -> bool:
+fn _rb_chain_ok(cs: inout C, e: ast.Expr, n: string, fp: string) -> bool:
     match e:
         ast.Name(l, m): return true
-        ast.Field(l, k, f): return _rb_chain_ok(&cs, k[0], n)
-        ast.TupIdx(l, k, i): return _rb_chain_ok(&cs, k[0], n)
-        ast.Index(l, k): return _rb_chain_ok(&cs, k[0], n) and _rb_ok_e(&cs, k[1], n)
+        ast.Field(l, k, f): return _rb_chain_ok(&cs, k[0], n, fp)
+        ast.TupIdx(l, k, i): return _rb_chain_ok(&cs, k[0], n, fp)
+        ast.Index(l, k): return _rb_chain_ok(&cs, k[0], n, fp) and _rb_ok_e(&cs, k[1], n, fp)
         _: return false
     return false
 

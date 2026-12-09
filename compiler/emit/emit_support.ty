@@ -1014,6 +1014,13 @@ fn _enum_support(cs: inout C) -> (string, string, string):
         n := cs.eds[i].name
         inl := _inline_enum(&cs, n)
         nel := _nul_enum(&cs, n)
+        if len(cs.eds[i].vnames) > 0 and _once(&cs, "vnames_E_" + n):
+            vn_tab := "#ifdef TYCHO_DEBUG\nstatic const char *const _tycho_vnames_E_" + n + "[] __attribute__((used)) = {"
+            for t := 0; t < len(cs.eds[i].vnames); t += 1:
+                if t > 0:
+                    vn_tab = vn_tab + ", "
+                vn_tab = vn_tab + "\"" + cs.eds[i].vnames[t] + "\""
+            defs = defs + vn_tab + "};\n#endif\n"
         if not inl and _once(&cs, "def_E_" + n):
             un := ""
             for t := 0; t < len(cs.eds[i].vnames); t += 1:

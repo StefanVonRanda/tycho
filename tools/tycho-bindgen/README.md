@@ -56,11 +56,12 @@ A `const T *p` parameter whose **next** parameter is a 64-bit signed integer
 count (`int64_t` / `i64`) named `n`, `count`, `len` or `length` crosses as
 `[T]` with the count parameter folded away, provided `T` is a crossable scalar
 (`int`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `f32`, `float`;
-plain `const char *` stays `string`). Tycho expands `[T]` to `(const T *,
+plain `const char *` stays `string`), an emitted POD struct (`[S]`), or
+`const char *const *` (`[string]`). Tycho expands `[T]` to `(const T *,
 tycho_int)` at the C ABI, so the folded signature matches the C header without
 shifting trailing arguments. A pointer without a 64-bit count, a non-const
-pointer, a multi-level pointer, and an array parameter with no count all stay
-`ptr`.
+pointer, a multi-level pointer (other than `const char *const *`), and an array
+parameter with no count all stay `ptr`.
 
 ## `/* tycho: err=null */`
 
@@ -91,7 +92,9 @@ That emits
 and every parameter or return that uses `Window` (through any chain of
 typedefs) crosses as `Window` instead of `ptr`, including an opener's return:
 `extern fn platformx_open(...) -> Window`. The free function runs at the
-owner's scope exit, as it does for a hand-written handle. Without the
+owner's scope exit, as it does for a hand-written handle. For a handle owned by
+another Tycho package, `/* tycho: handle type=pkg.Type */` maps uses of the
+typedef to `pkg.Type` without emitting a duplicate `handle` block. Without the
 annotation a pointer typedef stays `ptr`.
 
 ## POD structs by value, and `/* tycho: name=T */`
@@ -131,6 +134,10 @@ emits `extern fn platformx_close(w: Window) -> int`. The ABI is unchanged
 For `bytes` parameters (`const uint8_t *` or `const char *` followed by a
 64-bit count parameter of any name), `/* tycho: bytes=p1,p2 */` maps each named
 parameter to `bytes` and folds its length parameter away.
+
+For writable scalar out-parameters (`int64_t *`, `double *`, `int32_t *`,
+`float *`, `_Bool *`, `void **`), `/* tycho: inout=p1,p2 */` maps each named
+parameter to `inout T` instead of `ptr`.
 
 For C functions returning a heap-allocated slice or buffer via trailing
 out-parameters (`void f(..., T **out, int64_t *outlen)`), `/* tycho: ret=[int] */`,

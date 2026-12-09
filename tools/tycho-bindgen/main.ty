@@ -601,17 +601,43 @@ fn array_scalar(t: string) -> bool:
         t == "f32" or t == "float"
 
 fn array_elem(raw: string, c: Ctx) -> string:
-    if not pointee_const(raw):
+    t := resolve(raw, c)
+    if not strings.ends_with(t, "*"):
+        return ""
+    base := strings.trim(t[0:len(t) - 1])
+    # `const char *const *` (or `const char **`): array of C strings -> [string].
+    if strings.ends_with(base, "*") and pointee_const(raw):
+        inner := resolve(strings.trim(base[0:len(base) - 1]), c)
+        if inner == "char":
+            return "string"
+        return ""
+    if not pointee_const(raw) or strings.contains(base, "*"):
+        return ""
+    rb := resolve(base, c)
+    if rb == "char":
+        return ""
+    if strings.starts_with(rb, "struct "):
+        return tycho_struct(rb, c)
+    match map_type(base, c, SLOT_PARAM):
+        Ok(et):
+            if array_scalar(et):
+                return et
+            return ""
+        Err(_):
+            return ""
+
+fn inout_scalar(raw: string, c: Ctx) -> string:
+    if pointee_const(raw):
         return ""
     t := resolve(raw, c)
     if not strings.ends_with(t, "*"):
         return ""
     base := strings.trim(t[0:len(t) - 1])
-    if strings.contains(base, "*") or resolve(base, c) == "char":
+    if strings.contains(base, "*"):
         return ""
     match map_type(base, c, SLOT_PARAM):
         Ok(et):
-            if array_scalar(et):
+            if array_scalar(et) or et == "bool" or et == "ptr":
                 return et
             return ""
         Err(_):
@@ -688,8 +714,10 @@ fn fn_decl(o: Opts, n: json.Json, c: Ctx) -> Result(string, string):
     if r == "i64" and strings.contains(ctext, "tycho: ret=int"):
         r = "int"
     bytes_csv := ""
+    inout_csv := ""
     if strings.contains(ctext, "tycho:"):
         bytes_csv = anno_arg(ctext, "bytes=")
+        inout_csv = anno_arg(ctext, "inout=")
     ap := Adapt("", "")
     if o.apply:
         ap = adapt_target(n, c)
@@ -732,6 +760,12 @@ fn fn_decl(o: Opts, n: json.Json, c: Ctx) -> Result(string, string):
             push(params, pn + ": [" + el + "]")
             i += 2
             continue
+        if list_has(inout_csv, pn):
+            io_ty := inout_scalar(ct, c)
+            if io_ty != "":
+                push(params, pn + ": inout " + io_ty)
+                i += 1
+                continue
         match map_type(ct, c, SLOT_PARAM):
             Ok(t):
                 push(params, pn + ": " + t)
@@ -797,11 +831,21 @@ fn main():
         if a == "":
             continue
         if strings.contains(a, "tycho: handle"):
+            ext_ty := anno_arg(a, "type=")
             fr := anno_arg(a, "free=")
             t := resolve(ctype_of(n), ctx)
-            if fr == "" or not strings.contains(t, "*") or strings.contains(t, "(*"):
+            if not strings.contains(t, "*") or strings.contains(t, "(*"):
                 push(lines, "")
-                push(lines, "# bindgen: skipped handle " + nm + " (needs a pointer typedef and `tycho: handle free=<fn>`)")
+                push(lines, "# bindgen: skipped handle " + nm + " (needs a pointer typedef and `tycho: handle free=<fn>` or `type=<pkg.Type>`)")
+                continue
+            if ext_ty != "":
+                push(ctx.hname, nm)
+                push(ctx.hty, ext_ty)
+                push(hfn, "")
+                continue
+            if fr == "":
+                push(lines, "")
+                push(lines, "# bindgen: skipped handle " + nm + " (needs a pointer typedef and `tycho: handle free=<fn>` or `type=<pkg.Type>`)")
                 continue
             push(ctx.hname, nm)
             push(ctx.hty, nm)
@@ -868,6 +912,8 @@ fn main():
 
     # pass 2.5: the handles, before the structs and functions that name them.
     for k := 0; k < len(ctx.hname); k += 1:
+        if hfn[k] == "":
+            continue
         push(lines, "")
         push(lines, "handle " + ctx.hty[k] + ":")
         push(lines, "    free: " + hfn[k])

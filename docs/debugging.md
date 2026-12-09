@@ -87,10 +87,12 @@ Commands: `b <line>` break, `r` run, `n` next, `s` step, `c` continue,
 `p <expr>` print a Tycho expression (`x`, `pt.x`, `xs[0]`, `inout` params
 dereferenced; raw C spellings also work), `loc` locals formatted as Tycho values
 (structs without `f_`, strings without pointer prefixes, arrays as `[...]`,
-`inout` params dereferenced), `bt` a backtrace
+enums by variant name and payload, maps as `[k: v, ...]`, and `inout` params
+dereferenced), `bt` a backtrace
 with demangled `pkg.name` symbols and `.ty` file:line, `l` source around the
 current line, `$ <gdb cmd>` raw gdb passthrough, `q` quit. Ctrl-C interrupts
 the running program (the tool forwards SIGINT to the inferior); Ctrl-D quits.
+Falls back to `lldb-mi` when `gdb` is absent on PATH.
 
 ```text
 tycho-debug> bt
