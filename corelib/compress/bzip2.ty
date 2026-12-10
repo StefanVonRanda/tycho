@@ -141,8 +141,7 @@ fn _bz_flush_writer(w: inout _BzBitW):
         w.buf = to_u64(0)
 
 fn _bz_crc_step(crc: u32, b: int) -> u32:
-    idx := to_int((crc >> 24) ^ to_u32(b)) & 255
-    return (crc << 8) ^ _BZ_CRC[idx]
+    return (crc << 8) ^ _BZ_CRC[(to_int(crc >> 24) ^ b) & 255]
 
 fn _bz_combine_crc(combined: u32, block_crc: u32) -> u32:
     return ((combined << 1) | (combined >> 31)) ^ block_crc
@@ -240,7 +239,7 @@ fn _bz_huff_dec(r: inout _BzBitR, t: int, alpha_size: int,
         return -2
     return perm[t * 258 + pidx]
 
-fn _bz_decode_block(r: inout _BzBitR, block_limit: int, out: inout [u8]) -> (int, u32):
+fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout [u8]) -> (int, u32):
     stored_crc := _bz_read_u32(&r)
     randomised := _bz_read_bits(&r, 1)
     orig_ptr := _bz_read_bits(&r, 24)
@@ -350,18 +349,44 @@ fn _bz_decode_block(r: inout _BzBitR, block_limit: int, out: inout [u8]) -> (int
         push(unzftab, 0)
 
     tt := []u32
-    group_no := -1
-    group_pos := 0
-    cur_t := 0
+    est_tt := (len(src_b) - r.pos) * 5
+    if est_tt > block_limit:
+        est_tt = block_limit
+    if est_tt > 4096:
+        reserve(tt, est_tt)
+    src_n := len(src_b)
+    bb := r.buf
+    nb := r.nbits
+    rpos := r.pos
 
-    group_no = 0
-    group_pos = 49
-    cur_t = selectors[0]
-    sym := _bz_huff_dec(&r, cur_t, alpha_size, min_lens, max_lens, limit, base, perm, fast)
-    if sym == -1:
-        return (ZD_TRUNCATED, to_u32(0))
-    if sym < 0:
-        return (ZD_CORRUPT, to_u32(0))
+    group_no := 0
+    group_pos := 49
+    cur_t := selectors[0]
+    foff := cur_t * _BZ_FAST_SIZE
+    sym := 0
+    if nb < 24:
+        for nb <= 56 and rpos < src_n:
+            bb = (bb << 8) | to_u64(src_b[rpos])
+            nb += 8
+            rpos += 1
+    e0 := 0
+    if nb >= _BZ_FAST_BITS:
+        e0 = fast[foff + to_int((bb >> ((nb - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))]
+    if e0 != 0:
+        nb -= (e0 >> 12)
+        sym = e0 & 4095
+    else:
+        r.buf = bb
+        r.nbits = nb
+        r.pos = rpos
+        sym = _bz_huff_dec(&r, cur_t, alpha_size, min_lens, max_lens, limit, base, perm, fast)
+        bb = r.buf
+        nb = r.nbits
+        rpos = r.pos
+        if sym == -1:
+            return (ZD_TRUNCATED, to_u32(0))
+        if sym < 0:
+            return (ZD_CORRUPT, to_u32(0))
 
     for sym != eob:
         if sym == 0 or sym == 1:
@@ -381,12 +406,31 @@ fn _bz_decode_block(r: inout _BzBitR, block_limit: int, out: inout [u8]) -> (int
                         return (ZD_CORRUPT, to_u32(0))
                     group_pos = 50
                     cur_t = selectors[group_no]
+                    foff = cur_t * _BZ_FAST_SIZE
                 group_pos -= 1
-                sym = _bz_huff_dec(&r, cur_t, alpha_size, min_lens, max_lens, limit, base, perm, fast)
-                if sym == -1:
-                    return (ZD_TRUNCATED, to_u32(0))
-                if sym < 0:
-                    return (ZD_CORRUPT, to_u32(0))
+                if nb < 24:
+                    for nb <= 56 and rpos < src_n:
+                        bb = (bb << 8) | to_u64(src_b[rpos])
+                        nb += 8
+                        rpos += 1
+                ek := 0
+                if nb >= _BZ_FAST_BITS:
+                    ek = fast[foff + to_int((bb >> ((nb - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))]
+                if ek != 0:
+                    nb -= (ek >> 12)
+                    sym = ek & 4095
+                else:
+                    r.buf = bb
+                    r.nbits = nb
+                    r.pos = rpos
+                    sym = _bz_huff_dec(&r, cur_t, alpha_size, min_lens, max_lens, limit, base, perm, fast)
+                    bb = r.buf
+                    nb = r.nbits
+                    rpos = r.pos
+                    if sym == -1:
+                        return (ZD_TRUNCATED, to_u32(0))
+                    if sym < 0:
+                        return (ZD_CORRUPT, to_u32(0))
             es += 1
             if len(tt) + es > block_limit:
                 return (ZD_CORRUPT, to_u32(0))
@@ -413,12 +457,34 @@ fn _bz_decode_block(r: inout _BzBitR, block_limit: int, out: inout [u8]) -> (int
                     return (ZD_CORRUPT, to_u32(0))
                 group_pos = 50
                 cur_t = selectors[group_no]
+                foff = cur_t * _BZ_FAST_SIZE
             group_pos -= 1
-            sym = _bz_huff_dec(&r, cur_t, alpha_size, min_lens, max_lens, limit, base, perm, fast)
-            if sym == -1:
-                return (ZD_TRUNCATED, to_u32(0))
-            if sym < 0:
-                return (ZD_CORRUPT, to_u32(0))
+            if nb < 24:
+                for nb <= 56 and rpos < src_n:
+                    bb = (bb << 8) | to_u64(src_b[rpos])
+                    nb += 8
+                    rpos += 1
+            ek := 0
+            if nb >= _BZ_FAST_BITS:
+                ek = fast[foff + to_int((bb >> ((nb - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))]
+            if ek != 0:
+                nb -= (ek >> 12)
+                sym = ek & 4095
+            else:
+                r.buf = bb
+                r.nbits = nb
+                r.pos = rpos
+                sym = _bz_huff_dec(&r, cur_t, alpha_size, min_lens, max_lens, limit, base, perm, fast)
+                bb = r.buf
+                nb = r.nbits
+                rpos = r.pos
+                if sym == -1:
+                    return (ZD_TRUNCATED, to_u32(0))
+                if sym < 0:
+                    return (ZD_CORRUPT, to_u32(0))
+    r.buf = bb
+    r.nbits = nb
+    r.pos = rpos
 
     bwt_len := len(tt)
     if bwt_len == 0 or orig_ptr >= bwt_len:
@@ -435,7 +501,9 @@ fn _bz_decode_block(r: inout _BzBitR, block_limit: int, out: inout [u8]) -> (int
         cftab[ch] = pos + 1
         tt[pos] = tt[pos] | (to_u32(i) << 8)
 
-    tpos := orig_ptr
+    if len(out) + bwt_len <= _BZIP2_MAX_OUT:
+        reserve(out, len(out) + bwt_len)
+    tpos := to_int(tt[orig_ptr] >> 8)
     crc := to_u32(0xFFFFFFFF)
     prev := -1
     run_len := 0
@@ -444,37 +512,59 @@ fn _bz_decode_block(r: inout _BzBitR, block_limit: int, out: inout [u8]) -> (int
     if randomised == 1:
         r_togo = to_int(_BZ_RNUMS[0])
 
-    i := 0
-    for i < bwt_len:
-        entry := tt[tpos]
-        tpos = to_int(entry >> 8)
-        ch := to_int(tt[tpos] & to_u32(255))
-        if randomised == 1:
+    if randomised == 0:
+        for i := 0; i < bwt_len; i += 1:
+            entry := tt[tpos]
+            ch := to_int(entry & to_u32(255))
+            tpos = to_int(entry >> 8)
+            if run_len == 4:
+                if len(out) + ch > _BZIP2_MAX_OUT:
+                    return (ZD_TOOBIG, to_u32(0))
+                pv := to_u8(prev)
+                for k := 0; k < ch; k += 1:
+                    push(out, pv)
+                    crc = (crc << 8) ^ _BZ_CRC[(to_int(crc >> 24) ^ prev) & 255]
+                prev = -1
+                run_len = 0
+            else:
+                if len(out) >= _BZIP2_MAX_OUT:
+                    return (ZD_TOOBIG, to_u32(0))
+                push(out, to_u8(ch))
+                crc = (crc << 8) ^ _BZ_CRC[(to_int(crc >> 24) ^ ch) & 255]
+                if ch == prev:
+                    run_len += 1
+                else:
+                    prev = ch
+                    run_len = 1
+    else:
+        for i := 0; i < bwt_len; i += 1:
+            entry := tt[tpos]
+            ch := to_int(entry & to_u32(255))
+            tpos = to_int(entry >> 8)
             r_togo -= 1
             if r_togo == 0:
                 ch = ch ^ 1
                 r_idx = (r_idx + 1) & 511
                 r_togo = to_int(_BZ_RNUMS[r_idx])
-        i += 1
-        if run_len == 4:
-            if len(out) + ch > _BZIP2_MAX_OUT:
-                return (ZD_TOOBIG, to_u32(0))
-            pv := to_u8(prev)
-            for k := 0; k < ch; k += 1:
-                push(out, pv)
-                crc = _bz_crc_step(crc, prev)
-            prev = -1
-            run_len = 0
-        else:
-            if len(out) >= _BZIP2_MAX_OUT:
-                return (ZD_TOOBIG, to_u32(0))
-            push(out, to_u8(ch))
-            crc = _bz_crc_step(crc, ch)
-            if ch == prev:
-                run_len += 1
+            if run_len == 4:
+                if len(out) + ch > _BZIP2_MAX_OUT:
+                    return (ZD_TOOBIG, to_u32(0))
+                pv := to_u8(prev)
+                for k := 0; k < ch; k += 1:
+                    push(out, pv)
+                    crc = (crc << 8) ^ _BZ_CRC[(to_int(crc >> 24) ^ prev) & 255]
+                prev = -1
+                run_len = 0
             else:
-                prev = ch
-                run_len = 1
+                if len(out) >= _BZIP2_MAX_OUT:
+                    return (ZD_TOOBIG, to_u32(0))
+                push(out, to_u8(ch))
+                crc = (crc << 8) ^ _BZ_CRC[(to_int(crc >> 24) ^ ch) & 255]
+                if ch == prev:
+                    run_len += 1
+                else:
+                    prev = ch
+                    run_len = 1
 
     final_crc := crc ^ to_u32(0xFFFFFFFF)
     if final_crc != stored_crc:
@@ -522,7 +612,7 @@ fn _bzip2_decompress_impl(data: bytes) -> (int, bytes):
             if r.eof:
                 return (ZD_TRUNCATED, to_bytes([]int))
             if m_hi == 0x314159 and m_lo == 0x265359:
-                st, bcrc := _bz_decode_block(&r, block_limit, &out)
+                st, bcrc := _bz_decode_block(&r, data, block_limit, &out)
                 if st != ZD_OK:
                     return (st, to_bytes([]int))
                 combined_crc = _bz_combine_crc(combined_crc, bcrc)
@@ -543,7 +633,7 @@ fn _bzip2_decompress_impl(data: bytes) -> (int, bytes):
 
 # ---- Encoder ----
 
-# Cyclic Burrows-Wheeler Transform via prefix-doubling radix sort (O(N log N)).
+# Cyclic Burrows-Wheeler Transform via 32-bit prefix-doubling radix sort (O(N log N)).
 fn _bz_bwt_sort(blk: [u8]) -> (int, [u8]):
     n := len(blk)
     if n <= 1:
@@ -552,77 +642,122 @@ fn _bz_bwt_sort(blk: [u8]) -> (int, [u8]):
             push(bwt1, blk[0])
         return (0, bwt1)
 
-    sa := []int
-    tmp := []int
-    nrank := []int
+    sa := []u32
     for i := 0; i < n; i += 1:
-        push(sa, 0)
-        push(tmp, 0)
-        push(nrank, 0)
-    rank := []int
+        push(sa, to_u32(0))
+    tmp := []u32
+    for i := 0; i < n; i += 1:
+        push(tmp, to_u32(0))
+    nrank := []u32
+    for i := 0; i < n; i += 1:
+        push(nrank, to_u32(0))
+    bcnt := []u32
+    for i := 0; i < n; i += 1:
+        push(bcnt, to_u32(0))
+    rank := []u32
     for i := 0; i < n + n; i += 1:
-        push(rank, 0)
-
-    cnt := []int
-    for i := 0; i < 256; i += 1:
-        push(cnt, 0)
-    for i := 0; i < n; i += 1:
-        cnt[to_int(blk[i])] += 1
-    acc := 0
-    for i := 0; i < 256; i += 1:
-        c := cnt[i]
-        cnt[i] = acc
-        acc += c
-    for i := 0; i < n; i += 1:
-        b := to_int(blk[i])
-        pos := cnt[b]
-        cnt[b] = pos + 1
-        sa[pos] = i
+        push(rank, to_u32(0))
+    z32 := to_u32(0)
 
     classes := 1
-    rank[sa[0]] = 0
-    for i := 1; i < n; i += 1:
-        if blk[sa[i]] != blk[sa[i - 1]]:
-            classes += 1
-        rank[sa[i]] = classes - 1
+    step := 1
+    if n >= 4096:
+        # 2-byte initial radix sort jumps straight to step = 2.
+        cnt2 := []u32
+        for i := 0; i < 65536; i += 1:
+            push(cnt2, to_u32(0))
+        for i := 0; i < n - 1; i += 1:
+            k2 := (to_int(blk[i]) << 8) | to_int(blk[i + 1])
+            cnt2[k2] = cnt2[k2] + to_u32(1)
+        klast := (to_int(blk[n - 1]) << 8) | to_int(blk[0])
+        cnt2[klast] = cnt2[klast] + to_u32(1)
+        acc := to_u32(0)
+        for i := 0; i < 65536; i += 1:
+            c := cnt2[i]
+            cnt2[i] = acc
+            acc = acc + c
+        for i := 0; i < n - 1; i += 1:
+            k2 := (to_int(blk[i]) << 8) | to_int(blk[i + 1])
+            pos := to_int(cnt2[k2])
+            cnt2[k2] = to_u32(pos + 1)
+            sa[pos] = to_u32(i)
+        pos_l := to_int(cnt2[klast])
+        sa[pos_l] = to_u32(n - 1)
+
+        p0 := to_int(sa[0])
+        p0n := p0 + 1
+        if p0n == n:
+            p0n = 0
+        prev_k := (to_int(blk[p0]) << 8) | to_int(blk[p0n])
+        rank[p0] = z32
+        for i := 1; i < n; i += 1:
+            pi := to_int(sa[i])
+            pin := pi + 1
+            if pin == n:
+                pin = 0
+            cur_k := (to_int(blk[pi]) << 8) | to_int(blk[pin])
+            if cur_k != prev_k:
+                classes += 1
+                prev_k = cur_k
+            rank[pi] = to_u32(classes - 1)
+        step = 2
+    else:
+        cnt := []u32
+        for i := 0; i < 256; i += 1:
+            push(cnt, z32)
+        for i := 0; i < n; i += 1:
+            b := to_int(blk[i])
+            cnt[b] = cnt[b] + to_u32(1)
+        acc := to_u32(0)
+        for i := 0; i < 256; i += 1:
+            c := cnt[i]
+            cnt[i] = acc
+            acc = acc + c
+        for i := 0; i < n; i += 1:
+            b := to_int(blk[i])
+            pos := to_int(cnt[b])
+            cnt[b] = to_u32(pos + 1)
+            sa[pos] = to_u32(i)
+        rank[to_int(sa[0])] = z32
+        for i := 1; i < n; i += 1:
+            if blk[to_int(sa[i])] != blk[to_int(sa[i - 1])]:
+                classes += 1
+            rank[to_int(sa[i])] = to_u32(classes - 1)
+
     for i := 0; i < n; i += 1:
         rank[i + n] = rank[i]
 
-    bcnt := []int
-    for i := 0; i < n; i += 1:
-        push(bcnt, 0)
-
-    step := 1
     for step < n and classes < n and classes > 1:
         for i := 0; i < n; i += 1:
-            j := sa[i] - step
+            j := to_int(sa[i]) - step
             if j < 0:
                 j += n
-            tmp[i] = j
+            tmp[i] = to_u32(j)
         for i := 0; i < classes; i += 1:
-            bcnt[i] = 0
+            bcnt[i] = z32
         for i := 0; i < n; i += 1:
-            bcnt[rank[tmp[i]]] += 1
-        sacc := 0
+            rk := to_int(rank[to_int(tmp[i])])
+            bcnt[rk] = bcnt[rk] + to_u32(1)
+        sacc := to_u32(0)
         for i := 0; i < classes; i += 1:
             c := bcnt[i]
             bcnt[i] = sacc
-            sacc += c
+            sacc = sacc + c
         for i := 0; i < n; i += 1:
             idx := tmp[i]
-            rk := rank[idx]
-            pos := bcnt[rk]
-            bcnt[rk] = pos + 1
+            rk := to_int(rank[to_int(idx)])
+            pos := to_int(bcnt[rk])
+            bcnt[rk] = to_u32(pos + 1)
             sa[pos] = idx
 
-        nrank[sa[0]] = 0
+        nrank[to_int(sa[0])] = z32
         classes = 1
         for i := 1; i < n; i += 1:
-            a := sa[i - 1]
-            b := sa[i]
+            a := to_int(sa[i - 1])
+            b := to_int(sa[i])
             if rank[a] != rank[b] or rank[a + step] != rank[b + step]:
                 classes += 1
-            nrank[b] = classes - 1
+            nrank[b] = to_u32(classes - 1)
         for i := 0; i < n; i += 1:
             v := nrank[i]
             rank[i] = v
@@ -631,8 +766,9 @@ fn _bz_bwt_sort(blk: [u8]) -> (int, [u8]):
 
     orig_ptr := 0
     bwt := []u8
+    reserve(bwt, n)
     for i := 0; i < n; i += 1:
-        p := sa[i]
+        p := to_int(sa[i])
         if p == 0:
             orig_ptr = i
             push(bwt, blk[n - 1])
