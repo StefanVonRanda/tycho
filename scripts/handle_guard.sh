@@ -1,6 +1,6 @@
 set -eu
 
-# Handle-guard lane: core:crypto, core:tls and core:image hand a bare
+# Handle-guard lane: core:crypto and core:tls hand a bare
 # `ptr` to Tycho. A `ptr` is NOT affine, so the compiler cannot see a second free
 # -- before this guard a double free was a SIGSEGV (rc 139) and a use-after-free
 # read freed memory and returned it (rc 0, a garbage length). Both are run-time

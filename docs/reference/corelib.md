@@ -43,9 +43,9 @@ expression-bodied; pass a named function where you need a multi-line body.
   (int/float/string/char) and lane-wise at a `vector[N]T`; `sign(x)` over any numeric
   type (returns an int −1/0/1); `abs`, `gcd`, `ipow(base, exp)` (exp ≥ 0) are integer-
   specific. (`sqrt`/`pow`/`floor`/`fabs` are float builtins.)
-- **`fmath`** — float-only helpers (scalar `min`/`max`/`clamp`/`sign` live in `math`):
+- **`fmath`** — pure-Tycho IEEE-754 float helpers (scalar `min`/`max`/`clamp`/`sign` live in `math`):
   `pi`, `e`, `round` (half away from zero), `trunc`, `lerp(a, b, t)`,
-  `approx_eq(a, b, eps)`, `degrees`/`radians`, and a libm bridge:
+  `approx_eq(a, b, eps)`, `degrees`/`radians`,
   `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`,
   `tanh`, `exp`, `log`, `log2`, `log10`, `hypot(a, b)`.
 - **`gfx`** — an SDL3-backed window, 2D renderer and stream-audio shim
@@ -597,12 +597,12 @@ expression-bodied; pass a named function where you need a multi-line body.
   function to C: the compiler emits a C-ABI trampoline for a named
   non-capturing function with scalar/`ptr` parameters and a scalar/`ptr`/`void`
   result. Closures and function variables are not accepted as C callbacks.
-- **`x509`** — X.509 certificate inspection and verification over OpenSSL
-  (`deps: openssl`). `parse_pem`/`parse_der` return a `Certificate` handle;
+- **`x509`** — pure-Tycho X.509 DER/PEM parser and RSA/ECDSA verifier (no
+  external dependency). `parse_pem`/`parse_der` return a `Certificate` value;
   `subject`, `issuer`, `serial`, `not_before`/`not_after` (UNIX seconds),
   `is_valid_at(c, secs)`, `verify_hostname(c, host)` (SAN DNS with CN fallback),
-  and `verify_chain(c, ca_pem, host)` against one trusted CA. `free(c)` releases
-  the handle exactly once.
+  and `verify_chain(c, ca_pem, host)` against one trusted CA. `free(c)` is a
+  no-op kept for source compatibility.
 - **`bignum`** — arbitrary-precision integers in pure Tycho (sign + base-10⁹ limb array),
   value-semantic: `from_int`/`from_str`/`to_str`/`to_int`, `add`/`sub`/`mul`/`divmod`/`div`/
   `mod`/`pow`, `abs`/`neg`/`cmp`/`is_zero`.
@@ -1064,7 +1064,7 @@ expression-bodied; pass a named function where you need a multi-line body.
   `get(c, key, default)`, `has(c, key)`, `flag(c, name)` (long or short), `positionals(c)`,
   `count(c)`, `missing(c)`, `unknown(c)`. Uses parallel arrays, not maps.
 - **`raster`** — pure-Tycho raster image codecs, **BMP**, **QOI** and **TGA**, with no
-  external dependency (unlike `core:image`'s libpng-backed PNG). An `Image` is 8-bit RGBA
+  external dependency. An `Image` is 8-bit RGBA
   (4 bytes/pixel, row-major, top-to-bottom); pixel data is `bytes`.
   `encode_bmp`/`decode_bmp` (writes 32-bit BGRA, bottom-up, uncompressed; reads 24- or
   32-bpp `BI_RGB`), `encode_qoi`/`decode_qoi` (all six QOI chunk types), and
@@ -1145,11 +1145,6 @@ handle, so a stale handle can never alias a later one; it is also never freed, s
 freed handle keeps a small header for the life of the process — nothing measurable for a
 one-shot program, and the figure for a long-lived one to check is in the design note.
 
-`core:image` uses a monotonically numbered handle into a live set instead: releasing an
-image frees its header and pixels, and a stale ID is rejected before anything is read.
-That keeps the same double-free/use-after-free diagnosis without retaining one header per
-decoded image.
-
 ### External dependencies (C-shim `deps`)
 
 A shim that needs a system library beyond libc — one with headers to find and a link
@@ -1158,9 +1153,9 @@ pkg-config package names, one per line (`#` comments and blank lines ignored). F
 example `corelib/tls/deps` is `openssl`.
 
 The `deps`-backed modules are `crypto` (libcrypto), `gfx` (sdl3),
-`gfxgpu` (sdl3, sdl3-shadercross), `sqlite` (sqlite3), `x509` (openssl), all documented
-above, and `xz`, `image` and `tls` below. (`net`, `nbio` and `signal`
-carry a `deps` file only for a Windows link flag.)
+`gfxgpu` (sdl3, sdl3-shadercross), `sqlite` (sqlite3), `xz` (liblzma), and
+`tls` (openssl). (`net`, `nbio` and `signal` carry a `deps` file only for a
+Windows link flag.)
 
 - **`lz4`** — a pure LZ4 block codec, no external library and no `deps`. `compress(src)` is
   greedy and emits a valid block; `decompress(src, out_len)` needs the original
@@ -1182,16 +1177,15 @@ carry a `deps` file only for a Windows link flag.)
   it is a pure function of its input — same bytes in, byte-identical bytes out.
   `raw_compress(data)` is the same deflate without the gzip framing, for callers that
   supply their own container. Each decompression is capped at 1 GiB.
-  **bzip2** is loaded at run time (`libbz2.so.1`, `libbz2.dylib`, `libbz2.dll`);
-  `bzip2_available()` reports whether it loaded, and `bzip2_compress(data)` /
-  `bzip2_decompress(data)` return `Result(bytes, ZErr)`. There is no hard link
-  dependency on libbz2.
+  **bzip2** is pure Tycho (no `libbz2` dependency);
+  `bzip2_available()` returns `true` for source compatibility, and
+  `bzip2_compress(data)` / `bzip2_decompress(data)` return `Result(bytes, ZErr)`.
   Reversible filters: `delta_new(distance)`/`delta_encode`/`delta_decode`,
   `bcj_new(arch, start_offset)`/`bcj_encode`/`bcj_decode` for `X86`,
   `PowerPC`, `IA64`, `ARM`, `ARM_Thumb`, `SPARC`, `ARM64` and `RISCV`, and
   `swap2`/`swap4`. `FilterErr` is `BadDistance` or `BadAlignment`.
-  **PPMd** is vendored public-domain C (7-Zip's PPMd7 var.H and PPMd8 var.I),
-  so there is no runtime 7-Zip dependency. `PpmdProps{variant, order, mem_size,
+  **PPMd** is pure Tycho (PPMd7 var.H and PPMd8 var.I),
+  with no external or vendored C dependency. `PpmdProps{variant, order, mem_size,
   restore}`; `ppmd_level_properties(variant, level, input_size)` maps 0..9 to
   the same presets as 7-Zip; `ppmd_decode_props_7z`/`ppmd_encode_props_7z`
   handle the 5-byte 7z properties and `ppmd_decode_props_zip`/
@@ -1200,16 +1194,16 @@ carry a `deps` file only for a Windows link flag.)
   `ppmd_compress_7z(data, props)` are the raw var.H stream 7z stores;
   `ppmd_decompress_zip`/`ppmd_compress_zip` are the var.I stream used by ZIP
   method 98. The encoders are byte-identical to 7-Zip for the same properties.
-  **PKZIP legacy methods** are also vendored public-domain C (hwzip):
+  **PKZIP legacy methods** are pure Tycho:
   `unshrink(data, expected_size)` and `shrink(data)` for method 1,
   `expand(data, factor, expected_size)` and `reduce(data, factor)` for methods
   2-5 (factor 1..4), and `explode(data, large_window, literal_tree,
   expected_size)`/`implode(data, large_window, literal_tree)` for method 6.
   `CodecErr` is `CodecInvalidProps`, `CodecBadOption`, `CodecCorrupt`,
   `CodecTruncated`, `CodecTooBig` or `CodecFailed`.
-  **Deflate64** (ZIP method 9) is a raw stream codec:
-  `deflate64_decompress(data, expected_size)` uses the vendored `infback9` decoder
-  and accepts the full 64 KiB window and extended length/distance codes;
+  **Deflate64** (ZIP method 9) is a pure-Tycho raw stream codec:
+  `deflate64_decompress(data, expected_size)` accepts the full 64 KiB window and
+  extended length/distance codes;
   `deflate64_compress(data)` emits a valid Deflate64 stream through the pure-Tycho
   raw-deflate encoder capped at 257-byte matches. The encoder uses the
   standard 32 KiB/257-byte subset, so it does not exercise the extended 64 KiB
@@ -1231,9 +1225,8 @@ carry a `deps` file only for a Windows link flag.)
   `compress(bytes) -> Result(bytes, XzErr)` (preset 6, CRC64) and
   `decompress(bytes) -> Result(bytes, XzErr)`; `XzErr` is `Corrupt`, `Truncated`,
   `TooBig` (output over 1 GiB) or `Failed`.
-- **`image`** — PNG decode/encode over **libpng** (`deps: libpng`) plus baseline
-  JPEG decode through a vendored JPEG-only `stb_image` and BNG decode/encode
-  through the Unlicense reference codec; `decode(bytes) ->
+- **`image`** — pure-Tycho PNG, baseline JPEG, BNG, and resize codecs (no
+  external dependency); `decode(bytes) ->
   Result(Image{width, height, pixels}, ImgErr)` (8-bit RGBA) and `encode(Image) ->
   Result(bytes, ImgErr)`. `decode` dispatches BNG, PNG or baseline JPEG by magic;
   `decode_jpeg(bytes)` and `encode_jpeg(img)` are the explicit JPEG entry points,

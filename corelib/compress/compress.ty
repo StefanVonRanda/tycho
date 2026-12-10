@@ -8,11 +8,6 @@ enum ZErr:
     TooBig         # the output passed the decompression ceiling -- a bomb, not a
                    # damaged stream: the input is VALID and that is the danger
 
-# ---- shim externs (defined in compress_shim.c; no zlib dependency) ----
-extern fn bzx_available() -> int
-extern fn bzx_compress(data: bytes, status: inout int) -> bytes
-extern fn bzx_decompress(data: bytes, status: inout int) -> bytes
-
 const ZD_OK = 0
 const ZD_CORRUPT = 1
 const ZD_TRUNCATED = 2
@@ -40,21 +35,18 @@ fn _cause(st: int) -> ZErr:
 fn decompress(data: bytes) -> Result(bytes, ZErr):
     return _auto_decompress_impl(data, _DEFLATE_MAX_OUT)
 
-# bzip2 is loaded at run time (libbz2.so.1 / libbz2.dylib / libbz2.dll), so
-# core:compress has no hard link dependency on it. Check availability first.
+# Pure-Tycho bzip2; always available with no external libbz2 dependency.
 fn bzip2_available() -> bool:
-    return bzx_available() == 1
+    return true
 
 fn bzip2_compress(data: bytes) -> Result(bytes, ZErr):
-    st := 0
-    b := bzx_compress(data, &st)
+    st, b := _bzip2_compress_impl(data)
     if st == ZD_OK:
         return Ok(b)
     return Err(_cause(st))
 
 fn bzip2_decompress(data: bytes) -> Result(bytes, ZErr):
-    st := 0
-    b := bzx_decompress(data, &st)
+    st, b := _bzip2_decompress_impl(data)
     if st == ZD_OK:
         return Ok(b)
     return Err(_cause(st))

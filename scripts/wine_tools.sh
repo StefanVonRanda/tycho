@@ -65,7 +65,7 @@ else
 fi
 
 echo ">>> tools cross-compiled under mingw (the Windows build proof)"
-build_tool tycho-ar    tools/tycho-ar/main.ty       -        -lz
+build_tool tycho-ar    tools/tycho-ar/main.ty       -        -
 build_tool tycho-q     tools/tycho-q/main.ty        -        -
 build_tool tycho-vm    tools/tycho-vm/main.ty       -        -
 build_tool tycho-scheme tools/tycho-scheme/main.ty  -        -
@@ -78,7 +78,7 @@ build_tool tycho-debug tools/tycho-debug/main.ty    tools/tycho-debug/debug_shim
 build_tool tycho       tools/tycho.ty               tools/tycho_shim.c -
 build_tool tychofmt    tools/tychofmt.ty            -        -
 build_tool lsp         tools/lsp.ty                 tools/lsp_shim.c -
-echo "skip tycho-fetch (mingw libcurl is MSYS2-only; the shim code is portable)"; skipped=$((skipped+1))
+echo "skip tycho-fetch (mingw openssl is MSYS2-only; the shim code is portable)"; skipped=$((skipped+1))
 
 echo ">>> deterministic tools run under Wine"
 have_exe() {

@@ -289,7 +289,7 @@ old compiler with `once=2/60`.
 
 ### 3. ~~`compress.decompress` cannot distinguish empty from corrupt~~ — **CLOSED 2026-08-18, by probe**
 
-> Pinned-by: test -f corelib/compress/compress_shim.c
+> Pinned-by: test -f corelib/compress/deflate.ty
 > Pinned-by: make corelib
 
 ### 4. ~~`strings.parse_int` fails open, so no format parser can use it~~ — **ALREADY FIXED; the last duplicate is gone 2026-08-10**
@@ -315,7 +315,7 @@ old compiler with `once=2/60`.
 
 ### ~~7. gzip byte-determinism is real, undocumented, and load-bearing~~ — **entry was right; the guarantee is now written down, 2026-08-11**
 
-> Pinned-by: test -f corelib/compress/compress_shim.c
+> Pinned-by: test -f corelib/compress/deflate.ty
 > Pinned-by: make corelib
 
 ### 8. ~~mtime is captured faithfully and cannot be restored~~ — CLOSED 2026-08-11 in `core:io`

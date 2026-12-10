@@ -14,9 +14,6 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p build/fuzz-newcomers
 
 command -v python3 >/dev/null 2>&1 || { echo "fuzz-newcomers: SKIPPED (no python3)"; exit 0; }
-command -v pkg-config >/dev/null 2>&1 || { echo "fuzz-newcomers: SKIPPED (no pkg-config)"; exit 0; }
-pkg-config --exists zlib libpng 2>/dev/null || {
-    echo "fuzz-newcomers: SKIPPED (need zlib and libpng)"; exit 0; }
 [ -x ./tychoc ] || make tychoc >/dev/null
 
 CC=${CC:-cc}
@@ -135,10 +132,15 @@ fn _bng(b: bytes) -> int:
         Ok(o): return len(o.pixels)
         Err(_): return 0
 
+fn _bz2(b: bytes) -> int:
+    match compress.bzip2_decompress(b):
+        Ok(o): return len(o)
+        Err(_): return 0
+
 fn main():
     match io.read_bytes(args()[1]):
         Ok(b):
-            n := _hxa(b) + _shoco(b) + _pp7(b) + _ppz(b) + _pk(b) + _d64(b) + _bcj2(b) + _bng(b)
+            n := _hxa(b) + _shoco(b) + _pp7(b) + _ppz(b) + _pk(b) + _d64(b) + _bcj2(b) + _bng(b) + _bz2(b)
             println(str(n))
         Err(_):
             println("unreadable")
@@ -150,8 +152,7 @@ SHIMS=$(./tychoc "$T/h.ty" --print-shims 2>/dev/null | tr '\n' ' ')
 # $SHIMS unquoted on purpose: /bin/sh word-splits this path list.
 # shellcheck disable=SC2086
 "$CC" -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 \
-   -o "$T/fz" "$T/h.c" $SHIMS \
-   $(pkg-config --cflags --libs zlib libpng) -lm -lpthread 2>"$T/cc.log" || {
+   -o "$T/fz" "$T/h.c" $SHIMS -lm -lpthread 2>"$T/cc.log" || {
     echo "fuzz-newcomers: SKIPPED (cannot link the sanitized harness)"; head -3 "$T/cc.log"; exit 0; }
 
 python3 - "$T" "$N" <<'PY'
@@ -182,6 +183,10 @@ seeds = [
     struct.pack("<I", 144060) + rb("compress_legacy/deflate64.raw"),
     struct.pack("<III", len(bcj2_main), len(bcj2_call), len(bcj2_jump))
         + bcj2_main + bcj2_call + bcj2_jump + bcj2_rc,
+    bytes([66, 90, 104, 57, 49, 65, 89, 38, 83, 89, 171, 107, 161, 241, 0, 0,
+           2, 217, 128, 0, 16, 64, 0, 16, 0, 18, 100, 192, 16, 32, 0, 49,
+           0, 211, 77, 4, 0, 30, 163, 239, 78, 81, 162, 7, 139, 185, 34, 156,
+           40, 72, 85, 181, 208, 248, 128]),
 ]
 
 random.seed(int(os.environ.get("FUZZ_SEED", "20261112")))
@@ -227,4 +232,4 @@ PY
 rc=$?
 [ "$rc" -eq 0 ] || { echo "fuzz-newcomers: FAIL"; exit 1; }
 runs=$(cat "$T/runs" 2>/dev/null || echo "?")
-echo "fuzz-newcomers: green (control overflow caught first, then $runs mutated inputs through hxa.parse, image.decode_bng, shoco_decompress, ppmd_decompress_7z/zip, unshrink/expand/explode, deflate64_decompress and bcj2_decode under ASan+UBSan with no memory error, no UB and no hang)"
+echo "fuzz-newcomers: green (control overflow caught first, then $runs mutated inputs through hxa.parse, image.decode_bng, shoco_decompress, ppmd_decompress_7z/zip, unshrink/expand/explode, deflate64_decompress, bcj2_decode and bzip2_decompress under ASan+UBSan with no memory error, no UB and no hang)"

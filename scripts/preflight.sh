@@ -101,10 +101,10 @@ need "32-bit toolchain" "glibc-devel.i686 libgcc.i686 libatomic.i686" "the ilp32
 echo "optional -- absent only makes a lane skip:"
 pkg-config --exists sqlite3 2>/dev/null && ok=1 || ok=0
 opt "sqlite3" "sqlite-devel" "the sqlite FFI example and one docs fence skip"
-pkg-config --exists libcurl 2>/dev/null && ok=1 || ok=0
-opt "libcurl" "libcurl-devel" "core:http and its example skip"
-pkg-config --exists libpng 2>/dev/null && ok=1 || ok=0
-opt "libpng" "libpng-devel" "core:image and its example skip"
+pkg-config --exists openssl 2>/dev/null && ok=1 || ok=0
+opt "openssl" "openssl-devel" "core:crypto, core:tls, and HTTPS tests skip"
+pkg-config --exists liblzma 2>/dev/null && ok=1 || ok=0
+opt "liblzma" "xz-devel" "core:xz skips"
 command -v gdb >/dev/null 2>&1 && ok=1 || ok=0
 opt "gdb" "gdb" "the debugging.md transcript cannot run"
 command -v npx >/dev/null 2>&1 && ok=1 || ok=0

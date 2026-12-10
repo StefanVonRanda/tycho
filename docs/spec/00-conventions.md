@@ -61,7 +61,7 @@ Conformance is defined at two tiers:
   core-tier implementation MUST provide all of these.
 - **Extended tier.** Additionally the corelib packages that depend on an
   external C library via `pkg-config` (`crypto` → libcrypto, `tls` → openssl,
-  `image` → libpng, `tls` → openssl). An implementation MAY
+  `sqlite` → sqlite3, `xz` → liblzma, `gfx`/`gfxgpu` → sdl3). An implementation MAY
   omit the extended tier and still conform at the core tier; a program that
   imports an absent extended package MUST be diagnosed, not silently mis-linked.
 

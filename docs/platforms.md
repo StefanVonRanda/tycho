@@ -96,8 +96,7 @@ refuses: it requires at least 10 shims to compile, so an empty warning file
 cannot pass:
 
 ```sh
-sudo apt-get install zlib1g-dev libssl-dev libcurl4-openssl-dev \
-                     libpng-dev libsqlite3-dev pkg-config
+sudo apt-get install libssl-dev libsqlite3-dev liblzma-dev pkg-config
 ```
 
 ## Windows

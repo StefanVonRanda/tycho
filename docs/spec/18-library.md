@@ -92,11 +92,10 @@ not here.)
 
 ### 32.2 `fmath`
 
-Float-only helpers: `pi()`, `e()`; `round` (half away from zero), `trunc`,
-`lerp(a, b, t)`, `approx_eq(a, b, eps)`, `degrees`/`radians`; and a libm bridge
-through `extern fn` (`-lm` is always linked, §27.4): `sin`, `cos`, `tan`, `asin`,
-`acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `log`, `log2`, `log10`,
-`hypot`.
+Float-only helpers (pure Tycho IEEE-754 binary64 math): `pi()`, `e()`,
+`round` (half away from zero), `trunc`, `lerp(a, b, t)`, `approx_eq(a, b, eps)`,
+`degrees`/`radians`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`,
+`sinh`, `cosh`, `tanh`, `exp`, `log`, `log2`, `log10`, `hypot`.
 
 ### 32.3 `char`
 
@@ -477,8 +476,9 @@ reimplemented because real crypto must be constant-time and audited.
 
 ### 33.3 `compress`
 
-Pure-Tycho RFC 1951 DEFLATE, RFC 1952 gzip, and RFC 1950 zlib codecs (no `zlib`
-dependency), alongside optional runtime-loaded bzip2 and vendored legacy codecs.
+Pure-Tycho RFC 1951 DEFLATE, RFC 1952 gzip, RFC 1950 zlib, bzip2, Deflate64,
+PKZIP Shrink/Reduce/Implode, and PPMd7/PPMd8 codecs (no `zlib`, `libbz2`, or
+vendored C dependency).
 `compress(data) -> bytes` (gzip-compress), `decompress(data) -> Result(bytes, ZErr)`
 (inflate a gzip *or* zlib stream, including concatenated gzip members), plus
 `raw_compress(data) -> bytes` and `raw_decompress(data) -> Result(bytes, ZErr)`
@@ -498,10 +498,10 @@ across processes, wall-clock times, locales and time zones. Concretely, RFC
 1952's MTIME header field is **zero** (`tools/tycho-ar`'s reproducible archives
 rest on this). Source `corelib/compress/compress.ty`, `corelib/compress/deflate.ty`.
 
-### 33.4 `image` — libpng
+### 33.4 `image`
 
-PNG decode/encode over **libpng** ≥ 1.6 (simplified `png_image` API; `deps` →
-`libpng`). Images are 8-bit RGBA, row-major, top-to-bottom; a value-semantic
+Pure-Tycho PNG, baseline JPEG, BNG, and resize codecs (no `libpng` or external
+dependency). Images are 8-bit RGBA, row-major, top-to-bottom; a value-semantic
 `Image` struct (`width`, `height`, `pixels: bytes`). `decode(png_bytes) ->
 Result(Image, ImgErr)`, `encode(img) -> Result(bytes, ImgErr)`, `make(w, h,
 pixels) -> Image`. One `ImgErr` serves both, with six causes: `Empty` (the input
@@ -509,15 +509,15 @@ has no bytes), `NotPng` (the header did not read — wrong signature, or the dat
 stops inside the header), `Corrupt` (the header read, the pixel data did not —
 truncated or damaged), `BadDims` (encode: a width or height ≤ 0, or beyond the
 implementation's bound), `ShortPixels` (encode: fewer than `width*height*4` pixel
-bytes) and `Failed` (libpng or an allocation failed). Decode returns the first
+bytes) and `Failed` (a codec or allocation error). Decode returns the first
 three and `Failed`; encode returns the last three. **Every failure must be an
 `Err`, never an empty or zero-dimension `Ok`**, as §33.3 requires of
 `decompress`. A 0-width or 0-height image is not
 representable in PNG (IHDR rejects a zero dimension), so an `Ok` from `decode`
 always carries `width ≥ 1` and `height ≥ 1`, and an `Ok` from `encode` always
-carries a non-empty buffer; a caller may rely on both. The libpng decode handle
-is freed internally (not exposed). Source `corelib/image/image.ty`,
-`corelib/image/deps`.
+carries a non-empty buffer; a caller may rely on both. Source
+`corelib/image/image.ty`, `corelib/image/png.ty`, `corelib/image/jpeg.ty`,
+`corelib/image/bng.ty`.
 
 ### 33.5 `tls` — openssl
 

@@ -31,11 +31,11 @@ Ranked by how directly attacker-controlled data reaches hand-written C.
 
 | entry point | package | reaches |
 |---|---|---|
-| an HTTP response body | `core:http` (libcurl) | a `realloc` accumulation loop in `http_shim.c` |
+| an HTTP response body | `core:http` (pure Tycho over `core:net`/`core:tls`) | chunked transfer decoding, header parsing, redirect handling |
 | a TLS stream | `core:tls` (OpenSSL) | `tls_shim.c`, client side only |
-| a decompressed stream | `core:compress` (zlib) | an output-growth loop; reached from `tycho-ar`, `core:zip`, any gzip body |
+| a decompressed stream | `core:compress` (pure Tycho), `core:xz` (liblzma) | output ceilings; reached from `tycho-ar`, `core:zip`, gzip bodies |
 | an archive | `core:zip`, `tools/tycho-ar` | `le16`/`le32` offset arithmetic, path handling (zip-slip) |
-| a PNG | `core:image` (libpng) | size arithmetic before a `malloc` |
+| an image | `core:image`, `core:raster` (pure Tycho) | dimension/size arithmetic, PNG/JPEG/BNG/BMP/QOI/TGA decoders |
 | an HTTP request | `core:httpd`, `server/` | request-line and header parsing, connection lifetime |
 | a text document | `core:json`, `csv`, `toml`, `markdown`, `utf8` | pure Tycho, but feeds everything above |
 | a key or ciphertext | `core:crypto` (OpenSSL) | key import, AEAD, memory hygiene |
@@ -62,7 +62,7 @@ Every row understates rather than overstates. Each lane is runnable — see §5.
 | `core:http` verifies certificates | `make http-verify` | anything above the transport; the CA-override env vars are trusted input |
 | no secret survives in memory the crypto shim released | `sh scripts/crypto_hygiene.sh` — interposes `free`, scans released blocks | memory the shim never owned (OpenSSL's own allocations, the runtime's FFI copy) |
 | key-import hex decode is constant-time | same lane, under valgrind with the input marked undefined | cache-line and table-lookup side channels; everything else in the package |
-| decompression cannot run away | a 1 GiB ceiling with its own error, proved to fire at a reduced ceiling | nothing else in zlib's surface |
+| decompression cannot run away | a 1 GiB ceiling with its own error, proved to fire at a reduced ceiling | codec logic beyond the output ceiling |
 | the emitted C traps out-of-bounds indexing | probes with the true length in the message | `bytes`/`string` slices CLAMP by design (FRICTION #5) |
 | Windows undefined behaviour | `make wine-ubsan` — the fixture corpus under trap-mode UBSan | **use-after-free and heap overflow: mingw-w64 here ships no ASan** |
 | text parsers survive mutation | `scripts/fuzz_shims.sh` | seed quality is the whole game — see §4 |
