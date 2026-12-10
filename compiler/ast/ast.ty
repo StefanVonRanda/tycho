@@ -60,6 +60,7 @@ enum Expr:
     Unop(int, string, [Expr])          # - ~ not, one operand
     IsVar(int, [Expr], string, string) # subject, qualifier, variant name
     ArrLit(int, [Expr])
+    ArrRep(int, [Expr])
     MapLit(int, [Expr])                # k0, v0, k1, v1, ...
     EmptyArr(int, [Ty])                # []T, or empty for a bare untyped []
     EmptyMap(int, [Ty])                # []K: V
@@ -97,6 +98,7 @@ fn line_of(e: Expr) -> int:
         Unop(l, o, k): return l
         IsVar(l, k, q, n): return l
         ArrLit(l, k): return l
+        ArrRep(l, k): return l
         MapLit(l, k): return l
         EmptyArr(l, t): return l
         EmptyMap(l, t): return l
@@ -286,6 +288,7 @@ fn kids(e: Expr) -> [Expr]:
         Unop(l, o, k): return k
         IsVar(l, k, q, v): return k
         ArrLit(l, k): return k
+        ArrRep(l, k): return k
         MapLit(l, k): return k
         Tuple(l, k): return k
         SomeE(l, k): return k
@@ -315,6 +318,7 @@ fn with_kids(e: Expr, ks: [Expr]) -> Expr:
         Unop(l, o, k): return Unop(l, o, ks)
         IsVar(l, k, q, v): return IsVar(l, ks, q, v)
         ArrLit(l, k): return ArrLit(l, ks)
+        ArrRep(l, k): return ArrRep(l, ks)
         MapLit(l, k): return MapLit(l, ks)
         Tuple(l, k): return Tuple(l, ks)
         SomeE(l, k): return SomeE(l, ks)
@@ -365,6 +369,7 @@ fn _fp(e: Expr, d: int) -> string:
         Unop(l, op, k): return "un(" + op + _fpk(k, d - 1) + ")"
         IsVar(l, k, q, v): return "is(" + v + _fpk(k, d - 1) + ")"
         ArrLit(l, k): return "arr(" + str(len(k)) + _fpk(k, d - 1) + ")"
+        ArrRep(l, k): return "arrrep(" + _fpk(k, d - 1) + ")"
         MapLit(l, k): return "map(" + str(len(k)) + ")"
         EmptyArr(l, t): return "earr"
         EmptyMap(l, t): return "emap"

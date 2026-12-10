@@ -581,6 +581,7 @@ fn _agg_names(e: ast.Expr, out: inout [string]):
     match e:
         ast.Tuple(l, k): _agg_elems(k, &out)
         ast.ArrLit(l, k): _agg_elems(k, &out)
+        ast.ArrRep(l, k): _agg_elems(k, &out)
         ast.MapLit(l, k): _agg_elems(k, &out)
         ast.SomeE(l, k): _agg_elems(k, &out)
         ast.OkE(l, k): _agg_elems(k, &out)

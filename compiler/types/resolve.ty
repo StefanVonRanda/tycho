@@ -878,6 +878,7 @@ fn _expr(rs: inout R, bi: [string: bool], ctors: [string: bool], e: ast.Expr):
         ast.Binop(l, o, k): _exprs(&rs, bi, ctors, k)
         ast.Unop(l, o, k): _exprs(&rs, bi, ctors, k)
         ast.ArrLit(l, k): _exprs(&rs, bi, ctors, k)
+        ast.ArrRep(l, k): _exprs(&rs, bi, ctors, k)
         ast.MapLit(l, k): _exprs(&rs, bi, ctors, k)
         ast.Tuple(l, k): _exprs(&rs, bi, ctors, k)
         ast.SomeE(l, k): _exprs(&rs, bi, ctors, k)

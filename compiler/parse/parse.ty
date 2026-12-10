@@ -734,6 +734,12 @@ fn _primary_into(toks: [lex.Tok], i0: int, out: inout ast.Expr) -> int:
             i = _op(toks, i, lex.OP_RBRACK)
             out = ast.MapLit(toks[ti].line, kv)
             return i
+        if _isop(toks, i, lex.OP_SEMI):
+            cnt := ast.NullLit(0)
+            kc := _expr_into(toks, i + 1, &cnt)
+            i = _op(toks, kc, lex.OP_RBRACK)
+            out = ast.ArrRep(toks[ti].line, [first, cnt])
+            return i
         xs := []ast.Expr
         push(xs, first)
         for _isop(toks, i, lex.OP_COMMA):
@@ -2585,6 +2591,7 @@ fn _kids(e: ast.Expr) -> [ast.Expr]:
         ast.Unop(l, o, k): return k
         ast.IsVar(l, k, q, n): return k
         ast.ArrLit(l, k): return k
+        ast.ArrRep(l, k): return k
         ast.MapLit(l, k): return k
         ast.Tuple(l, k): return k
         ast.SomeE(l, k): return k

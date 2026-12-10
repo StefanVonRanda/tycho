@@ -366,8 +366,10 @@ fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes
     # literal this instance fixed. It shadows a declared const of that name.
     kept := lw.sizes
     lw.sizes = szv
+    kept_tbind := cs.tbind
     for nm in keys(szv):
         _vpush(&cs, nm, "int", false)
+        cs.tbind[nm] = str(szv[nm])
     cs.npend = 0
     cs.pendok = ""
     cs.mbind = []string: bool
@@ -384,6 +386,7 @@ fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes
             push(lw.errs, "tir: internal: re-typing " + name + " raised: " + cs.errs[k])
     cs.errs = cs.errs[0:e0]
     lw.sizes = kept
+    cs.tbind = kept_tbind
     _vrestore(&cs, m)
     out := tir.Func(name, len(pnames), -1, lw.locals, cs.ret, body_out, lw.file, line)
     cs.ret = "?"
@@ -2219,6 +2222,11 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             et := _elem_of(&cs, t)
             for x in k:
                 push(n.kids, _lw_conv(_lw_ex(&cs, &lw, x, et), et))
+            return n
+        ast.ArrRep(l2, k):
+            n := tir.node(tir.ARRAY, t, l)
+            et := _elem_of(&cs, t)
+            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[0], et), et))
             return n
         ast.MapLit(l2, k):
             a := _targs(_base(&cs, t))

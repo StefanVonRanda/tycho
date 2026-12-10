@@ -110,6 +110,9 @@ fn _ce(e: Expr, out: inout [string]):
         ArrLit(l, k):
             push(out, "e.ArrLit")
             _ces(k, &out)
+        ArrRep(l, k):
+            push(out, "e.ArrRep")
+            _ces(k, &out)
         MapLit(l, k):
             push(out, "e.MapLit")
             _ces(k, &out)

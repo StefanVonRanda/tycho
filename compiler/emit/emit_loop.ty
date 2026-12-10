@@ -719,6 +719,8 @@ fn _read_ok_e(e: ast.Expr, name: string) -> bool:
                     _: pass
             return true
         ast.Call(l, q, n, ts, args):
+            if q == name:
+                return false
             if len(q) == 0 and n == "len" and len(args) == 1:
                 match args[0]:
                     ast.Name(l2, n2): return n2 == name
@@ -892,6 +894,11 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
     pcap_active := false
     dest_start := len(cs.destvi)
     minlen_start := len(cs.el_min_a)
+    eldata_start := len(cs.el_data_k)
+    el_pend_id := []string
+    el_pend_cn := []string
+    el_pend_ty := []string
+    el_pend_pos := []int
     for i := 0; i < len(body); i += 1:
         s := body[i]
         # Keep obsolete builder versions local; only the final write escapes.
@@ -1028,6 +1035,24 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
             pcap_active = false
         if i + 1 < len(body):
             match s:
+                ast.Decl(l_dr, nm_dr, ann_dr, rhs_dr, vt_dr):
+                    if len(vt_dr) == 0 and len(rhs_dr) == 1:
+                        match rhs_dr[0]:
+                            ast.ArrRep(l_rr, k_rr):
+                                rcnt := _nonneg_const(&cs, k_rr[1])
+                                avt := _vtype(&cs, nm_dr)
+                                if rcnt > 0 and _is_arr(avt) and not _uns_b(body[i + 1:], "", nm_dr):
+                                    push(cs.el_min_a, nm_dr)
+                                    push(cs.el_min_n, rcnt)
+                                    if _elision_on() and _fuse_idx(&cs, nm_dr) < 0 and len(_vdata_of(&cs, ast.Name(0, nm_dr))) == 0:
+                                        ed_id := _fresh(&cs, "_ed")
+                                        push(cs.el_data_k, nm_dr)
+                                        push(cs.el_data_c, ed_id)
+                                        push(el_pend_id, ed_id)
+                                        push(el_pend_cn, _vcname(&cs, nm_dr))
+                                        push(el_pend_ty, avt)
+                                        push(el_pend_pos, len(out))
+                            _: pass
                 ast.IfS(l_ml, arms_ml, els_ml):
                     if len(arms_ml) == 1 and len(els_ml) == 0 and len(arms_ml[0].cond) == 1 and _always_exits_b(arms_ml[0].body) and not _has_impure_call_e(arms_ml[0].cond[0]):
                         ga := []string
@@ -1041,6 +1066,14 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
                                 if (_is_arr(avt) or avt == "string" or avt == "bytes") and not _uns_b(tail, "", anm):
                                     push(cs.el_min_a, anm)
                                     push(cs.el_min_n, gn[gi])
+                                    if _elision_on() and _fuse_idx(&cs, anm) < 0 and len(_vdata_of(&cs, ast.Name(0, anm))) == 0:
+                                        ed_id := _fresh(&cs, "_ed")
+                                        push(cs.el_data_k, anm)
+                                        push(cs.el_data_c, ed_id)
+                                        push(el_pend_id, ed_id)
+                                        push(el_pend_cn, _vcname(&cs, anm))
+                                        push(el_pend_ty, avt)
+                                        push(el_pend_pos, len(out))
                 _: pass
             pr := _presize_pair(&cs, s, body[i + 1])
             if len(pr) > 0:
@@ -1050,6 +1083,9 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
                     if len(pc) > 0:
                         push(cs.pcap, pc)
                         pcap_active = true
+    for len(cs.el_data_k) > eldata_start:
+        pop(cs.el_data_k)
+        pop(cs.el_data_c)
     for len(cs.el_min_a) > minlen_start:
         pop(cs.el_min_a)
         pop(cs.el_min_n)
@@ -1067,4 +1103,24 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
     cs.ret_loop_inner = oldinner
     cs.ret_loop_iv = oldiv
     cs.ret_loop_bound = oldbound
-    return out
+    if len(el_pend_id) == 0:
+        return out
+    res := out
+    for pi := len(el_pend_id) - 1; pi >= 0; pi -= 1:
+        ed_id := el_pend_id[pi]
+        cn := el_pend_cn[pi]
+        avt := el_pend_ty[pi]
+        pos_mk := el_pend_pos[pi]
+        after := res[pos_mk:]
+        if _hassub(after, ed_id):
+            decl := ""
+            if avt == "string" or avt == "bytes":
+                decl = ind + "const unsigned char * const " + ed_id + " = (const unsigned char *)tycho_str_data(" + cn + ");\n"
+            else:
+                is_in := len(cn) >= 2 and cn[0] == 40 and cn[1] == 42
+                if is_in and not _hassub(after, cn):
+                    decl = ind + _cty(&cs, _elem(avt)) + " * __restrict const " + ed_id + " = (" + cn + ").data;\n"
+                else:
+                    decl = ind + _cty(&cs, _elem(avt)) + " * const " + ed_id + " = (" + cn + ").data;\n"
+            res = res[0:pos_mk] + decl + after
+    return res

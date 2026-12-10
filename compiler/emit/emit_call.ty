@@ -102,6 +102,8 @@ fn _own_retains(cs: inout C, e: ast.Expr, retain: bool, out: inout [string], poi
         ast.ArrLit(l, k):
             for x in k:
                 _own_retains(&cs, x, true, &out, &poison)
+        ast.ArrRep(l, k):
+            _own_retains(&cs, k[0], true, &out, &poison)
         ast.MapLit(l, k):
             for x in k:
                 _own_retains(&cs, x, true, &out, &poison)

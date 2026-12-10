@@ -242,6 +242,7 @@ fn _fv(cs: inout C, e: ast.Expr, bs: [string], out: inout [string]):
         ast.Binop(l, o, k): _fvs(&cs, k, bs, &out)
         ast.Unop(l, o, k): _fvs(&cs, k, bs, &out)
         ast.ArrLit(l, k): _fvs(&cs, k, bs, &out)
+        ast.ArrRep(l, k): _fvs(&cs, k, bs, &out)
         ast.MapLit(l, k): _fvs(&cs, k, bs, &out)
         ast.Tuple(l, k): _fvs(&cs, k, bs, &out)
         ast.SomeE(l, k): _fvs(&cs, k, bs, &out)

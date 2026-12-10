@@ -56,7 +56,10 @@ fn _bare(es: [ast.Expr], arr: string) -> bool:
 
 fn _pass_e(e: ast.Expr, arr: string) -> bool:
     match e:
-        ast.Call(l, q, n, ts, k): return _bare(k, arr) or _pass_l(k, arr)
+        ast.Call(l, q, n, ts, k):
+            if q == arr:
+                return true
+            return _bare(k, arr) or _pass_l(k, arr)
         ast.CallVal(l, k): return _bare(k, arr) or _pass_l(k, arr)
         ast.Field(l, k, f): return _pass_l(k, arr)
         ast.TupIdx(l, k, i): return _pass_l(k, arr)
@@ -67,6 +70,7 @@ fn _pass_e(e: ast.Expr, arr: string) -> bool:
         ast.Unop(l, o, k): return _pass_l(k, arr)
         ast.IsVar(l, k, q, n): return _pass_l(k, arr)
         ast.ArrLit(l, k): return _pass_l(k, arr)
+        ast.ArrRep(l, k): return _pass_l(k, arr)
         ast.MapLit(l, k): return _pass_l(k, arr)
         ast.Tuple(l, k): return _pass_l(k, arr)
         ast.SomeE(l, k): return _pass_l(k, arr)
@@ -759,13 +763,15 @@ fn _has_impure_call_b(b: [ast.Stmt]) -> bool:
     return false
 
 fn _vdata_of(cs: inout C, base: ast.Expr) -> string:
-    if not cs.vfast_on or len(cs.vfast_dk) == 0:
-        return ""
     match base:
         ast.Name(l0, arr):
-            for i := 0; i < len(cs.vfast_dk); i += 1:
-                if cs.vfast_dk[i] == arr:
-                    return cs.vfast_dc[i]
+            if cs.vfast_on and len(cs.vfast_dk) > 0:
+                for i := 0; i < len(cs.vfast_dk); i += 1:
+                    if cs.vfast_dk[i] == arr:
+                        return cs.vfast_dc[i]
+            for i := len(cs.el_data_k) - 1; i >= 0; i -= 1:
+                if cs.el_data_k[i] == arr:
+                    return cs.el_data_c[i]
         _: pass
     return ""
 
@@ -881,7 +887,8 @@ fn _loop_ver_plan(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> 
     if not _has_impure_call_b(b):
         seen_arr := []string: bool
         for a in g_arr:
-            if not seen_arr[a] and _is_arr(_vtype(&cs, a)):
+            at := _vtype(&cs, a)
+            if not seen_arr[a] and (_is_arr(at) or at == "string" or at == "bytes"):
                 seen_arr[a] = true
                 push(arrs, a)
     return _LoopVerPlan(true, hi_c, g, iv, lin_v, lin_b, lin_s, lin_o, keys, mins, maxs, arrs)
@@ -1118,13 +1125,17 @@ fn _creads_e(e: ast.Expr, nm: string) -> int:
         ast.TupIdx(l, k, i): return _creads_l(k, nm)
         ast.Index(l, k): return _creads_l(k, nm)
         ast.Slice(l, a, b, k): return _creads_l(k, nm)
-        ast.Call(l, q, n, ts, k): return _creads_l(k, nm)
+        ast.Call(l, q, n, ts, k):
+            if q == nm:
+                return 1 + _creads_l(k, nm)
+            return _creads_l(k, nm)
         ast.CallVal(l, k): return _creads_l(k, nm)
         ast.Named(l, n, k): return _creads_l(k, nm)
         ast.Binop(l, o, k): return _creads_l(k, nm)
         ast.Unop(l, o, k): return _creads_l(k, nm)
         ast.IsVar(l, k, q, n): return _creads_l(k, nm)
         ast.ArrLit(l, k): return _creads_l(k, nm)
+        ast.ArrRep(l, k): return _creads_l(k, nm)
         ast.MapLit(l, k): return _creads_l(k, nm)
         ast.Tuple(l, k): return _creads_l(k, nm)
         ast.SomeE(l, k): return _creads_l(k, nm)
@@ -1216,6 +1227,8 @@ fn _cvreads_s(s: ast.Stmt, nm: string) -> int:
             if len(k) == 1:
                 match k[0]:
                     ast.Call(cl, cq, cn, cts, cargs):
+                        if cq == nm and (cn == "push" or cn == "reserve" or cn == "pop"):
+                            return _creads_l(cargs, nm)
                         if len(cq) == 0 and (cn == "push" or cn == "reserve" or cn == "pop") and len(cargs) >= 1:
                             match cargs[0]:
                                 ast.Name(nl, nn):
@@ -1337,8 +1350,11 @@ fn _rebuild_reads(cs: inout C, e: ast.Expr, root: string, paths: inout [string])
         ast.Binop(l, op, k): return _rebuild_list(&cs, k, root, &paths)
         ast.Unop(l, op, k): return _rebuild_list(&cs, k, root, &paths)
         ast.ArrLit(l, k): return _rebuild_list(&cs, k, root, &paths)
+        ast.ArrRep(l, k): return _rebuild_list(&cs, k, root, &paths)
         ast.Named(l, n, k): return _rebuild_list(&cs, k, root, &paths)
         ast.Call(l, q, n, ts, k):
+            if q == root:
+                return false
             return _rebuild_ctor(&cs, q, n) and _rebuild_list(&cs, k, root, &paths)
         _: return false
     return false
@@ -1902,6 +1918,7 @@ fn _rb_kids(e: ast.Expr) -> [ast.Expr]:
         ast.Unop(l, op, k): return k
         ast.IsVar(l, k, q, v): return k
         ast.ArrLit(l, k): return k
+        ast.ArrRep(l, k): return k
         ast.MapLit(l, k): return k
         ast.Tuple(l, k): return k
         ast.SomeE(l, k): return k

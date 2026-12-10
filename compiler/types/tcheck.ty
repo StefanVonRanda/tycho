@@ -1821,6 +1821,58 @@ fn _ex2_inner(cs: inout C, e: ast.Expr, want0: string) -> string:
             if _is_arr(wb) and compat(_elem_of(&cs, wb), et):
                 return wb                  # a fixed or bounded destination keeps its own kind
             return "arr(" + et + ")"
+        ast.ArrRep(l, k):
+            wb := _base(&cs, want)
+            ew := "?"
+            if _is_arr(wb):
+                ew = _elem_of(&cs, wb)
+            cnt_s := "?"
+            match k[1]:
+                ast.IntLit(l1, v1):
+                    if v1 <= 0:
+                        cs.line = l
+                        _cerr(&cs, "a fixed-size array length must be positive")
+                    elif v1 > 100000000:
+                        cs.line = l
+                        _cerr(&cs, "a fixed-size array length must be at most 100000000")
+                    cnt_s = str(v1)
+                ast.Name(l1, n1):
+                    cs.line = l
+                    if n1 in cs.tbind and _capn(cs.tbind[n1]) > 0:
+                        cnt_s = cs.tbind[n1]
+                    else:
+                        cnt_s = _fixsize(&cs, n1)
+                _:
+                    cs.line = l
+                    _cerr(&cs, "a fixed-size array length must be an integer literal or an int `const`")
+            et := _ex2(&cs, k[0], ew)
+            if et == "void":
+                _cerr(&cs, "an array element cannot be void -- this element produces no value (a call to a procedure that returns nothing?)")
+            elif ew == "?" and (k[0] is ast.NoneE):
+                cs.line = l
+                _cerr(&cs, "cannot infer the array's element type from None — put a Some(...) first")
+                return "?"
+            elif (ew == "f32" or ew == "float") and (et == "f32" or et == "float"):
+                et = ew
+            elif known(ew) and known(et) and not compat(et, ew) and not _has_tp(wb):
+                cs.line = l
+                _cerr(&cs, "element 1 of a " + _show(&cs, wb) + " array is the wrong type")
+                return wb
+            if et == "?" and ew != "?":
+                et = ew
+            _nest_aff_e(&cs, et)
+            if (_head(wb) == "fix" or _head(wb) == "vec") and len(_targs(wb)[0]) > 0 and _targs(wb)[0][0] >= 48 and
+                    _targs(wb)[0][0] <= 57 and cnt_s != "?" and cnt_s != _targs(wb)[0]:
+                cs.line = l
+                _cerr(&cs, "a fixed-size array of length " + _targs(wb)[0] + " needs " + _targs(wb)[0] + " elements, got " + cnt_s)
+                return wb
+            if _head(wb) == "bnd" and _capn(_targs(wb)[0]) >= 0 and cnt_s != "?" and _capn(cnt_s) > _capn(_targs(wb)[0]):
+                cs.line = l
+                _cerr(&cs, "a bounded[" + _targs(wb)[0] + "] holds at most " + _targs(wb)[0] + " elements, got " + cnt_s)
+                return wb
+            if _is_arr(wb) and compat(_elem_of(&cs, wb), et):
+                return wb
+            return "arr(" + et + ")"
         ast.MapLit(l, k):
             kt := "?"
             vt := "?"
@@ -4847,7 +4899,7 @@ fn check_on2(p: Program, syms: bool, tgt: string) -> C:
         cs.prefix = f.prefix
         cs.imports = f.unit.imports
         for fd in f.unit.fns:
-            if fd.is_extern or len(fd.typarams) > 0:
+            if fd.is_extern or len(fd.typarams) > 0 or len(_sig_sizeparams(fd.params, fd.ret)) > 0:
                 continue
             si := _sigidx(&cs, f.prefix + fd.name)
             if si < 0:

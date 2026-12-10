@@ -645,83 +645,421 @@ fn _write_stored(src: bytes) -> bytes:
         pos += chunk
     return to_bytes(out)
 
-fn _hash3(src: bytes, p: int) -> int:
-    v := src[p] | (src[p + 1] << 8) | (src[p + 2] << 16)
+fn _def_heap_up(heap: inout [int], weight: [int], idx: int):
+    z := idx
+    tmp := heap[z]
+    for z > 1 and weight[tmp] < weight[heap[z >> 1]]:
+        heap[z] = heap[z >> 1]
+        z = z >> 1
+    heap[z] = tmp
+
+fn _def_heap_pop(heap: inout [int], weight: [int], n_heap: inout int) -> int:
+    ret := heap[1]
+    heap[1] = heap[n_heap]
+    n_heap -= 1
+    z := 1
+    tmp := heap[1]
+    for true:
+        c := z << 1
+        if c > n_heap:
+            break
+        if c < n_heap and weight[heap[c + 1]] < weight[heap[c]]:
+            c += 1
+        if weight[tmp] < weight[heap[c]]:
+            break
+        heap[z] = heap[c]
+        z = c
+    heap[z] = tmp
+    return ret
+
+fn _def_build_lens(freqs: [int], nsym: int, max_bits: int) -> [int]:
+    lens := []int
+    for i := 0; i < nsym; i += 1:
+        push(lens, 0)
+    active := []int
+    for i := 0; i < nsym; i += 1:
+        if freqs[i] > 0:
+            push(active, i)
+    na := len(active)
+    if na == 0:
+        lens[0] = 1
+        return lens
+    if na == 1:
+        lens[active[0]] = 1
+        return lens
+    heap := []int
+    weight := []int
+    parent := []int
+    nodes := na * 2 + 4
+    for i := 0; i < nodes; i += 1:
+        push(heap, 0)
+        push(weight, 0)
+        push(parent, 0)
+    for i := 0; i < na; i += 1:
+        weight[i + 1] = freqs[active[i]] << 8
+    for true:
+        n_nodes := na
+        n_heap := 0
+        heap[0] = 0
+        weight[0] = 0
+        parent[0] = -2
+        for i := 1; i <= na; i += 1:
+            parent[i] = -1
+            n_heap += 1
+            heap[n_heap] = i
+            _def_heap_up(&heap, weight, n_heap)
+        for n_heap > 1:
+            n1 := _def_heap_pop(&heap, weight, &n_heap)
+            n2 := _def_heap_pop(&heap, weight, &n_heap)
+            n_nodes += 1
+            parent[n1] = n_nodes
+            parent[n2] = n_nodes
+            w1 := weight[n1]
+            w2 := weight[n2]
+            d1 := w1 & 255
+            d2 := w2 & 255
+            dm := d1
+            if d2 > dm:
+                dm = d2
+            weight[n_nodes] = ((w1 & (~255)) + (w2 & (~255))) | (1 + dm)
+            parent[n_nodes] = -1
+            n_heap += 1
+            heap[n_heap] = n_nodes
+            _def_heap_up(&heap, weight, n_heap)
+        too_long := false
+        for i := 1; i <= na; i += 1:
+            j := 0
+            k := i
+            for parent[k] >= 0:
+                k = parent[k]
+                j += 1
+            lens[active[i - 1]] = j
+            if j > max_bits:
+                too_long = true
+        if not too_long:
+            return lens
+        for i := 1; i <= na; i += 1:
+            w := weight[i] >> 8
+            w = 1 + (w >> 1)
+            weight[i] = w << 8
+    return lens
+
+fn _def_assign_codes(lens: [int], nsym: int) -> [int]:
+    bl_count := [0; 16]
+    for i := 0; i < nsym; i += 1:
+        l := lens[i]
+        if l > 0:
+            bl_count[l] += 1
+    next_code := [0; 16]
+    code := 0
+    for b := 1; b <= 15; b += 1:
+        code = (code + bl_count[b - 1]) << 1
+        next_code[b] = code
+    codes := []int
+    for i := 0; i < nsym; i += 1:
+        push(codes, 0)
+    for i := 0; i < nsym; i += 1:
+        l := lens[i]
+        if l > 0:
+            codes[i] = _bitrev(next_code[l], l)
+            next_code[l] += 1
+    return codes
+
+fn _flush_deflate_block(w: inout _BitW, tok_lit: [u16], tok_dist: [u16], nt: int,
+                        lfreq: [int], dfreq: [int], is_final: bool):
+    bfinal := 0
+    if is_final:
+        bfinal = 1
+    _write_bits(&w, bfinal, 1)
+
+    llens := _def_build_lens(lfreq, 286, 15)
+    dlens := _def_build_lens(dfreq, 30, 15)
+
+    hlit := 286
+    for hlit > 257 and llens[hlit - 1] == 0:
+        hlit -= 1
+    hdist := 30
+    for hdist > 1 and dlens[hdist - 1] == 0:
+        hdist -= 1
+
+    all_n := hlit + hdist
+    all_lens := []int
+    reserve(all_lens, all_n)
+    for i := 0; i < hlit; i += 1:
+        push(all_lens, llens[i])
+    for i := 0; i < hdist; i += 1:
+        push(all_lens, dlens[i])
+
+    cl_freq: [int] = [0; 19]
+    rle_sym := []int
+    rle_ex := []int
+    i := 0
+    for i < all_n:
+        v := all_lens[i]
+        run := 1
+        for i + run < all_n and all_lens[i + run] == v:
+            run += 1
+        i += run
+        if v == 0:
+            for run >= 11:
+                take := run
+                if take > 138:
+                    take = 138
+                push(rle_sym, 18)
+                push(rle_ex, take - 11)
+                cl_freq[18] += 1
+                run -= take
+            if run >= 3:
+                push(rle_sym, 17)
+                push(rle_ex, run - 3)
+                cl_freq[17] += 1
+                run = 0
+            for run > 0:
+                push(rle_sym, 0)
+                push(rle_ex, 0)
+                cl_freq[0] += 1
+                run -= 1
+        else:
+            push(rle_sym, v)
+            push(rle_ex, 0)
+            cl_freq[v] += 1
+            run -= 1
+            for run >= 3:
+                take := run
+                if take > 6:
+                    take = 6
+                push(rle_sym, 16)
+                push(rle_ex, take - 3)
+                cl_freq[16] += 1
+                run -= take
+            for run > 0:
+                push(rle_sym, v)
+                push(rle_ex, 0)
+                cl_freq[v] += 1
+                run -= 1
+
+    cl_lens := _def_build_lens(cl_freq, 19, 7)
+    hclen := 19
+    for hclen > 4 and cl_lens[_CL_ORDER[hclen - 1]] == 0:
+        hclen -= 1
+
+    dyn_bits := 14 + hclen * 3
+    for s := 0; s < 19; s += 1:
+        if cl_freq[s] > 0:
+            ex := 0
+            if s == 16:
+                ex = 2
+            elif s == 17:
+                ex = 3
+            elif s == 18:
+                ex = 7
+            dyn_bits += cl_freq[s] * (cl_lens[s] + ex)
+    fix_bits := 0
+    for s := 0; s < 286; s += 1:
+        f := lfreq[s]
+        if f > 0:
+            dyn_bits += f * llens[s]
+            fl := 8
+            if s >= 144 and s <= 255:
+                fl = 9
+            elif s >= 256 and s <= 279:
+                fl = 7
+            fix_bits += f * fl
+    for s := 0; s < 30; s += 1:
+        f := dfreq[s]
+        if f > 0:
+            dyn_bits += f * dlens[s]
+            fix_bits += f * 5
+
+    if dyn_bits < fix_bits:
+        _write_bits(&w, 2, 2)
+        _write_bits(&w, hlit - 257, 5)
+        _write_bits(&w, hdist - 1, 5)
+        _write_bits(&w, hclen - 4, 4)
+        for k := 0; k < hclen; k += 1:
+            _write_bits(&w, cl_lens[_CL_ORDER[k]], 3)
+        cl_codes := _def_assign_codes(cl_lens, 19)
+        for k := 0; k < len(rle_sym); k += 1:
+            rs := rle_sym[k]
+            _write_bits(&w, cl_codes[rs], cl_lens[rs])
+            if rs == 16:
+                _write_bits(&w, rle_ex[k], 2)
+            elif rs == 17:
+                _write_bits(&w, rle_ex[k], 3)
+            elif rs == 18:
+                _write_bits(&w, rle_ex[k], 7)
+        lcodes := _def_assign_codes(llens, 286)
+        dcodes := _def_assign_codes(dlens, 30)
+        for k := 0; k < nt; k += 1:
+            d := to_int(tok_dist[k])
+            if d == 0:
+                sym := to_int(tok_lit[k])
+                _write_bits(&w, lcodes[sym], llens[sym])
+            else:
+                mlen := to_int(tok_lit[k])
+                lc := _len_code(mlen)
+                lsym := 257 + lc
+                _write_bits(&w, lcodes[lsym], llens[lsym])
+                lex := _LEN_EXTRA[lc]
+                if lex > 0:
+                    _write_bits(&w, mlen - _LEN_BASE[lc], lex)
+                dc := _dist_code(d)
+                _write_bits(&w, dcodes[dc], dlens[dc])
+                dex := _DIST_EXTRA[dc]
+                if dex > 0:
+                    _write_bits(&w, d - _DIST_BASE[dc], dex)
+        _write_bits(&w, lcodes[256], llens[256])
+    else:
+        _write_bits(&w, 1, 2)
+        for k := 0; k < nt; k += 1:
+            d := to_int(tok_dist[k])
+            if d == 0:
+                _write_fixed_lit(&w, to_int(tok_lit[k]))
+            else:
+                mlen := to_int(tok_lit[k])
+                lc := _len_code(mlen)
+                _write_fixed_lit(&w, 257 + lc)
+                lex := _LEN_EXTRA[lc]
+                if lex > 0:
+                    _write_bits(&w, mlen - _LEN_BASE[lc], lex)
+                dc := _dist_code(d)
+                _write_bits(&w, _bitrev(dc, 5), 5)
+                dex := _DIST_EXTRA[dc]
+                if dex > 0:
+                    _write_bits(&w, d - _DIST_BASE[dc], dex)
+        _write_fixed_lit(&w, 256)
+
+fn _hash3_u8(sb: [u8], p: int) -> int:
+    v := to_int(sb[p]) | (to_int(sb[p + 1]) << 8) | (to_int(sb[p + 2]) << 16)
     return ((v * 2654435761) >> 17) & 32767
+
+fn _find_match(sb: [u8], n: int, pos: int, cand_in: int, prev: [int], max_chain: int, max_match: int, best_init: int) -> (int, int):
+    best_len := best_init
+    best_dist := 0
+    limit := pos - 32768
+    if limit < 0:
+        limit = 0
+    max_l := n - pos
+    if max_l > max_match:
+        max_l = max_match
+    if best_len >= max_l or len(prev) < 32768:
+        return (best_len, best_dist)
+    cand := cand_in
+    steps := 0
+    for cand >= limit and steps < max_chain:
+        if sb[cand + best_len] == sb[pos + best_len] and sb[cand] == sb[pos]:
+            ml := 0
+            for ml < max_l and sb[cand + ml] == sb[pos + ml]:
+                ml += 1
+            if ml >= 3 and ml > best_len:
+                best_len = ml
+                best_dist = pos - cand
+                if best_len == max_l:
+                    break
+        nxt := prev[cand & 32767]
+        if nxt >= cand:
+            break
+        cand = nxt
+        steps += 1
+    return (best_len, best_dist)
 
 fn _raw_deflate_impl(src: bytes, level: int, max_match: int) -> bytes:
     n := len(src)
     if level == 0 or n == 0:
         return _write_stored(src)
+    sb := []u8
+    reserve(sb, n)
+    push(sb, src)
     max_chain := 32
+    use_lazy := level >= 4
     if level <= 3:
         max_chain = 8
     elif level > 6:
         max_chain = 64
-    head := []int
-    prev := []int
-    reserve(head, 32768)
-    reserve(prev, 32768)
-    for i := 0; i < 32768; i += 1:
-        push(head, -1)
-        push(prev, -1)
+    head := [-1; 32768]
+    prev: [int] = [-1; 32768]
+
+    tok_cap := 32768
+    tok_lit: [u16] = [to_u16(0); 32768]
+    tok_dist: [u16] = [to_u16(0); 32768]
+    lfreq: [int] = [0; 286]
+    dfreq: [int] = [0; 30]
+
     w := _BitW([]u8, to_u64(0), 0)
-    _write_bits(&w, 1, 1)
-    _write_bits(&w, 1, 2)
+    nt := 0
     pos := 0
     for pos < n:
         best_len := 0
         best_dist := 0
         if pos + 3 <= n:
-            h := _hash3(src, pos)
-            cand := head[h]
+            h := _hash3_u8(sb, pos)
+            cand := head[h & 32767]
             prev[pos & 32767] = cand
-            head[h] = pos
-            limit := pos - 32768
-            if limit < 0:
-                limit = 0
-            max_l := n - pos
-            if max_l > max_match:
-                max_l = max_match
-            steps := 0
-            for cand >= limit and steps < max_chain:
-                if src[cand + best_len] == src[pos + best_len] and src[cand] == src[pos]:
-                    ml := 0
-                    for ml < max_l and src[cand + ml] == src[pos + ml]:
-                        ml += 1
-                    if ml >= 3 and ml > best_len:
-                        best_len = ml
-                        best_dist = pos - cand
-                        if best_len == max_l:
-                            break
-                nxt := prev[cand & 32767]
-                if nxt >= cand:
-                    break
-                cand = nxt
-                steps += 1
+            head[h & 32767] = pos
+            bl, bd := _find_match(sb, n, pos, cand, prev, max_chain, max_match, 0)
+            best_len = bl
+            best_dist = bd
+            if use_lazy and best_len >= 3 and best_len < 32 and pos + 4 <= n:
+                p1 := pos + 1
+                h1 := _hash3_u8(sb, p1)
+                c1 := head[h1 & 32767]
+                prev[p1 & 32767] = c1
+                head[h1 & 32767] = p1
+                bl2, bd2 := _find_match(sb, n, p1, c1, prev, max_chain >> 1, max_match, best_len)
+                if bl2 > best_len + 1:
+                    # Emit current byte as literal and take the better match at pos + 1.
+                    b0 := to_int(sb[pos])
+                    tok_lit[nt & 32767] = to_u16(b0)
+                    tok_dist[nt & 32767] = to_u16(0)
+                    lfreq[b0 & 255] += 1
+                    nt += 1
+                    pos = p1
+                    best_len = bl2
+                    best_dist = bd2
+                    if nt >= tok_cap:
+                        lfreq[256] = 1
+                        _flush_deflate_block(&w, tok_lit, tok_dist, nt, lfreq, dfreq, false)
+                        nt = 0
+                        for k := 0; k < 286; k += 1:
+                            lfreq[k] = 0
+                        for k := 0; k < 30; k += 1:
+                            dfreq[k] = 0
         if best_len >= 3:
-            lc := _len_code(best_len)
-            _write_fixed_lit(&w, 257 + lc)
-            lex := _LEN_EXTRA[lc]
-            if lex > 0:
-                _write_bits(&w, best_len - _LEN_BASE[lc], lex)
-            dc := _dist_code(best_dist)
-            _write_bits(&w, _bitrev(dc, 5), 5)
-            dex := _DIST_EXTRA[dc]
-            if dex > 0:
-                _write_bits(&w, best_dist - _DIST_BASE[dc], dex)
+            tok_lit[nt & 32767] = to_u16(best_len)
+            tok_dist[nt & 32767] = to_u16(best_dist)
+            lfreq[257 + _len_code(best_len)] += 1
+            dfreq[_dist_code(best_dist)] += 1
+            nt += 1
             end_p := pos + best_len
             p := pos + 1
+            if use_lazy and best_len < 32 and p < end_p and p + 3 <= n:
+                # pos + 1 was already inserted during lazy lookahead when not taken.
+                p = pos + 1
             for p < end_p and p + 3 <= n:
-                h2 := _hash3(src, p)
-                prev[p & 32767] = head[h2]
-                head[h2] = p
+                h2 := _hash3_u8(sb, p)
+                if head[h2 & 32767] != p:
+                    prev[p & 32767] = head[h2 & 32767]
+                    head[h2 & 32767] = p
                 p += 1
             pos = end_p
         else:
-            _write_fixed_lit(&w, src[pos])
+            b0 := to_int(sb[pos])
+            tok_lit[nt & 32767] = to_u16(b0)
+            tok_dist[nt & 32767] = to_u16(0)
+            lfreq[b0 & 255] += 1
+            nt += 1
             pos += 1
-    _write_fixed_lit(&w, 256)
+        if nt >= tok_cap and pos < n:
+            lfreq[256] = 1
+            _flush_deflate_block(&w, tok_lit, tok_dist, nt, lfreq, dfreq, false)
+            nt = 0
+            for k := 0; k < 286; k += 1:
+                lfreq[k] = 0
+            for k := 0; k < 30; k += 1:
+                dfreq[k] = 0
+
+    lfreq[256] = 1
+    _flush_deflate_block(&w, tok_lit, tok_dist, nt, lfreq, dfreq, true)
     _flush_bits(&w)
     # Fall back to stored blocks if incompressible data expanded past stored overhead.
     stored_sz := n + ((n + 65534) / 65535) * 5

@@ -245,6 +245,7 @@ fn _ref_e(e: ast.Expr, m: inout [string: bool]):
         ast.Unop(l, o, k): _ref_es(k, &m)
         ast.IsVar(l, k, q, n): _ref_es(k, &m)
         ast.ArrLit(l, k): _ref_es(k, &m)
+        ast.ArrRep(l, k): _ref_es(k, &m)
         ast.MapLit(l, k): _ref_es(k, &m)
         ast.Tuple(l, k): _ref_es(k, &m)
         ast.SomeE(l, k): _ref_es(k, &m)

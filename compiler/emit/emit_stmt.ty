@@ -903,9 +903,13 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 vdc := []string
                 for an in vp.arrs:
                     if _fuse_idx(&cs, an) < 0:
-                        et_v := _elem(_vtype(&cs, an))
+                        at_v := _vtype(&cs, an)
                         vid := _fresh(&cs, "_vd")
-                        vd_decl = vd_decl + ind + "        " + _cty(&cs, et_v) + " *" + vid + " = (" + _vcname(&cs, an) + ").data;\n"
+                        if at_v == "string" or at_v == "bytes":
+                            vd_decl = vd_decl + ind + "        const unsigned char *" + vid + " = (const unsigned char *)tycho_str_data(" + _vcname(&cs, an) + ");\n"
+                        else:
+                            et_v := _elem(at_v)
+                            vd_decl = vd_decl + ind + "        " + _cty(&cs, et_v) + " *" + vid + " = (" + _vcname(&cs, an) + ").data;\n"
                         push(vdk, an)
                         push(vdc, vid)
                 cs.vfast_dk = vdk
@@ -971,10 +975,29 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                     ind + "    }\n" + fc3 + clos3 + ind + "}\n"
                 _restore(&cs, m)
                 return out
+            ed3 := ""
+            ed3_id := ""
+            if len(ea3) > 0 and _elision_on() and _fuse_idx(&cs, ea3) < 0 and len(_vdata_of(&cs, ast.Name(0, ea3))) == 0:
+                at3 := _vtype(&cs, ea3)
+                if at3 == "string" or at3 == "bytes":
+                    ed3_id = _fresh(&cs, "_ed")
+                    ed3 = ind + "    const unsigned char * const " + ed3_id + " = (const unsigned char *)tycho_str_data(" + _vcname(&cs, ea3) + ");\n"
+                    push(cs.el_data_k, ea3)
+                    push(cs.el_data_c, ed3_id)
+                elif _is_arr(at3):
+                    ed3_id = _fresh(&cs, "_ed")
+                    ed3 = ind + "    " + _cty(&cs, _elem(at3)) + " * const " + ed3_id + " = (" + _vcname(&cs, ea3) + ").data;\n"
+                    push(cs.el_data_k, ea3)
+                    push(cs.el_data_c, ed3_id)
             bd3 := _block_projection(&cs, b, ind + "            ", projected_loop, cs.ret_loop_inner)
             if projected_loop:
                 cs.ret_placed = true
             post := _stmt(&cs, ip[1], ind + "        ")
+            if len(ed3_id) > 0:
+                pop(cs.el_data_k)
+                pop(cs.el_data_c)
+                if not _hassub(bd3, ed3_id):
+                    ed3 = ""
             if len(ea3) > 0:
                 pop(cs.elv)
                 pop(cs.ela)
@@ -1007,7 +1030,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 bd3 = _replace(bd3, "arena_free(&" + id3 + "); ", "")
                 post = _replace(post, "arena_free(&" + id3 + "); ", "")
             fc3 := _fuse_close(&cs, fn3, ind + "    ")
-            out := ind + "{\n" + ind + "    " + _trim_nl(init) + open3 + fo3 +
+            out := ind + "{\n" + ind + "    " + _trim_nl(init) + open3 + fo3 + ed3 +
                 _unroll_hint(&cs, ind, b) + ind + "    while (" + cc + ") {\n" + res3 +
                 ind + "        {\n" + bd3 + ind + "        }\n" + lab3 + post +
                 ind + "    }\n" + fc3 + clos3 + ind + "}\n"
@@ -1323,6 +1346,8 @@ fn _mut_e(e: ast.Expr, nm: string) -> bool:
             # every node, and so did every analysis written on top of one. The
             # two fixtures that made the conservative form look necessary were
             # the assignment-arena bug in 8fc08efc, not a mutation missed here.
+            if q == nm and n != "len":
+                return true
             if len(q) == 0 and len(k) > 0 and (n == "push" or n == "pop" or n == "reserve"):
                 if _mroot(k[0]) == nm:
                     return true
@@ -1337,6 +1362,7 @@ fn _mut_e(e: ast.Expr, nm: string) -> bool:
         ast.Unop(l, o, k): return _mut_es(k, nm)
         ast.IsVar(l, k, q, n): return _mut_es(k, nm)
         ast.ArrLit(l, k): return _mut_es(k, nm)
+        ast.ArrRep(l, k): return _mut_es(k, nm)
         ast.MapLit(l, k): return _mut_es(k, nm)
         ast.Tuple(l, k): return _mut_es(k, nm)
         ast.SomeE(l, k): return _mut_es(k, nm)

@@ -376,6 +376,9 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
             ic, it := _ex(&cs, k[1])
             if rt == "string" or rt == "bytes":
                 if _in_range(&cs, k[0], k[1]):
+                    vd := _vdata_of(&cs, k[0])
+                    if len(vd) > 0:
+                        return ("((tycho_int)" + vd + "[" + ic + "])", "int")
                     return ("((tycho_int)(unsigned char)tycho_str_data(" + rc + ")[" + ic + "])", "int")
                 return ("tycho_str_get(" + rc + ", " + ic + ")", "int")
             if _is_soa(rt):
@@ -511,6 +514,8 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
             return _call(&cs, l, q, n, tas, args)
         ast.ArrLit(l, k):
             return _arrlit(&cs, k)
+        ast.ArrRep(l, k):
+            return _arrrep(&cs, k)
         ast.EmptyArr(l, ts):
             et := ""
             if len(ts) == 0 and _is_map(cs.want):
@@ -1385,6 +1390,101 @@ fn _arrlit(cs: inout C, k: [ast.Expr]) -> (string, string):
     push(pieces2, v + ".len = " + str(len(k)) + "L; " + v + "; })")
     cs.want = sw
     return (_join_code(pieces2), "[" + et + "]")
+
+fn _is_zero_init(e: ast.Expr) -> bool:
+    match e:
+        ast.IntLit(l, v): return v == 0
+        ast.FloatLit(l, f): return f == 0.0
+        ast.BoolLit(l, b): return not b
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and len(ts) == 0 and len(args) == 1:
+                if n == "to_u8" or n == "to_u16" or n == "to_u32" or n == "to_u64" or
+                        n == "to_i8" or n == "to_i16" or n == "to_i32" or n == "to_i64" or
+                        n == "to_f32" or n == "to_float" or n == "to_int":
+                    return _is_zero_init(args[0])
+        _: pass
+    return false
+
+# A `$N` size parameter as a repeat count: emit registers it as an int const
+# whose code is the argument's own length (`((xs).len)`), so the count is that
+# whole parenthesised expression, never a literal.
+fn _size_count(cs: inout C, e: ast.Expr) -> string:
+    match e:
+        ast.Name(l, n):
+            ci := _cidx(&cs, n)
+            if ci >= 0 and cs.ctypes[ci] == "int":
+                code := cs.ccode[ci]
+                if len(code) > 8 and code[0] == 40 and code[1] == 40 and strings.ends_with(code, ".len)"):
+                    inner := code[2:len(code) - 6]
+                    for i := 0; i < len(cs.vnames); i += 1:
+                        if cs.vcn[i] == inner:
+                            return code
+        _: pass
+    return ""
+
+fn _arrrep(cs: inout C, k: [ast.Expr]) -> (string, string):
+    cnt := _nonneg_const(&cs, k[1])
+    if cnt > 100000000:
+        _bad("array repeat count must be at most 100000000")
+    cnts := ""
+    sfx_l := "LL"
+    sfx_u := "ULL"
+    sfx_p := "L"
+    if cnt > 0:
+        cnts = str(cnt)
+    else:
+        cnts = _size_count(&cs, k[1])
+        if len(cnts) == 0:
+            _bad("array repeat count must be positive")
+        sfx_l = ""
+        sfx_u = ""
+        sfx_p = ""
+    sw := cs.want
+    if _is_vec(sw):
+        et := _velem(&cs, sw)
+        cs.want = et
+        c0, et0 := _ex(&cs, k[0])
+        cs.want = sw
+        ct := _cty(&cs, sw)
+        if _is_zero_init(k[0]):
+            return ("((" + ct + "){{0}})", sw)
+        v := _fresh(&cs, "_v")
+        rv := _fresh(&cs, "_rv")
+        ri := _fresh(&cs, "_ri")
+        ect := _cty(&cs, et)
+        val_c := c0
+        if et0 != et:
+            val_c = "((" + ect + ")(" + c0 + "))"
+        return ("({ " + ct + " " + v + "; " + ect + " " + rv + " = " + val_c +
+            "; for (tycho_int " + ri + " = 0; " + ri + " < " + cnts + sfx_l + "; " + ri + "++) " +
+            v + ".v[" + ri + "] = " + rv + "; " + v + "; })", sw)
+    et := ""
+    if _is_arr(sw):
+        et = _elem(sw)
+        cs.want = et
+    c0, et0 := _ex(&cs, k[0])
+    if len(et) == 0:
+        et = et0
+    cs.want = sw
+    ct := _cty(&cs, "[" + et + "]")
+    ect := _cty(&cs, et)
+    v := _fresh(&cs, "_l")
+    if _is_zero_init(k[0]) and not _heap(&cs, et):
+        return ("({ " + ct + " " + v + "; " + v + ".data = (" + ect + " *)arena_alloc_zero(" +
+            cs.arena + ", (size_t)" + cnts + sfx_u + " * sizeof(" + ect + ")); " +
+            v + ".len = " + cnts + sfx_l + "; " + v + ".cap = " + cnts + sfx_l + "; " + v + "; })", "[" + et + "]")
+    rv := _fresh(&cs, "_rv")
+    ri := _fresh(&cs, "_ri")
+    val_c := c0
+    if et0 != et and not _heap(&cs, et):
+        val_c = "((" + ect + ")(" + c0 + "))"
+    fill := rv
+    if _heap(&cs, et):
+        fill = _copy(&cs, rv, et, cs.arena)
+    return ("({ " + ct + " " + v + " = " + _arrf(&cs, et, "_with_cap") + "(" + cs.arena + ", " +
+        cnts + sfx_p + "); " + ect + " " + rv + " = " + val_c + "; for (tycho_int " + ri +
+        " = 0; " + ri + " < " + cnts + sfx_l + "; " + ri + "++) " + v + ".data[" + ri + "] = " +
+        fill + "; " + v + ".len = " + cnts + sfx_p + "; " + v + "; })", "[" + et + "]")
 
 fn _maplit(cs: inout C, k: [ast.Expr]) -> (string, string):
     if len(k) < 2:

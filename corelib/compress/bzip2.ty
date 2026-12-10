@@ -152,9 +152,7 @@ fn _bz_build_dec_table(lens: [int], t: int, alpha_size: int,
                        perm: inout [int], fast: inout [u16]) -> bool:
     mn := 21
     mx := 0
-    bl_count := []int
-    for i := 0; i < 21; i += 1:
-        push(bl_count, 0)
+    bl_count := [0; 21]
     loff := t * 258
     for s := 0; s < alpha_size; s += 1:
         l := lens[loff + s]
@@ -333,23 +331,17 @@ fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout
     perm := []int
     for i := 0; i < n_groups * 258; i += 1:
         push(perm, 0)
-    fast := []u16
-    for i := 0; i < 4096; i += 1:
-        push(fast, to_u16(0))
+    fast: [u16] = [to_u16(0); 4096]
 
     for t := 0; t < n_groups; t += 1:
         if not _bz_build_dec_table(lens, t, alpha_size, &min_lens, &max_lens, &limit, &base, &perm, &fast):
             return (ZD_CORRUPT, to_u32(0))
 
-    mtf := []u8
-    for i := 0; i < 256; i += 1:
-        push(mtf, to_u8(0))
+    mtf := [to_u8(0); 256]
     for i := 0; i < n_in_use; i += 1:
         mtf[i] = to_u8(seq_to_unseq[i])
-    unzftab := []int
-    for i := 0; i < 256; i += 1:
-        push(unzftab, 0)
-    if len(fast) < 4096 or len(mtf) < 256 or len(unzftab) < 256:
+    unzftab := [0; 256]
+    if len(fast) < 4096:
         return (ZD_CORRUPT, to_u32(0))
 
     tt := []u32
@@ -798,10 +790,8 @@ fn _bz_sais_i32(s: [i32], n: int, k: int) -> [i32]:
     return sa
 
 fn _bz_induce_u8(s: [u8], n: int, is_s: [u8], bcnt: [int], sa: inout [i32]):
-    bptr := []int
-    for c := 0; c < 256; c += 1:
-        push(bptr, 0)
-    if len(bptr) < 256 or len(bcnt) < 256:
+    bptr := [0; 256]
+    if len(bcnt) < 256:
         return
     acc := 1
     for c := 0; c < 256; c += 1:
@@ -859,14 +849,8 @@ fn _bz_sais_u8(s: [u8], n: int) -> [i32]:
         elif a == b:
             is_s[i] = is_s[i + 1]
 
-    bcnt := []int
-    for c := 0; c < 256; c += 1:
-        push(bcnt, 0)
-    bptr := []int
-    for c := 0; c < 256; c += 1:
-        push(bptr, 0)
-    if len(bcnt) < 256 or len(bptr) < 256:
-        return sa
+    bcnt: [int] = [0; 256]
+    bptr := [0; 256]
     for i := 0; i < n; i += 1:
         cb := s[i]
         bcnt[to_int(cb)] += 1
@@ -1128,14 +1112,10 @@ fn _bz_encode_block(w: inout _BzBitW, blk: [u8], block_crc: u32):
     _bz_write_bits(&w, orig_ptr, 24)
 
     # Symbol map.
-    in_use := []bool
-    for i := 0; i < 256; i += 1:
-        push(in_use, false)
+    in_use := [false; 256]
     for i := 0; i < len(bwt); i += 1:
         in_use[to_int(bwt[i])] = true
-    unseq_to_seq := []int
-    for i := 0; i < 256; i += 1:
-        push(unseq_to_seq, 0)
+    unseq_to_seq := [0; 256]
     n_in_use := 0
     for i := 0; i < 256; i += 1:
         if in_use[i]:

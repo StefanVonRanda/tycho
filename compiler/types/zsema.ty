@@ -1748,6 +1748,7 @@ fn _count_e(e: ast.Expr, m: inout [string: int]):
         ast.Unop(l, o, k): _count_es(k, &m)
         ast.IsVar(l, k, q, n): _count_es(k, &m)
         ast.ArrLit(l, k): _count_es(k, &m)
+        ast.ArrRep(l, k): _count_es(k, &m)
         ast.MapLit(l, k): _count_es(k, &m)
         ast.Tuple(l, k): _count_es(k, &m)
         ast.SomeE(l, k): _count_es(k, &m)

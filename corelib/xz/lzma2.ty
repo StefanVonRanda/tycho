@@ -89,15 +89,9 @@ fn _xz_crc64_u8(b: [u8]) -> u64:
     return c ^ ones
 
 fn _xz_crc64(data: bytes) -> u64:
-    n := len(data)
-    if n >= 1024:
-        buf := []u8
-        reserve(buf, n)
-        push(buf, data)
-        return _xz_crc64_u8(buf)
     ones := (to_u64(0xFFFFFFFF) << 32) | to_u64(0xFFFFFFFF)
     c := ones
-    for i := 0; i < n; i += 1:
+    for i := 0; i < len(data); i += 1:
         x := to_int(c) ^ data[i]
         c = ((to_u64(_XZ_CRC64_HI[x & 255]) << 32) | to_u64(_XZ_CRC64_LO[x & 255])) ^ (c >> 8)
     return c ^ ones
