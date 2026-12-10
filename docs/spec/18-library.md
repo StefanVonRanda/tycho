@@ -451,14 +451,17 @@ library (§31.3). A conforming implementation **MAY** omit any of them; a progra
 importing an absent one **MUST** be diagnosed (§31.2). Every value still crosses
 the FFI boundary into the caller's arena (§31.1).
 
-### 33.1 `http` — libcurl
+### 33.1 `http`
 
-An HTTP(S) client over **libcurl** (`deps` → `libcurl`). `get(url) -> ptr` /
-`post(url, body, content_type) -> ptr` return an opaque, **C-owned** response
-handle (or null on transport failure; `ok`/`is_null`); `status(r)`, `body(r)`
-(arena-copied), `release(r)`. Convenience `get_body(url)` / `get_status(url)` do
-the request and free the handle. The arena-copied body truncates at an interior
-`0x00` (text APIs).
+A pure-Tycho HTTP/1.1 client over `core:net` and `core:tls` (`http://` and
+`https://` only; no `libcurl`). `get(url) -> Response` /
+`post(url, body, content_type) -> Response` /
+`post_bytes(url, body, content_type) -> Response` return a value `Response`
+(arena-managed; check with `ok(r)`), with `status(r)`, `body(r)`,
+`body_bytes(r)`, and `release(r)` (no-op for source compatibility). Convenience
+`get_body(url)` / `get_status(url)` perform the request and return the body or
+status directly. Follows up to 10 `http`/`https` redirects and decodes chunked
+transfer encoding.
 
 ### 33.2 `crypto` — libcrypto (OpenSSL)
 

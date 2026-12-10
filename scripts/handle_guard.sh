@@ -1,6 +1,6 @@
 set -eu
 
-# Handle-guard lane: core:crypto, core:tls, core:http and core:image hand a bare
+# Handle-guard lane: core:crypto, core:tls and core:image hand a bare
 # `ptr` to Tycho. A `ptr` is NOT affine, so the compiler cannot see a second free
 # -- before this guard a double free was a SIGSEGV (rc 139) and a use-after-free
 # read freed memory and returned it (rc 0, a garbage length). Both are run-time
@@ -202,46 +202,7 @@ else
     skipped="$skipped image(missing: libpng)"
 fi
 
-# ============================= core:http =============================
-if pkg-config --exists libcurl 2>/dev/null; then
-    echo "core:http"
-    hport=$(free_port)
-    echo hi > "$T/www.txt"
-    ( cd "$T" && exec python3 -m http.server "$hport" --bind 127.0.0.1 ) >/dev/null 2>&1 &
-    httpsrv=$!
-    if wait_port "$hport"; then
-        mkdir -p "$T/p-http"
-        cat > "$T/p-http/main.ty" <<EOF
-package main
-import "core:http"
-
-fn main():
-    mode := args()[1]
-    r := http.get("http://127.0.0.1:$hport/www.txt")
-    if is_null(r):
-        println("no server")
-        return
-    println("status " + str(http.status(r)))
-    http.release(r)
-    if mode == "df":
-        http.release(r)
-    if mode == "uaf":
-        println("status " + str(http.status(r)))
-    println("survived")
-EOF
-        ./tychoc "$T/p-http/main.ty" -o "$T/http" >"$T/b" 2>&1 || { say_fail "http: probe did not build"; sed 's/^/        /' "$T/b"; }
-        if [ -x "$T/http" ]; then
-            run_leg "http [ok]"  "$T/http" ok  0 -                                            "survived"
-            run_leg "http [df]"  "$T/http" df  1 "tycho: double free of http response handle"  "status 200"
-            run_leg "http [uaf]" "$T/http" uaf 1 "tycho: http response handle used after free" "status 200"
-            controls http "$T/p-http" "status 200" "tycho: double free of http response handle"
-        fi
-    else
-        skipped="$skipped http(the test server never came up)"
-    fi
-else
-    skipped="$skipped http(missing: libcurl)"
-fi
+# core:http returns a pure-Tycho value struct (no C ptr handle to double-free/UAF).
 
 # ============================== core:tls =============================
 if pkg-config --exists openssl 2>/dev/null && OPENSSL=$(ossl_cli); then

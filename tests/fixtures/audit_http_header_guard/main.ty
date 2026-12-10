@@ -13,8 +13,8 @@ fn main():
         long_type += "x"
     long_string := http.post(url, "x", long_type)
     long_bytes := http.post_bytes(url, to_bytes("x"), long_type)
-    println("clean=" + clean_body + " blocked=" + str(is_null(bad_string)) + " bytes_blocked=" + str(is_null(bad_bytes)) +
-        " long_blocked=" + str(is_null(long_string)) + " long_bytes_blocked=" + str(is_null(long_bytes)))
+    println("clean=" + clean_body + " blocked=" + str(not http.ok(bad_string)) + " bytes_blocked=" + str(not http.ok(bad_bytes)) +
+        " long_blocked=" + str(not http.ok(long_string)) + " long_bytes_blocked=" + str(not http.ok(long_bytes)))
     http.release(clean)
     http.release(bad_string)
     http.release(bad_bytes)

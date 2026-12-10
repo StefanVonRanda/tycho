@@ -422,17 +422,14 @@ expression-bodied; pass a named function where you need a multi-line body.
   or −1), `group(re, s, n)` (substring), `groups(re, s)` (all groups as `[string]`).
   `release` frees the C-owned handle — the compiled pattern is C-malloc'd, **not**
   caller-managed, so call it when done.
-- **`http`** — an HTTP(S) client over **libcurl**, and the first module to
-  declare an [external dependency](#external-dependencies-c-shim-deps) (`corelib/http/deps`
-  → `libcurl`). `get(url) -> ptr` / `post(url, body, content_type) -> ptr` return an opaque
-  response handle, or null on a transport failure (`ok`/`is_null`). `status(r)` (e.g. 200),
-  `body(r)` (arena-copied), `release(r)` (the handle is C-owned). Convenience: `get_body(url)`
-  / `get_status(url)` do the request and free the handle. The body is arena-copied via the
-  FFI string-return, so a binary body with interior `0x00` truncates — `body(r)` is for text
-  APIs; `body_bytes(r)` is the binary-safe sibling (interior NULs preserved).
-  `post(url, body, content_type)` takes a `string` body and stops at the first interior
-  `0x00`; `post_bytes(url, body, content_type)` is its binary-safe sibling, taking
-  `bytes` and sending the whole length. Tests are skipped where libcurl is absent.
+- **`http`** — a pure-Tycho HTTP/1.1 client over `core:net` and `core:tls`
+  (`http://` and `https://` only; no `libcurl`). `get(url) -> Response` /
+  `post(url, body, content_type) -> Response` /
+  `post_bytes(url, body, content_type) -> Response` return an arena-managed
+  `Response` (`ok(r)`, `status(r)`, `body(r)`, `body_bytes(r)`, `release(r)`).
+  Convenience: `get_body(url)` / `get_status(url)`. Follows up to 10 redirects
+  and decodes chunked transfer encoding. `post` and `post_bytes` send the full
+  byte length including interior NULs.
 - **`textmatch`** — Lua-style patterns translated to POSIX ERE over `core:regex`.
   `find(s, pattern, init) -> Option((start, end))`, `matches(s, pattern)`,
   `gmatch(s, pattern) -> [string]`, and `gsub(s, pattern, replacement)` with
@@ -1140,7 +1137,7 @@ automatically — no `--shim` needed for a corelib package.
 ### Freeing a shim handle
 
 A `ptr` handle is not affine, so nothing in the type system stops a caller freeing one
-twice or reading one after free. `core:crypto`, `core:tls` and `core:http` guard that at
+twice or reading one after free. `core:crypto` and `core:tls` guard that at
 run time by keeping the handle's own header: the payload is released on free, so a second
 free or a later use aborts by name (for example `tycho: double free of crypto key
 handle`) rather than reading freed memory. The kept header is never reused for a new
@@ -1158,12 +1155,12 @@ decoded image.
 A shim that needs a system library beyond libc — one with headers to find and a link
 flag that **varies by platform** — declares it in a `corelib/<module>/deps` manifest:
 pkg-config package names, one per line (`#` comments and blank lines ignored). For
-example `corelib/http/deps` is just `libcurl`.
+example `corelib/tls/deps` is `openssl`.
 
-The `deps`-backed modules are `http` (libcurl), `crypto` (libcrypto), `gfx` (sdl3),
+The `deps`-backed modules are `crypto` (libcrypto), `gfx` (sdl3),
 `gfxgpu` (sdl3, sdl3-shadercross), `sqlite` (sqlite3), `x509` (openssl), all documented
-above, and `compress`, `xz`, `image` and `tls` below. (`net`, `nbio`, `signal` and
-`regex` carry a `deps` file only for a Windows link flag.)
+above, and `compress`, `xz`, `image` and `tls` below. (`net`, `nbio` and `signal`
+carry a `deps` file only for a Windows link flag.)
 
 - **`lz4`** — a pure LZ4 block codec, no external library and no `deps`. `compress(src)` is
   greedy and emits a valid block; `decompress(src, out_len)` needs the original

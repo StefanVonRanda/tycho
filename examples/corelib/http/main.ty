@@ -1,5 +1,4 @@
-# Example: core:http -- an HTTP client over libcurl (skipped where libcurl is
-# absent). A real request looks like:
+# Example: core:http -- pure-Tycho HTTP/1.1 client over core:net and core:tls.
 #
 #     r := http.get("https://example.com")
 #     if http.ok(r):

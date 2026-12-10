@@ -18,7 +18,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 OPENSSL=$(ossl_cli) || { echo "http-verify: SKIPPED (no openssl cli whose s_server takes -naccept -- macOS ships LibreSSL under that name)"; exit 0; }
-pkg-config --exists libcurl 2>/dev/null || { echo "http-verify: SKIPPED (no libcurl to build against)"; exit 0; }
+pkg-config --exists openssl 2>/dev/null || { echo "http-verify: SKIPPED (no openssl to build against)"; exit 0; }
 [ -x ./tychoc ] || make tychoc >/dev/null
 
 # --- a CA and a leaf for "localhost", neither of them trusted by this box ----
@@ -187,16 +187,12 @@ say "[5] the SAME 7 bytes with a NUL at offset 2" "$n5"
 [ "$n5" = 7 ] || { echo "  TRUNCATED: the body was cut at the NUL -- curl was not told the length."; fail=1; }
 
 # --- [C] the control: [1] must be refusing because verification runs ----------
-# Built against a COPY, so the tree is never in the unverified state. Both
-# options go off together: VERIFYPEER alone still leaves the hostname check
-# refusing this chain, and the control would look like a working [1].
+# Built against a COPY, so the tree is never in the unverified state.
 cp -R corelib "$T/corelib-nv"
-# `sed -i` with no suffix is GNU-only: BSD sed reads the next argument as the
-# backup extension and then fails on the filename as a script.
-sed 's|curl_easy_setopt(c, CURLOPT_USERAGENT|curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);\n    curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);\n    curl_easy_setopt(c, CURLOPT_USERAGENT|' \
-    "$T/corelib-nv/http/http_shim.c" > "$T/http_shim.patched" \
-    && mv "$T/http_shim.patched" "$T/corelib-nv/http/http_shim.c"
-grep -q SSL_VERIFYPEER "$T/corelib-nv/http/http_shim.c" || {
+sed 's|SSL_VERIFY_PEER|SSL_VERIFY_NONE|; s|X509_VERIFY_PARAM_set1_host|// X509_VERIFY_PARAM_set1_host|' \
+    "$T/corelib-nv/tls/tls_shim.c" > "$T/tls_shim.patched" \
+    && mv "$T/tls_shim.patched" "$T/corelib-nv/tls/tls_shim.c"
+grep -q SSL_VERIFY_NONE "$T/corelib-nv/tls/tls_shim.c" || {
     echo "http-verify: FAILED (the control patch did not apply -- it would score nothing)"; exit 1; }
 mkdir -p "$T/pc"
 cp "$T/p/main.ty" "$T/pc/main.ty"

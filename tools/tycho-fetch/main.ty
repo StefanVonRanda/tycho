@@ -47,7 +47,7 @@ fn main():
     _ := io.remove(arch)
     println("  vendored " + name + " -> " + dest)
 
-# `corelib/http/http_shim.c@CURLOPT_PROTOCOLS_STR` pins curl to http,https --
+# `corelib/http/http.ty` pins URLs to http/https --
 # http.get("file:///etc/passwd") used to return the file. Reading a tarball off
 # local disk is not an HTTP operation, so --local goes straight to core:io and
 # never builds a URL. That is the only scheme this tool ever wanted beyond

@@ -60,7 +60,7 @@ Conformance is defined at two tiers:
   packages that are pure Tycho or depend only on the C standard library. A
   core-tier implementation MUST provide all of these.
 - **Extended tier.** Additionally the corelib packages that depend on an
-  external C library via `pkg-config` (`http` → libcurl, `crypto` → libcrypto,
+  external C library via `pkg-config` (`crypto` → libcrypto, `tls` → openssl,
   `compress` → zlib, `image` → libpng, `tls` → openssl). An implementation MAY
   omit the extended tier and still conform at the core tier; a program that
   imports an absent extended package MUST be diagnosed, not silently mis-linked.

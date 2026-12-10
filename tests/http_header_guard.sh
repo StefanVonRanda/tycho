@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "http-header-guard: python3 required"; exit 1; }
-pkg-config --exists libcurl || { echo "http-header-guard: libcurl development files required"; exit 1; }
+pkg-config --exists openssl || { echo "http-header-guard: openssl development files required"; exit 1; }
 tmp=$(mktemp -d)
 trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$tmp"' EXIT HUP INT TERM
 cat >"$tmp/server.py" <<'PY'
