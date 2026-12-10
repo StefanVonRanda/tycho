@@ -1,0 +1,11 @@
+# expect: variable 'p' passed to two inout parameters of 'f' (overlapping mutable access)
+struct P:
+    a: int
+    b: int
+
+fn f(p: inout P, a: inout int):
+    a += 1
+
+fn main():
+    p := P(1, 2)
+    f(&p, &p.a)

@@ -1282,20 +1282,22 @@ fn _alias_check(cs: inout C, name: string, s: FSig, args: [ast.Expr], line: int)
     for i := 0; i < n; i += 1:
         if s.pflags[i] != "inout" or not (args[i] is ast.Addr):
             continue
-        r := _place_root(args[i])
+        r, fp := _place_path(&cs, args[i])
         if len(r) == 0:
             continue
         for j := i + 1; j < n; j += 1:
-            if s.pflags[j] == "inout" and (args[j] is ast.Addr) and _place_root(args[j]) == r:
-                cs.line = line
-                _cerr(&cs, "variable '" + r + "' passed to two inout parameters of '" + name + "' (overlapping mutable access)")
-                return
+            if s.pflags[j] == "inout" and (args[j] is ast.Addr):
+                r2, fp2 := _place_path(&cs, args[j])
+                if r2 == r and _path_overlaps(fp, fp2):
+                    cs.line = line
+                    _cerr(&cs, "variable '" + r + "' passed to two inout parameters of '" + name + "' (overlapping mutable access)")
+                    return
         # ... and a `&` NESTED in another argument, as in `add(&t.xs, grow(&t))`:
         # the outer place is resolved before `grow` may reallocate under it.
         for j := 0; j < len(args); j += 1:
             if j == i or not place_indexed(args[i]) or (args[j] is ast.Addr):
                 continue
-            d := _mut_in(args[j], r)
+            d := _mut_in(&cs, args[j], r, fp)
             if len(d) > 0:
                 cs.line = line
                 _cerr(&cs, "variable '" + r + "' is passed to an inout parameter of '" + name + "' while another argument " + d + " (overlapping mutable access -- evaluate that argument into a local first)")
@@ -1312,27 +1314,58 @@ fn _alias_check(cs: inout C, name: string, s: FSig, args: [ast.Expr], line: int)
     for i := 0; i < len(args); i += 1:
         if not (args[i] is ast.Slice):
             continue
-        r := _place_root(args[i])
+        r, fp := _place_path(&cs, args[i])
         if len(r) == 0:
             continue
         for j := 0; j < n; j += 1:
-            if s.pflags[j] == "inout" and (args[j] is ast.Addr) and _place_root(args[j]) == r:
-                cs.line = line
-                _cerr(&cs, "cannot pass a slice of '" + r + "' and an inout of '" + r + "' in one call (the inout may reallocate the buffer the slice views)")
-                return
+            if s.pflags[j] == "inout" and (args[j] is ast.Addr):
+                r2, fp2 := _place_path(&cs, args[j])
+                if r2 == r and _path_overlaps(fp, fp2):
+                    cs.line = line
+                    _cerr(&cs, "cannot pass a slice of '" + r + "' and an inout of '" + r + "' in one call (the inout may reallocate the buffer the slice views)")
+                    return
 
 # The variable an argument is ROOTED at: `&g.cells[i]` and `a[1:2]` are both
-# rooted at their bare name. `Addr` and `Slice` unwrap, then field and index
-# steps do, exactly as src/tychoc.c:8194 walks `E_FIELD`/`E_INDEX`.
+# rooted at their bare name.
 fn _place_root(e: ast.Expr) -> string:
     match e:
         ast.Name(l, nm): return nm
         ast.Addr(l, k): return _place_root(k[0])
         ast.Slice(l, a, b, k): return _place_root(k[0])
         ast.Field(l, k, f): return _place_root(k[0])
+        ast.TupIdx(l, k, idx): return _place_root(k[0])
         ast.Index(l, k): return _place_root(k[0])
         _: return ""
     return ""
+
+# Leading disjoint struct-field projection from the place's root,
+# stopping before any index or non-struct field (e.g. vector/array lane aliases).
+fn _place_walk(cs: inout C, e: ast.Expr) -> (string, string, string, bool):
+    match e:
+        ast.Name(l, nm): return (nm, "", _vtype(&cs, nm), false)
+        ast.Addr(l, k): return _place_walk(&cs, k[0])
+        ast.Slice(l, a, b, k): return _place_walk(&cs, k[0])
+        ast.Field(l, k, f):
+            r, p, bt, stop := _place_walk(&cs, k[0])
+            if len(r) == 0 or stop:
+                return (r, p, "", true)
+            if _field_idx(&cs, bt, f) >= 0:
+                return (r, p + "." + f, _field_ty(&cs, bt, f), false)
+            return (r, p, "", true)
+        ast.Index(l, k):
+            r, p, bt, stop := _place_walk(&cs, k[0])
+            return (r, p, "", true)
+        _: return ("", "", "", true)
+    return ("", "", "", true)
+
+fn _place_path(cs: inout C, e: ast.Expr) -> (string, string):
+    r, p, bt, stop := _place_walk(&cs, e)
+    return (r, p)
+
+fn _path_overlaps(a: string, b: string) -> bool:
+    if len(a) == 0 or len(b) == 0 or a == b:
+        return true
+    return strings.starts_with(a, b + ".") or strings.starts_with(b, a + ".")
 
 # Does the place `e` step through an INDEX? `t.rows[0].xs` resolves to a
 # pointer into `t.rows`' buffer, which an inout callee may reallocate; a
@@ -1342,31 +1375,38 @@ fn place_indexed(e: ast.Expr) -> bool:
     match e:
         ast.Addr(l, k): return place_indexed(k[0])
         ast.Field(l, k, f): return place_indexed(k[0])
+        ast.TupIdx(l, k, idx): return place_indexed(k[0])
         ast.Index(l, k): return true
         _: return false
     return false
 
-# A second mutable access to `r` anywhere inside `e`, described for the
-# message, or "" when there is none. `push(t.rows[0].xs, grow(&t))` and
-# `push(t.rows[0].xs, pop(t.rows).n)` both resolve the place before the nested
-# `&t` or mutating builtin (push, pop, reserve, delete) changes `t.rows`.
-fn _mut_in(e: ast.Expr, r: string) -> string:
-    if (e is ast.Addr) and _place_root(e) == r:
-        return "passes '&" + r + "' to an inout parameter"
+# A second mutable access to `r` overlapping `fp` anywhere inside `e`, or "".
+fn _mut_in(cs: inout C, e: ast.Expr, r: string, fp: string) -> string:
+    if e is ast.Addr:
+        ar, ap := _place_path(&cs, e)
+        if ar == r and _path_overlaps(ap, fp):
+            return "passes '&" + r + "' to an inout parameter"
     match e:
         ast.Call(l, q, nm, ts, a):
-            if _pf_mutator(nm) and ((len(q) == 0 and len(a) > 0 and _place_root(a[0]) == r) or q == r):
-                return "passes '" + r + "' to '" + nm + "'"
+            if _pf_mutator(nm):
+                if q == r:
+                    return "passes '" + r + "' to '" + nm + "'"
+                if len(q) == 0 and len(a) > 0:
+                    mr, mp := _place_path(&cs, a[0])
+                    if mr == r and _path_overlaps(mp, fp):
+                        return "passes '" + r + "' to '" + nm + "'"
         ast.CallVal(l, k):
             if len(k) > 0:
                 match k[0]:
                     ast.Field(fl, fk, fnm):
-                        if len(fk) > 0 and _pf_mutator(fnm) and _place_root(fk[0]) == r:
-                            return "passes '" + r + "' to '" + fnm + "'"
+                        if len(fk) > 0 and _pf_mutator(fnm):
+                            mr, mp := _place_path(&cs, fk[0])
+                            if mr == r and _path_overlaps(mp, fp):
+                                return "passes '" + r + "' to '" + fnm + "'"
                     _: pass
         _: pass
     for c in ast.kids(e):
-        d := _mut_in(c, r)
+        d := _mut_in(&cs, c, r, fp)
         if len(d) > 0:
             return d
     return ""
@@ -1375,11 +1415,11 @@ fn _mut_in(e: ast.Expr, r: string) -> string:
 fn _mut_builtin_alias(cs: inout C, n: string, args: [ast.Expr], line: int):
     if not (n == "push" or n == "reserve") or len(args) < 2:
         return
-    r := _place_root(args[0])
+    r, fp := _place_path(&cs, args[0])
     if len(r) == 0 or not place_indexed(args[0]):
         return
     for j := 1; j < len(args); j += 1:
-        d := _mut_in(args[j], r)
+        d := _mut_in(&cs, args[j], r, fp)
         if len(d) > 0:
             cs.line = line
             _cerr(&cs, "'" + n + "' mutates '" + r + "' in place while another argument " + d + " (overlapping mutable access -- evaluate that argument into a local first)")

@@ -1,0 +1,12 @@
+# expect: variable 'p' passed to two inout parameters of 'swap' (overlapping mutable access)
+struct P:
+    xs: [int]
+
+fn swap(a: inout int, b: inout int):
+    t := a
+    a = b
+    b = t
+
+fn main():
+    p := P([1, 2, 3])
+    swap(&p.xs[0], &p.xs[1])

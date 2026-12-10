@@ -1,0 +1,9 @@
+# expect: variable 'v' passed to two inout parameters of 'swap' (overlapping mutable access)
+fn swap(a: inout f32, b: inout f32):
+    t := a
+    a = b
+    b = t
+
+fn main():
+    v: vector[4]f32 = [to_f32(1.0), to_f32(2.0), to_f32(3.0), to_f32(4.0)]
+    swap(&v.x, &v.r)

@@ -159,21 +159,24 @@ captured, returned, or stored.
 ### 11.2 Exclusivity
 
 The same caller variable MUST NOT be passed to two `inout` parameters of a single
-call, and more generally two `inout` arguments of one call MUST NOT share a root
-variable. The check is by **root variable**, conservatively (may-overlap): both
-`&a[i]` and `&a[j]` — and `&a.x` with `&a.y` — are rejected because they root at
-the same `a`, even when the elements or fields provably do not overlap. Such
-overlap is rejected at compile time (*"overlapping mutable
-access"*); it would make the copy-out order observable and reintroduce aliasing.
+call, and more generally two `inout` arguments of one call MUST NOT overlap.
+The check compares each place's **leading struct-field path** from its root
+variable, stopping before any index or non-struct lane projection: disjoint
+fields of the same struct (`&a.x` with `&a.y`, `&a.xs[i]` with `&a.ys[j]`) do
+not overlap and are permitted, while overlapping paths (`&a` with `&a.x`,
+`&a.x` with `&a.x.y`, `&a[i]` with `&a[j]`, `&a.xs[i]` with `&a.xs[j]`, or
+vector/array lane projections such as `&v.x` with `&v.r`) are rejected at
+compile time (*"overlapping mutable access"*); overlap would make the copy-out
+order observable and reintroduce aliasing.
 The same holds for a place that steps through an index — the first argument of
 `push` or `reserve`, or an `inout` argument such as `&t.rows[0].xs` — when
-another argument of that call contains an `&` rooted at the same variable,
-however deeply nested (`push(t.rows[0].xs, grow(&t))`): the place is resolved
-before the nested callee may reallocate the storage it points into. A nested
-mutating builtin — `push`, `pop`, `reserve` or `delete` — on a place rooted at
-the same variable counts the same way (`push(t.rows[0].xs, pop(t.rows).n)`). An
-assignment is not affected, because its right-hand side is evaluated before
-the place is written.
+another argument of that call contains an overlapping `&` rooted at the same
+variable, however deeply nested (`push(t.rows[0].xs, grow(&t))`): the place is
+resolved before the nested callee may reallocate the storage it points into. A
+nested mutating builtin — `push`, `pop`, `reserve` or `delete` — on an
+overlapping place rooted at the same variable counts the same way
+(`push(t.rows[0].xs, pop(t.rows).n)`). An assignment is not affected, because
+its right-hand side is evaluated before the place is written.
 
 ### 11.3 Heap `inout`
 

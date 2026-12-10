@@ -37,6 +37,12 @@ and an idle box.
 
 ## Closed
 
+### 281. Passing two disjoint struct fields to two `inout` parameters was rejected as overlapping mutable access — **FIXED 2026-12-10** (found in Urani)
+
+> Pinned-by: test -f tests/inout_disjoint_fields.ty
+
+`_alias_check` (`compiler/types/zsema.ty@_alias_check`) compared only `_place_root`, so passing `&pt.corners` and `&pt.morph` (two disjoint fields of one struct) to two `inout` parameters was rejected as overlapping mutable access. `_place_path` and `_path_overlaps` now compare the leading typed struct-field path from the root variable (stopping before any index or non-struct lane projection such as vector `.x`/`.r`), allowing disjoint fields while still rejecting whole/field, parent/child, same-array-field indexed, and vector/array lane overlaps.
+
 ### 280. Read-only borrows from `inout` structs copied whenever any unrelated field was mutated — **FIXED 2026-12-09** (found in Urani)
 
 > Pinned-by: sh scripts/copy_report_check.sh

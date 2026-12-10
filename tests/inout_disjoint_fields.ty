@@ -1,0 +1,57 @@
+# FRICTION 281: disjoint struct fields / tuple elements may be passed to
+# separate inout parameters (or slice + inout / nested disjoint mutation).
+
+struct Inner:
+    a: int
+    b: int
+
+struct Part:
+    xs: [int]
+    ys: [int]
+    inner: Inner
+
+packed struct P2:
+    a: i32
+    b: i32
+
+fn append_both(xs: inout [int], ys: inout [int]):
+    for i := 0; i < 8; i += 1:
+        push(xs, i)
+        push(ys, i * 10)
+
+fn swap_ints(a: inout int, b: inout int):
+    t := a
+    a = b
+    b = t
+
+fn swap_i32(a: inout i32, b: inout i32):
+    t := a
+    a = b
+    b = t
+
+fn sum_into(view: [int], dst: inout [int]):
+    s := 0
+    for x in view:
+        s += x
+    push(dst, s)
+
+fn bump_at(slot: inout int, v: int):
+    slot += v
+
+fn grow_ys(ys: inout [int]) -> int:
+    push(ys, 99)
+    return len(ys)
+
+fn main():
+    pt := Part([], [], Inner(1, 2))
+    append_both(&pt.xs, &pt.ys)
+    swap_ints(&pt.inner.a, &pt.inner.b)
+    swap_ints(&pt.xs[1], &pt.ys[2])
+    sum_into(pt.xs[0:4], &pt.ys)
+    bump_at(&pt.xs[0], grow_ys(&pt.ys))
+
+    pk := P2(to_i32(3), to_i32(4))
+    swap_i32(&pk.a, &pk.b)
+
+    println(str(len(pt.xs)) + " " + str(len(pt.ys)) + " " + str(pt.xs[0]) + " " + str(pt.xs[1]) + " " + str(pt.ys[2]))
+    println(str(pt.inner.a) + " " + str(pt.inner.b) + " " + str(pk.a) + " " + str(pk.b))
