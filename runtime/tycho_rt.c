@@ -2051,6 +2051,11 @@ static __attribute__((noinline)) void tycho_str_oob_at(tycho_int i, tycho_int n,
 }
 static TYCHO_UNUSED void tycho_str_oob(tycho_int i, tycho_int n) { tycho_str_oob_at(i, n, 0, 0); }
 
+static TYCHO_UNUSED __attribute__((noinline, cold, noreturn)) void tycho_arr_oob_at(tycho_int i, tycho_int n, const char *tycho_sf, int tycho_sl) {
+    fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, n);
+    TYCHO_EXIT();
+}
+
 /* The hot string byte read. It used to be an out-of-line call whose body held
  * the fprintf/exit slow path, so gcc declined to inline it and every `s[i]` in
  * a parser was a function call. The slow path is now separately out of line and

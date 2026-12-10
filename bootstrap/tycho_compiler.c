@@ -2051,6 +2051,11 @@ static __attribute__((noinline)) void tycho_str_oob_at(tycho_int i, tycho_int n,
 }
 static TYCHO_UNUSED void tycho_str_oob(tycho_int i, tycho_int n) { tycho_str_oob_at(i, n, 0, 0); }
 
+static TYCHO_UNUSED __attribute__((noinline, cold, noreturn)) void tycho_arr_oob_at(tycho_int i, tycho_int n, const char *tycho_sf, int tycho_sl) {
+    fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, n);
+    TYCHO_EXIT();
+}
+
 /* The hot string byte read. It used to be an out-of-line call whose body held
  * the fprintf/exit slow path, so gcc declined to inline it and every `s[i]` in
  * a parser was a function call. The slow path is now separately out of line and
@@ -5682,7 +5687,7 @@ typedef struct { TychoArrStr f0; } TychoPayload__G20_Ok;
 typedef struct { E_io__IoErr *f0; } TychoPayload__G20_Err;
 struct E__G20 { int tag; union { TychoPayload__G20_Ok V_Ok; TychoPayload__G20_Err V_Err; } u; };
 
-static unsigned long long tycho_arr_K0_get_at(TychoArrK0, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline unsigned long long tycho_arr_K0_get_at(TychoArrK0, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K0_get(...) tycho_arr_K0_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK1 tycho_arr_K1_with_cap(Arena *, tycho_int);
 static void tycho_arr_K1_push(Arena *, TychoArrK1 *, unsigned int);
@@ -5690,9 +5695,9 @@ static void tycho_arr_K1_grow(Arena *, unsigned int **, tycho_int *, tycho_int);
 static void tycho_arr_K1_reserve(Arena *, TychoArrK1 *, tycho_int);
 static unsigned int tycho_arr_K1_pop_at(Arena *, TychoArrK1 *, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K1_pop(...) tycho_arr_K1_pop_at(__VA_ARGS__, __FILE__, __LINE__)
-static unsigned int tycho_arr_K1_get_at(TychoArrK1, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline unsigned int tycho_arr_K1_get_at(TychoArrK1, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K1_get(...) tycho_arr_K1_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static unsigned int *tycho_arr_K1_ptr_at(TychoArrK1 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline unsigned int *tycho_arr_K1_ptr_at(TychoArrK1 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K1_ptr(...) tycho_arr_K1_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK1 tycho_arr_K1_copy(Arena *, TychoArrK1);
 static TychoArrK2 tycho_arr_K2_with_cap(Arena *, tycho_int);
@@ -5701,15 +5706,15 @@ static void tycho_arr_K2_grow(Arena *, unsigned char **, tycho_int *, tycho_int)
 static void tycho_arr_K2_reserve(Arena *, TychoArrK2 *, tycho_int);
 static unsigned char tycho_arr_K2_pop_at(Arena *, TychoArrK2 *, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K2_pop(...) tycho_arr_K2_pop_at(__VA_ARGS__, __FILE__, __LINE__)
-static unsigned char tycho_arr_K2_get_at(TychoArrK2, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline unsigned char tycho_arr_K2_get_at(TychoArrK2, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K2_get(...) tycho_arr_K2_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static unsigned char *tycho_arr_K2_ptr_at(TychoArrK2 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline unsigned char *tycho_arr_K2_ptr_at(TychoArrK2 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K2_ptr(...) tycho_arr_K2_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK3 tycho_arr_K3_with_cap(Arena *, tycho_int);
 static void tycho_arr_K3_push(Arena *, TychoArrK3 *, E_ast__Expr *);
 static void tycho_arr_K3_grow(Arena *, E_ast__Expr * **, tycho_int *, tycho_int);
 static void tycho_arr_K3_reserve(Arena *, TychoArrK3 *, tycho_int);
-static E_ast__Expr * tycho_arr_K3_get_at(TychoArrK3, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline E_ast__Expr * tycho_arr_K3_get_at(TychoArrK3, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K3_get(...) tycho_arr_K3_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static void tycho_arr_K3_set_at(Arena *, TychoArrK3 *, tycho_int, E_ast__Expr *, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K3_set(...) tycho_arr_K3_set_at(__VA_ARGS__, __FILE__, __LINE__)
@@ -5717,13 +5722,13 @@ static TychoArrK3 tycho_arr_K3_copy(Arena *, TychoArrK3);
 static TychoArrK4 tycho_arr_K4_with_cap(Arena *, tycho_int);
 static void tycho_arr_K4_push(Arena *, TychoArrK4 *, E_ast__Ty *);
 static void tycho_arr_K4_grow(Arena *, E_ast__Ty * **, tycho_int *, tycho_int);
-static E_ast__Ty * tycho_arr_K4_get_at(TychoArrK4, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline E_ast__Ty * tycho_arr_K4_get_at(TychoArrK4, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K4_get(...) tycho_arr_K4_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK4 tycho_arr_K4_copy(Arena *, TychoArrK4);
 static TychoArrK5 tycho_arr_K5_with_cap(Arena *, tycho_int);
 static void tycho_arr_K5_push(Arena *, TychoArrK5 *, S_ast__Param);
 static void tycho_arr_K5_grow(Arena *, S_ast__Param **, tycho_int *, tycho_int);
-static S_ast__Param tycho_arr_K5_get_at(TychoArrK5, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__Param tycho_arr_K5_get_at(TychoArrK5, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K5_get(...) tycho_arr_K5_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK5 tycho_arr_K5_copy(Arena *, TychoArrK5);
 static TychoArrK6 tycho_arr_K6_with_cap(Arena *, tycho_int);
@@ -5731,31 +5736,31 @@ static void tycho_arr_K6_push(Arena *, TychoArrK6 *, E_ast__Stmt *);
 static void tycho_arr_K6_grow(Arena *, E_ast__Stmt * **, tycho_int *, tycho_int);
 static E_ast__Stmt * tycho_arr_K6_pop_at(Arena *, TychoArrK6 *, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K6_pop(...) tycho_arr_K6_pop_at(__VA_ARGS__, __FILE__, __LINE__)
-static E_ast__Stmt * tycho_arr_K6_get_at(TychoArrK6, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline E_ast__Stmt * tycho_arr_K6_get_at(TychoArrK6, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K6_get(...) tycho_arr_K6_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static E_ast__Stmt * *tycho_arr_K6_ptr_at(TychoArrK6 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline E_ast__Stmt * *tycho_arr_K6_ptr_at(TychoArrK6 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K6_ptr(...) tycho_arr_K6_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK6 tycho_arr_K6_copy(Arena *, TychoArrK6);
 static TychoArrK7 tycho_arr_K7_with_cap(Arena *, tycho_int);
 static void tycho_arr_K7_push(Arena *, TychoArrK7 *, S_ast__IfArm);
 static void tycho_arr_K7_grow(Arena *, S_ast__IfArm **, tycho_int *, tycho_int);
-static S_ast__IfArm tycho_arr_K7_get_at(TychoArrK7, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__IfArm tycho_arr_K7_get_at(TychoArrK7, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K7_get(...) tycho_arr_K7_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK7 tycho_arr_K7_copy(Arena *, TychoArrK7);
 static TychoArrK8 tycho_arr_K8_with_cap(Arena *, tycho_int);
 static void tycho_arr_K8_grow(Arena *, S_ast__Arm **, tycho_int *, tycho_int);
-static S_ast__Arm tycho_arr_K8_get_at(TychoArrK8, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__Arm tycho_arr_K8_get_at(TychoArrK8, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K8_get(...) tycho_arr_K8_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK8 tycho_arr_K8_copy(Arena *, TychoArrK8);
 static TychoArrK9 tycho_arr_K9_with_cap(Arena *, tycho_int);
 static void tycho_arr_K9_push(Arena *, TychoArrK9 *, S_ast__Pat);
 static void tycho_arr_K9_grow(Arena *, S_ast__Pat **, tycho_int *, tycho_int);
-static S_ast__Pat tycho_arr_K9_get_at(TychoArrK9, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__Pat tycho_arr_K9_get_at(TychoArrK9, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K9_get(...) tycho_arr_K9_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK9 tycho_arr_K9_copy(Arena *, TychoArrK9);
 static TychoArrK10 tycho_arr_K10_with_cap(Arena *, tycho_int);
 static void tycho_arr_K10_push(Arena *, TychoArrK10 *, S_ast__ImportD);
-static S_ast__ImportD tycho_arr_K10_get_at(TychoArrK10, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__ImportD tycho_arr_K10_get_at(TychoArrK10, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K10_get(...) tycho_arr_K10_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK10 tycho_arr_K10_copy(Arena *, TychoArrK10);
 static TychoArrK11 tycho_arr_K11_with_cap(Arena *, tycho_int);
@@ -5763,59 +5768,59 @@ static void tycho_arr_K11_push(Arena *, TychoArrK11 *, S_ast__Fn);
 static void tycho_arr_K11_grow(Arena *, S_ast__Fn **, tycho_int *, tycho_int);
 static S_ast__Fn tycho_arr_K11_pop_at(Arena *, TychoArrK11 *, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K11_pop(...) tycho_arr_K11_pop_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_ast__Fn tycho_arr_K11_get_at(TychoArrK11, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__Fn tycho_arr_K11_get_at(TychoArrK11, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K11_get(...) tycho_arr_K11_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_ast__Fn *tycho_arr_K11_ptr_at(TychoArrK11 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__Fn *tycho_arr_K11_ptr_at(TychoArrK11 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K11_ptr(...) tycho_arr_K11_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK12 tycho_arr_K12_with_cap(Arena *, tycho_int);
 static void tycho_arr_K12_push(Arena *, TychoArrK12 *, S_ast__FieldD);
-static S_ast__FieldD tycho_arr_K12_get_at(TychoArrK12, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__FieldD tycho_arr_K12_get_at(TychoArrK12, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K12_get(...) tycho_arr_K12_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static void tycho_arr_K12_set_at(Arena *, TychoArrK12 *, tycho_int, S_ast__FieldD, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K12_set(...) tycho_arr_K12_set_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK12 tycho_arr_K12_copy(Arena *, TychoArrK12);
 static TychoArrK13 tycho_arr_K13_with_cap(Arena *, tycho_int);
 static void tycho_arr_K13_push(Arena *, TychoArrK13 *, S_ast__StructD);
-static S_ast__StructD tycho_arr_K13_get_at(TychoArrK13, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__StructD tycho_arr_K13_get_at(TychoArrK13, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K13_get(...) tycho_arr_K13_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static void tycho_arr_K13_set_at(Arena *, TychoArrK13 *, tycho_int, S_ast__StructD, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K13_set(...) tycho_arr_K13_set_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK13 tycho_arr_K13_copy(Arena *, TychoArrK13);
 static TychoArrK14 tycho_arr_K14_with_cap(Arena *, tycho_int);
 static void tycho_arr_K14_grow(Arena *, S_ast__Variant **, tycho_int *, tycho_int);
-static S_ast__Variant tycho_arr_K14_get_at(TychoArrK14, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__Variant tycho_arr_K14_get_at(TychoArrK14, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K14_get(...) tycho_arr_K14_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK14 tycho_arr_K14_copy(Arena *, TychoArrK14);
 static TychoArrK15 tycho_arr_K15_with_cap(Arena *, tycho_int);
 static void tycho_arr_K15_push(Arena *, TychoArrK15 *, S_ast__EnumD);
-static S_ast__EnumD tycho_arr_K15_get_at(TychoArrK15, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__EnumD tycho_arr_K15_get_at(TychoArrK15, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K15_get(...) tycho_arr_K15_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK16 tycho_arr_K16_with_cap(Arena *, tycho_int);
 static void tycho_arr_K16_push(Arena *, TychoArrK16 *, S_ast__NewtypeD);
-static S_ast__NewtypeD tycho_arr_K16_get_at(TychoArrK16, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__NewtypeD tycho_arr_K16_get_at(TychoArrK16, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K16_get(...) tycho_arr_K16_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK17 tycho_arr_K17_with_cap(Arena *, tycho_int);
 static void tycho_arr_K17_push(Arena *, TychoArrK17 *, S_ast__HandleD);
-static S_ast__HandleD tycho_arr_K17_get_at(TychoArrK17, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__HandleD tycho_arr_K17_get_at(TychoArrK17, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K17_get(...) tycho_arr_K17_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK18 tycho_arr_K18_with_cap(Arena *, tycho_int);
 static void tycho_arr_K18_push(Arena *, TychoArrK18 *, S_ast__ConstD);
-static S_ast__ConstD tycho_arr_K18_get_at(TychoArrK18, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__ConstD tycho_arr_K18_get_at(TychoArrK18, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K18_get(...) tycho_arr_K18_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_ast__ConstD *tycho_arr_K18_ptr_at(TychoArrK18 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__ConstD *tycho_arr_K18_ptr_at(TychoArrK18 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K18_ptr(...) tycho_arr_K18_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK19 tycho_arr_K19_with_cap(Arena *, tycho_int);
 static void tycho_arr_K19_push(Arena *, TychoArrK19 *, S_ast__SubscriptD);
-static S_ast__SubscriptD tycho_arr_K19_get_at(TychoArrK19, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_ast__SubscriptD tycho_arr_K19_get_at(TychoArrK19, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K19_get(...) tycho_arr_K19_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK20 tycho_arr_K20_with_cap(Arena *, tycho_int);
 static void tycho_arr_K20_push(Arena *, TychoArrK20 *, S_lex__Tok);
 static void tycho_arr_K20_grow(Arena *, S_lex__Tok **, tycho_int *, tycho_int);
 static S_lex__Tok tycho_arr_K20_pop_at(Arena *, TychoArrK20 *, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K20_pop(...) tycho_arr_K20_pop_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_lex__Tok tycho_arr_K20_get_at(TychoArrK20, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_lex__Tok tycho_arr_K20_get_at(TychoArrK20, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K20_get(...) tycho_arr_K20_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_lex__Tok *tycho_arr_K20_ptr_at(TychoArrK20 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_lex__Tok *tycho_arr_K20_ptr_at(TychoArrK20 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K20_ptr(...) tycho_arr_K20_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK20 tycho_arr_K20_copy(Arena *, TychoArrK20);
 static TychoArrK21 tycho_arr_K21_with_cap(Arena *, tycho_int);
@@ -5825,7 +5830,7 @@ static TychoArrK22 tycho_arr_K22_with_cap(Arena *, tycho_int);
 static TychoArrK23 tycho_arr_K23_with_cap(Arena *, tycho_int);
 static void tycho_arr_K23_push(Arena *, TychoArrK23 *, S_tir__Node);
 static void tycho_arr_K23_grow(Arena *, S_tir__Node **, tycho_int *, tycho_int);
-static S_tir__Node tycho_arr_K23_get_at(TychoArrK23, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_tir__Node tycho_arr_K23_get_at(TychoArrK23, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K23_get(...) tycho_arr_K23_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static void tycho_arr_K23_set_at(Arena *, TychoArrK23 *, tycho_int, S_tir__Node, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K23_set(...) tycho_arr_K23_set_at(__VA_ARGS__, __FILE__, __LINE__)
@@ -5839,7 +5844,7 @@ static TychoArrK26 tycho_arr_K26_with_cap(Arena *, tycho_int);
 static void tycho_arr_K26_push(Arena *, TychoArrK26 *, S_tir__Struct);
 static TychoArrK27 tycho_arr_K27_with_cap(Arena *, tycho_int);
 static void tycho_arr_K27_grow(Arena *, S_tir__ExternParam **, tycho_int *, tycho_int);
-static S_tir__ExternParam tycho_arr_K27_get_at(TychoArrK27, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_tir__ExternParam tycho_arr_K27_get_at(TychoArrK27, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K27_get(...) tycho_arr_K27_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK27 tycho_arr_K27_copy(Arena *, TychoArrK27);
 static TychoArrK28 tycho_arr_K28_with_cap(Arena *, tycho_int);
@@ -5852,9 +5857,9 @@ static TychoArrK30 tycho_arr_K30_with_cap(Arena *, tycho_int);
 static void tycho_arr_K30_push(Arena *, TychoArrK30 *, S_tir__Enum);
 static TychoArrK31 tycho_arr_K31_with_cap(Arena *, tycho_int);
 static void tycho_arr_K31_push(Arena *, TychoArrK31 *, S_tir__Local);
-static S_tir__Local tycho_arr_K31_get_at(TychoArrK31, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_tir__Local tycho_arr_K31_get_at(TychoArrK31, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K31_get(...) tycho_arr_K31_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_tir__Local *tycho_arr_K31_ptr_at(TychoArrK31 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_tir__Local *tycho_arr_K31_ptr_at(TychoArrK31 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K31_ptr(...) tycho_arr_K31_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK31 tycho_arr_K31_copy(Arena *, TychoArrK31);
 static TychoArrK32 tycho_arr_K32_with_cap(Arena *, tycho_int);
@@ -5862,35 +5867,35 @@ static void tycho_arr_K32_push(Arena *, TychoArrK32 *, S_tir__Func);
 static void tycho_arr_K32_grow(Arena *, S_tir__Func **, tycho_int *, tycho_int);
 static TychoArrK33 tycho_arr_K33_with_cap(Arena *, tycho_int);
 static void tycho_arr_K33_push(Arena *, TychoArrK33 *, TychoArrK10);
-static TychoArrK10 tycho_arr_K33_get_at(TychoArrK33, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline TychoArrK10 tycho_arr_K33_get_at(TychoArrK33, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K33_get(...) tycho_arr_K33_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK34 tycho_arr_K34_with_cap(Arena *, tycho_int);
 static void tycho_arr_K34_push(Arena *, TychoArrK34 *, TychoArrK12);
-static TychoArrK12 tycho_arr_K34_get_at(TychoArrK34, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline TychoArrK12 tycho_arr_K34_get_at(TychoArrK34, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K34_get(...) tycho_arr_K34_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK35 tycho_arr_K35_with_cap(Arena *, tycho_int);
 static void tycho_arr_K35_push(Arena *, TychoArrK35 *, S_types__File);
-static S_types__File tycho_arr_K35_get_at(TychoArrK35, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__File tycho_arr_K35_get_at(TychoArrK35, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K35_get(...) tycho_arr_K35_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_types__File *tycho_arr_K35_ptr_at(TychoArrK35 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__File *tycho_arr_K35_ptr_at(TychoArrK35 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K35_ptr(...) tycho_arr_K35_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK36 tycho_arr_K36_with_cap(Arena *, tycho_int);
 static void tycho_arr_K36_push(Arena *, TychoArrK36 *, S_types__FSig);
-static S_types__FSig tycho_arr_K36_get_at(TychoArrK36, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__FSig tycho_arr_K36_get_at(TychoArrK36, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K36_get(...) tycho_arr_K36_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK36 tycho_arr_K36_copy(Arena *, TychoArrK36);
 static TychoArrK37 tycho_arr_K37_with_cap(Arena *, tycho_int);
 static void tycho_arr_K37_push(Arena *, TychoArrK37 *, S_types__TDecl);
-static S_types__TDecl tycho_arr_K37_get_at(TychoArrK37, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__TDecl tycho_arr_K37_get_at(TychoArrK37, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K37_get(...) tycho_arr_K37_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_types__TDecl *tycho_arr_K37_ptr_at(TychoArrK37 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__TDecl *tycho_arr_K37_ptr_at(TychoArrK37 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K37_ptr(...) tycho_arr_K37_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK37 tycho_arr_K37_copy(Arena *, TychoArrK37);
 static TychoArrK38 tycho_arr_K38_with_cap(Arena *, tycho_int);
 static void tycho_arr_K38_push(Arena *, TychoArrK38 *, S_types__VBind);
-static S_types__VBind tycho_arr_K38_get_at(TychoArrK38, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__VBind tycho_arr_K38_get_at(TychoArrK38, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K38_get(...) tycho_arr_K38_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_types__VBind *tycho_arr_K38_ptr_at(TychoArrK38 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__VBind *tycho_arr_K38_ptr_at(TychoArrK38 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K38_ptr(...) tycho_arr_K38_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static void tycho_arr_K38_set_at(Arena *, TychoArrK38 *, tycho_int, S_types__VBind, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K38_set(...) tycho_arr_K38_set_at(__VA_ARGS__, __FILE__, __LINE__)
@@ -5900,73 +5905,73 @@ static void tycho_arr_K39_grow(Arena *, int **, tycho_int *, tycho_int);
 static void tycho_arr_K39_reserve(Arena *, TychoArrK39 *, tycho_int);
 static int tycho_arr_K39_pop_at(Arena *, TychoArrK39 *, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K39_pop(...) tycho_arr_K39_pop_at(__VA_ARGS__, __FILE__, __LINE__)
-static int tycho_arr_K39_get_at(TychoArrK39, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline int tycho_arr_K39_get_at(TychoArrK39, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K39_get(...) tycho_arr_K39_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static int *tycho_arr_K39_ptr_at(TychoArrK39 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline int *tycho_arr_K39_ptr_at(TychoArrK39 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K39_ptr(...) tycho_arr_K39_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK39 tycho_arr_K39_copy(Arena *, TychoArrK39);
 static TychoArrK40 tycho_arr_K40_with_cap(Arena *, tycho_int);
 static void tycho_arr_K40_push(Arena *, TychoArrK40 *, S_types__Binding);
-static S_types__Binding tycho_arr_K40_get_at(TychoArrK40, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__Binding tycho_arr_K40_get_at(TychoArrK40, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K40_get(...) tycho_arr_K40_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_types__Binding *tycho_arr_K40_ptr_at(TychoArrK40 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__Binding *tycho_arr_K40_ptr_at(TychoArrK40 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K40_ptr(...) tycho_arr_K40_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static void tycho_arr_K40_set_at(Arena *, TychoArrK40 *, tycho_int, S_types__Binding, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K40_set(...) tycho_arr_K40_set_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK41 tycho_arr_K41_with_cap(Arena *, tycho_int);
 static void tycho_arr_K41_push(Arena *, TychoArrK41 *, S_types__Sym);
-static S_types__Sym tycho_arr_K41_get_at(TychoArrK41, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__Sym tycho_arr_K41_get_at(TychoArrK41, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K41_get(...) tycho_arr_K41_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK42 tycho_arr_K42_with_cap(Arena *, tycho_int);
 static void tycho_arr_K42_grow(Arena *, S_types__DeclRef **, tycho_int *, tycho_int);
-static S_types__DeclRef tycho_arr_K42_get_at(TychoArrK42, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__DeclRef tycho_arr_K42_get_at(TychoArrK42, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K42_get(...) tycho_arr_K42_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_types__DeclRef *tycho_arr_K42_ptr_at(TychoArrK42 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__DeclRef *tycho_arr_K42_ptr_at(TychoArrK42 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K42_ptr(...) tycho_arr_K42_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK43 tycho_arr_K43_with_cap(Arena *, tycho_int);
 static void tycho_arr_K43_grow(Arena *, S_types__DRef **, tycho_int *, tycho_int);
-static S_types__DRef tycho_arr_K43_get_at(TychoArrK43, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__DRef tycho_arr_K43_get_at(TychoArrK43, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K43_get(...) tycho_arr_K43_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_types__DRef *tycho_arr_K43_ptr_at(TychoArrK43 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__DRef *tycho_arr_K43_ptr_at(TychoArrK43 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K43_ptr(...) tycho_arr_K43_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK43 tycho_arr_K43_copy(Arena *, TychoArrK43);
 static TychoArrK44 tycho_arr_K44_with_cap(Arena *, tycho_int);
 static void tycho_arr_K44_push(Arena *, TychoArrK44 *, S_types__Pend);
-static S_types__Pend tycho_arr_K44_get_at(TychoArrK44, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__Pend tycho_arr_K44_get_at(TychoArrK44, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K44_get(...) tycho_arr_K44_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_types__Pend *tycho_arr_K44_ptr_at(TychoArrK44 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__Pend *tycho_arr_K44_ptr_at(TychoArrK44 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K44_ptr(...) tycho_arr_K44_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static void tycho_arr_K44_set_at(Arena *, TychoArrK44 *, tycho_int, S_types__Pend, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K44_set(...) tycho_arr_K44_set_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK45 tycho_arr_K45_with_cap(Arena *, tycho_int);
 static void tycho_arr_K45_push(Arena *, TychoArrK45 *, S_types__Tail);
-static S_types__Tail tycho_arr_K45_get_at(TychoArrK45, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_types__Tail tycho_arr_K45_get_at(TychoArrK45, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K45_get(...) tycho_arr_K45_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static void tycho_arr_K45_set_at(Arena *, TychoArrK45 *, tycho_int, S_types__Tail, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K45_set(...) tycho_arr_K45_set_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK46 tycho_arr_K46_with_cap(Arena *, tycho_int);
 static void tycho_arr_K46_push(Arena *, TychoArrK46 *, S_emit__SD);
-static S_emit__SD tycho_arr_K46_get_at(TychoArrK46, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_emit__SD tycho_arr_K46_get_at(TychoArrK46, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K46_get(...) tycho_arr_K46_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_emit__SD *tycho_arr_K46_ptr_at(TychoArrK46 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_emit__SD *tycho_arr_K46_ptr_at(TychoArrK46 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K46_ptr(...) tycho_arr_K46_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK47 tycho_arr_K47_with_cap(Arena *, tycho_int);
 static void tycho_arr_K47_push(Arena *, TychoArrK47 *, S_emit__ED);
-static S_emit__ED tycho_arr_K47_get_at(TychoArrK47, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_emit__ED tycho_arr_K47_get_at(TychoArrK47, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K47_get(...) tycho_arr_K47_get_at(__VA_ARGS__, __FILE__, __LINE__)
-static S_emit__ED *tycho_arr_K47_ptr_at(TychoArrK47 *, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_emit__ED *tycho_arr_K47_ptr_at(TychoArrK47 *, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K47_ptr(...) tycho_arr_K47_ptr_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK48 tycho_arr_K48_with_cap(Arena *, tycho_int);
 static void tycho_arr_K48_push(Arena *, TychoArrK48 *, S_emit__FD);
-static S_emit__FD tycho_arr_K48_get_at(TychoArrK48, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_emit__FD tycho_arr_K48_get_at(TychoArrK48, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K48_get(...) tycho_arr_K48_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK49 tycho_arr_K49_with_cap(Arena *, tycho_int);
 static void tycho_arr_K49_push(Arena *, TychoArrK49 *, TychoArrK5);
-static TychoArrK5 tycho_arr_K49_get_at(TychoArrK49, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline TychoArrK5 tycho_arr_K49_get_at(TychoArrK49, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K49_get(...) tycho_arr_K49_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK50 tycho_arr_K50_with_cap(Arena *, tycho_int);
 static void tycho_arr_K50_push(Arena *, TychoArrK50 *, S_emit__VD);
-static S_emit__VD tycho_arr_K50_get_at(TychoArrK50, tycho_int, const char *tycho_sf, int tycho_sl);
+static inline S_emit__VD tycho_arr_K50_get_at(TychoArrK50, tycho_int, const char *tycho_sf, int tycho_sl);
 #define tycho_arr_K50_get(...) tycho_arr_K50_get_at(__VA_ARGS__, __FILE__, __LINE__)
 static TychoArrK50 tycho_arr_K50_copy(Arena *, TychoArrK50);
 static TychoArrK51 tycho_arr_K51_with_cap(Arena *, tycho_int);
@@ -6212,8 +6217,8 @@ static void tycho_recycle_E_ast__Ty(Arena *, E_ast__Ty *);
 static void tycho_recycle_E_ast__Expr(Arena *, E_ast__Expr *);
 static void tycho_recycle_E_ast__Stmt(Arena *, E_ast__Stmt *);
 
-static unsigned long long tycho_arr_K0_get_at(TychoArrK0 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline unsigned long long tycho_arr_K0_get_at(TychoArrK0 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK1 tycho_arr_K1_with_cap(Arena *a, tycho_int cap) {
@@ -6251,12 +6256,12 @@ static unsigned int tycho_arr_K1_pop_at(Arena *a, TychoArrK1 *xs, const char *ty
     xs->len--;
     return xs->data[xs->len];
 }
-static unsigned int tycho_arr_K1_get_at(TychoArrK1 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline unsigned int tycho_arr_K1_get_at(TychoArrK1 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static unsigned int *tycho_arr_K1_ptr_at(TychoArrK1 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline unsigned int *tycho_arr_K1_ptr_at(TychoArrK1 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK1 tycho_arr_K1_copy(Arena *a, TychoArrK1 src) {
@@ -6299,12 +6304,12 @@ static unsigned char tycho_arr_K2_pop_at(Arena *a, TychoArrK2 *xs, const char *t
     xs->len--;
     return xs->data[xs->len];
 }
-static unsigned char tycho_arr_K2_get_at(TychoArrK2 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline unsigned char tycho_arr_K2_get_at(TychoArrK2 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static unsigned char *tycho_arr_K2_ptr_at(TychoArrK2 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline unsigned char *tycho_arr_K2_ptr_at(TychoArrK2 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK3 tycho_arr_K3_with_cap(Arena *a, tycho_int cap) {
@@ -6337,8 +6342,8 @@ static void tycho_arr_K3_reserve(Arena *a, TychoArrK3 *xs, tycho_int n) {
     if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(E_ast__Expr *));
     xs->data = nd; xs->cap = n;
 }
-static E_ast__Expr * tycho_arr_K3_get_at(TychoArrK3 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline E_ast__Expr * tycho_arr_K3_get_at(TychoArrK3 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static void tycho_arr_K3_set_at(Arena *a, TychoArrK3 *xs, tycho_int i, E_ast__Expr * v, const char *tycho_sf, int tycho_sl) {
@@ -6374,8 +6379,8 @@ static void tycho_arr_K4_grow(Arena *a, E_ast__Ty * **data, tycho_int *cap, tych
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(E_ast__Ty *));
     *data = nd; *cap = nc;
 }
-static E_ast__Ty * tycho_arr_K4_get_at(TychoArrK4 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline E_ast__Ty * tycho_arr_K4_get_at(TychoArrK4 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK4 tycho_arr_K4_copy(Arena *a, TychoArrK4 src) {
@@ -6405,8 +6410,8 @@ static void tycho_arr_K5_grow(Arena *a, S_ast__Param **data, tycho_int *cap, tyc
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(S_ast__Param));
     *data = nd; *cap = nc;
 }
-static S_ast__Param tycho_arr_K5_get_at(TychoArrK5 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__Param tycho_arr_K5_get_at(TychoArrK5 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK5 tycho_arr_K5_copy(Arena *a, TychoArrK5 src) {
@@ -6441,12 +6446,12 @@ static E_ast__Stmt * tycho_arr_K6_pop_at(Arena *a, TychoArrK6 *xs, const char *t
     xs->len--;
     return xs->data[xs->len];
 }
-static E_ast__Stmt * tycho_arr_K6_get_at(TychoArrK6 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline E_ast__Stmt * tycho_arr_K6_get_at(TychoArrK6 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static E_ast__Stmt * *tycho_arr_K6_ptr_at(TychoArrK6 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline E_ast__Stmt * *tycho_arr_K6_ptr_at(TychoArrK6 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK6 tycho_arr_K6_copy(Arena *a, TychoArrK6 src) {
@@ -6476,8 +6481,8 @@ static void tycho_arr_K7_grow(Arena *a, S_ast__IfArm **data, tycho_int *cap, tyc
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(S_ast__IfArm));
     *data = nd; *cap = nc;
 }
-static S_ast__IfArm tycho_arr_K7_get_at(TychoArrK7 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__IfArm tycho_arr_K7_get_at(TychoArrK7 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK7 tycho_arr_K7_copy(Arena *a, TychoArrK7 src) {
@@ -6497,8 +6502,8 @@ static void tycho_arr_K8_grow(Arena *a, S_ast__Arm **data, tycho_int *cap, tycho
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(S_ast__Arm));
     *data = nd; *cap = nc;
 }
-static S_ast__Arm tycho_arr_K8_get_at(TychoArrK8 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__Arm tycho_arr_K8_get_at(TychoArrK8 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK8 tycho_arr_K8_copy(Arena *a, TychoArrK8 src) {
@@ -6528,8 +6533,8 @@ static void tycho_arr_K9_grow(Arena *a, S_ast__Pat **data, tycho_int *cap, tycho
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(S_ast__Pat));
     *data = nd; *cap = nc;
 }
-static S_ast__Pat tycho_arr_K9_get_at(TychoArrK9 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__Pat tycho_arr_K9_get_at(TychoArrK9 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK9 tycho_arr_K9_copy(Arena *a, TychoArrK9 src) {
@@ -6552,8 +6557,8 @@ static void tycho_arr_K10_push(Arena *a, TychoArrK10 *xs, S_ast__ImportD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_ast__ImportD tycho_arr_K10_get_at(TychoArrK10 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__ImportD tycho_arr_K10_get_at(TychoArrK10 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK10 tycho_arr_K10_copy(Arena *a, TychoArrK10 src) {
@@ -6588,12 +6593,12 @@ static S_ast__Fn tycho_arr_K11_pop_at(Arena *a, TychoArrK11 *xs, const char *tyc
     xs->len--;
     return xs->data[xs->len];
 }
-static S_ast__Fn tycho_arr_K11_get_at(TychoArrK11 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__Fn tycho_arr_K11_get_at(TychoArrK11 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_ast__Fn *tycho_arr_K11_ptr_at(TychoArrK11 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_ast__Fn *tycho_arr_K11_ptr_at(TychoArrK11 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK12 tycho_arr_K12_with_cap(Arena *a, tycho_int cap) {
@@ -6611,8 +6616,8 @@ static void tycho_arr_K12_push(Arena *a, TychoArrK12 *xs, S_ast__FieldD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_ast__FieldD tycho_arr_K12_get_at(TychoArrK12 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__FieldD tycho_arr_K12_get_at(TychoArrK12 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static void tycho_arr_K12_set_at(Arena *a, TychoArrK12 *xs, tycho_int i, S_ast__FieldD v, const char *tycho_sf, int tycho_sl) {
@@ -6641,8 +6646,8 @@ static void tycho_arr_K13_push(Arena *a, TychoArrK13 *xs, S_ast__StructD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_ast__StructD tycho_arr_K13_get_at(TychoArrK13 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__StructD tycho_arr_K13_get_at(TychoArrK13 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static void tycho_arr_K13_set_at(Arena *a, TychoArrK13 *xs, tycho_int i, S_ast__StructD v, const char *tycho_sf, int tycho_sl) {
@@ -6668,8 +6673,8 @@ static void tycho_arr_K14_grow(Arena *a, S_ast__Variant **data, tycho_int *cap, 
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(S_ast__Variant));
     *data = nd; *cap = nc;
 }
-static S_ast__Variant tycho_arr_K14_get_at(TychoArrK14 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__Variant tycho_arr_K14_get_at(TychoArrK14 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK14 tycho_arr_K14_copy(Arena *a, TychoArrK14 src) {
@@ -6692,8 +6697,8 @@ static void tycho_arr_K15_push(Arena *a, TychoArrK15 *xs, S_ast__EnumD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_ast__EnumD tycho_arr_K15_get_at(TychoArrK15 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__EnumD tycho_arr_K15_get_at(TychoArrK15 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK16 tycho_arr_K16_with_cap(Arena *a, tycho_int cap) {
@@ -6711,8 +6716,8 @@ static void tycho_arr_K16_push(Arena *a, TychoArrK16 *xs, S_ast__NewtypeD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_ast__NewtypeD tycho_arr_K16_get_at(TychoArrK16 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__NewtypeD tycho_arr_K16_get_at(TychoArrK16 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK17 tycho_arr_K17_with_cap(Arena *a, tycho_int cap) {
@@ -6730,8 +6735,8 @@ static void tycho_arr_K17_push(Arena *a, TychoArrK17 *xs, S_ast__HandleD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_ast__HandleD tycho_arr_K17_get_at(TychoArrK17 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__HandleD tycho_arr_K17_get_at(TychoArrK17 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK18 tycho_arr_K18_with_cap(Arena *a, tycho_int cap) {
@@ -6749,12 +6754,12 @@ static void tycho_arr_K18_push(Arena *a, TychoArrK18 *xs, S_ast__ConstD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_ast__ConstD tycho_arr_K18_get_at(TychoArrK18 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__ConstD tycho_arr_K18_get_at(TychoArrK18 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_ast__ConstD *tycho_arr_K18_ptr_at(TychoArrK18 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_ast__ConstD *tycho_arr_K18_ptr_at(TychoArrK18 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK19 tycho_arr_K19_with_cap(Arena *a, tycho_int cap) {
@@ -6772,8 +6777,8 @@ static void tycho_arr_K19_push(Arena *a, TychoArrK19 *xs, S_ast__SubscriptD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_ast__SubscriptD tycho_arr_K19_get_at(TychoArrK19 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_ast__SubscriptD tycho_arr_K19_get_at(TychoArrK19 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK20 tycho_arr_K20_with_cap(Arena *a, tycho_int cap) {
@@ -6803,12 +6808,12 @@ static S_lex__Tok tycho_arr_K20_pop_at(Arena *a, TychoArrK20 *xs, const char *ty
     xs->len--;
     return xs->data[xs->len];
 }
-static S_lex__Tok tycho_arr_K20_get_at(TychoArrK20 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_lex__Tok tycho_arr_K20_get_at(TychoArrK20 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_lex__Tok *tycho_arr_K20_ptr_at(TychoArrK20 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_lex__Tok *tycho_arr_K20_ptr_at(TychoArrK20 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK20 tycho_arr_K20_copy(Arena *a, TychoArrK20 src) {
@@ -6860,8 +6865,8 @@ static void tycho_arr_K23_grow(Arena *a, S_tir__Node **data, tycho_int *cap, tyc
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(S_tir__Node));
     *data = nd; *cap = nc;
 }
-static S_tir__Node tycho_arr_K23_get_at(TychoArrK23 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_tir__Node tycho_arr_K23_get_at(TychoArrK23 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static void tycho_arr_K23_set_at(Arena *a, TychoArrK23 *xs, tycho_int i, S_tir__Node v, const char *tycho_sf, int tycho_sl) {
@@ -6934,8 +6939,8 @@ static void tycho_arr_K27_grow(Arena *a, S_tir__ExternParam **data, tycho_int *c
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(S_tir__ExternParam));
     *data = nd; *cap = nc;
 }
-static S_tir__ExternParam tycho_arr_K27_get_at(TychoArrK27 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_tir__ExternParam tycho_arr_K27_get_at(TychoArrK27 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK27 tycho_arr_K27_copy(Arena *a, TychoArrK27 src) {
@@ -7010,12 +7015,12 @@ static void tycho_arr_K31_push(Arena *a, TychoArrK31 *xs, S_tir__Local v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_tir__Local tycho_arr_K31_get_at(TychoArrK31 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_tir__Local tycho_arr_K31_get_at(TychoArrK31 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_tir__Local *tycho_arr_K31_ptr_at(TychoArrK31 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_tir__Local *tycho_arr_K31_ptr_at(TychoArrK31 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK31 tycho_arr_K31_copy(Arena *a, TychoArrK31 src) {
@@ -7060,8 +7065,8 @@ static void tycho_arr_K33_push(Arena *a, TychoArrK33 *xs, TychoArrK10 v) {
     }
     xs->data[xs->len++] = v;
 }
-static TychoArrK10 tycho_arr_K33_get_at(TychoArrK33 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline TychoArrK10 tycho_arr_K33_get_at(TychoArrK33 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK34 tycho_arr_K34_with_cap(Arena *a, tycho_int cap) {
@@ -7079,8 +7084,8 @@ static void tycho_arr_K34_push(Arena *a, TychoArrK34 *xs, TychoArrK12 v) {
     }
     xs->data[xs->len++] = v;
 }
-static TychoArrK12 tycho_arr_K34_get_at(TychoArrK34 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline TychoArrK12 tycho_arr_K34_get_at(TychoArrK34 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK35 tycho_arr_K35_with_cap(Arena *a, tycho_int cap) {
@@ -7098,12 +7103,12 @@ static void tycho_arr_K35_push(Arena *a, TychoArrK35 *xs, S_types__File v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_types__File tycho_arr_K35_get_at(TychoArrK35 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__File tycho_arr_K35_get_at(TychoArrK35 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_types__File *tycho_arr_K35_ptr_at(TychoArrK35 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_types__File *tycho_arr_K35_ptr_at(TychoArrK35 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK36 tycho_arr_K36_with_cap(Arena *a, tycho_int cap) {
@@ -7121,8 +7126,8 @@ static void tycho_arr_K36_push(Arena *a, TychoArrK36 *xs, S_types__FSig v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_types__FSig tycho_arr_K36_get_at(TychoArrK36 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__FSig tycho_arr_K36_get_at(TychoArrK36 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK36 tycho_arr_K36_copy(Arena *a, TychoArrK36 src) {
@@ -7145,12 +7150,12 @@ static void tycho_arr_K37_push(Arena *a, TychoArrK37 *xs, S_types__TDecl v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_types__TDecl tycho_arr_K37_get_at(TychoArrK37 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__TDecl tycho_arr_K37_get_at(TychoArrK37 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_types__TDecl *tycho_arr_K37_ptr_at(TychoArrK37 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_types__TDecl *tycho_arr_K37_ptr_at(TychoArrK37 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK37 tycho_arr_K37_copy(Arena *a, TychoArrK37 src) {
@@ -7173,12 +7178,12 @@ static void tycho_arr_K38_push(Arena *a, TychoArrK38 *xs, S_types__VBind v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_types__VBind tycho_arr_K38_get_at(TychoArrK38 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__VBind tycho_arr_K38_get_at(TychoArrK38 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_types__VBind *tycho_arr_K38_ptr_at(TychoArrK38 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_types__VBind *tycho_arr_K38_ptr_at(TychoArrK38 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static void tycho_arr_K38_set_at(Arena *a, TychoArrK38 *xs, tycho_int i, S_types__VBind v, const char *tycho_sf, int tycho_sl) {
@@ -7222,12 +7227,12 @@ static int tycho_arr_K39_pop_at(Arena *a, TychoArrK39 *xs, const char *tycho_sf,
     xs->len--;
     return xs->data[xs->len];
 }
-static int tycho_arr_K39_get_at(TychoArrK39 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline int tycho_arr_K39_get_at(TychoArrK39 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static int *tycho_arr_K39_ptr_at(TychoArrK39 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline int *tycho_arr_K39_ptr_at(TychoArrK39 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK39 tycho_arr_K39_copy(Arena *a, TychoArrK39 src) {
@@ -7250,12 +7255,12 @@ static void tycho_arr_K40_push(Arena *a, TychoArrK40 *xs, S_types__Binding v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_types__Binding tycho_arr_K40_get_at(TychoArrK40 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__Binding tycho_arr_K40_get_at(TychoArrK40 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_types__Binding *tycho_arr_K40_ptr_at(TychoArrK40 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_types__Binding *tycho_arr_K40_ptr_at(TychoArrK40 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static void tycho_arr_K40_set_at(Arena *a, TychoArrK40 *xs, tycho_int i, S_types__Binding v, const char *tycho_sf, int tycho_sl) {
@@ -7279,8 +7284,8 @@ static void tycho_arr_K41_push(Arena *a, TychoArrK41 *xs, S_types__Sym v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_types__Sym tycho_arr_K41_get_at(TychoArrK41 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__Sym tycho_arr_K41_get_at(TychoArrK41 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK42 tycho_arr_K42_with_cap(Arena *a, tycho_int cap) {
@@ -7295,12 +7300,12 @@ static void tycho_arr_K42_grow(Arena *a, S_types__DeclRef **data, tycho_int *cap
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(S_types__DeclRef));
     *data = nd; *cap = nc;
 }
-static S_types__DeclRef tycho_arr_K42_get_at(TychoArrK42 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__DeclRef tycho_arr_K42_get_at(TychoArrK42 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_types__DeclRef *tycho_arr_K42_ptr_at(TychoArrK42 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_types__DeclRef *tycho_arr_K42_ptr_at(TychoArrK42 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK43 tycho_arr_K43_with_cap(Arena *a, tycho_int cap) {
@@ -7315,12 +7320,12 @@ static void tycho_arr_K43_grow(Arena *a, S_types__DRef **data, tycho_int *cap, t
     if (*cap) arena_recycle(a, *data, (size_t)*cap * sizeof(S_types__DRef));
     *data = nd; *cap = nc;
 }
-static S_types__DRef tycho_arr_K43_get_at(TychoArrK43 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__DRef tycho_arr_K43_get_at(TychoArrK43 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_types__DRef *tycho_arr_K43_ptr_at(TychoArrK43 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_types__DRef *tycho_arr_K43_ptr_at(TychoArrK43 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK43 tycho_arr_K43_copy(Arena *a, TychoArrK43 src) {
@@ -7343,12 +7348,12 @@ static void tycho_arr_K44_push(Arena *a, TychoArrK44 *xs, S_types__Pend v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_types__Pend tycho_arr_K44_get_at(TychoArrK44 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__Pend tycho_arr_K44_get_at(TychoArrK44 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_types__Pend *tycho_arr_K44_ptr_at(TychoArrK44 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_types__Pend *tycho_arr_K44_ptr_at(TychoArrK44 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static void tycho_arr_K44_set_at(Arena *a, TychoArrK44 *xs, tycho_int i, S_types__Pend v, const char *tycho_sf, int tycho_sl) {
@@ -7372,8 +7377,8 @@ static void tycho_arr_K45_push(Arena *a, TychoArrK45 *xs, S_types__Tail v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_types__Tail tycho_arr_K45_get_at(TychoArrK45 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_types__Tail tycho_arr_K45_get_at(TychoArrK45 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static void tycho_arr_K45_set_at(Arena *a, TychoArrK45 *xs, tycho_int i, S_types__Tail v, const char *tycho_sf, int tycho_sl) {
@@ -7397,12 +7402,12 @@ static void tycho_arr_K46_push(Arena *a, TychoArrK46 *xs, S_emit__SD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_emit__SD tycho_arr_K46_get_at(TychoArrK46 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_emit__SD tycho_arr_K46_get_at(TychoArrK46 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_emit__SD *tycho_arr_K46_ptr_at(TychoArrK46 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_emit__SD *tycho_arr_K46_ptr_at(TychoArrK46 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK47 tycho_arr_K47_with_cap(Arena *a, tycho_int cap) {
@@ -7420,12 +7425,12 @@ static void tycho_arr_K47_push(Arena *a, TychoArrK47 *xs, S_emit__ED v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_emit__ED tycho_arr_K47_get_at(TychoArrK47 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_emit__ED tycho_arr_K47_get_at(TychoArrK47 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
-static S_emit__ED *tycho_arr_K47_ptr_at(TychoArrK47 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs->len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs->len); TYCHO_EXIT(); }
+static inline S_emit__ED *tycho_arr_K47_ptr_at(TychoArrK47 *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);
     return &xs->data[i];
 }
 static TychoArrK48 tycho_arr_K48_with_cap(Arena *a, tycho_int cap) {
@@ -7443,8 +7448,8 @@ static void tycho_arr_K48_push(Arena *a, TychoArrK48 *xs, S_emit__FD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_emit__FD tycho_arr_K48_get_at(TychoArrK48 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_emit__FD tycho_arr_K48_get_at(TychoArrK48 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK49 tycho_arr_K49_with_cap(Arena *a, tycho_int cap) {
@@ -7462,8 +7467,8 @@ static void tycho_arr_K49_push(Arena *a, TychoArrK49 *xs, TychoArrK5 v) {
     }
     xs->data[xs->len++] = v;
 }
-static TychoArrK5 tycho_arr_K49_get_at(TychoArrK49 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline TychoArrK5 tycho_arr_K49_get_at(TychoArrK49 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK50 tycho_arr_K50_with_cap(Arena *a, tycho_int cap) {
@@ -7481,8 +7486,8 @@ static void tycho_arr_K50_push(Arena *a, TychoArrK50 *xs, S_emit__VD v) {
     }
     xs->data[xs->len++] = v;
 }
-static S_emit__VD tycho_arr_K50_get_at(TychoArrK50 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
-    if (i < 0 || i >= xs.len) { fprintf(stderr, "tycho: index %" TY_PRId " out of bounds (len %" TY_PRId ")\n", i, xs.len); TYCHO_EXIT(); }
+static inline S_emit__VD tycho_arr_K50_get_at(TychoArrK50 xs, tycho_int i, const char *tycho_sf, int tycho_sl) {
+    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);
     return xs.data[i];
 }
 static TychoArrK50 tycho_arr_K50_copy(Arena *a, TychoArrK50 src) {
@@ -98147,7 +98152,7 @@ TychoTup45 h_emit___arr_defs(Arena *_parent, S_emit__C *h_cs, Arena *_ina_h_cs) 
 #line 160 "compiler/driver/../emit/emit_support.ty"
             if (h_emit___need(&_scr9686, &((*h_cs)), _ina_h_cs, tycho_str_concat(&_scr9686, h_p, TYCHO_LIT("_get")))) {
 #line 161 "compiler/driver/../emit/emit_support.ty"
-                char* _ap9811 = TYCHO_LIT("static ");
+                char* _ap9811 = TYCHO_LIT("static inline ");
                 char* _ap9812 = h_et;
                 char* _ap9813 = TYCHO_LIT(" ");
                 char* _ap9814 = h_p;
@@ -98164,14 +98169,14 @@ TychoTup45 h_emit___arr_defs(Arena *_parent, S_emit__C *h_cs, Arena *_ina_h_cs) 
                 tycho_str_append(_parent, &h_pr, &_append_h_pr, _ap9817);
                 tycho_str_append(_parent, &h_pr, &_append_h_pr, _ap9818);
 #line 162 "compiler/driver/../emit/emit_support.ty"
-                char* _ap9819 = TYCHO_LIT("static ");
+                char* _ap9819 = TYCHO_LIT("static inline ");
                 char* _ap9820 = h_et;
                 char* _ap9821 = TYCHO_LIT(" ");
                 char* _ap9822 = h_p;
                 char* _ap9823 = TYCHO_LIT("_get_at(");
                 char* _ap9824 = h_ct;
                 char* _ap9825 = TYCHO_LIT(" xs, tycho_int i, const char *tycho_sf, int tycho_sl) {\n");
-                char* _ap9826 = TYCHO_LIT("    if (i < 0 || i >= xs.len) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, xs.len); TYCHO_EXIT(); }\n");
+                char* _ap9826 = TYCHO_LIT("    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);\n");
                 char* _ap9827 = TYCHO_LIT("    return xs.data[i];\n}\n");
                 tycho_str_append(_parent, &h_fb, &_append_h_fb, _ap9819);
                 tycho_str_append(_parent, &h_fb, &_append_h_fb, _ap9820);
@@ -98186,7 +98191,7 @@ TychoTup45 h_emit___arr_defs(Arena *_parent, S_emit__C *h_cs, Arena *_ina_h_cs) 
 #line 165 "compiler/driver/../emit/emit_support.ty"
             if (h_emit___need(&_scr9686, &((*h_cs)), _ina_h_cs, tycho_str_concat(&_scr9686, h_p, TYCHO_LIT("_ptr")))) {
 #line 166 "compiler/driver/../emit/emit_support.ty"
-                char* _ap9828 = TYCHO_LIT("static ");
+                char* _ap9828 = TYCHO_LIT("static inline ");
                 char* _ap9829 = h_et;
                 char* _ap9830 = TYCHO_LIT(" *");
                 char* _ap9831 = h_p;
@@ -98203,14 +98208,14 @@ TychoTup45 h_emit___arr_defs(Arena *_parent, S_emit__C *h_cs, Arena *_ina_h_cs) 
                 tycho_str_append(_parent, &h_pr, &_append_h_pr, _ap9834);
                 tycho_str_append(_parent, &h_pr, &_append_h_pr, _ap9835);
 #line 167 "compiler/driver/../emit/emit_support.ty"
-                char* _ap9836 = TYCHO_LIT("static ");
+                char* _ap9836 = TYCHO_LIT("static inline ");
                 char* _ap9837 = h_et;
                 char* _ap9838 = TYCHO_LIT(" *");
                 char* _ap9839 = h_p;
                 char* _ap9840 = TYCHO_LIT("_ptr_at(");
                 char* _ap9841 = h_ct;
                 char* _ap9842 = TYCHO_LIT(" *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {\n");
-                char* _ap9843 = TYCHO_LIT("    if (i < 0 || i >= xs->len) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, xs->len); TYCHO_EXIT(); }\n");
+                char* _ap9843 = TYCHO_LIT("    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);\n");
                 char* _ap9844 = TYCHO_LIT("    return &xs->data[i];\n}\n");
                 tycho_str_append(_parent, &h_fb, &_append_h_fb, _ap9836);
                 tycho_str_append(_parent, &h_fb, &_append_h_fb, _ap9837);

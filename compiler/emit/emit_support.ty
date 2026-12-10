@@ -158,14 +158,14 @@ fn _arr_defs(cs: inout C) -> (string, string, string, string):
                 "    if (xs->len == 0) { fprintf(stderr, \"tycho: pop from an empty array\\n\"); TYCHO_EXIT(); }\n" +
                 "    xs->len--;\n    return xs->data[xs->len];\n}\n"
         if _need(&cs, p + "_get"):
-            pr = pr + "static " + et + " " + p + "_get_at(" + ct + ", tycho_int, const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_get")
-            fb = fb + "static " + et + " " + p + "_get_at(" + ct + " xs, tycho_int i, const char *tycho_sf, int tycho_sl) {\n" +
-                "    if (i < 0 || i >= xs.len) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, xs.len); TYCHO_EXIT(); }\n" +
+            pr = pr + "static inline " + et + " " + p + "_get_at(" + ct + ", tycho_int, const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_get")
+            fb = fb + "static inline " + et + " " + p + "_get_at(" + ct + " xs, tycho_int i, const char *tycho_sf, int tycho_sl) {\n" +
+                "    if (__builtin_expect((uint64_t)i >= (uint64_t)xs.len, 0)) tycho_arr_oob_at(i, xs.len, tycho_sf, tycho_sl);\n" +
                 "    return xs.data[i];\n}\n"
         if _need(&cs, p + "_ptr"):
-            pr = pr + "static " + et + " *" + p + "_ptr_at(" + ct + " *, tycho_int, const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_ptr")
-            fb = fb + "static " + et + " *" + p + "_ptr_at(" + ct + " *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {\n" +
-                "    if (i < 0 || i >= xs->len) { fprintf(stderr, \"tycho: index %\" TY_PRId \" out of bounds (len %\" TY_PRId \")\\n\", i, xs->len); TYCHO_EXIT(); }\n" +
+            pr = pr + "static inline " + et + " *" + p + "_ptr_at(" + ct + " *, tycho_int, const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_ptr")
+            fb = fb + "static inline " + et + " *" + p + "_ptr_at(" + ct + " *xs, tycho_int i, const char *tycho_sf, int tycho_sl) {\n" +
+                "    if (__builtin_expect((uint64_t)i >= (uint64_t)xs->len, 0)) tycho_arr_oob_at(i, xs->len, tycho_sf, tycho_sl);\n" +
                 "    return &xs->data[i];\n}\n"
         if _need(&cs, p + "_set"):
             pr = pr + "static void " + p + "_set_at(Arena *, " + ct + " *, tycho_int, " + et + ", const char *tycho_sf, int tycho_sl);\n" + _site_macro(p + "_set")
