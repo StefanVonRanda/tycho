@@ -1153,7 +1153,7 @@ pkg-config package names, one per line (`#` comments and blank lines ignored). F
 example `corelib/tls/deps` is `openssl`.
 
 The `deps`-backed modules are `crypto` (libcrypto), `gfx` (sdl3),
-`gfxgpu` (sdl3, sdl3-shadercross), `sqlite` (sqlite3), `xz` (liblzma), and
+`gfxgpu` (sdl3, sdl3-shadercross), `sqlite` (sqlite3), and
 `tls` (openssl). (`net`, `nbio` and `signal` carry a `deps` file only for a
 Windows link flag.)
 
@@ -1221,8 +1221,9 @@ Windows link flag.)
   bytes, and `bcj2_decode_to(..., output_size)` checks the declared size.
   `bcj2_encode_with(data, relat_limit, file_size)` exposes the conversion
   limit. The encoder is byte-identical to the LZMA SDK for the tested vectors.
-- **`xz`** — xz container compression over **liblzma** (`deps: liblzma`):
-  `compress(bytes) -> Result(bytes, XzErr)` (preset 6, CRC64) and
+- **`xz`** — pure-Tycho xz container compression (LZMA2, CRC32/CRC64/SHA-256
+  checks, Delta/BCJ filter decode; no `liblzma` dependency):
+  `compress(bytes) -> Result(bytes, XzErr)` (CRC64) and
   `decompress(bytes) -> Result(bytes, XzErr)`; `XzErr` is `Corrupt`, `Truncated`,
   `TooBig` (output over 1 GiB) or `Failed`.
 - **`image`** — pure-Tycho PNG, baseline JPEG, BNG, and resize codecs (no

@@ -1,0 +1,1232 @@
+# Pure-Tycho XZ container (1.1.0) and LZMA2 encoder/decoder.
+package xz
+
+import "core:compress"
+import "core:hash"
+import "core:sha256"
+
+const _XZ_MAX_OUT = 1073741824
+const _XZ_PROB_INIT = 1024
+const _XZ_ENC_CHUNK = 60000
+
+const _XZ_CRC64_HI: [256]u32 = [
+    0x00000000, 0xB32E4CBE, 0xF4843657, 0x47AA7AE9, 0x7BD0C384, 0xC8FE8F3A, 0x8F54F5D3, 0x3C7AB96D,
+    0xF7A18709, 0x448FCBB7, 0x0325B15E, 0xB00BFDE0, 0x8C71448D, 0x3F5F0833, 0x78F572DA, 0xCBDB3E64,
+    0x7D9BA138, 0xCEB5ED86, 0x891F976F, 0x3A31DBD1, 0x064B62BC, 0xB5652E02, 0xF2CF54EB, 0x41E11855,
+    0x8A3A2631, 0x39146A8F, 0x7EBE1066, 0xCD905CD8, 0xF1EAE5B5, 0x42C4A90B, 0x056ED3E2, 0xB6409F5C,
+    0xFB374270, 0x48190ECE, 0x0FB37427, 0xBC9D3899, 0x80E781F4, 0x33C9CD4A, 0x7463B7A3, 0xC74DFB1D,
+    0x0C96C579, 0xBFB889C7, 0xF812F32E, 0x4B3CBF90, 0x774606FD, 0xC4684A43, 0x83C230AA, 0x30EC7C14,
+    0x86ACE348, 0x3582AFF6, 0x7228D51F, 0xC10699A1, 0xFD7C20CC, 0x4E526C72, 0x09F8169B, 0xBAD65A25,
+    0x710D6441, 0xC22328FF, 0x85895216, 0x36A71EA8, 0x0ADDA7C5, 0xB9F3EB7B, 0xFE599192, 0x4D77DD2C,
+    0x64B62BCA, 0xD7986774, 0x90321D9D, 0x231C5123, 0x1F66E84E, 0xAC48A4F0, 0xEBE2DE19, 0x58CC92A7,
+    0x9317ACC3, 0x2039E07D, 0x67939A94, 0xD4BDD62A, 0xE8C76F47, 0x5BE923F9, 0x1C435910, 0xAF6D15AE,
+    0x192D8AF2, 0xAA03C64C, 0xEDA9BCA5, 0x5E87F01B, 0x62FD4976, 0xD1D305C8, 0x96797F21, 0x2557339F,
+    0xEE8C0DFB, 0x5DA24145, 0x1A083BAC, 0xA9267712, 0x955CCE7F, 0x267282C1, 0x61D8F828, 0xD2F6B496,
+    0x9F8169BA, 0x2CAF2504, 0x6B055FED, 0xD82B1353, 0xE451AA3E, 0x577FE680, 0x10D59C69, 0xA3FBD0D7,
+    0x6820EEB3, 0xDB0EA20D, 0x9CA4D8E4, 0x2F8A945A, 0x13F02D37, 0xA0DE6189, 0xE7741B60, 0x545A57DE,
+    0xE21AC882, 0x5134843C, 0x169EFED5, 0xA5B0B26B, 0x99CA0B06, 0x2AE447B8, 0x6D4E3D51, 0xDE6071EF,
+    0x15BB4F8B, 0xA6950335, 0xE13F79DC, 0x52113562, 0x6E6B8C0F, 0xDD45C0B1, 0x9AEFBA58, 0x29C1F6E6,
+    0xC96C5795, 0x7A421B2B, 0x3DE861C2, 0x8EC62D7C, 0xB2BC9411, 0x0192D8AF, 0x4638A246, 0xF516EEF8,
+    0x3ECDD09C, 0x8DE39C22, 0xCA49E6CB, 0x7967AA75, 0x451D1318, 0xF6335FA6, 0xB199254F, 0x02B769F1,
+    0xB4F7F6AD, 0x07D9BA13, 0x4073C0FA, 0xF35D8C44, 0xCF273529, 0x7C097997, 0x3BA3037E, 0x888D4FC0,
+    0x435671A4, 0xF0783D1A, 0xB7D247F3, 0x04FC0B4D, 0x3886B220, 0x8BA8FE9E, 0xCC028477, 0x7F2CC8C9,
+    0x325B15E5, 0x8175595B, 0xC6DF23B2, 0x75F16F0C, 0x498BD661, 0xFAA59ADF, 0xBD0FE036, 0x0E21AC88,
+    0xC5FA92EC, 0x76D4DE52, 0x317EA4BB, 0x8250E805, 0xBE2A5168, 0x0D041DD6, 0x4AAE673F, 0xF9802B81,
+    0x4FC0B4DD, 0xFCEEF863, 0xBB44828A, 0x086ACE34, 0x34107759, 0x873E3BE7, 0xC094410E, 0x73BA0DB0,
+    0xB86133D4, 0x0B4F7F6A, 0x4CE50583, 0xFFCB493D, 0xC3B1F050, 0x709FBCEE, 0x3735C607, 0x841B8AB9,
+    0xADDA7C5F, 0x1EF430E1, 0x595E4A08, 0xEA7006B6, 0xD60ABFDB, 0x6524F365, 0x228E898C, 0x91A0C532,
+    0x5A7BFB56, 0xE955B7E8, 0xAEFFCD01, 0x1DD181BF, 0x21AB38D2, 0x9285746C, 0xD52F0E85, 0x6601423B,
+    0xD041DD67, 0x636F91D9, 0x24C5EB30, 0x97EBA78E, 0xAB911EE3, 0x18BF525D, 0x5F1528B4, 0xEC3B640A,
+    0x27E05A6E, 0x94CE16D0, 0xD3646C39, 0x604A2087, 0x5C3099EA, 0xEF1ED554, 0xA8B4AFBD, 0x1B9AE303,
+    0x56ED3E2F, 0xE5C37291, 0xA2690878, 0x114744C6, 0x2D3DFDAB, 0x9E13B115, 0xD9B9CBFC, 0x6A978742,
+    0xA14CB926, 0x1262F598, 0x55C88F71, 0xE6E6C3CF, 0xDA9C7AA2, 0x69B2361C, 0x2E184CF5, 0x9D36004B,
+    0x2B769F17, 0x9858D3A9, 0xDFF2A940, 0x6CDCE5FE, 0x50A65C93, 0xE388102D, 0xA4226AC4, 0x170C267A,
+    0xDCD7181E, 0x6FF954A0, 0x28532E49, 0x9B7D62F7, 0xA707DB9A, 0x14299724, 0x5383EDCD, 0xE0ADA173
+]
+
+const _XZ_CRC64_LO: [256]u32 = [
+    0x00000000, 0x03A75F6F, 0xA840A05B, 0xABE7FF34, 0xFF8F5E33, 0xFC28015C, 0x57CFFE68, 0x5468A107,
+    0xFF1EBC66, 0xFCB9E309, 0x575E1C3D, 0x54F94352, 0x0091E255, 0x0336BD3A, 0xA8D1420E, 0xAB761D61,
+    0x51336649, 0x52943926, 0xF973C612, 0xFAD4997D, 0xAEBC387A, 0xAD1B6715, 0x06FC9821, 0x055BC74E,
+    0xAE2DDA2F, 0xAD8A8540, 0x066D7A74, 0x05CA251B, 0x51A2841C, 0x5205DB73, 0xF9E22447, 0xFA457B28,
+    0xA266CC92, 0xA1C193FD, 0x0A266CC9, 0x098133A6, 0x5DE992A1, 0x5E4ECDCE, 0xF5A932FA, 0xF60E6D95,
+    0x5D7870F4, 0x5EDF2F9B, 0xF538D0AF, 0xF69F8FC0, 0xA2F72EC7, 0xA15071A8, 0x0AB78E9C, 0x0910D1F3,
+    0xF355AADB, 0xF0F2F5B4, 0x5B150A80, 0x58B255EF, 0x0CDAF4E8, 0x0F7DAB87, 0xA49A54B3, 0xA73D0BDC,
+    0x0C4B16BD, 0x0FEC49D2, 0xA40BB6E6, 0xA7ACE989, 0xF3C4488E, 0xF06317E1, 0x5B84E8D5, 0x5823B7BA,
+    0xEBC387A1, 0xE864D8CE, 0x438327FA, 0x40247895, 0x144CD992, 0x17EB86FD, 0xBC0C79C9, 0xBFAB26A6,
+    0x14DD3BC7, 0x177A64A8, 0xBC9D9B9C, 0xBF3AC4F3, 0xEB5265F4, 0xE8F53A9B, 0x4312C5AF, 0x40B59AC0,
+    0xBAF0E1E8, 0xB957BE87, 0x12B041B3, 0x11171EDC, 0x457FBFDB, 0x46D8E0B4, 0xED3F1F80, 0xEE9840EF,
+    0x45EE5D8E, 0x464902E1, 0xEDAEFDD5, 0xEE09A2BA, 0xBA6103BD, 0xB9C65CD2, 0x1221A3E6, 0x1186FC89,
+    0x49A54B33, 0x4A02145C, 0xE1E5EB68, 0xE242B407, 0xB62A1500, 0xB58D4A6F, 0x1E6AB55B, 0x1DCDEA34,
+    0xB6BBF755, 0xB51CA83A, 0x1EFB570E, 0x1D5C0861, 0x4934A966, 0x4A93F609, 0xE174093D, 0xE2D35652,
+    0x18962D7A, 0x1B317215, 0xB0D68D21, 0xB371D24E, 0xE7197349, 0xE4BE2C26, 0x4F59D312, 0x4CFE8C7D,
+    0xE788911C, 0xE42FCE73, 0x4FC83147, 0x4C6F6E28, 0x1807CF2F, 0x1BA09040, 0xB0476F74, 0xB3E0301B,
+    0xD7870F42, 0xD420502D, 0x7FC7AF19, 0x7C60F076, 0x28085171, 0x2BAF0E1E, 0x8048F12A, 0x83EFAE45,
+    0x2899B324, 0x2B3EEC4B, 0x80D9137F, 0x837E4C10, 0xD716ED17, 0xD4B1B278, 0x7F564D4C, 0x7CF11223,
+    0x86B4690B, 0x85133664, 0x2EF4C950, 0x2D53963F, 0x793B3738, 0x7A9C6857, 0xD17B9763, 0xD2DCC80C,
+    0x79AAD56D, 0x7A0D8A02, 0xD1EA7536, 0xD24D2A59, 0x86258B5E, 0x8582D431, 0x2E652B05, 0x2DC2746A,
+    0x75E1C3D0, 0x76469CBF, 0xDDA1638B, 0xDE063CE4, 0x8A6E9DE3, 0x89C9C28C, 0x222E3DB8, 0x218962D7,
+    0x8AFF7FB6, 0x895820D9, 0x22BFDFED, 0x21188082, 0x75702185, 0x76D77EEA, 0xDD3081DE, 0xDE97DEB1,
+    0x24D2A599, 0x2775FAF6, 0x8C9205C2, 0x8F355AAD, 0xDB5DFBAA, 0xD8FAA4C5, 0x731D5BF1, 0x70BA049E,
+    0xDBCC19FF, 0xD86B4690, 0x738CB9A4, 0x702BE6CB, 0x244347CC, 0x27E418A3, 0x8C03E797, 0x8FA4B8F8,
+    0x3C4488E3, 0x3FE3D78C, 0x940428B8, 0x97A377D7, 0xC3CBD6D0, 0xC06C89BF, 0x6B8B768B, 0x682C29E4,
+    0xC35A3485, 0xC0FD6BEA, 0x6B1A94DE, 0x68BDCBB1, 0x3CD56AB6, 0x3F7235D9, 0x9495CAED, 0x97329582,
+    0x6D77EEAA, 0x6ED0B1C5, 0xC5374EF1, 0xC690119E, 0x92F8B099, 0x915FEFF6, 0x3AB810C2, 0x391F4FAD,
+    0x926952CC, 0x91CE0DA3, 0x3A29F297, 0x398EADF8, 0x6DE60CFF, 0x6E415390, 0xC5A6ACA4, 0xC601F3CB,
+    0x9E224471, 0x9D851B1E, 0x3662E42A, 0x35C5BB45, 0x61AD1A42, 0x620A452D, 0xC9EDBA19, 0xCA4AE576,
+    0x613CF817, 0x629BA778, 0xC97C584C, 0xCADB0723, 0x9EB3A624, 0x9D14F94B, 0x36F3067F, 0x35545910,
+    0xCF112238, 0xCCB67D57, 0x67518263, 0x64F6DD0C, 0x309E7C0B, 0x33392364, 0x98DEDC50, 0x9B79833F,
+    0x300F9E5E, 0x33A8C131, 0x984F3E05, 0x9BE8616A, 0xCF80C06D, 0xCC279F02, 0x67C06036, 0x64673F59
+]
+
+fn _xz_crc64(data: bytes) -> u64:
+    ones := (to_u64(0xFFFFFFFF) << 32) | to_u64(0xFFFFFFFF)
+    c := ones
+    n := len(data)
+    for i := 0; i < n; i += 1:
+        idx := to_int(c & to_u64(255)) ^ data[i]
+        tv := (to_u64(_XZ_CRC64_HI[idx]) << 32) | to_u64(_XZ_CRC64_LO[idx])
+        c = tv ^ (c >> 8)
+    return c ^ ones
+
+fn _xz_le32(b: bytes, off: int) -> u32:
+    return to_u32(b[off]) | (to_u32(b[off + 1]) << 8) | (to_u32(b[off + 2]) << 16) | (to_u32(b[off + 3]) << 24)
+
+fn _xz_le64(b: bytes, off: int) -> u64:
+    lo := to_u64(_xz_le32(b, off))
+    hi := to_u64(_xz_le32(b, off + 4))
+    return lo | (hi << 32)
+
+fn _xz_put_le32(out: inout [u8], v: u32):
+    push(out, to_u8(to_int(v & to_u32(255))))
+    push(out, to_u8(to_int((v >> 8) & to_u32(255))))
+    push(out, to_u8(to_int((v >> 16) & to_u32(255))))
+    push(out, to_u8(to_int((v >> 24) & to_u32(255))))
+
+fn _xz_put_le64(out: inout [u8], v: u64):
+    _xz_put_le32(&out, to_u32(v & to_u64(0xFFFFFFFF)))
+    _xz_put_le32(&out, to_u32((v >> 32) & to_u64(0xFFFFFFFF)))
+
+fn _xz_put_vli(out: inout [u8], val: int):
+    v := val
+    for v >= 128:
+        push(out, to_u8((v & 127) | 128))
+        v = v >> 7
+    push(out, to_u8(v & 127))
+
+# Returns (status, value, next_pos).
+fn _xz_get_vli(data: bytes, pos: int, end: int) -> (int, int, int):
+    if pos >= end:
+        return (XZ_TRUNCATED, 0, pos)
+    val := 0
+    p := pos
+    for i := 0; i < 9; i += 1:
+        if p >= end:
+            return (XZ_TRUNCATED, 0, p)
+        b := data[p]
+        p += 1
+        val = val | ((b & 127) << (i * 7))
+        if (b & 128) == 0:
+            return (XZ_OK, val, p)
+    return (XZ_CORRUPT, 0, p)
+
+# ---- LZMA probability model & state ----
+
+struct _LzState:
+    lc: int
+    lp: int
+    pb: int
+    pos_mask: int
+    lp_mask: int
+    state: int
+    rep0: int
+    rep1: int
+    rep2: int
+    rep3: int
+    is_match: [u16]
+    is_rep: [u16]
+    is_rep_g0: [u16]
+    is_rep_g1: [u16]
+    is_rep_g2: [u16]
+    is_rep0_long: [u16]
+    pos_slot: [u16]
+    spec_pos: [u16]
+    align: [u16]
+    mlen_c: [u16]
+    mlen_low: [u16]
+    mlen_mid: [u16]
+    mlen_high: [u16]
+    rlen_c: [u16]
+    rlen_low: [u16]
+    rlen_mid: [u16]
+    rlen_high: [u16]
+    lit: [u16]
+
+fn _lz_fill_probs(p: inout [u16], n: int):
+    v := to_u16(_XZ_PROB_INIT)
+    if len(p) == n:
+        for i := 0; i < n; i += 1:
+            p[i] = v
+        return
+    p = []u16
+    for i := 0; i < n; i += 1:
+        push(p, v)
+
+fn _lz_new() -> _LzState:
+    return _LzState(
+        3, 0, 2, 3, 0, 0, 0, 0, 0, 0,
+        []u16, []u16, []u16, []u16, []u16, []u16,
+        []u16, []u16, []u16,
+        []u16, []u16, []u16, []u16,
+        []u16, []u16, []u16, []u16,
+        []u16
+    )
+
+fn _lz_reset_state(st: inout _LzState):
+    st.state = 0
+    st.rep0 = 0
+    st.rep1 = 0
+    st.rep2 = 0
+    st.rep3 = 0
+    _lz_fill_probs(&st.is_match, 192)
+    _lz_fill_probs(&st.is_rep, 12)
+    _lz_fill_probs(&st.is_rep_g0, 12)
+    _lz_fill_probs(&st.is_rep_g1, 12)
+    _lz_fill_probs(&st.is_rep_g2, 12)
+    _lz_fill_probs(&st.is_rep0_long, 192)
+    _lz_fill_probs(&st.pos_slot, 256)
+    _lz_fill_probs(&st.spec_pos, 115)
+    _lz_fill_probs(&st.align, 16)
+    _lz_fill_probs(&st.mlen_c, 2)
+    _lz_fill_probs(&st.mlen_low, 128)
+    _lz_fill_probs(&st.mlen_mid, 128)
+    _lz_fill_probs(&st.mlen_high, 256)
+    _lz_fill_probs(&st.rlen_c, 2)
+    _lz_fill_probs(&st.rlen_low, 128)
+    _lz_fill_probs(&st.rlen_mid, 128)
+    _lz_fill_probs(&st.rlen_high, 256)
+    _lz_fill_probs(&st.lit, 768 << (st.lc + st.lp))
+
+fn _lz_set_props(st: inout _LzState, prop: int) -> bool:
+    if prop < 0 or prop >= 225:
+        return false
+    lc := prop % 9
+    rem := prop / 9
+    lp := rem % 5
+    pb := rem / 5
+    if lc + lp > 4:
+        return false
+    st.lc = lc
+    st.lp = lp
+    st.pb = pb
+    st.pos_mask = (1 << pb) - 1
+    st.lp_mask = (1 << lp) - 1
+    _lz_reset_state(&st)
+    return true
+
+fn _lz_state_lit(s: int) -> int:
+    if s < 4:
+        return 0
+    if s < 10:
+        return s - 3
+    return s - 6
+
+fn _lz_state_match(s: int) -> int:
+    if s < 7:
+        return 7
+    return 10
+
+fn _lz_state_rep(s: int) -> int:
+    if s < 7:
+        return 8
+    return 11
+
+fn _lz_state_short_rep(s: int) -> int:
+    if s < 7:
+        return 9
+    return 11
+
+# ---- LZMA Range Decoder ----
+
+struct _RcDec:
+    src: bytes
+    pos: int
+    end: int
+    range: u32
+    code: u32
+    bad: bool
+
+fn _rc_dec_init(src: bytes, start: int, end: int) -> _RcDec:
+    if end - start < 5 or src[start] != 0:
+        return _RcDec(src, start, end, to_u32(0), to_u32(0), true)
+    code := (to_u32(src[start + 1]) << 24) | (to_u32(src[start + 2]) << 16) |
+        (to_u32(src[start + 3]) << 8) | to_u32(src[start + 4])
+    return _RcDec(src, start + 5, end, to_u32(0xFFFFFFFF), code, false)
+
+fn _rc_dec_norm(rc: inout _RcDec):
+    if rc.range < to_u32(0x01000000):
+        if rc.pos >= rc.end:
+            rc.bad = true
+            return
+        rc.range = rc.range << 8
+        rc.code = (rc.code << 8) | to_u32(rc.src[rc.pos])
+        rc.pos += 1
+
+fn _rc_dec_bit(rc: inout _RcDec, probs: inout [u16], idx: int) -> int:
+    p := to_u32(probs[idx])
+    bound := (rc.range >> 11) * p
+    if rc.code < bound:
+        rc.range = bound
+        probs[idx] = to_u16(to_int(p + ((to_u32(2048) - p) >> 5)))
+        _rc_dec_norm(&rc)
+        return 0
+    rc.range = rc.range - bound
+    rc.code = rc.code - bound
+    probs[idx] = to_u16(to_int(p - (p >> 5)))
+    _rc_dec_norm(&rc)
+    return 1
+
+fn _rc_dec_direct(rc: inout _RcDec, n: int) -> int:
+    res := 0
+    for i := 0; i < n; i += 1:
+        rc.range = rc.range >> 1
+        if rc.code >= rc.range:
+            rc.code = rc.code - rc.range
+            res = (res << 1) | 1
+        else:
+            res = res << 1
+        _rc_dec_norm(&rc)
+    return res
+
+fn _rc_dec_tree(rc: inout _RcDec, probs: inout [u16], base: int, bits: int) -> int:
+    m := 1
+    for i := 0; i < bits; i += 1:
+        m = (m << 1) | _rc_dec_bit(&rc, &probs, base + m)
+    return m - (1 << bits)
+
+fn _rc_dec_rev_tree(rc: inout _RcDec, probs: inout [u16], base: int, bits: int) -> int:
+    m := 1
+    sym := 0
+    for i := 0; i < bits; i += 1:
+        bit := _rc_dec_bit(&rc, &probs, base + m)
+        m = (m << 1) | bit
+        sym = sym | (bit << i)
+    return sym
+
+fn _lz_dec_len(rc: inout _RcDec, c: inout [u16], low: inout [u16],
+               mid: inout [u16], high: inout [u16], pos_state: int) -> int:
+    if _rc_dec_bit(&rc, &c, 0) == 0:
+        return 2 + _rc_dec_tree(&rc, &low, pos_state << 3, 3)
+    if _rc_dec_bit(&rc, &c, 1) == 0:
+        return 10 + _rc_dec_tree(&rc, &mid, pos_state << 3, 3)
+    return 18 + _rc_dec_tree(&rc, &high, 0, 8)
+
+fn _lz_dec_chunk(st: inout _LzState, src: bytes, cstart: int, cend: int,
+                 uncomp_size: int, dict_start: int, dict_size: int,
+                 out: inout [u8]) -> int:
+    rc := _rc_dec_init(src, cstart, cend)
+    if rc.bad:
+        return XZ_CORRUPT
+    target := len(out) + uncomp_size
+
+    for len(out) < target:
+        if rc.bad:
+            return XZ_CORRUPT
+        dpos := len(out) - dict_start
+        pstate := dpos & st.pos_mask
+        if _rc_dec_bit(&rc, &st.is_match, (st.state << 4) + pstate) == 0:
+            prev_b := 0
+            if dpos > 0:
+                prev_b = to_int(out[len(out) - 1])
+            lctx := (((dpos & st.lp_mask) << st.lc) + (prev_b >> (8 - st.lc))) * 768
+            sym := 1
+            if st.state >= 7:
+                dist := st.rep0 + 1
+                if dist <= 0 or dist > dict_size or dist > dpos:
+                    return XZ_CORRUPT
+                mb := to_int(out[len(out) - dist])
+                for sym < 256:
+                    mb = mb << 1
+                    mbit := mb & 256
+                    bit := _rc_dec_bit(&rc, &st.lit, lctx + 256 + mbit + sym)
+                    sym = (sym << 1) | bit
+                    if (bit != 0) != (mbit != 0):
+                        break
+            for sym < 256:
+                sym = (sym << 1) | _rc_dec_bit(&rc, &st.lit, lctx + sym)
+            push(out, to_u8(sym & 255))
+            st.state = _lz_state_lit(st.state)
+        else:
+            mlen := 0
+            if _rc_dec_bit(&rc, &st.is_rep, st.state) == 1:
+                if _rc_dec_bit(&rc, &st.is_rep_g0, st.state) == 0:
+                    if _rc_dec_bit(&rc, &st.is_rep0_long, (st.state << 4) + pstate) == 0:
+                        st.state = _lz_state_short_rep(st.state)
+                        mlen = 1
+                else:
+                    dist := 0
+                    if _rc_dec_bit(&rc, &st.is_rep_g1, st.state) == 0:
+                        dist = st.rep1
+                    else:
+                        if _rc_dec_bit(&rc, &st.is_rep_g2, st.state) == 0:
+                            dist = st.rep2
+                        else:
+                            dist = st.rep3
+                            st.rep3 = st.rep2
+                        st.rep2 = st.rep1
+                    st.rep1 = st.rep0
+                    st.rep0 = dist
+                if mlen == 0:
+                    mlen = _lz_dec_len(&rc, &st.rlen_c, &st.rlen_low, &st.rlen_mid, &st.rlen_high, pstate)
+                    st.state = _lz_state_rep(st.state)
+            else:
+                st.rep3 = st.rep2
+                st.rep2 = st.rep1
+                st.rep1 = st.rep0
+                mlen = _lz_dec_len(&rc, &st.mlen_c, &st.mlen_low, &st.mlen_mid, &st.mlen_high, pstate)
+                st.state = _lz_state_match(st.state)
+                lslot := mlen - 2
+                if lslot > 3:
+                    lslot = 3
+                pslot := _rc_dec_tree(&rc, &st.pos_slot, lslot << 6, 6)
+                if pslot < 4:
+                    st.rep0 = pslot
+                else:
+                    fbits := (pslot >> 1) - 1
+                    base := (2 | (pslot & 1)) << fbits
+                    if pslot < 14:
+                        st.rep0 = base + _rc_dec_rev_tree(&rc, &st.spec_pos, base - pslot, fbits)
+                    else:
+                        db := _rc_dec_direct(&rc, fbits - 4) << 4
+                        ab := _rc_dec_rev_tree(&rc, &st.align, 0, 4)
+                        st.rep0 = base + db + ab
+            dist := st.rep0 + 1
+            if dist <= 0 or dist > dict_size or dist > dpos:
+                return XZ_CORRUPT
+            if len(out) + mlen > target:
+                return XZ_CORRUPT
+            for k := 0; k < mlen; k += 1:
+                push(out, out[len(out) - dist])
+
+    if rc.bad or rc.pos != cend or rc.code != to_u32(0):
+        return XZ_CORRUPT
+    return XZ_OK
+
+# Returns (status, end_pos, block_bytes).
+fn _lzma2_decode_stream(data: bytes, start: int, dict_size: int, max_out: int) -> (int, int, bytes):
+    n := len(data)
+    pos := start
+    out := []u8
+    st := _lz_new()
+    need_dict_reset := true
+    need_props := true
+    dict_start := 0
+
+    for true:
+        if pos >= n:
+            return (XZ_TRUNCATED, pos, to_bytes([]int))
+        ctrl := data[pos]
+        pos += 1
+        if ctrl == 0:
+            return (XZ_OK, pos, to_bytes(out))
+        if ctrl == 1 or ctrl == 2:
+            if ctrl == 2 and need_dict_reset:
+                return (XZ_CORRUPT, pos, to_bytes([]int))
+            if pos + 2 > n:
+                return (XZ_TRUNCATED, pos, to_bytes([]int))
+            usize := ((data[pos] << 8) | data[pos + 1]) + 1
+            pos += 2
+            if pos + usize > n:
+                return (XZ_TRUNCATED, pos, to_bytes([]int))
+            if len(out) + usize > max_out:
+                return (XZ_TOOBIG, pos, to_bytes([]int))
+            if ctrl == 1:
+                dict_start = len(out)
+                need_dict_reset = false
+            for k := 0; k < usize; k += 1:
+                push(out, to_u8(data[pos + k]))
+            pos += usize
+        elif ctrl < 128:
+            return (XZ_CORRUPT, pos, to_bytes([]int))
+        else:
+            mode := (ctrl >> 5) & 3
+            if pos + 4 > n:
+                return (XZ_TRUNCATED, pos, to_bytes([]int))
+            usize := (((ctrl & 31) << 16) | (data[pos] << 8) | data[pos + 1]) + 1
+            csize := ((data[pos + 2] << 8) | data[pos + 3]) + 1
+            pos += 4
+            if mode >= 2:
+                if pos >= n:
+                    return (XZ_TRUNCATED, pos, to_bytes([]int))
+                prop := data[pos]
+                pos += 1
+                if mode == 2 and need_dict_reset:
+                    return (XZ_CORRUPT, pos, to_bytes([]int))
+                if not _lz_set_props(&st, prop):
+                    return (XZ_CORRUPT, pos, to_bytes([]int))
+                need_props = false
+                if mode == 3:
+                    dict_start = len(out)
+                    need_dict_reset = false
+            else:
+                if need_dict_reset or need_props:
+                    return (XZ_CORRUPT, pos, to_bytes([]int))
+                if mode == 1:
+                    _lz_reset_state(&st)
+            if pos + csize > n:
+                return (XZ_TRUNCATED, pos, to_bytes([]int))
+            if len(out) + usize > max_out:
+                return (XZ_TOOBIG, pos, to_bytes([]int))
+            rc_st := _lz_dec_chunk(&st, data, pos, pos + csize, usize, dict_start, dict_size, &out)
+            if rc_st != XZ_OK:
+                return (rc_st, pos, to_bytes([]int))
+            pos += csize
+    return (XZ_CORRUPT, pos, to_bytes([]int))
+
+# ---- XZ Container Decoder ----
+
+fn _xz_check_size(ctype: int) -> int:
+    if ctype == 0:
+        return 0
+    if ctype == 1:
+        return 4
+    if ctype == 4:
+        return 8
+    if ctype == 10:
+        return 32
+    return -1
+
+fn _xz_verify_check(ctype: int, payload: bytes, data: bytes, coff: int) -> bool:
+    if ctype == 0:
+        return true
+    if ctype == 1:
+        got := to_u32(hash.crc32_bytes(payload))
+        return got == _xz_le32(data, coff)
+    if ctype == 4:
+        return _xz_crc64(payload) == _xz_le64(data, coff)
+    if ctype == 10:
+        st := sha256.init()
+        sha256.update(&st, payload)
+        dig := sha256.final(&st)
+        for i := 0; i < 32; i += 1:
+            if dig[i] != data[coff + i]:
+                return false
+        return true
+    return false
+
+fn _xz_apply_filter(fid: int, fparam: int, payload: bytes) -> (int, bytes):
+    if fid == 3:
+        match compress.delta_new(fparam):
+            Ok(d):
+                dm := d
+                return (XZ_OK, compress.delta_decode(&dm, payload))
+            Err(_):
+                return (XZ_CORRUPT, to_bytes([]int))
+    arch := compress.X86
+    if fid == 4:
+        arch = compress.X86
+    elif fid == 5:
+        arch = compress.PowerPC
+    elif fid == 6:
+        arch = compress.IA64
+    elif fid == 7:
+        arch = compress.ARM
+    elif fid == 8:
+        arch = compress.ARM_Thumb
+    elif fid == 9:
+        arch = compress.SPARC
+    elif fid == 10:
+        arch = compress.ARM64
+    elif fid == 11:
+        arch = compress.RISCV
+    else:
+        return (XZ_CORRUPT, to_bytes([]int))
+    match compress.bcj_new(arch, fparam):
+        Ok(b):
+            bm := b
+            return (XZ_OK, compress.bcj_decode(&bm, payload))
+        Err(_):
+            return (XZ_CORRUPT, to_bytes([]int))
+
+fn _xz_decompress_impl(data: bytes) -> (int, bytes):
+    n := len(data)
+    if n == 0:
+        return (XZ_TRUNCATED, to_bytes([]int))
+    magic: [6]int = [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]
+    mchk := n
+    if mchk > 6:
+        mchk = 6
+    for i := 0; i < mchk; i += 1:
+        if data[i] != magic[i]:
+            return (XZ_CORRUPT, to_bytes([]int))
+    if n < 12:
+        return (XZ_TRUNCATED, to_bytes([]int))
+
+    total_out := []u8
+    off := 0
+
+    for off < n:
+        if off + 12 > n:
+            mrem := n - off
+            if mrem > 6:
+                mrem = 6
+            for i := 0; i < mrem; i += 1:
+                if data[off + i] != magic[i]:
+                    return (XZ_CORRUPT, to_bytes([]int))
+            return (XZ_TRUNCATED, to_bytes([]int))
+        for i := 0; i < 6; i += 1:
+            if data[off + i] != magic[i]:
+                return (XZ_CORRUPT, to_bytes([]int))
+        sf0 := data[off + 6]
+        sf1 := data[off + 7]
+        if sf0 != 0 or (sf1 & 0xF0) != 0:
+            return (XZ_CORRUPT, to_bytes([]int))
+        ctype := sf1 & 15
+        csize := _xz_check_size(ctype)
+        if csize < 0:
+            return (XZ_CORRUPT, to_bytes([]int))
+        hcrc := to_u32(hash.crc32_bytes(data[off + 6:off + 8]))
+        if hcrc != _xz_le32(data, off + 8):
+            return (XZ_CORRUPT, to_bytes([]int))
+        off += 12
+
+        rec_unpad := []int
+        rec_uncomp := []int
+
+        # Decode Blocks until Index indicator byte 0x00.
+        for true:
+            if off >= n:
+                return (XZ_TRUNCATED, to_bytes([]int))
+            hdr_enc := data[off]
+            if hdr_enc == 0:
+                break
+            hdr_size := (hdr_enc + 1) * 4
+            if off + hdr_size > n:
+                return (XZ_TRUNCATED, to_bytes([]int))
+            bh_crc := to_u32(hash.crc32_bytes(data[off:off + hdr_size - 4]))
+            if bh_crc != _xz_le32(data, off + hdr_size - 4):
+                return (XZ_CORRUPT, to_bytes([]int))
+
+            p := off + 1
+            hend := off + hdr_size - 4
+            bflags := data[p]
+            p += 1
+            if (bflags & 0x3C) != 0:
+                return (XZ_CORRUPT, to_bytes([]int))
+            n_filters := (bflags & 3) + 1
+            has_csize := (bflags & 0x40) != 0
+            has_usize := (bflags & 0x80) != 0
+
+            exp_csize := 0
+            exp_usize := 0
+            if has_csize:
+                vs, vv, vp := _xz_get_vli(data, p, hend)
+                if vs != XZ_OK:
+                    return (XZ_CORRUPT, to_bytes([]int))
+                exp_csize = vv
+                p = vp
+            if has_usize:
+                vs, vv, vp := _xz_get_vli(data, p, hend)
+                if vs != XZ_OK:
+                    return (XZ_CORRUPT, to_bytes([]int))
+                exp_usize = vv
+                p = vp
+
+            fids := []int
+            fparams := []int
+            dict_size := 0
+            for fi := 0; fi < n_filters; fi += 1:
+                vs1, fid, vp1 := _xz_get_vli(data, p, hend)
+                if vs1 != XZ_OK:
+                    return (XZ_CORRUPT, to_bytes([]int))
+                vs2, psize, vp2 := _xz_get_vli(data, vp1, hend)
+                if vs2 != XZ_OK or psize < 0 or psize > hend - vp2:
+                    return (XZ_CORRUPT, to_bytes([]int))
+                p = vp2
+                if fi == n_filters - 1:
+                    if fid != 0x21 or psize != 1:
+                        return (XZ_CORRUPT, to_bytes([]int))
+                    db := data[p]
+                    if db > 40:
+                        return (XZ_CORRUPT, to_bytes([]int))
+                    if db == 40:
+                        dict_size = 0xFFFFFFFF
+                    else:
+                        dict_size = (2 | (db & 1)) << ((db >> 1) + 11)
+                else:
+                    if fid == 3:
+                        if psize != 1:
+                            return (XZ_CORRUPT, to_bytes([]int))
+                        push(fids, fid)
+                        push(fparams, data[p] + 1)
+                    elif fid >= 4 and fid <= 11:
+                        if psize != 0 and psize != 4:
+                            return (XZ_CORRUPT, to_bytes([]int))
+                        so := 0
+                        if psize == 4:
+                            so = to_int(_xz_le32(data, p))
+                        push(fids, fid)
+                        push(fparams, so)
+                    else:
+                        return (XZ_CORRUPT, to_bytes([]int))
+                p += psize
+            for p < hend:
+                if data[p] != 0:
+                    return (XZ_CORRUPT, to_bytes([]int))
+                p += 1
+
+            comp_start := off + hdr_size
+            rem_cap := _XZ_MAX_OUT - len(total_out)
+            if has_usize and exp_usize > rem_cap:
+                return (XZ_TOOBIG, to_bytes([]int))
+            dst, comp_end, blk_bytes := _lzma2_decode_stream(data, comp_start, dict_size, rem_cap)
+            if dst != XZ_OK:
+                return (dst, to_bytes([]int))
+            comp_len := comp_end - comp_start
+            if has_csize and comp_len != exp_csize:
+                return (XZ_CORRUPT, to_bytes([]int))
+            if has_usize and len(blk_bytes) != exp_usize:
+                return (XZ_CORRUPT, to_bytes([]int))
+
+            # Apply non-LZMA2 filters in reverse order.
+            for fi := len(fids) - 1; fi >= 0; fi -= 1:
+                fst, nb := _xz_apply_filter(fids[fi], fparams[fi], blk_bytes)
+                if fst != XZ_OK:
+                    return (fst, to_bytes([]int))
+                blk_bytes = nb
+
+            bpad := (4 - (comp_len & 3)) & 3
+            if comp_end + bpad + csize > n:
+                return (XZ_TRUNCATED, to_bytes([]int))
+            for k := 0; k < bpad; k += 1:
+                if data[comp_end + k] != 0:
+                    return (XZ_CORRUPT, to_bytes([]int))
+            check_off := comp_end + bpad
+            if not _xz_verify_check(ctype, blk_bytes, data, check_off):
+                return (XZ_CORRUPT, to_bytes([]int))
+
+            push(rec_unpad, hdr_size + comp_len + csize)
+            push(rec_uncomp, len(blk_bytes))
+            for k := 0; k < len(blk_bytes); k += 1:
+                push(total_out, to_u8(blk_bytes[k]))
+            off = check_off + csize
+
+        # Parse Index.
+        idx_start := off
+        off += 1
+        vs_cnt, n_recs, p_idx := _xz_get_vli(data, off, n)
+        if vs_cnt != XZ_OK:
+            return (vs_cnt, to_bytes([]int))
+        if n_recs != len(rec_unpad):
+            return (XZ_CORRUPT, to_bytes([]int))
+        for i := 0; i < n_recs; i += 1:
+            vs_u, ru, p1 := _xz_get_vli(data, p_idx, n)
+            if vs_u != XZ_OK:
+                return (vs_u, to_bytes([]int))
+            vs_s, rs, p2 := _xz_get_vli(data, p1, n)
+            if vs_s != XZ_OK:
+                return (vs_s, to_bytes([]int))
+            if ru != rec_unpad[i] or rs != rec_uncomp[i]:
+                return (XZ_CORRUPT, to_bytes([]int))
+            p_idx = p2
+        ipad := (4 - ((p_idx - idx_start) & 3)) & 3
+        if p_idx + ipad + 4 > n:
+            return (XZ_TRUNCATED, to_bytes([]int))
+        for k := 0; k < ipad; k += 1:
+            if data[p_idx + k] != 0:
+                return (XZ_CORRUPT, to_bytes([]int))
+        icrc_off := p_idx + ipad
+        icrc := to_u32(hash.crc32_bytes(data[idx_start:icrc_off]))
+        if icrc != _xz_le32(data, icrc_off):
+            return (XZ_CORRUPT, to_bytes([]int))
+        actual_idx_size := (icrc_off + 4) - idx_start
+        off = icrc_off + 4
+
+        # Parse Stream Footer (12 bytes).
+        if off + 12 > n:
+            return (XZ_TRUNCATED, to_bytes([]int))
+        fcrc := to_u32(hash.crc32_bytes(data[off + 4:off + 10]))
+        if fcrc != _xz_le32(data, off):
+            return (XZ_CORRUPT, to_bytes([]int))
+        bsize := (to_int(_xz_le32(data, off + 4)) + 1) * 4
+        if bsize != actual_idx_size:
+            return (XZ_CORRUPT, to_bytes([]int))
+        if data[off + 8] != sf0 or data[off + 9] != sf1:
+            return (XZ_CORRUPT, to_bytes([]int))
+        if data[off + 10] != 0x59 or data[off + 11] != 0x5A:
+            return (XZ_CORRUPT, to_bytes([]int))
+        off += 12
+
+        # Stream padding: 4-byte aligned zero bytes between or after streams.
+        pzeros := 0
+        for off < n and data[off] == 0:
+            off += 1
+            pzeros += 1
+        if (pzeros & 3) != 0:
+            return (XZ_CORRUPT, to_bytes([]int))
+
+    return (XZ_OK, to_bytes(total_out))
+
+# ---- LZMA Range Encoder ----
+
+struct _RcEnc:
+    out: [u8]
+    low: u64
+    range: u32
+    cache: int
+    cache_size: int
+
+fn _rc_enc_new() -> _RcEnc:
+    return _RcEnc([]u8, to_u64(0), to_u32(0xFFFFFFFF), 0, 1)
+
+fn _rc_enc_shift_low(rc: inout _RcEnc):
+    low_lo := to_u32(rc.low & to_u64(0xFFFFFFFF))
+    carry := to_int((rc.low >> 32) & to_u64(255))
+    if low_lo < to_u32(0xFF000000) or carry != 0:
+        tmp := rc.cache
+        for rc.cache_size > 0:
+            push(rc.out, to_u8((tmp + carry) & 255))
+            tmp = 255
+            rc.cache_size -= 1
+        rc.cache = to_int((rc.low >> 24) & to_u64(255))
+    rc.cache_size += 1
+    rc.low = (rc.low & to_u64(0x00FFFFFF)) << 8
+
+fn _rc_enc_bit(rc: inout _RcEnc, probs: inout [u16], idx: int, bit: int):
+    p := to_u32(probs[idx])
+    bound := (rc.range >> 11) * p
+    if bit == 0:
+        rc.range = bound
+        probs[idx] = to_u16(to_int(p + ((to_u32(2048) - p) >> 5)))
+    else:
+        rc.low = rc.low + to_u64(bound)
+        rc.range = rc.range - bound
+        probs[idx] = to_u16(to_int(p - (p >> 5)))
+    if rc.range < to_u32(0x01000000):
+        rc.range = rc.range << 8
+        _rc_enc_shift_low(&rc)
+
+fn _rc_enc_direct(rc: inout _RcEnc, val: int, bits: int):
+    for i := bits - 1; i >= 0; i -= 1:
+        rc.range = rc.range >> 1
+        if ((val >> i) & 1) != 0:
+            rc.low = rc.low + to_u64(rc.range)
+        if rc.range < to_u32(0x01000000):
+            rc.range = rc.range << 8
+            _rc_enc_shift_low(&rc)
+
+fn _rc_enc_tree(rc: inout _RcEnc, probs: inout [u16], base: int, bits: int, val: int):
+    m := 1
+    for i := bits - 1; i >= 0; i -= 1:
+        bit := (val >> i) & 1
+        _rc_enc_bit(&rc, &probs, base + m, bit)
+        m = (m << 1) | bit
+
+fn _rc_enc_rev_tree(rc: inout _RcEnc, probs: inout [u16], base: int, bits: int, val: int):
+    m := 1
+    v := val
+    for i := 0; i < bits; i += 1:
+        bit := v & 1
+        _rc_enc_bit(&rc, &probs, base + m, bit)
+        m = (m << 1) | bit
+        v = v >> 1
+
+fn _rc_enc_flush(rc: inout _RcEnc):
+    for i := 0; i < 5; i += 1:
+        _rc_enc_shift_low(&rc)
+
+fn _lz_enc_len(rc: inout _RcEnc, c: inout [u16], low: inout [u16],
+               mid: inout [u16], high: inout [u16], pos_state: int, mlen: int):
+    v := mlen - 2
+    if v < 8:
+        _rc_enc_bit(&rc, &c, 0, 0)
+        _rc_enc_tree(&rc, &low, pos_state << 3, 3, v)
+    elif v < 16:
+        _rc_enc_bit(&rc, &c, 0, 1)
+        _rc_enc_bit(&rc, &c, 1, 0)
+        _rc_enc_tree(&rc, &mid, pos_state << 3, 3, v - 8)
+    else:
+        _rc_enc_bit(&rc, &c, 0, 1)
+        _rc_enc_bit(&rc, &c, 1, 1)
+        _rc_enc_tree(&rc, &high, 0, 8, v - 16)
+
+fn _lz_dist_slot(dist: int) -> int:
+    if dist < 4:
+        return dist
+    k := 2
+    v := dist >> 2
+    for v > 1:
+        v = v >> 1
+        k += 1
+    return (k << 1) + ((dist >> (k - 1)) & 1)
+
+fn _lz_enc_lit(rc: inout _RcEnc, st: inout _LzState, dpos: int, prev_b: int,
+               cur_b: int, match_b: int):
+    lctx := (((dpos & st.lp_mask) << st.lc) + (prev_b >> (8 - st.lc))) * 768
+    sym := 1
+    if st.state >= 7:
+        mb := match_b
+        same := true
+        for i := 7; i >= 0; i -= 1:
+            bit := (cur_b >> i) & 1
+            if same:
+                mb = mb << 1
+                mbit := mb & 256
+                _rc_enc_bit(&rc, &st.lit, lctx + 256 + mbit + sym, bit)
+                if (bit != 0) != (mbit != 0):
+                    same = false
+            else:
+                _rc_enc_bit(&rc, &st.lit, lctx + sym, bit)
+            sym = (sym << 1) | bit
+    else:
+        for i := 7; i >= 0; i -= 1:
+            bit := (cur_b >> i) & 1
+            _rc_enc_bit(&rc, &st.lit, lctx + sym, bit)
+            sym = (sym << 1) | bit
+    st.state = _lz_state_lit(st.state)
+
+fn _lz_enc_match(rc: inout _RcEnc, st: inout _LzState, pstate: int, mlen: int, dist0: int):
+    _rc_enc_bit(&rc, &st.is_match, (st.state << 4) + pstate, 1)
+    _rc_enc_bit(&rc, &st.is_rep, st.state, 0)
+    st.rep3 = st.rep2
+    st.rep2 = st.rep1
+    st.rep1 = st.rep0
+    st.rep0 = dist0
+    _lz_enc_len(&rc, &st.mlen_c, &st.mlen_low, &st.mlen_mid, &st.mlen_high, pstate, mlen)
+    st.state = _lz_state_match(st.state)
+    lslot := mlen - 2
+    if lslot > 3:
+        lslot = 3
+    pslot := _lz_dist_slot(dist0)
+    _rc_enc_tree(&rc, &st.pos_slot, lslot << 6, 6, pslot)
+    if pslot >= 4:
+        fbits := (pslot >> 1) - 1
+        base := (2 | (pslot & 1)) << fbits
+        rem := dist0 - base
+        if pslot < 14:
+            _rc_enc_rev_tree(&rc, &st.spec_pos, base - pslot, fbits, rem)
+        else:
+            _rc_enc_direct(&rc, rem >> 4, fbits - 4)
+            _rc_enc_rev_tree(&rc, &st.align, 0, 4, rem & 15)
+
+fn _lz_enc_rep(rc: inout _RcEnc, st: inout _LzState, pstate: int, ridx: int, mlen: int):
+    _rc_enc_bit(&rc, &st.is_match, (st.state << 4) + pstate, 1)
+    _rc_enc_bit(&rc, &st.is_rep, st.state, 1)
+    if ridx == 0:
+        _rc_enc_bit(&rc, &st.is_rep_g0, st.state, 0)
+        if mlen == 1:
+            _rc_enc_bit(&rc, &st.is_rep0_long, (st.state << 4) + pstate, 0)
+            st.state = _lz_state_short_rep(st.state)
+            return
+        _rc_enc_bit(&rc, &st.is_rep0_long, (st.state << 4) + pstate, 1)
+    else:
+        _rc_enc_bit(&rc, &st.is_rep_g0, st.state, 1)
+        if ridx == 1:
+            _rc_enc_bit(&rc, &st.is_rep_g1, st.state, 0)
+            d := st.rep1
+            st.rep1 = st.rep0
+            st.rep0 = d
+        else:
+            _rc_enc_bit(&rc, &st.is_rep_g1, st.state, 1)
+            if ridx == 2:
+                _rc_enc_bit(&rc, &st.is_rep_g2, st.state, 0)
+                d := st.rep2
+                st.rep2 = st.rep1
+                st.rep1 = st.rep0
+                st.rep0 = d
+            else:
+                _rc_enc_bit(&rc, &st.is_rep_g2, st.state, 1)
+                d := st.rep3
+                st.rep3 = st.rep2
+                st.rep2 = st.rep1
+                st.rep1 = st.rep0
+                st.rep0 = d
+    _lz_enc_len(&rc, &st.rlen_c, &st.rlen_low, &st.rlen_mid, &st.rlen_high, pstate, mlen)
+    st.state = _lz_state_rep(st.state)
+
+# ---- Hash-chain match finder & XZ Encoder ----
+
+fn _lz_hash4(data: bytes, pos: int) -> int:
+    v := to_u32(data[pos]) | (to_u32(data[pos + 1]) << 8) | (to_u32(data[pos + 2]) << 16) | (to_u32(data[pos + 3]) << 24)
+    return to_int((v * to_u32(2654435761)) >> 16) & 65535
+
+fn _lz_match_len(data: bytes, a: int, b: int, limit: int) -> int:
+    k := 0
+    for k < limit and data[a + k] == data[b + k]:
+        k += 1
+    return k
+
+fn _lz_insert_hash(data: bytes, pos: int, n: int, dict_mask: int,
+                   head: inout [int], prev: inout [int]):
+    if pos + 4 <= n:
+        h := _lz_hash4(data, pos)
+        prev[pos & dict_mask] = head[h]
+        head[h] = pos
+
+fn _lz_find_match(data: bytes, pos: int, end: int, dict_size: int, dict_mask: int,
+                  head: [int], prev: [int]) -> (int, int):
+    max_len := end - pos
+    if max_len > 273:
+        max_len = 273
+    if max_len < 4:
+        return (0, 0)
+    h := _lz_hash4(data, pos)
+    cand := head[h]
+    best_len := 3
+    best_dist0 := 0
+    min_pos := pos - dict_size
+    if min_pos < 0:
+        min_pos = 0
+    chain := 0
+    for cand >= min_pos and chain < 32:
+        if data[cand + best_len] == data[pos + best_len] and data[cand] == data[pos]:
+            ml := _lz_match_len(data, cand, pos, max_len)
+            if ml > best_len:
+                best_len = ml
+                best_dist0 = pos - cand - 1
+                if ml == max_len:
+                    break
+        nc := prev[cand & dict_mask]
+        if nc >= cand:
+            break
+        cand = nc
+        chain += 1
+    if best_len < 4:
+        return (0, 0)
+    return (best_len, best_dist0)
+
+fn _lz_encode_chunk(data: bytes, cstart: int, cend: int, n: int,
+                    dict_size: int, dict_mask: int,
+                    st: inout _LzState, head: inout [int], prev: inout [int]) -> [u8]:
+    rc := _rc_enc_new()
+    pos := cstart
+
+    for pos < cend:
+        pstate := pos & st.pos_mask
+        max_len := cend - pos
+        if max_len > 273:
+            max_len = 273
+
+        # Check rep0..rep3 matches before hash lookup.
+        best_ridx := -1
+        best_rlen := 0
+        reps: [4]int = [st.rep0, st.rep1, st.rep2, st.rep3]
+        for r := 0; r < 4; r += 1:
+            d := reps[r] + 1
+            if d <= pos and d <= dict_size and data[pos - d] == data[pos]:
+                ml := _lz_match_len(data, pos - d, pos, max_len)
+                if ml > best_rlen:
+                    best_rlen = ml
+                    best_ridx = r
+
+        if best_rlen >= 2 and (best_rlen >= 32 or best_rlen == max_len):
+            _lz_enc_rep(&rc, &st, pstate, best_ridx, best_rlen)
+            step_lim := best_rlen
+            if step_lim > 64:
+                step_lim = 64
+            for k := 0; k < step_lim; k += 1:
+                _lz_insert_hash(data, pos + k, n, dict_mask, &head, &prev)
+            pos += best_rlen
+            continue
+
+        mlen, mdist0 := _lz_find_match(data, pos, cend, dict_size, dict_mask, head, prev)
+        _lz_insert_hash(data, pos, n, dict_mask, &head, &prev)
+
+        if best_rlen >= 2 and best_rlen + 1 >= mlen:
+            _lz_enc_rep(&rc, &st, pstate, best_ridx, best_rlen)
+            step_lim := best_rlen
+            if step_lim > 64:
+                step_lim = 64
+            for k := 1; k < step_lim; k += 1:
+                _lz_insert_hash(data, pos + k, n, dict_mask, &head, &prev)
+            pos += best_rlen
+        elif mlen >= 4:
+            # One-step lazy check when match is short.
+            if mlen < 32 and pos + 1 < cend:
+                nlen, _ := _lz_find_match(data, pos + 1, cend, dict_size, dict_mask, head, prev)
+                if nlen >= mlen + 2:
+                    prev_b := 0
+                    if pos > 0:
+                        prev_b = data[pos - 1]
+                    match_b := 0
+                    if st.state >= 7 and st.rep0 + 1 <= pos:
+                        match_b = data[pos - (st.rep0 + 1)]
+                    _rc_enc_bit(&rc, &st.is_match, (st.state << 4) + pstate, 0)
+                    _lz_enc_lit(&rc, &st, pos, prev_b, data[pos], match_b)
+                    pos += 1
+                    continue
+            _lz_enc_match(&rc, &st, pstate, mlen, mdist0)
+            step_lim := mlen
+            if step_lim > 64:
+                step_lim = 64
+            for k := 1; k < step_lim; k += 1:
+                _lz_insert_hash(data, pos + k, n, dict_mask, &head, &prev)
+            pos += mlen
+        elif best_ridx == 0 and best_rlen == 1 and st.rep0 + 1 <= pos:
+            _lz_enc_rep(&rc, &st, pstate, 0, 1)
+            pos += 1
+        else:
+            prev_b := 0
+            if pos > 0:
+                prev_b = data[pos - 1]
+            match_b := 0
+            if st.state >= 7 and st.rep0 + 1 <= pos:
+                match_b = data[pos - (st.rep0 + 1)]
+            _rc_enc_bit(&rc, &st.is_match, (st.state << 4) + pstate, 0)
+            _lz_enc_lit(&rc, &st, pos, prev_b, data[pos], match_b)
+            pos += 1
+
+    _rc_enc_flush(&rc)
+    return rc.out
+
+fn _xz_compress_impl(data: bytes) -> (int, bytes):
+    n := len(data)
+    out := []u8
+
+    # Stream Header: magic + flags (CRC64 = 0x04) + CRC32(flags).
+    push(out, to_u8(0xFD))
+    push(out, to_u8(0x37))
+    push(out, to_u8(0x7A))
+    push(out, to_u8(0x58))
+    push(out, to_u8(0x5A))
+    push(out, to_u8(0x00))
+    push(out, to_u8(0x00))
+    push(out, to_u8(0x04))
+    flags_b := to_bytes([0, 4])
+    _xz_put_le32(&out, to_u32(hash.crc32_bytes(flags_b)))
+
+    has_block := false
+    blk_unpad := 0
+
+    if n > 0:
+        has_block = true
+        dict_size := 4096
+        dict_prop := 0
+        for dict_size < n and dict_prop < 22:
+            dict_size = dict_size << 1
+            dict_prop += 2
+        dict_mask := dict_size - 1
+
+        # Block Header (12 bytes): enc_size=2 (12B), flags=0 (1 filter),
+        # filter_id=0x21 (LZMA2), props_size=1, dict_prop, 2 pad bytes, CRC32.
+        bh := []u8
+        push(bh, to_u8(2))
+        push(bh, to_u8(0))
+        push(bh, to_u8(0x21))
+        push(bh, to_u8(1))
+        push(bh, to_u8(dict_prop))
+        push(bh, to_u8(0))
+        push(bh, to_u8(0))
+        push(bh, to_u8(0))
+        bh_crc := to_u32(hash.crc32_bytes(to_bytes(bh)))
+        for k := 0; k < len(bh); k += 1:
+            push(out, bh[k])
+        _xz_put_le32(&out, bh_crc)
+
+        comp_start := len(out)
+
+        st := _lz_new()
+        _lz_set_props(&st, 93)
+        head := []int
+        for i := 0; i < 65536; i += 1:
+            push(head, -1)
+        prev := []int
+        for i := 0; i < dict_size; i += 1:
+            push(prev, -1)
+
+        first_chunk := true
+        need_props := true
+        need_state_reset := false
+        pos := 0
+
+        for pos < n:
+            cend := pos + _XZ_ENC_CHUNK
+            if cend > n:
+                cend = n
+            clen := cend - pos
+
+            if need_state_reset:
+                _lz_reset_state(&st)
+            chunk_c := _lz_encode_chunk(data, pos, cend, n, dict_size, dict_mask, &st, &head, &prev)
+            cclen := len(chunk_c)
+
+            if cclen < clen and cclen <= 65536:
+                mode := 0
+                if first_chunk:
+                    mode = 3
+                    first_chunk = false
+                    need_props = false
+                elif need_props:
+                    mode = 2
+                    need_props = false
+                elif need_state_reset:
+                    mode = 1
+                need_state_reset = false
+
+                u1 := clen - 1
+                c1 := cclen - 1
+                ctrl := 0x80 | (mode << 5) | ((u1 >> 16) & 31)
+                push(out, to_u8(ctrl))
+                push(out, to_u8((u1 >> 8) & 255))
+                push(out, to_u8(u1 & 255))
+                push(out, to_u8((c1 >> 8) & 255))
+                push(out, to_u8(c1 & 255))
+                if mode >= 2:
+                    push(out, to_u8(93))
+                for k := 0; k < cclen; k += 1:
+                    push(out, chunk_c[k])
+            else:
+                # Incompressible chunk: store raw and reset LZMA state before next LZMA chunk.
+                ctrl := 2
+                if first_chunk:
+                    ctrl = 1
+                    first_chunk = false
+                need_state_reset = true
+                u1 := clen - 1
+                push(out, to_u8(ctrl))
+                push(out, to_u8((u1 >> 8) & 255))
+                push(out, to_u8(u1 & 255))
+                for k := 0; k < clen; k += 1:
+                    push(out, to_u8(data[pos + k]))
+            pos = cend
+
+        # LZMA2 end marker.
+        push(out, to_u8(0))
+        comp_len := len(out) - comp_start
+        bpad := (4 - (comp_len & 3)) & 3
+        for k := 0; k < bpad; k += 1:
+            push(out, to_u8(0))
+        _xz_put_le64(&out, _xz_crc64(data))
+        blk_unpad = 12 + comp_len + 8
+
+    # Index.
+    idx := []u8
+    push(idx, to_u8(0))
+    if has_block:
+        _xz_put_vli(&idx, 1)
+        _xz_put_vli(&idx, blk_unpad)
+        _xz_put_vli(&idx, n)
+    else:
+        _xz_put_vli(&idx, 0)
+    ipad := (4 - (len(idx) & 3)) & 3
+    for k := 0; k < ipad; k += 1:
+        push(idx, to_u8(0))
+    idx_crc := to_u32(hash.crc32_bytes(to_bytes(idx)))
+    for k := 0; k < len(idx); k += 1:
+        push(out, idx[k])
+    _xz_put_le32(&out, idx_crc)
+    idx_size := len(idx) + 4
+
+    # Stream Footer (12 bytes).
+    ft := []u8
+    _xz_put_le32(&ft, to_u32((idx_size / 4) - 1))
+    push(ft, to_u8(0x00))
+    push(ft, to_u8(0x04))
+    ft_crc := to_u32(hash.crc32_bytes(to_bytes(ft)))
+    _xz_put_le32(&out, ft_crc)
+    for k := 0; k < len(ft); k += 1:
+        push(out, ft[k])
+    push(out, to_u8(0x59))
+    push(out, to_u8(0x5A))
+
+    return (XZ_OK, to_bytes(out))

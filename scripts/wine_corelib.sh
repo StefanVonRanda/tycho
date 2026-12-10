@@ -25,7 +25,7 @@ classify() {
         signal)             echo "skip its test kills itself via 'kill -TERM \$PPID' from a POSIX shell -- cmd.exe has no kill, the handler never fires and the accept blocks forever (the shim is compile-verified; the test needs a Windows variant, phase 6)" ;;
         crypto|http|sqlite|tls)
             echo "skip OpenSSL/sqlite3 mingw lib not on this host (MSYS2)" ;;
-        arrays|base64|bignum|bzip2|char|cli|compress|csv|datetime|decimal|fmath|hash|hex|image|intern|io|iter|json|log|markdown|math|md5|os|path|pool|rand|raster|regex|result|sha256|sort|strings|testing|time|toml|url|utf8|uuid|wordfreq|x509|zip)
+        arrays|base64|bignum|bzip2|char|cli|compress|csv|datetime|decimal|fmath|hash|hex|image|intern|io|iter|json|log|markdown|math|md5|os|path|pool|rand|raster|regex|result|sha256|sort|strings|testing|time|toml|url|utf8|uuid|wordfreq|x509|xz|zip)
             echo "run" ;;
         *) echo "UNCLASSIFIED" ;;
     esac

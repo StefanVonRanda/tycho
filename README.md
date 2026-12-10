@@ -225,7 +225,7 @@ float-formatting fixtures need a locale whose decimal point is not `.`, and a
 stock container ships only `C`/`POSIX`/`en_US`.
 
 The optional FFI-backed corelib packages need their dev libraries (`libssl-dev`,
-`libsqlite3-dev`, `liblzma-dev`, `pkg-config`), without which `make shim-warn`
+`libsqlite3-dev`, `pkg-config`), without which `make shim-warn`
 refuses to run those checks instead of passing without testing anything.
 
 Which lanes skip on which host and why, the measured C toolchains, and the

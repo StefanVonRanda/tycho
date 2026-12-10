@@ -28,7 +28,7 @@ apt-get -qq update >/dev/null 2>&1
 # (debug-check), openssl (tls-verify's s_server), locales (the comma-decimal
 # locale fixtures refuse to pass without one, by design).
 apt-get -qq install -y --no-install-recommends build-essential clang gdb python3 git perl \
-    libssl-dev libsqlite3-dev liblzma-dev pkg-config \
+    libssl-dev libsqlite3-dev pkg-config \
     openssl locales >/dev/null 2>&1
 sed -i 's/^# da_DK.UTF-8/da_DK.UTF-8/' /etc/locale.gen && locale-gen >/dev/null 2>&1
 # The bind mount is owned by the host user; without this, git ls-files (which

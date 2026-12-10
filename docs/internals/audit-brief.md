@@ -33,7 +33,7 @@ Ranked by how directly attacker-controlled data reaches hand-written C.
 |---|---|---|
 | an HTTP response body | `core:http` (pure Tycho over `core:net`/`core:tls`) | chunked transfer decoding, header parsing, redirect handling |
 | a TLS stream | `core:tls` (OpenSSL) | `tls_shim.c`, client side only |
-| a decompressed stream | `core:compress` (pure Tycho), `core:xz` (liblzma) | output ceilings; reached from `tycho-ar`, `core:zip`, gzip bodies |
+| a decompressed stream | `core:compress`, `core:xz` (pure Tycho) | output ceilings; reached from `tycho-ar`, `core:zip`, gzip bodies |
 | an archive | `core:zip`, `tools/tycho-ar` | `le16`/`le32` offset arithmetic, path handling (zip-slip) |
 | an image | `core:image`, `core:raster` (pure Tycho) | dimension/size arithmetic, PNG/JPEG/BNG/BMP/QOI/TGA decoders |
 | an HTTP request | `core:httpd`, `server/` | request-line and header parsing, connection lifetime |

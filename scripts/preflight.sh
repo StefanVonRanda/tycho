@@ -103,8 +103,6 @@ pkg-config --exists sqlite3 2>/dev/null && ok=1 || ok=0
 opt "sqlite3" "sqlite-devel" "the sqlite FFI example and one docs fence skip"
 pkg-config --exists openssl 2>/dev/null && ok=1 || ok=0
 opt "openssl" "openssl-devel" "core:crypto, core:tls, and HTTPS tests skip"
-pkg-config --exists liblzma 2>/dev/null && ok=1 || ok=0
-opt "liblzma" "xz-devel" "core:xz skips"
 command -v gdb >/dev/null 2>&1 && ok=1 || ok=0
 opt "gdb" "gdb" "the debugging.md transcript cannot run"
 command -v npx >/dev/null 2>&1 && ok=1 || ok=0

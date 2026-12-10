@@ -38,6 +38,7 @@ import "core:compress"
 import "core:hxa"
 import "core:image"
 import "core:io"
+import "core:xz"
 
 fn _u32(b: bytes, o: int) -> int:
     if o < 0 or o + 4 > len(b):
@@ -137,10 +138,15 @@ fn _bz2(b: bytes) -> int:
         Ok(o): return len(o)
         Err(_): return 0
 
+fn _xz(b: bytes) -> int:
+    match xz.decompress(b):
+        Ok(o): return len(o)
+        Err(_): return 0
+
 fn main():
     match io.read_bytes(args()[1]):
         Ok(b):
-            n := _hxa(b) + _shoco(b) + _pp7(b) + _ppz(b) + _pk(b) + _d64(b) + _bcj2(b) + _bng(b) + _bz2(b)
+            n := _hxa(b) + _shoco(b) + _pp7(b) + _ppz(b) + _pk(b) + _d64(b) + _bcj2(b) + _bng(b) + _bz2(b) + _xz(b)
             println(str(n))
         Err(_):
             println("unreadable")
@@ -187,6 +193,11 @@ seeds = [
            2, 217, 128, 0, 16, 64, 0, 16, 0, 18, 100, 192, 16, 32, 0, 49,
            0, 211, 77, 4, 0, 30, 163, 239, 78, 81, 162, 7, 139, 185, 34, 156,
            40, 72, 85, 181, 208, 248, 128]),
+    bytes([253, 55, 122, 88, 90, 0, 0, 4, 230, 214, 180, 70, 4, 192, 13, 9,
+           33, 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 95, 79, 51, 228,
+           1, 0, 8, 104, 101, 108, 108, 111, 32, 120, 122, 10, 0, 0, 0, 0,
+           193, 73, 58, 250, 99, 82, 20, 90, 0, 1, 41, 9, 100, 146, 28, 29,
+           31, 182, 243, 125, 1, 0, 0, 0, 0, 4, 89, 90]),
 ]
 
 random.seed(int(os.environ.get("FUZZ_SEED", "20261112")))
@@ -232,4 +243,4 @@ PY
 rc=$?
 [ "$rc" -eq 0 ] || { echo "fuzz-newcomers: FAIL"; exit 1; }
 runs=$(cat "$T/runs" 2>/dev/null || echo "?")
-echo "fuzz-newcomers: green (control overflow caught first, then $runs mutated inputs through hxa.parse, image.decode_bng, shoco_decompress, ppmd_decompress_7z/zip, unshrink/expand/explode, deflate64_decompress, bcj2_decode and bzip2_decompress under ASan+UBSan with no memory error, no UB and no hang)"
+echo "fuzz-newcomers: green (control overflow caught first, then $runs mutated inputs through hxa.parse, image.decode_bng, shoco_decompress, ppmd_decompress_7z/zip, unshrink/expand/explode, deflate64_decompress, bcj2_decode, bzip2_decompress and xz.decompress under ASan+UBSan with no memory error, no UB and no hang)"
