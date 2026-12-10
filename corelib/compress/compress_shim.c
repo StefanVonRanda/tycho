@@ -1,6 +1,6 @@
 /* core:compress shim -- runtime-loaded bzip2 and vendored public-domain C
- * codecs (PPMd7/PPMd8, PKZIP Shrink/Reduce/Implode, Deflate64 decode).
- * Standard DEFLATE/gzip/zlib live in pure Tycho (deflate.ty); no libz dep. */
+ * PPMd7/PPMd8 codecs. DEFLATE/gzip/zlib, Deflate64, and PKZIP legacy codecs
+ * (Shrink/Reduce/Implode) live in pure Tycho (deflate.ty, pkzip.ty). */
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -14,7 +14,6 @@
 #include "../tycho.h"
 
 #include "vendor/ppmd/ppmd_all.c"
-#include "vendor/hwzip/hwzip_all.c"
 
 #define ZD_OK        0
 #define ZD_CORRUPT   1
@@ -391,129 +390,4 @@ void ppx_compress_zip(const unsigned char *data, tycho_int len,
     *out = o.p;
     *outlen = (tycho_int)o.n;
     *status = PPX_OK;
-}
-
-void pkx_unshrink(const unsigned char *data, tycho_int len, tycho_int expected,
-                  tycho_int *status, unsigned char **out, tycho_int *outlen) {
-    ppx_clear(out, outlen);
-    *status = PPX_FAILED;
-    if (len < 0) { *status = PPX_BAD_OPT; return; }
-    size_t want;
-    if (!ppx_size_ok(expected, &want)) { *status = PPX_TOOBIG; return; }
-    if (want == 0) { *status = PPX_OK; return; }
-    unsigned char *buf = (unsigned char *)malloc(want);
-    if (!buf) return;
-    size_t src_used = 0, dst_used = 0;
-    unshrnk_stat_t st = hwunshrink(data, (size_t)len, &src_used, buf, want, &dst_used);
-    if (st == HWUNSHRINK_OK && dst_used == want) {
-        *out = buf; *outlen = (tycho_int)want; *status = PPX_OK; return;
-    }
-    free(buf);
-    if (st == HWUNSHRINK_FULL) *status = PPX_TOOBIG;
-    else if (st == HWUNSHRINK_ERR) *status = PPX_CORRUPT;
-    else *status = PPX_TRUNCATED;
-}
-
-void pkx_explode(const unsigned char *data, tycho_int len, tycho_int expected,
-                 tycho_int flags, tycho_int *status,
-                 unsigned char **out, tycho_int *outlen) {
-    ppx_clear(out, outlen);
-    *status = PPX_FAILED;
-    if (len < 0) { *status = PPX_BAD_OPT; return; }
-    size_t want;
-    if (!ppx_size_ok(expected, &want)) { *status = PPX_TOOBIG; return; }
-    if (want == 0) { *status = PPX_OK; return; }
-    unsigned char *buf = (unsigned char *)malloc(want);
-    if (!buf) return;
-    size_t src_used = 0;
-    explode_stat_t st = hwexplode(data, (size_t)len, want,
-                                  (flags & 2) != 0, (flags & 4) != 0, 0,
-                                  &src_used, buf);
-    if (st == HWEXPLODE_OK) {
-        *out = buf; *outlen = (tycho_int)want; *status = PPX_OK; return;
-    }
-    free(buf);
-    *status = PPX_CORRUPT;
-}
-
-void pkx_expand(const unsigned char *data, tycho_int len, tycho_int expected,
-                tycho_int factor, tycho_int *status,
-                unsigned char **out, tycho_int *outlen) {
-    ppx_clear(out, outlen);
-    *status = PPX_FAILED;
-    if (len < 0 || factor < 1 || factor > 4) { *status = PPX_BAD_OPT; return; }
-    size_t want;
-    if (!ppx_size_ok(expected, &want)) { *status = PPX_TOOBIG; return; }
-    if (want == 0) { *status = PPX_OK; return; }
-    unsigned char *buf = (unsigned char *)malloc(want);
-    if (!buf) return;
-    size_t src_used = 0;
-    expand_stat_t st = hwexpand(data, (size_t)len, want, (int)factor, &src_used, buf);
-    if (st == HWEXPAND_OK) {
-        *out = buf; *outlen = (tycho_int)want; *status = PPX_OK; return;
-    }
-    free(buf);
-    *status = PPX_CORRUPT;
-}
-
-void pkx_shrink(const unsigned char *data, tycho_int len,
-                tycho_int *status, unsigned char **out, tycho_int *outlen) {
-    ppx_clear(out, outlen);
-    *status = PPX_FAILED;
-    if (len < 0 || (uint64_t)len > (uint64_t)PPX_MAX_OUT) { *status = PPX_BAD_OPT; return; }
-    size_t cap = (size_t)len * 2 + 4096;
-    if (cap > PPX_MAX_OUT) cap = PPX_MAX_OUT;
-    for (;;) {
-        unsigned char *buf = (unsigned char *)malloc(cap);
-        if (!buf) return;
-        size_t used = 0;
-        if (hwshrink(data, (size_t)len, buf, cap, &used)) {
-            *out = buf; *outlen = (tycho_int)used; *status = PPX_OK; return;
-        }
-        free(buf);
-        if (cap >= PPX_MAX_OUT) { *status = PPX_TOOBIG; return; }
-        cap = cap > PPX_MAX_OUT / 2 ? PPX_MAX_OUT : cap * 2;
-    }
-}
-
-void pkx_implode(const unsigned char *data, tycho_int len, tycho_int flags,
-                 tycho_int *status, unsigned char **out, tycho_int *outlen) {
-    ppx_clear(out, outlen);
-    *status = PPX_FAILED;
-    if (len < 0 || (uint64_t)len > (uint64_t)PPX_MAX_OUT) { *status = PPX_BAD_OPT; return; }
-    size_t cap = (size_t)len * 2 + 4096;
-    if (cap > PPX_MAX_OUT) cap = PPX_MAX_OUT;
-    for (;;) {
-        unsigned char *buf = (unsigned char *)malloc(cap);
-        if (!buf) return;
-        size_t used = 0;
-        if (hwimplode(data, (size_t)len, (flags & 2) != 0, (flags & 4) != 0,
-                      buf, cap, &used)) {
-            *out = buf; *outlen = (tycho_int)used; *status = PPX_OK; return;
-        }
-        free(buf);
-        if (cap >= PPX_MAX_OUT) { *status = PPX_TOOBIG; return; }
-        cap = cap > PPX_MAX_OUT / 2 ? PPX_MAX_OUT : cap * 2;
-    }
-}
-
-void pkx_reduce(const unsigned char *data, tycho_int len, tycho_int factor,
-                tycho_int *status, unsigned char **out, tycho_int *outlen) {
-    ppx_clear(out, outlen);
-    *status = PPX_FAILED;
-    if (len < 0 || factor < 1 || factor > 4) { *status = PPX_BAD_OPT; return; }
-    if ((uint64_t)len > (uint64_t)PPX_MAX_OUT) { *status = PPX_BAD_OPT; return; }
-    size_t cap = (size_t)len * 2 + 4096;
-    if (cap > PPX_MAX_OUT) cap = PPX_MAX_OUT;
-    for (;;) {
-        unsigned char *buf = (unsigned char *)malloc(cap);
-        if (!buf) return;
-        size_t used = 0;
-        if (hwreduce(data, (size_t)len, (int)factor, buf, cap, &used)) {
-            *out = buf; *outlen = (tycho_int)used; *status = PPX_OK; return;
-        }
-        free(buf);
-        if (cap >= PPX_MAX_OUT) { *status = PPX_TOOBIG; return; }
-        cap = cap > PPX_MAX_OUT / 2 ? PPX_MAX_OUT : cap * 2;
-    }
 }

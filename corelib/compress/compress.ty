@@ -18,12 +18,6 @@ extern fn ppx_decompress_7z(data: bytes, order: int, mem_size: int, expected_siz
 extern fn ppx_compress_7z(data: bytes, order: int, mem_size: int, status: inout int) -> bytes
 extern fn ppx_decompress_zip(data: bytes, order: int, mem_size: int, restore: int, expected_size: int, status: inout int) -> bytes
 extern fn ppx_compress_zip(data: bytes, order: int, mem_size: int, restore: int, status: inout int) -> bytes
-extern fn pkx_unshrink(data: bytes, expected_size: int, status: inout int) -> bytes
-extern fn pkx_explode(data: bytes, expected_size: int, flags: int, status: inout int) -> bytes
-extern fn pkx_expand(data: bytes, expected_size: int, factor: int, status: inout int) -> bytes
-extern fn pkx_shrink(data: bytes, status: inout int) -> bytes
-extern fn pkx_implode(data: bytes, flags: int, status: inout int) -> bytes
-extern fn pkx_reduce(data: bytes, factor: int, status: inout int) -> bytes
 
 const ZD_OK = 0
 const ZD_CORRUPT = 1
@@ -829,64 +823,22 @@ fn ppmd_level_properties(variant: PpmdVariant, level: int, input_size: int) -> P
 # ---- PKZIP legacy methods 1, 2-5 and 6 ----
 
 fn unshrink(data: bytes, expected_size: int) -> Result(bytes, CodecErr):
-    if expected_size < 0:
-        return Err(CodecBadOption)
-    st := 0
-    b := pkx_unshrink(data, expected_size, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _pk_unshrink(data, expected_size)
 
 fn expand(data: bytes, factor: int, expected_size: int) -> Result(bytes, CodecErr):
-    if factor < 1 or factor > 4 or expected_size < 0:
-        return Err(CodecBadOption)
-    st := 0
-    b := pkx_expand(data, expected_size, factor, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _pk_expand(data, factor, expected_size)
 
 fn explode(data: bytes, large_window: bool, literal_tree: bool, expected_size: int) -> Result(bytes, CodecErr):
-    if expected_size < 0:
-        return Err(CodecBadOption)
-    flags := 0
-    if large_window:
-        flags = flags | 2
-    if literal_tree:
-        flags = flags | 4
-    st := 0
-    b := pkx_explode(data, expected_size, flags, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _pk_explode(data, large_window, literal_tree, expected_size)
 
 fn shrink(data: bytes) -> Result(bytes, CodecErr):
-    st := 0
-    b := pkx_shrink(data, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _pk_shrink(data)
 
 fn implode(data: bytes, large_window: bool, literal_tree: bool) -> Result(bytes, CodecErr):
-    flags := 0
-    if large_window:
-        flags = flags | 2
-    if literal_tree:
-        flags = flags | 4
-    st := 0
-    b := pkx_implode(data, flags, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _pk_implode(data, large_window, literal_tree)
 
 fn reduce(data: bytes, factor: int) -> Result(bytes, CodecErr):
-    if factor < 1 or factor > 4:
-        return Err(CodecBadOption)
-    st := 0
-    b := pkx_reduce(data, factor, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _pk_reduce(data, factor)
 
 # ---- Deflate64 (PKZIP method 9) ----
 
