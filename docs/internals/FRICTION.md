@@ -23,19 +23,22 @@ bounds check, and it drifts as soon as anything is inserted above it.
 
 ## Open
 
-### 91. `make ci`'s wall clock moves ~2x between runs, so a speedup cannot be read off two totals — **OPEN, and it is the MEASUREMENT, not the gate**
-
-On one machine, with nothing changed in between, `make corelib`, `conc`,
-`make test`, `ilp32` and `fixpoint-check` all roughly halved from one full sweep
-to the next (`corelib` 379 s → 168 s), while `fuzz-leak` stayed flat (168 s →
-167 s). So the noise comes from machine state, not from a uniform clock error,
-and it is bigger than most optimisations. Compare two versions only **back to
-back in one session**, alternating if the runs are long. A per-lane figure that
-was not measured that way is an observation, not a measurement. Not
-investigated: the cause. Finding it needs pinned frequency, a dropped page cache
-and an idle box.
-
 ## Closed
+
+### 91. `make ci`'s wall clock moves ~2x between runs, so a speedup cannot be read off two totals — **CLOSED 2026-12-10**
+
+> Pinned-by: python3 scripts/ci_timing_diff.py --selfcheck
+
+The ~2x swing between back-to-back sweeps (`corelib` 379 s -> 168 s while
+`fuzz-leak` stayed flat) is machine state; its cause was not investigated
+(that needs pinned frequency, a dropped page cache and an idle box), and
+was not required to close this. What changed is the measuring habit the
+entry itself prescribed: on a fingerprint-valid run `scripts/ci.sh` now
+appends the sweep's per-step timings to the durable local
+`build/ci-timing-history.tsv` and prints `scripts/ci_timing_diff.py`'s
+per-lane diff against the previous recorded snapshot, so two versions are
+compared back to back in one session. A per-lane figure not measured that
+way remains an observation, not a measurement.
 
 ### 281. Passing two disjoint struct fields to two `inout` parameters was rejected as overlapping mutable access — **FIXED 2026-12-10** (found in Urani)
 

@@ -245,6 +245,18 @@ else
       printf 'fuzz %s\n' "$N"
       printf 'skipped %s\n' "${ci_skipped:-none}"
     } > build/ci-status
+    # FRICTION 91: $CI_TIMING is rm -rf'd every run, so a speedup could never
+    # be read off two totals -- the wall clock moves ~2x on machine state
+    # alone. Append this sweep's per-step rows (run/date/sha/lane/seconds/
+    # step) to a durable local history and diff per-lane totals against the
+    # previous recorded snapshot, back to back. Inside this guard for the
+    # same reason ci-status is: if the tree moved, nothing is recorded.
+    ci_rec_date="$(date '+%Y-%m-%dT%H:%M:%S')"
+    awk -F'\t' -v run="$ci_started" -v date="$ci_rec_date" -v sha="$ci_sha" \
+        '{printf "%s\t%s\t%s\t%s\t%s\t%s\n", run, date, sha, $2, $1, $3}' \
+        "$CI_TIMING"/*.t >> build/ci-timing-history.tsv 2>/dev/null || true
+    printf '\n per-lane change vs previous recorded run (FRICTION 91)\n'
+    python3 scripts/ci_timing_diff.py || true
 fi
 bar
 exit 0
