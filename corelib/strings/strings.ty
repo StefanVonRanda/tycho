@@ -166,8 +166,6 @@ const PF_OK        = 0
 const PF_OVERFLOW  = 1
 const PF_UNDERFLOW = 2
 
-extern fn strx_parse_double(s: string, status: inout int) -> float
-
 fn parse_float(s: string) -> Result(float, FloatErr):
     n := len(s)
     if n == 0:
@@ -201,26 +199,18 @@ fn parse_float(s: string) -> Result(float, FloatErr):
             return Err(Syntax)
     if i != n:                                   # trailing bytes: "1.5x", "1.5 ", a NUL
         return Err(Syntax)
-    # The grammar held for every byte. Only now does anything reach the C library,
-    # and it can still refuse on range -- which is an Err, never a 0.
-    st := 0
-    v := strx_parse_double(s, &st)
+    v, st := _parse_double_pure(s)
     if st == PF_OK:
         return Ok(v)
     if st == PF_OVERFLOW:
         return Err(Overflow)
     if st == PF_UNDERFLOW:
         return Err(Underflow)
-    return Err(Syntax)                           # shim disagreed with the scan above
-
-extern fn strx_format_g17(v: float) -> string
-extern fn strx_format_fixed(v: float, digits: int) -> string
+    return Err(Syntax)
 
 fn format_g17(v: float) -> string:
     # C-locale `%.17g`: 17 significant digits, which round-trip a binary64 exactly.
-    # NOT the shortest form `str(float)` gives -- format_g17(0.1) is
-    # "0.10000000000000001". inf/nan come back as the C library spells them.
-    return strx_format_g17(v)
+    return _format_g17_pure(v)
 
 # C-locale fixed notation with `digits` digits after the point (clamped to
 # 0..17). Unlike str(float), this keeps trailing zeros.
@@ -230,7 +220,7 @@ fn format_float(v: float, digits: int) -> string:
         d = 0
     if d > 17:
         d = 17
-    return strx_format_fixed(v, d)
+    return _format_fixed_pure(v, d)
 
 fn _digit_char(d: int, upper: bool) -> int:
     if d < 10:

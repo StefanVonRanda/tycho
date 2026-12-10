@@ -50,7 +50,7 @@ fn main():
     # Nothing below prints a raw float: str(float) goes through printf and so
     # renders "1,5.0" under this locale, which would make the golden depend on the
     # host's LANG. Verdicts (== against a literal) are locale-independent.
-    println(f"hostile={strx_test_make_locale_hostile()}")     # hostile=1
+    println(f"hostile={tycho_test_make_locale_hostile()}")     # hostile=1
     println("pf 1.5      " + pfs("1.5") + " eq1.5=" + pfeq("1.5", 1.5) + " eq1.0=" + pfeq("1.5", 1.0))
     println("pf 1,5      " + pfs("1,5"))                      # the locale trap: Err, never 1.0
     println("pf empty    " + pfs(""))
@@ -156,7 +156,7 @@ fn ss(s: string, a: int, z: int) -> string:
         Err(strings.Inverted): return "Inverted"
         Err(strings.OutOfBounds): return "OutOfBounds"
 
-extern fn strx_test_make_locale_hostile() -> int
+extern fn tycho_test_make_locale_hostile() -> int
 
 fn pfs(s: string) -> string:      # the outcome as one word, never a value
     match strings.parse_float(s):

@@ -464,10 +464,8 @@ def compile_run(src, base, compiler):
     if r.returncode != 0:
         return None, '%s rc=%d: %s' % (os.path.basename(compiler), r.returncode,
                                        (r.stderr or r.stdout)[:300])
-    repo = os.path.dirname(compiler)
-    shim = os.path.join(repo, 'corelib', 'strings', 'strings_shim.c')
     r = subprocess.run(['cc', '-O2', '-fwrapv', '-std=c11', '-o', base + '.bin',
-                        base + '.c', shim], capture_output=True, text=True, timeout=120)
+                        base + '.c'], capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         return None, 'cc rc=%d: %s' % (r.returncode, r.stderr[:300])
     r = subprocess.run([base + '.bin'], capture_output=True, text=True, timeout=120)

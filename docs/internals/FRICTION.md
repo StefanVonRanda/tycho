@@ -366,7 +366,7 @@ old compiler with `once=2/60`.
 
 ### 11. ~~A first `--shim` C file must hand-declare `tycho_int`, because there is no header to include~~ — **CLOSED 2026-08-18**
 
-> Pinned-by: test -f corelib/strings/strings_shim.c
+> Pinned-by: test -f corelib/os/os_shim.c
 > Pinned-by: make corelib
 
 ### 12. ~~A `for` binding does not destructure a tuple, and a tuple is not indexable~~ — **all three halves reproduce; the rule stays and the MESSAGE was the defect, fixed 2026-08-13**

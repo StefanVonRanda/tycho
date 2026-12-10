@@ -20,7 +20,7 @@ echo "asan-self: building $SAN  (ASan+UBSan, -fno-sanitize-recover=all)"
 mkdir -p build
 if ! $CC -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 -fwrapv \
         -std=c11 -pthread -Icorelib -o "$SAN" bootstrap/tycho_compiler.c \
-        corelib/strings/strings_shim.c corelib/os/os_shim.c corelib/io/io_shim.c \
+        corelib/os/os_shim.c corelib/io/io_shim.c \
         -lm 2>"$TMP/build.log"; then
     echo "asan-self: FATAL — could not build the sanitized compiler"
     sed 's/^/      /' "$TMP/build.log"

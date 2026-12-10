@@ -22,7 +22,6 @@ def build_asan_tychoc(tmp):
     exe = os.path.join(tmp, "tychoc_asan")
     r = subprocess.run(["cc", "-O1", "-fwrapv", "-std=c11", "-pthread"] + ASAN + ["-Icorelib",
                         os.path.join(REPO, "bootstrap", "tycho_compiler.c"),
-                        os.path.join(REPO, "corelib", "strings", "strings_shim.c"),
                         os.path.join(REPO, "corelib", "os", "os_shim.c"),
                         os.path.join(REPO, "corelib", "io", "io_shim.c"),
                         "-o", exe, "-lm"],

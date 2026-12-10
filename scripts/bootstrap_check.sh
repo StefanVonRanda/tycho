@@ -7,7 +7,7 @@ CC="${CC:-cc}"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT INT TERM
 SRC=compiler/main.ty
 
-shims="corelib/strings/strings_shim.c corelib/os/os_shim.c corelib/io/io_shim.c"
+shims="corelib/os/os_shim.c corelib/io/io_shim.c"
 $CC -O2 -fwrapv -std=c11 -pthread -Icorelib -o "$T/bootstrap" \
     bootstrap/tycho_compiler.c $shims -lm \
     || { echo "bootstrap-check: checked-in C does not build"; exit 1; }

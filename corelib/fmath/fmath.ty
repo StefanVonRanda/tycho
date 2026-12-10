@@ -1,23 +1,5 @@
-# corelib: float math. Import with `import "core:fmath"`. The scalar comparators
-# (min/max/clamp/sign) are generic in core:math; these are the float-specific
-# pieces. sqrt/pow/floor/fabs are float builtins; trig/exp/log go through libm.
+# Pure-Tycho IEEE-754 binary64 math (minimax polynomials + bit-level range reduction).
 package fmath
-
-extern fn fmx_sin(v: float) -> float
-extern fn fmx_cos(v: float) -> float
-extern fn fmx_tan(v: float) -> float
-extern fn fmx_asin(v: float) -> float
-extern fn fmx_acos(v: float) -> float
-extern fn fmx_atan(v: float) -> float
-extern fn fmx_atan2(y: float, x: float) -> float
-extern fn fmx_sinh(v: float) -> float
-extern fn fmx_cosh(v: float) -> float
-extern fn fmx_tanh(v: float) -> float
-extern fn fmx_exp(v: float) -> float
-extern fn fmx_log(v: float) -> float
-extern fn fmx_log2(v: float) -> float
-extern fn fmx_log10(v: float) -> float
-extern fn fmx_hypot(a: float, b: float) -> float
 
 fn pi() -> float:
     return 3.141592653589793
@@ -25,50 +7,314 @@ fn pi() -> float:
 fn e() -> float:
     return 2.718281828459045
 
+fn _is_nan(x: float) -> bool:
+    return x != x
+
+fn _is_inf(x: float) -> bool:
+    u := f64_to_bits(x) & to_u64(0x7FFFFFFFFFFFFFFF)
+    return u == to_u64(0x7FF0000000000000)
+
+fn _scale_pow2(x: float, k: int) -> float:
+    # Multiply finite x by 2^k safely across subnormal/normal boundaries.
+    v := x
+    e := k
+    for e > 1023:
+        v = v * bits_to_f64(to_u64(2046) << 52)
+        e -= 1023
+    for e < -1022:
+        v = v * bits_to_f64(to_u64(1) << 52)
+        e += 1022
+    return v * bits_to_f64(to_u64(e + 1023) << 52)
+
+fn _sin_poly(x: float) -> float:
+    z := x * x
+    # Minimax polynomial for sin(x) on [-pi/4, pi/4] (fdlibm S1..S6).
+    r := z * (-1.66666666666666324348e-01 +
+        z * (8.33333333332248946124e-03 +
+        z * (-1.98412698298579493134e-04 +
+        z * (2.75573137070700676789e-06 +
+        z * (-2.50507602534068634195e-08 +
+        z * 1.58969099521155010221e-10)))))
+    return x + x * r
+
+fn _cos_poly(x: float) -> float:
+    z := x * x
+    # Minimax polynomial for cos(x) on [-pi/4, pi/4] (fdlibm C1..C6).
+    r := z * z * (4.16666666666666019037e-02 +
+        z * (-1.38888888888741095749e-03 +
+        z * (2.48015872894767294178e-05 +
+        z * (-2.75573143513906633035e-07 +
+        z * (2.08757232129817482790e-09 +
+        z * (-1.13596475577881948265e-11))))))
+    return 1.0 - 0.5 * z + r
+
+fn _rem_pio2(x: float) -> (int, float):
+    # 3-part Cody-Waite reduction mod pi/2 for accurate |x| up to ~2^28.
+    inv_pio2 := 0.63661977236758134308
+    pio2_1 := 1.57079632673412561417
+    pio2_2 := 6.07710050630396597660e-11
+    pio2_3 := 2.02226624879595063154e-21
+    fn_ := floor(x * inv_pio2 + 0.5)
+    k := to_int(fn_)
+    r := ((x - fn_ * pio2_1) - fn_ * pio2_2) - fn_ * pio2_3
+    return (k, r)
+
 fn sin(x: float) -> float:
-    return fmx_sin(x)
+    if _is_nan(x) or _is_inf(x):
+        return 0.0 / 0.0
+    if fabs(x) <= 0.7853981633974483:
+        return _sin_poly(x)
+    k, r := _rem_pio2(x)
+    q := k & 3
+    if q == 0:
+        return _sin_poly(r)
+    if q == 1:
+        return _cos_poly(r)
+    if q == 2:
+        return 0.0 - _sin_poly(r)
+    return 0.0 - _cos_poly(r)
 
 fn cos(x: float) -> float:
-    return fmx_cos(x)
+    if _is_nan(x) or _is_inf(x):
+        return 0.0 / 0.0
+    if fabs(x) <= 0.7853981633974483:
+        return _cos_poly(x)
+    k, r := _rem_pio2(x)
+    q := k & 3
+    if q == 0:
+        return _cos_poly(r)
+    if q == 1:
+        return 0.0 - _sin_poly(r)
+    if q == 2:
+        return 0.0 - _cos_poly(r)
+    return _sin_poly(r)
 
 fn tan(x: float) -> float:
-    return fmx_tan(x)
+    if _is_nan(x) or _is_inf(x):
+        return 0.0 / 0.0
+    k, r := _rem_pio2(x)
+    s := _sin_poly(r)
+    c := _cos_poly(r)
+    if (k & 1) == 0:
+        return s / c
+    return (0.0 - c) / s
 
-fn asin(x: float) -> float:
-    return fmx_asin(x)
-
-fn acos(x: float) -> float:
-    return fmx_acos(x)
+fn _atan_core(x: float) -> float:
+    # fdlibm atan polynomial on [0, 7/16].
+    z := x * x
+    w := z * z
+    s1 := z * (3.33333333333329318027e-01 +
+        w * (1.42857142725034663711e-01 +
+        w * (9.09088713343650656196e-02 +
+        w * (6.66107313738753120669e-02 +
+        w * (4.97687799461593236017e-02 +
+        w * 1.62858201153657823623e-02)))))
+    s2 := w * (-1.99999999998764832476e-01 +
+        w * (-1.11111104054623557880e-01 +
+        w * (-7.69187620504482999495e-02 +
+        w * (-5.83357013379057348645e-02 +
+        w * (-3.65315727442169155270e-02)))))
+    return x - x * (s1 + s2)
 
 fn atan(x: float) -> float:
-    return fmx_atan(x)
+    if _is_nan(x):
+        return x
+    neg := x < 0.0
+    ax := fabs(x)
+    if _is_inf(ax):
+        if neg:
+            return -1.5707963267948966
+        return 1.5707963267948966
+    res := 0.0
+    if ax < 0.4375:
+        res = _atan_core(ax)
+    elif ax < 1.1875:
+        res = 0.4636476090008061 + _atan_core((2.0 * ax - 1.0) / (2.0 + ax))
+    elif ax < 2.4375:
+        res = 0.7853981633974483 + _atan_core((ax - 1.0) / (ax + 1.0))
+    else:
+        res = 1.5707963267948966 - _atan_core(1.0 / ax)
+    if neg:
+        return 0.0 - res
+    return res
 
 fn atan2(y: float, x: float) -> float:
-    return fmx_atan2(y, x)
+    if _is_nan(x) or _is_nan(y):
+        return 0.0 / 0.0
+    if x > 0.0:
+        return atan(y / x)
+    if x < 0.0:
+        if y >= 0.0:
+            return atan(y / x) + 3.141592653589793
+        return atan(y / x) - 3.141592653589793
+    if y > 0.0:
+        return 1.5707963267948966
+    if y < 0.0:
+        return -1.5707963267948966
+    return 0.0
 
-fn sinh(x: float) -> float:
-    return fmx_sinh(x)
+fn asin(x: float) -> float:
+    if _is_nan(x) or fabs(x) > 1.0:
+        return 0.0 / 0.0
+    if x == 1.0:
+        return 1.5707963267948966
+    if x == -1.0:
+        return -1.5707963267948966
+    return atan(x / sqrt(1.0 - x * x))
 
-fn cosh(x: float) -> float:
-    return fmx_cosh(x)
-
-fn tanh(x: float) -> float:
-    return fmx_tanh(x)
+fn acos(x: float) -> float:
+    if _is_nan(x) or fabs(x) > 1.0:
+        return 0.0 / 0.0
+    if x == 1.0:
+        return 0.0
+    if x == -1.0:
+        return 3.141592653589793
+    if x == 0.0:
+        return 1.5707963267948966
+    if x > 0.0:
+        return atan(sqrt(1.0 - x * x) / x)
+    return 3.141592653589793 + atan(sqrt(1.0 - x * x) / x)
 
 fn exp(x: float) -> float:
-    return fmx_exp(x)
+    if _is_nan(x):
+        return x
+    if x > 709.782712893384:
+        return 1.0 / 0.0
+    if x < -745.1332191019412:
+        return 0.0
+    inv_ln2 := 1.44269504088896340736
+    ln2_hi := 6.93147180369123816490e-01
+    ln2_lo := 1.90821492927058770002e-10
+    fn_ := floor(x * inv_ln2 + 0.5)
+    k := to_int(fn_)
+    hi := x - fn_ * ln2_hi
+    lo := fn_ * ln2_lo
+    r := hi - lo
+    t := r * r
+    # fdlibm Remez approximation for exp(r) on [-ln2/2, ln2/2].
+    c := r - t * (1.66666666666666019037e-01 +
+        t * (-2.77777777770155933842e-03 +
+        t * (6.61375632143793436117e-05 +
+        t * (-1.65339022054652515390e-06 +
+        t * 4.13813679705723846039e-08))))
+    y := 1.0 - ((lo - (r * c) / (2.0 - c)) - hi)
+    return _scale_pow2(y, k)
 
 fn log(x: float) -> float:
-    return fmx_log(x)
+    if _is_nan(x) or x < 0.0:
+        return 0.0 / 0.0
+    if x == 0.0:
+        return -1.0 / 0.0
+    if _is_inf(x):
+        return x
+    u := f64_to_bits(x)
+    k := to_int(u >> 52) - 1023
+    if k == -1023:
+        # Normalize subnormal input.
+        u = f64_to_bits(x * 18014398509481984.0)
+        k = to_int(u >> 52) - 1023 - 54
+    mant_bits := (u & to_u64(0x000FFFFFFFFFFFFF)) | to_u64(0x3FF0000000000000)
+    f := bits_to_f64(mant_bits)
+    if f > 1.4142135623730951:
+        f = f * 0.5
+        k += 1
+    s := (f - 1.0) / (f + 1.0)
+    z := s * s
+    w := z * z
+    # fdlibm odd minimax polynomial for ln((1+s)/(1-s)).
+    t1 := w * (3.999999999940941908e-01 +
+        w * (2.222219843214978396e-01 +
+        w * 1.531383769920937332e-01))
+    t2 := z * (6.666666666666735130e-01 +
+        w * (2.857142874366239149e-01 +
+        w * (1.818357216161805012e-01 +
+        w * 1.479819860511658591e-01)))
+    dk := to_float(k)
+    ln2_hi := 6.93147180369123816490e-01
+    ln2_lo := 1.90821492927058770002e-10
+    return dk * ln2_hi + ((2.0 * s + s * (t1 + t2)) + dk * ln2_lo)
 
 fn log2(x: float) -> float:
-    return fmx_log2(x)
+    return log(x) * 1.4426950408889634
 
 fn log10(x: float) -> float:
-    return fmx_log10(x)
+    return log(x) * 0.4342944819032518
+
+fn _expm1_small(x: float) -> float:
+    # exp(x) - 1 for |x| <= 1 without catastrophic cancellation near 0.
+    t := x * x
+    c := x - t * (1.66666666666666019037e-01 +
+        t * (-2.77777777770155933842e-03 +
+        t * (6.61375632143793436117e-05 +
+        t * (-1.65339022054652515390e-06 +
+        t * 4.13813679705723846039e-08))))
+    return x + (x * c) / (2.0 - c)
+
+fn sinh(x: float) -> float:
+    if _is_nan(x) or _is_inf(x):
+        return x
+    ax := fabs(x)
+    if ax < 0.34:
+        t := _expm1_small(ax)
+        res := 0.5 * (t + t / (t + 1.0))
+        if x < 0.0:
+            return 0.0 - res
+        return res
+    if ax > 709.782712893384:
+        h := exp(ax - 0.6931471805599453)
+        if x < 0.0:
+            return 0.0 - h
+        return h
+    ex := exp(ax)
+    res := 0.5 * (ex - 1.0 / ex)
+    if x < 0.0:
+        return 0.0 - res
+    return res
+
+fn cosh(x: float) -> float:
+    if _is_nan(x):
+        return x
+    ax := fabs(x)
+    if ax > 709.782712893384:
+        return exp(ax - 0.6931471805599453)
+    ex := exp(ax)
+    return 0.5 * (ex + 1.0 / ex)
+
+fn tanh(x: float) -> float:
+    if _is_nan(x):
+        return x
+    ax := fabs(x)
+    if ax > 20.0:
+        if x < 0.0:
+            return -1.0
+        return 1.0
+    if ax < 0.17:
+        t := _expm1_small(2.0 * ax)
+        res := t / (t + 2.0)
+        if x < 0.0:
+            return 0.0 - res
+        return res
+    e2 := exp(2.0 * ax)
+    res := (e2 - 1.0) / (e2 + 1.0)
+    if x < 0.0:
+        return 0.0 - res
+    return res
 
 fn hypot(a: float, b: float) -> float:
-    return fmx_hypot(a, b)
+    if _is_inf(a) or _is_inf(b):
+        return 1.0 / 0.0
+    if _is_nan(a) or _is_nan(b):
+        return 0.0 / 0.0
+    x := fabs(a)
+    y := fabs(b)
+    if x < y:
+        t := x
+        x = y
+        y = t
+    if x == 0.0:
+        return 0.0
+    r := y / x
+    return x * sqrt(1.0 + r * r)
 
 fn degrees(rad: float) -> float:
     return rad * 57.29577951308232
@@ -76,7 +322,7 @@ fn degrees(rad: float) -> float:
 fn radians(deg: float) -> float:
     return deg * 0.017453292519943295
 
-fn trunc(x: float) -> float:                 # toward zero
+fn trunc(x: float) -> float:
     if x < 0.0:
         return 0.0 - floor(0.0 - x)
     return floor(x)
