@@ -1,3 +1,4 @@
+# Pure-Tycho X.509 certificate parser and verifier (DER/PEM, RFC 2253, SAN/CN, RSA/ECDSA).
 package x509
 
 enum X509Err:
@@ -6,17 +7,35 @@ enum X509Err:
 
 struct Certificate:
     p: ptr
+    valid: bool = false
+    subject_str: string = ""
+    issuer_str: string = ""
+    serial_str: string = ""
+    nb: int = -1
+    na: int = -1
+    san_dns: [string] = []string
+    cn_list: [string] = []string
+    der_raw: string = ""
+    tbs_s: int = 0
+    tbs_e: int = 0
+    iss_s: int = 0
+    iss_e: int = 0
+    sub_s: int = 0
+    sub_e: int = 0
+    sig_oid: string = ""
+    sig_s: int = 0
+    sig_e: int = 0
+    spki_oid: string = ""
+    spki_param_oid: string = ""
+    pk_s: int = 0
+    pk_e: int = 0
+    version: int = 0
+    has_bc: bool = false
+    is_ca: bool = false
+    has_ku: bool = false
+    ku_cert_sign: bool = false
 
-extern fn x5x_parse_pem(pem: string) -> ptr
-extern fn x5x_parse_der(der: bytes) -> ptr
-extern fn x5x_free(c: ptr)
-extern fn x5x_subject(c: ptr) -> string
-extern fn x5x_issuer(c: ptr) -> string
-extern fn x5x_serial(c: ptr) -> string
-extern fn x5x_not_before(c: ptr) -> int
-extern fn x5x_not_after(c: ptr) -> int
-extern fn x5x_check_host(c: ptr, host: string) -> int
-extern fn x5x_verify(c: ptr, ca_pem: string, host: string) -> int
+const _MAX_DER_LEN = 1048576
 
 fn _has_nul(s: string) -> bool:
     for i := 0; i < len(s); i += 1:
@@ -24,53 +43,626 @@ fn _has_nul(s: string) -> bool:
             return true
     return false
 
+# ---- Fast Base64 PEM decoder ----
+
+const _B64_DEC: [128]int = [
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -2, -2, -1, -1, -2, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -2, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 62, -1, -1, -1, 63,
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, -3, -1, -1,
+    -1,  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, -1,
+    -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, -1, -1, -1, -1, -1
+]
+
+fn _decode_pem_cert(pem: string) -> (bool, bytes):
+    b0 := find(pem, "-----BEGIN ")
+    if b0 < 0:
+        return (false, to_bytes([]int))
+    ls := b0 + 11
+    le := find(pem[ls:len(pem)], "-----")
+    if le < 0:
+        return (false, to_bytes([]int))
+    label := pem[ls:ls + le]
+    if label != "CERTIFICATE" and label != "X509 CERTIFICATE" and label != "TRUSTED CERTIFICATE":
+        return (false, to_bytes([]int))
+    body_start := ls + le + 5
+    end_marker := "-----END " + label + "-----"
+    eoff := find(pem[body_start:len(pem)], end_marker)
+    if eoff < 0:
+        return (false, to_bytes([]int))
+    body_end := body_start + eoff
+    out := []u8
+    reserve(out, ((body_end - body_start) * 3) / 4 + 4)
+    q0 := 0
+    q1 := 0
+    q2 := 0
+    q3 := 0
+    qn := 0
+    pad := 0
+    for i := body_start; i < body_end; i += 1:
+        c := pem[i]
+        if c < 0 or c >= 128:
+            return (false, to_bytes([]int))
+        v := _B64_DEC[c]
+        if v == -2:
+            continue
+        if v == -1:
+            return (false, to_bytes([]int))
+        if v == -3:
+            pad += 1
+            if pad > 2:
+                return (false, to_bytes([]int))
+            v = 0
+        elif pad > 0:
+            return (false, to_bytes([]int))
+        if qn == 0:
+            q0 = v
+            qn = 1
+        elif qn == 1:
+            q1 = v
+            qn = 2
+        elif qn == 2:
+            q2 = v
+            qn = 3
+        else:
+            q3 = v
+            qn = 0
+            push(out, to_u8((q0 << 2) | (q1 >> 4)))
+            if pad < 2:
+                push(out, to_u8(((q1 & 15) << 4) | (q2 >> 2)))
+            if pad < 1:
+                push(out, to_u8(((q2 & 3) << 6) | q3))
+    if qn != 0 or len(out) == 0:
+        return (false, to_bytes([]int))
+    return (true, to_bytes(out))
+
+# ---- Zero-copy DER TLV scanner ----
+
+fn _der_next(buf: bytes, pos: int, limit: int) -> (bool, int, int, int, int):
+    # Returns (ok, tag, val_start, val_end, next_pos). Rejects indefinite/non-minimal lengths.
+    if pos + 2 > limit:
+        return (false, 0, 0, 0, pos)
+    tag := buf[pos]
+    if (tag & 0x1F) == 0x1F:
+        return (false, 0, 0, 0, pos)
+    lb := buf[pos + 1]
+    vstart := pos + 2
+    vlen := 0
+    if lb < 0x80:
+        vlen = lb
+    else:
+        nlen := lb & 0x7F
+        if nlen == 0 or nlen > 4 or vstart + nlen > limit:
+            return (false, 0, 0, 0, pos)
+        if buf[vstart] == 0:
+            return (false, 0, 0, 0, pos)
+        for i := 0; i < nlen; i += 1:
+            vlen = (vlen << 8) | buf[vstart + i]
+        vstart += nlen
+        if vlen < 0x80:
+            return (false, 0, 0, 0, pos)
+    vend := vstart + vlen
+    if vend > limit or vend < vstart:
+        return (false, 0, 0, 0, pos)
+    return (true, tag, vstart, vend, vend)
+
+fn _u_to_dec(v: int, out: inout [u8]):
+    if v == 0:
+        push(out, to_u8(48))
+        return
+    start := len(out)
+    x := v
+    for x > 0:
+        push(out, to_u8(48 + (x % 10)))
+        x = x / 10
+    lo := start
+    hi := len(out) - 1
+    for lo < hi:
+        t := out[lo]
+        out[lo] = out[hi]
+        out[hi] = t
+        lo += 1
+        hi -= 1
+
+fn _decode_oid(buf: bytes, s: int, e: int) -> (bool, string):
+    if s >= e:
+        return (false, "")
+    first := buf[s]
+    a0 := first / 40
+    a1 := first % 40
+    if a0 > 2:
+        a0 = 2
+        a1 = first - 80
+    out := []u8
+    reserve(out, 32)
+    _u_to_dec(a0, &out)
+    push(out, to_u8(46))
+    _u_to_dec(a1, &out)
+    pos := s + 1
+    for pos < e:
+        if buf[pos] == 0x80:
+            return (false, "")
+        val := 0
+        more := true
+        for more:
+            if pos >= e:
+                return (false, "")
+            b := buf[pos]
+            pos += 1
+            if val > 0x00FFFFFFFFFFFFFF:
+                return (false, "")
+            val = (val << 7) | (b & 0x7F)
+            more = (b & 0x80) != 0
+        push(out, to_u8(46))
+        _u_to_dec(val, &out)
+    return (true, to_str(to_bytes(out)))
+
+fn _oid_short_name(oid: string) -> string:
+    if oid == "2.5.4.3":
+        return "CN"
+    if oid == "2.5.4.6":
+        return "C"
+    if oid == "2.5.4.7":
+        return "L"
+    if oid == "2.5.4.8":
+        return "ST"
+    if oid == "2.5.4.9":
+        return "STREET"
+    if oid == "2.5.4.10":
+        return "O"
+    if oid == "2.5.4.11":
+        return "OU"
+    if oid == "2.5.4.5":
+        return "serialNumber"
+    if oid == "0.9.2342.19200300.100.1.25":
+        return "DC"
+    if oid == "0.9.2342.19200300.100.1.1":
+        return "UID"
+    if oid == "1.2.840.113549.1.9.1":
+        return "emailAddress"
+    return oid
+
+fn _escape_rfc2253(buf: bytes, s: int, e: int, out: inout [u8]):
+    for i := s; i < e; i += 1:
+        c := buf[i]
+        esc := c == 44 or c == 43 or c == 34 or c == 92 or c == 60 or c == 62 or c == 59
+        if i == s and (c == 32 or c == 35):
+            esc = true
+        if i == e - 1 and c == 32:
+            esc = true
+        if esc:
+            push(out, to_u8(92))
+        push(out, to_u8(c))
+
+fn _parse_name(buf: bytes, s: int, e: int, collect_cn: bool) -> (bool, string, [string]):
+    # Parse X.509 Name (SEQUENCE OF SET OF AttributeTypeAndValue) into RFC 2253 string.
+    rdns := []string
+    cns := []string
+    pos := s
+    for pos < e:
+        ok_set, tag_set, ss, se, pos2 := _der_next(buf, pos, e)
+        if not ok_set or tag_set != 0x31:
+            return (false, "", cns)
+        pos = pos2
+        rdn_out := []u8
+        first_ava := true
+        apos := ss
+        for apos < se:
+            ok_ava, tag_ava, as_, ae, apos2 := _der_next(buf, apos, se)
+            if not ok_ava or tag_ava != 0x30:
+                return (false, "", cns)
+            apos = apos2
+            ok_o, tag_o, os_, oe, p2 := _der_next(buf, as_, ae)
+            if not ok_o or tag_o != 0x06:
+                return (false, "", cns)
+            ok_v, _, vs, ve, p3 := _der_next(buf, p2, ae)
+            if not ok_v or p3 != ae:
+                return (false, "", cns)
+            ok_oid, oid := _decode_oid(buf, os_, oe)
+            if not ok_oid:
+                return (false, "", cns)
+            if not first_ava:
+                push(rdn_out, to_u8(43))
+            first_ava = false
+            nm := _oid_short_name(oid)
+            for k := 0; k < len(nm); k += 1:
+                push(rdn_out, to_u8(nm[k]))
+            push(rdn_out, to_u8(61))
+            _escape_rfc2253(buf, vs, ve, &rdn_out)
+            if collect_cn and oid == "2.5.4.3":
+                push(cns, to_str(buf[vs:ve]))
+        push(rdns, to_str(to_bytes(rdn_out)))
+    # RFC 2253 joins RDNs in reverse order with ','.
+    full := []u8
+    for i := len(rdns) - 1; i >= 0; i -= 1:
+        if i < len(rdns) - 1:
+            push(full, to_u8(44))
+        r := rdns[i]
+        for k := 0; k < len(r); k += 1:
+            push(full, to_u8(r[k]))
+    return (true, to_str(to_bytes(full)), cns)
+
+fn _format_serial(buf: bytes, s: int, e: int) -> string:
+    if s >= e:
+        return "00"
+    start := s
+    if e - start > 1 and buf[start] == 0:
+        start += 1
+    out := []u8
+    reserve(out, (e - start) * 2)
+    hex := "0123456789ABCDEF"
+    for i := start; i < e; i += 1:
+        b := buf[i]
+        push(out, to_u8(hex[b >> 4]))
+        push(out, to_u8(hex[b & 15]))
+    return to_str(to_bytes(out))
+
+# ---- ASN.1 UTCTime / GeneralizedTime -> UNIX seconds ----
+
+fn _dec2(buf: bytes, p: int) -> int:
+    a := buf[p] - 48
+    b := buf[p + 1] - 48
+    if a < 0 or a > 9 or b < 0 or b > 9:
+        return -1
+    return a * 10 + b
+
+fn _days_from_civil(y0: int, m: int, d: int) -> int:
+    # Howard Hinnant civil-to-days since 1970-01-01.
+    y := y0
+    if m <= 2:
+        y -= 1
+    era := y / 400
+    if y < 0 and (y % 400) != 0:
+        era -= 1
+    yoe := y - era * 400
+    mp := m - 3
+    if m <= 2:
+        mp = m + 9
+    doy := (153 * mp + 2) / 5 + d - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+
+fn _parse_asn1_time(buf: bytes, tag: int, s: int, e: int) -> int:
+    year := 0
+    off := s
+    if tag == 0x17:
+        if e - s != 13 or buf[e - 1] != 90:
+            return -1
+        yy := _dec2(buf, s)
+        if yy < 0:
+            return -1
+        if yy >= 50:
+            year = 1900 + yy
+        else:
+            year = 2000 + yy
+        off = s + 2
+    elif tag == 0x18:
+        if e - s != 15 or buf[e - 1] != 90:
+            return -1
+        yhi := _dec2(buf, s)
+        ylo := _dec2(buf, s + 2)
+        if yhi < 0 or ylo < 0:
+            return -1
+        year = yhi * 100 + ylo
+        off = s + 4
+    else:
+        return -1
+    mon := _dec2(buf, off)
+    day := _dec2(buf, off + 2)
+    hr := _dec2(buf, off + 4)
+    mn := _dec2(buf, off + 6)
+    sc := _dec2(buf, off + 8)
+    if mon < 1 or mon > 12 or day < 1 or day > 31 or hr < 0 or hr > 23 or mn < 0 or mn > 59 or sc < 0 or sc > 60:
+        return -1
+    days := _days_from_civil(year, mon, day)
+    secs := days * 86400 + hr * 3600 + mn * 60 + sc
+    if secs < 0:
+        return -1
+    return secs
+
+fn _parse_alg_id(buf: bytes, s: int, e: int) -> (bool, string, string):
+    ok_o, tag_o, os_, oe, pos := _der_next(buf, s, e)
+    if not ok_o or tag_o != 0x06:
+        return (false, "", "")
+    ok_oid, oid := _decode_oid(buf, os_, oe)
+    if not ok_oid:
+        return (false, "", "")
+    param_oid := ""
+    if pos < e:
+        ok_p, tag_p, ps, pe, _ := _der_next(buf, pos, e)
+        if ok_p and tag_p == 0x06:
+            ok_po, poid := _decode_oid(buf, ps, pe)
+            if ok_po:
+                param_oid = poid
+    return (true, oid, param_oid)
+
+fn _parse_extensions(buf: bytes, s: int, e: int, c: inout Certificate) -> bool:
+    ok_seq, tag_seq, vs, ve, end_seq := _der_next(buf, s, e)
+    if not ok_seq or tag_seq != 0x30 or end_seq != e:
+        return false
+    pos := vs
+    for pos < ve:
+        ok_ext, tag_ext, xs, xe, pos2 := _der_next(buf, pos, ve)
+        if not ok_ext or tag_ext != 0x30:
+            return false
+        pos = pos2
+        ok_o, tag_o, os_, oe, ep := _der_next(buf, xs, xe)
+        if not ok_o or tag_o != 0x06:
+            return false
+        ok_oid, oid := _decode_oid(buf, os_, oe)
+        if not ok_oid:
+            return false
+        ok_n, tag_n, ns, ne, ep2 := _der_next(buf, ep, xe)
+        if not ok_n:
+            return false
+        if tag_n == 0x01:
+            # Optional critical BOOLEAN.
+            ok_n, tag_n, ns, ne, ep2 = _der_next(buf, ep2, xe)
+            if not ok_n:
+                return false
+        if tag_n != 0x04 or ep2 != xe:
+            return false
+        if oid == "2.5.29.19":
+            # BasicConstraints
+            c.has_bc = true
+            ok_bc, tag_bc, bs, be, _ := _der_next(buf, ns, ne)
+            if ok_bc and tag_bc == 0x30 and bs < be:
+                ok_b, tag_b, bvs, bve, _ := _der_next(buf, bs, be)
+                if ok_b and tag_b == 0x01 and bve == bvs + 1 and buf[bvs] != 0:
+                    c.is_ca = true
+        elif oid == "2.5.29.15":
+            # KeyUsage (BIT STRING; bit 5 = keyCertSign -> 0x04 in first payload byte)
+            c.has_ku = true
+            ok_ku, tag_ku, ks, ke, _ := _der_next(buf, ns, ne)
+            if ok_ku and tag_ku == 0x03 and ke >= ks + 2:
+                if (buf[ks + 1] & 0x04) != 0:
+                    c.ku_cert_sign = true
+        elif oid == "2.5.29.17":
+            # SubjectAltName (SEQUENCE OF GeneralName; tag 0x82 = dNSName)
+            ok_san, tag_san, ss, se, _ := _der_next(buf, ns, ne)
+            if ok_san and tag_san == 0x30:
+                sp := ss
+                for sp < se:
+                    ok_gn, tag_gn, gs, ge, sp2 := _der_next(buf, sp, se)
+                    if not ok_gn:
+                        return false
+                    sp = sp2
+                    if tag_gn == 0x82:
+                        push(c.san_dns, to_str(buf[gs:ge]))
+    return true
+
+fn _parse_der_cert(der: bytes) -> Result(Certificate, X509Err):
+    n := len(der)
+    if n == 0 or n > _MAX_DER_LEN:
+        return Err(BadEncoding)
+    ok0, tag0, cs, ce, end0 := _der_next(der, 0, n)
+    if not ok0 or tag0 != 0x30 or end0 != n:
+        return Err(BadEncoding)
+    # 1. tbsCertificate
+    ok_tbs, tag_tbs, ts, te, pos1 := _der_next(der, cs, ce)
+    if not ok_tbs or tag_tbs != 0x30:
+        return Err(BadEncoding)
+    # 2. signatureAlgorithm
+    ok_sa, tag_sa, sas, sae, pos2 := _der_next(der, pos1, ce)
+    if not ok_sa or tag_sa != 0x30:
+        return Err(BadEncoding)
+    ok_said, sig_oid, _sig_param := _parse_alg_id(der, sas, sae)
+    if not ok_said:
+        return Err(BadEncoding)
+    # 3. signatureValue (BIT STRING)
+    ok_sv, tag_sv, svs, sve, pos3 := _der_next(der, pos2, ce)
+    if not ok_sv or tag_sv != 0x03 or pos3 != ce or sve <= svs or der[svs] != 0:
+        return Err(BadEncoding)
+    # Parse TBSCertificate fields.
+    c := Certificate(null)
+    c.der_raw = to_str(der)
+    c.tbs_s = cs
+    c.tbs_e = pos1
+    c.sig_oid = sig_oid
+    c.sig_s = svs + 1
+    c.sig_e = sve
+    tp := ts
+    # Optional [0] EXPLICIT version (tag 0xA0)
+    ok_f, tag_f, fs, fe, tp2 := _der_next(der, tp, te)
+    if not ok_f:
+        return Err(BadEncoding)
+    if tag_f == 0xA0:
+        ok_v, tag_v, vs, ve, _vend := _der_next(der, fs, fe)
+        if not ok_v or tag_v != 0x02 or ve != vs + 1:
+            return Err(BadEncoding)
+        c.version = der[vs]
+        if c.version < 0 or c.version > 2:
+            return Err(BadEncoding)
+        tp = tp2
+        ok_f, tag_f, fs, fe, tp2 = _der_next(der, tp, te)
+        if not ok_f:
+            return Err(BadEncoding)
+    # serialNumber (INTEGER)
+    if tag_f != 0x02 or fe <= fs:
+        return Err(BadEncoding)
+    c.serial_str = _format_serial(der, fs, fe)
+    tp = tp2
+    # signature (AlgorithmIdentifier)
+    ok_tsig, tag_tsig, _ts1, _ts2, tp3 := _der_next(der, tp, te)
+    if not ok_tsig or tag_tsig != 0x30:
+        return Err(BadEncoding)
+    # issuer (Name)
+    iss_start := tp3
+    ok_iss, tag_iss, is_, ie, tp4 := _der_next(der, tp3, te)
+    if not ok_iss or tag_iss != 0x30:
+        return Err(BadEncoding)
+    c.iss_s = iss_start
+    c.iss_e = tp4
+    ok_in, iss_str, _iss_cns := _parse_name(der, is_, ie, false)
+    if not ok_in:
+        return Err(BadEncoding)
+    c.issuer_str = iss_str
+    # validity (SEQUENCE { notBefore, notAfter })
+    ok_val, tag_val, vs, ve, tp5 := _der_next(der, tp4, te)
+    if not ok_val or tag_val != 0x30:
+        return Err(BadEncoding)
+    ok_nb, tag_nb, nbs, nbe, vp2 := _der_next(der, vs, ve)
+    if not ok_nb:
+        return Err(BadEncoding)
+    ok_na, tag_na, nas, nae, vp3 := _der_next(der, vp2, ve)
+    if not ok_na or vp3 != ve:
+        return Err(BadEncoding)
+    c.nb = _parse_asn1_time(der, tag_nb, nbs, nbe)
+    c.na = _parse_asn1_time(der, tag_na, nas, nae)
+    # subject (Name)
+    sub_start := tp5
+    ok_sub, tag_sub, subs, sube, tp6 := _der_next(der, tp5, te)
+    if not ok_sub or tag_sub != 0x30:
+        return Err(BadEncoding)
+    c.sub_s = sub_start
+    c.sub_e = tp6
+    ok_sn, sub_str, cns := _parse_name(der, subs, sube, true)
+    if not ok_sn:
+        return Err(BadEncoding)
+    c.subject_str = sub_str
+    c.cn_list = cns
+    # subjectPublicKeyInfo
+    ok_pk, tag_pk, pks, pke, tp7 := _der_next(der, tp6, te)
+    if not ok_pk or tag_pk != 0x30:
+        return Err(BadEncoding)
+    ok_pka, tag_pka, pkas, pkae, pkp := _der_next(der, pks, pke)
+    if not ok_pka or tag_pka != 0x30:
+        return Err(BadEncoding)
+    ok_pkid, pk_oid, pk_param := _parse_alg_id(der, pkas, pkae)
+    if not ok_pkid:
+        return Err(BadEncoding)
+    ok_pkb, tag_pkb, pkbs, pkbe, pkp2 := _der_next(der, pkp, pke)
+    if not ok_pkb or tag_pkb != 0x03 or pkp2 != pke or pkbe <= pkbs or der[pkbs] != 0:
+        return Err(BadEncoding)
+    c.spki_oid = pk_oid
+    c.spki_param_oid = pk_param
+    c.pk_s = pkbs + 1
+    c.pk_e = pkbe
+    # Optional issuerUniqueID [1], subjectUniqueID [2], extensions [3].
+    tp = tp7
+    for tp < te:
+        ok_opt, tag_opt, os_, oe, tp_next := _der_next(der, tp, te)
+        if not ok_opt:
+            return Err(BadEncoding)
+        tp = tp_next
+        if tag_opt == 0xA3:
+            if not _parse_extensions(der, os_, oe, &c):
+                return Err(BadEncoding)
+    c.valid = true
+    return Ok(c)
+
+# ---- Hostname matching (RFC 6125 / OpenSSL X509_check_host semantics) ----
+
+fn _ascii_lower(c: int) -> int:
+    if c >= 65 and c <= 90:
+        return c + 32
+    return c
+
+fn _match_dns_pattern(pat: string, host: string) -> bool:
+    pn := len(pat)
+    hn := len(host)
+    if pn == 0 or hn == 0:
+        return false
+    # Check wildcard "*.rest" (leftmost label only, >= 2 dots in pattern).
+    if pn >= 4 and pat[0] == 42 and pat[1] == 46:
+        rest := pat[2:pn]
+        dots := 0
+        for i := 0; i < len(rest); i += 1:
+            if rest[i] == 46:
+                dots += 1
+            if rest[i] == 42:
+                return false
+        if dots < 1:
+            return false
+        first_dot := find(host, ".")
+        if first_dot <= 0:
+            return false
+        h_rest := host[first_dot + 1:hn]
+        if len(h_rest) != len(rest):
+            return false
+        for i := 0; i < len(rest); i += 1:
+            if _ascii_lower(h_rest[i]) != _ascii_lower(rest[i]):
+                return false
+        return true
+    if pn != hn:
+        return false
+    for i := 0; i < pn; i += 1:
+        if _ascii_lower(pat[i]) != _ascii_lower(host[i]):
+            return false
+    return true
+
+fn _slice_eq(a: string, as_: int, ae: int, b: string, bs: int, be: int) -> bool:
+    if ae - as_ != be - bs:
+        return false
+    for i := 0; i < ae - as_; i += 1:
+        if a[as_ + i] != b[bs + i]:
+            return false
+    return true
+
+fn _verify_sig(leaf: Certificate, ca: Certificate) -> bool:
+    oid := leaf.sig_oid
+    tbs := to_bytes(leaf.der_raw[leaf.tbs_s:leaf.tbs_e])
+    sig := to_bytes(leaf.der_raw[leaf.sig_s:leaf.sig_e])
+    pk := to_bytes(ca.der_raw[ca.pk_s:ca.pk_e])
+    # RSA PKCS#1 v1.5
+    if oid == "1.2.840.113549.1.1.11":
+        return ca.spki_oid == "1.2.840.113549.1.1.1" and _rsa_verify_pkcs1(pk, tbs, sig, _HASH_SHA256)
+    if oid == "1.2.840.113549.1.1.12":
+        return ca.spki_oid == "1.2.840.113549.1.1.1" and _rsa_verify_pkcs1(pk, tbs, sig, _HASH_SHA384)
+    if oid == "1.2.840.113549.1.1.13":
+        return ca.spki_oid == "1.2.840.113549.1.1.1" and _rsa_verify_pkcs1(pk, tbs, sig, _HASH_SHA512)
+    if oid == "1.2.840.113549.1.1.5":
+        return ca.spki_oid == "1.2.840.113549.1.1.1" and _rsa_verify_pkcs1(pk, tbs, sig, _HASH_SHA1)
+    # ECDSA P-256
+    if oid == "1.2.840.10045.4.3.2":
+        return ca.spki_oid == "1.2.840.10045.2.1" and ca.spki_param_oid == "1.2.840.10045.3.1.7" and _ecdsa_p256_verify(pk, tbs, sig, _HASH_SHA256)
+    return false
+
+# ---- Public API ----
+
 fn parse_pem(pem: string) -> Result(Certificate, X509Err):
     if _has_nul(pem) or len(pem) == 0:
         return Err(BadEncoding)
-    p := x5x_parse_pem(pem)
-    if is_null(p):
+    ok, der := _decode_pem_cert(pem)
+    if not ok:
         return Err(BadEncoding)
-    return Ok(Certificate(p))
+    return _parse_der_cert(der)
 
 fn parse_der(der: bytes) -> Result(Certificate, X509Err):
-    if len(der) == 0:
-        return Err(BadEncoding)
-    p := x5x_parse_der(der)
-    if is_null(p):
-        return Err(BadEncoding)
-    return Ok(Certificate(p))
+    return _parse_der_cert(der)
 
-# Release the certificate exactly once.
+# Release the certificate (no-op for pure-Tycho value representation).
 fn free(c: Certificate):
-    if is_null(c.p):
+    if c.valid:
         return
-    x5x_free(c.p)
 
 fn subject(c: Certificate) -> string:
-    if is_null(c.p):
+    if not c.valid:
         return ""
-    return x5x_subject(c.p)
+    return c.subject_str
 
 fn issuer(c: Certificate) -> string:
-    if is_null(c.p):
+    if not c.valid:
         return ""
-    return x5x_issuer(c.p)
+    return c.issuer_str
 
 fn serial(c: Certificate) -> string:
-    if is_null(c.p):
+    if not c.valid:
         return ""
-    return x5x_serial(c.p)
+    return c.serial_str
 
 # UNIX seconds, or -1 when the field cannot be read.
 fn not_before(c: Certificate) -> int:
-    if is_null(c.p):
+    if not c.valid:
         return -1
-    return x5x_not_before(c.p)
+    return c.nb
 
 fn not_after(c: Certificate) -> int:
-    if is_null(c.p):
+    if not c.valid:
         return -1
-    return x5x_not_after(c.p)
+    return c.na
 
 fn is_valid_at(c: Certificate, secs: int) -> bool:
     nb := not_before(c)
@@ -81,13 +673,36 @@ fn is_valid_at(c: Certificate, secs: int) -> bool:
 
 # X509_check_host semantics: SAN DNS names, falling back to CN.
 fn verify_hostname(c: Certificate, host: string) -> bool:
-    if is_null(c.p) or _has_nul(host):
+    if not c.valid or _has_nul(host) or len(host) == 0:
         return false
-    return x5x_check_host(c.p, host) == 1
+    if len(c.san_dns) > 0:
+        for i := 0; i < len(c.san_dns); i += 1:
+            if _match_dns_pattern(c.san_dns[i], host):
+                return true
+        return false
+    for i := 0; i < len(c.cn_list); i += 1:
+        if _match_dns_pattern(c.cn_list[i], host):
+            return true
+    return false
 
 # Verify against one trusted CA certificate (PEM). An empty host skips the
-# hostname check. The CA is not persisted; each call builds a fresh store.
+# hostname check.
 fn verify_chain(c: Certificate, ca_pem: string, host: string) -> bool:
-    if is_null(c.p) or _has_nul(ca_pem) or _has_nul(host):
+    if not c.valid or _has_nul(ca_pem) or _has_nul(host):
         return false
-    return x5x_verify(c.p, ca_pem, host) == 1
+    ca := Certificate(null)
+    match parse_pem(ca_pem):
+        Ok(parsed): ca = parsed
+        Err(_): return false
+    t := now()
+    if not is_valid_at(c, t) or not is_valid_at(ca, t):
+        return false
+    if len(host) > 0 and not verify_hostname(c, host):
+        return false
+    if not _slice_eq(c.der_raw, c.iss_s, c.iss_e, ca.der_raw, ca.sub_s, ca.sub_e):
+        return false
+    if ca.has_bc and not ca.is_ca:
+        return false
+    if ca.has_ku and not ca.ku_cert_sign:
+        return false
+    return _verify_sig(c, ca)

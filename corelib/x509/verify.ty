@@ -1,0 +1,750 @@
+# Pure-Tycho X.509 cryptographic signature verification (RSA PKCS#1 v1.5, ECDSA P-256).
+package x509
+
+import "core:sha256"
+
+# Hash algorithm tags shared with x509.ty.
+const _HASH_SHA256 = 1
+const _HASH_SHA384 = 2
+const _HASH_SHA512 = 3
+const _HASH_SHA1 = 4
+
+# ---- SHA-256 raw 32-byte digest via core:sha256 ----
+
+fn _hex_val(c: int) -> int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 97 and c <= 102:
+        return c - 87
+    if c >= 65 and c <= 70:
+        return c - 55
+    return 0
+
+fn _sha256_raw(data: bytes) -> [u8]:
+    h := sha256.hex_bytes(data)
+    out := []u8
+    reserve(out, 32)
+    for i := 0; i < 64; i += 2:
+        push(out, to_u8((_hex_val(h[i]) << 4) | _hex_val(h[i + 1])))
+    return out
+
+# ---- Pure-Tycho SHA-1 (for legacy certificates) ----
+
+fn _rotl32(x: u32, n: int) -> u32:
+    return (x << n) | (x >> (32 - n))
+
+fn _sha1_raw(data: bytes) -> [u8]:
+    h0 := to_u32(0x67452301)
+    h1 := to_u32(0xEFCDAB89)
+    h2 := to_u32(0x98BADCFE)
+    h3 := to_u32(0x10325476)
+    h4 := to_u32(0xC3D2E1F0)
+    n := len(data)
+    msg := []u8
+    pad_len := ((n + 9 + 63) / 64) * 64
+    reserve(msg, pad_len)
+    for i := 0; i < n; i += 1:
+        push(msg, to_u8(data[i]))
+    push(msg, to_u8(0x80))
+    for len(msg) < pad_len - 8:
+        push(msg, to_u8(0))
+    bits := to_u64(n) * to_u64(8)
+    for s := 56; s >= 0; s -= 8:
+        push(msg, to_u8(to_int((bits >> s) & to_u64(0xFF))))
+    w := []u32
+    for i := 0; i < 80; i += 1:
+        push(w, to_u32(0))
+    for off := 0; off < len(msg); off += 64:
+        for i := 0; i < 16; i += 1:
+            p := off + i * 4
+            w[i] = (to_u32(msg[p]) << 24) | (to_u32(msg[p + 1]) << 16) | (to_u32(msg[p + 2]) << 8) | to_u32(msg[p + 3])
+        for i := 16; i < 80; i += 1:
+            w[i] = _rotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
+        a := h0
+        b := h1
+        c := h2
+        d := h3
+        e := h4
+        for i := 0; i < 80; i += 1:
+            f := to_u32(0)
+            k := to_u32(0)
+            if i < 20:
+                f = (b & c) | ((~b) & d)
+                k = to_u32(0x5A827999)
+            elif i < 40:
+                f = b ^ c ^ d
+                k = to_u32(0x6ED9EBA1)
+            elif i < 60:
+                f = (b & c) | (b & d) | (c & d)
+                k = to_u32(0x8F1BBCDC)
+            else:
+                f = b ^ c ^ d
+                k = to_u32(0xCA62C1D6)
+            tmp := _rotl32(a, 5) + f + e + k + w[i]
+            e = d
+            d = c
+            c = _rotl32(b, 30)
+            b = a
+            a = tmp
+        h0 += a
+        h1 += b
+        h2 += c
+        h3 += d
+        h4 += e
+    out := []u8
+    reserve(out, 20)
+    hs := [h0, h1, h2, h3, h4]
+    for i := 0; i < 5; i += 1:
+        v := hs[i]
+        push(out, to_u8(to_int((v >> 24) & to_u32(0xFF))))
+        push(out, to_u8(to_int((v >> 16) & to_u32(0xFF))))
+        push(out, to_u8(to_int((v >> 8) & to_u32(0xFF))))
+        push(out, to_u8(to_int(v & to_u32(0xFF))))
+    return out
+
+# ---- Pure-Tycho SHA-384 / SHA-512 ----
+
+const _K512_HI: [80]u32 = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    0xca273ece, 0xd186b8c7, 0xeada7dd6, 0xf57d4f7f, 0x06f067aa, 0x0a637dc5, 0x113f9804, 0x1b710b35,
+    0x28db77f5, 0x32caab7b, 0x3c9ebe0a, 0x431d67c4, 0x4cc5d4be, 0x597f299c, 0x5fcb6fab, 0x6c44198c
+]
+
+const _K512_LO: [80]u32 = [
+    0xd728ae22, 0x23ef65cd, 0xec4d3b2f, 0x8189dbbc, 0xf348b538, 0xb605d019, 0xaf194f9b, 0xda6d8118,
+    0xa3030242, 0x45706fbe, 0x4ee4b28c, 0xd5ffb4e2, 0xf27b896f, 0x3b1696b1, 0x25c71235, 0xcf692694,
+    0x9ef14ad2, 0x384f25e3, 0x8b8cd5b5, 0x77ac9c65, 0x592b0275, 0x6ea6e483, 0xbd41fbd4, 0x831153b5,
+    0xee66dfab, 0x2db43210, 0x98fb213f, 0xbeef0ee4, 0x3da88fc2, 0x930aa725, 0xe003826f, 0x0a0e6e70,
+    0x46d22ffc, 0x5c26c926, 0x5ac42aed, 0x9d95b3df, 0x8baf63de, 0x3c77b2a8, 0x47edaee6, 0x1482353b,
+    0x4cf10364, 0xbc423001, 0xd0f89791, 0x0654be30, 0xd6ef5218, 0x5565a910, 0x5771202a, 0x32bbd1b8,
+    0xb8d2d0c8, 0x5141ab53, 0xdf8eeb99, 0xe19b48a8, 0xc5c95a63, 0xe3418acb, 0x7763e373, 0xd6b2b8a3,
+    0x5defb2fc, 0x43172f60, 0xa1f0ab72, 0x1a6439ec, 0x23631e28, 0xde82bde9, 0xb2c67915, 0xe372532b,
+    0xea26619c, 0x21c0c207, 0xcde0eb1e, 0xee6ed178, 0x72176fba, 0xa2c898a6, 0xbef90dae, 0x131c471b,
+    0x23047d84, 0x40c72493, 0x15c9bebc, 0x9c100d4c, 0xcb3e42b6, 0xfc657e2a, 0x3ad6faec, 0x4a475817
+]
+
+fn _u64_hl(hi: u32, lo: u32) -> u64:
+    return (to_u64(hi) << 32) | to_u64(lo)
+
+fn _rotr64(x: u64, n: int) -> u64:
+    return (x >> n) | (x << (64 - n))
+
+fn _sha512_core(data: bytes, is384: bool) -> [u8]:
+    h := []u64
+    if is384:
+        push(h, _u64_hl(to_u32(0xcbbb9d5d), to_u32(0xc1059ed8)))
+        push(h, _u64_hl(to_u32(0x629a292a), to_u32(0x367cd507)))
+        push(h, _u64_hl(to_u32(0x9159015a), to_u32(0x3070dd17)))
+        push(h, _u64_hl(to_u32(0x152fecd8), to_u32(0xf70e5939)))
+        push(h, _u64_hl(to_u32(0x67332667), to_u32(0xffc00b31)))
+        push(h, _u64_hl(to_u32(0x8eb44a87), to_u32(0x68581511)))
+        push(h, _u64_hl(to_u32(0xdb0c2e0d), to_u32(0x64f98fa7)))
+        push(h, _u64_hl(to_u32(0x47b5481d), to_u32(0xbefa4fa4)))
+    else:
+        push(h, _u64_hl(to_u32(0x6a09e667), to_u32(0xf3bcc908)))
+        push(h, _u64_hl(to_u32(0xbb67ae85), to_u32(0x84caa73b)))
+        push(h, _u64_hl(to_u32(0x3c6ef372), to_u32(0xfe94f82b)))
+        push(h, _u64_hl(to_u32(0xa54ff53a), to_u32(0x5f1d36f1)))
+        push(h, _u64_hl(to_u32(0x510e527f), to_u32(0xade682d1)))
+        push(h, _u64_hl(to_u32(0x9b05688c), to_u32(0x2b3e6c1f)))
+        push(h, _u64_hl(to_u32(0x1f83d9ab), to_u32(0xfb41bd6b)))
+        push(h, _u64_hl(to_u32(0x5be0cd19), to_u32(0x137e2179)))
+    n := len(data)
+    msg := []u8
+    pad_len := ((n + 17 + 127) / 128) * 128
+    reserve(msg, pad_len)
+    for i := 0; i < n; i += 1:
+        push(msg, to_u8(data[i]))
+    push(msg, to_u8(0x80))
+    for len(msg) < pad_len - 16:
+        push(msg, to_u8(0))
+    for i := 0; i < 8; i += 1:
+        push(msg, to_u8(0))
+    bits := to_u64(n) * to_u64(8)
+    for s := 56; s >= 0; s -= 8:
+        push(msg, to_u8(to_int((bits >> s) & to_u64(0xFF))))
+    w := []u64
+    for i := 0; i < 80; i += 1:
+        push(w, to_u64(0))
+    for off := 0; off < len(msg); off += 128:
+        for i := 0; i < 16; i += 1:
+            p := off + i * 8
+            w[i] = (to_u64(msg[p]) << 56) | (to_u64(msg[p + 1]) << 48) | (to_u64(msg[p + 2]) << 40) | (to_u64(msg[p + 3]) << 32) | (to_u64(msg[p + 4]) << 24) | (to_u64(msg[p + 5]) << 16) | (to_u64(msg[p + 6]) << 8) | to_u64(msg[p + 7])
+        for i := 16; i < 80; i += 1:
+            s0 := _rotr64(w[i - 15], 1) ^ _rotr64(w[i - 15], 8) ^ (w[i - 15] >> 7)
+            s1 := _rotr64(w[i - 2], 19) ^ _rotr64(w[i - 2], 61) ^ (w[i - 2] >> 6)
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1
+        a := h[0]
+        b := h[1]
+        c := h[2]
+        d := h[3]
+        e := h[4]
+        f := h[5]
+        g := h[6]
+        hv := h[7]
+        for i := 0; i < 80; i += 1:
+            bs1 := _rotr64(e, 14) ^ _rotr64(e, 18) ^ _rotr64(e, 41)
+            ch := (e & f) ^ ((~e) & g)
+            t1 := hv + bs1 + ch + _u64_hl(_K512_HI[i], _K512_LO[i]) + w[i]
+            bs0 := _rotr64(a, 28) ^ _rotr64(a, 34) ^ _rotr64(a, 39)
+            maj := (a & b) ^ (a & c) ^ (b & c)
+            t2 := bs0 + maj
+            hv = g
+            g = f
+            f = e
+            e = d + t1
+            d = c
+            c = b
+            b = a
+            a = t1 + t2
+        h[0] += a
+        h[1] += b
+        h[2] += c
+        h[3] += d
+        h[4] += e
+        h[5] += f
+        h[6] += g
+        h[7] += hv
+    words := 8
+    if is384:
+        words = 6
+    out := []u8
+    reserve(out, words * 8)
+    for i := 0; i < words; i += 1:
+        v := h[i]
+        for s := 56; s >= 0; s -= 8:
+            push(out, to_u8(to_int((v >> s) & to_u64(0xFF))))
+    return out
+
+fn _hash_tbs(tbs: bytes, kind: int) -> [u8]:
+    if kind == _HASH_SHA256:
+        return _sha256_raw(tbs)
+    if kind == _HASH_SHA384:
+        return _sha512_core(tbs, true)
+    if kind == _HASH_SHA512:
+        return _sha512_core(tbs, false)
+    if kind == _HASH_SHA1:
+        return _sha1_raw(tbs)
+    return []u8
+
+# ---- Fast base-2^32 Montgomery arithmetic for RSA verification ----
+
+fn _be_to_limbs(b: bytes, start: int, end: int, nlimbs: int) -> [u32]:
+    out := []u32
+    reserve(out, nlimbs)
+    for i := 0; i < nlimbs; i += 1:
+        push(out, to_u32(0))
+    idx := end - 1
+    for li := 0; li < nlimbs and idx >= start; li += 1:
+        w := to_u32(0)
+        for sh := 0; sh < 32 and idx >= start; sh += 8:
+            w = w | (to_u32(b[idx]) << sh)
+            idx -= 1
+        out[li] = w
+    return out
+
+fn _limbs_to_be(a: [u32], out_len: int) -> [u8]:
+    out := []u8
+    reserve(out, out_len)
+    for i := out_len - 1; i >= 0; i -= 1:
+        li := i / 4
+        sh := (i & 3) * 8
+        v := to_u32(0)
+        if li < len(a):
+            v = (a[li] >> sh) & to_u32(0xFF)
+        push(out, to_u8(to_int(v)))
+    return out
+
+fn _limbs_cmp(a: [u32], b: [u32], n: int) -> int:
+    for i := n - 1; i >= 0; i -= 1:
+        if a[i] != b[i]:
+            if a[i] < b[i]:
+                return -1
+            return 1
+    return 0
+
+fn _limbs_sub_inplace(a: inout [u32], b: [u32], n: int):
+    borrow := to_u64(0)
+    for i := 0; i < n; i += 1:
+        ai := to_u64(a[i])
+        bi := to_u64(b[i]) + borrow
+        if ai >= bi:
+            a[i] = to_u32(ai - bi)
+            borrow = to_u64(0)
+        else:
+            a[i] = to_u32((to_u64(1) << 32) + ai - bi)
+            borrow = to_u64(1)
+
+fn _mont_n0inv(m0: u32) -> u32:
+    # Compute -m0^(-1) mod 2^32 via Newton's method (m0 must be odd).
+    inv := to_u32(1)
+    for i := 0; i < 5; i += 1:
+        inv = inv * (to_u32(2) - m0 * inv)
+    return to_u32(0) - inv
+
+fn _mont_mul(dst: inout [u32], a: [u32], b: [u32], mod: [u32], n0inv: u32, n: int, t: inout [u32]):
+    # CIOS Montgomery multiplication: dst = a * b * R^(-1) mod mod (R = 2^(32*n)).
+    for i := 0; i < n + 2; i += 1:
+        t[i] = to_u32(0)
+    for i := 0; i < n; i += 1:
+        ai := to_u64(a[i])
+        c := to_u64(0)
+        for j := 0; j < n; j += 1:
+            p := to_u64(t[j]) + ai * to_u64(b[j]) + c
+            t[j] = to_u32(p & to_u64(0xFFFFFFFF))
+            c = p >> 32
+        p1 := to_u64(t[n]) + c
+        t[n] = to_u32(p1 & to_u64(0xFFFFFFFF))
+        t[n + 1] = to_u32(p1 >> 32)
+        m := to_u64(t[0] * n0inv)
+        c2 := (to_u64(t[0]) + m * to_u64(mod[0])) >> 32
+        for j := 1; j < n; j += 1:
+            p2 := to_u64(t[j]) + m * to_u64(mod[j]) + c2
+            t[j - 1] = to_u32(p2 & to_u64(0xFFFFFFFF))
+            c2 = p2 >> 32
+        p3 := to_u64(t[n]) + c2
+        t[n - 1] = to_u32(p3 & to_u64(0xFFFFFFFF))
+        t[n] = t[n + 1] + to_u32(p3 >> 32)
+    need_sub := t[n] != 0
+    if not need_sub:
+        if _limbs_cmp(t, mod, n) >= 0:
+            need_sub = true
+    if need_sub:
+        borrow := to_u64(0)
+        for i := 0; i < n; i += 1:
+            ti := to_u64(t[i])
+            mi := to_u64(mod[i]) + borrow
+            if ti >= mi:
+                dst[i] = to_u32(ti - mi)
+                borrow = to_u64(0)
+            else:
+                dst[i] = to_u32((to_u64(1) << 32) + ti - mi)
+                borrow = to_u64(1)
+    else:
+        for i := 0; i < n; i += 1:
+            dst[i] = t[i]
+
+fn _mont_r2(mod: [u32], n: int, n0inv: u32, t: inout [u32]) -> [u32]:
+    # Compute R^2 mod mod: R = 2^(32*n). Start at 2^(32*n - 1), double (n + 1) times
+    # to get 2^n * R mod mod, then Montgomery-square 5 times -> 2^(32*n) * R = R^2 mod mod.
+    r := []u32
+    tmp := []u32
+    reserve(r, n)
+    reserve(tmp, n)
+    for i := 0; i < n; i += 1:
+        push(r, to_u32(0))
+        push(tmp, to_u32(0))
+    r[n - 1] = to_u32(0x80000000)
+    for _limbs_cmp(r, mod, n) >= 0:
+        _limbs_sub_inplace(&r, mod, n)
+    for bit := 0; bit < n + 1; bit += 1:
+        carry := to_u32(0)
+        for i := 0; i < n; i += 1:
+            nc := r[i] >> 31
+            r[i] = (r[i] << 1) | carry
+            carry = nc
+        for carry != 0 or _limbs_cmp(r, mod, n) >= 0:
+            _limbs_sub_inplace(&r, mod, n)
+            if carry != 0:
+                carry = to_u32(0)
+    for s := 0; s < 5; s += 1:
+        _mont_mul(&tmp, r, r, mod, n0inv, n, &t)
+        for j := 0; j < n; j += 1:
+            r[j] = tmp[j]
+    return r
+
+fn _rsa_modexp(sig: [u32], exp_bytes: bytes, e_start: int, e_end: int, mod: [u32], n: int) -> [u32]:
+    n0inv := _mont_n0inv(mod[0])
+    t := []u32
+    reserve(t, n + 2)
+    for i := 0; i < n + 2; i += 1:
+        push(t, to_u32(0))
+    r2 := _mont_r2(mod, n, n0inv, &t)
+    one := []u32
+    base := []u32
+    acc := []u32
+    tmp := []u32
+    reserve(one, n)
+    reserve(base, n)
+    reserve(acc, n)
+    reserve(tmp, n)
+    for i := 0; i < n; i += 1:
+        push(one, to_u32(0))
+        push(base, to_u32(0))
+        push(acc, to_u32(0))
+        push(tmp, to_u32(0))
+    one[0] = to_u32(1)
+    _mont_mul(&base, sig, r2, mod, n0inv, n, &t)
+    started := false
+    for bi := e_start; bi < e_end; bi += 1:
+        bv := exp_bytes[bi]
+        for sh := 7; sh >= 0; sh -= 1:
+            bit := (bv >> sh) & 1
+            if started:
+                _mont_mul(&tmp, acc, acc, mod, n0inv, n, &t)
+                for j := 0; j < n; j += 1:
+                    acc[j] = tmp[j]
+            if bit != 0:
+                if not started:
+                    for j := 0; j < n; j += 1:
+                        acc[j] = base[j]
+                    started = true
+                else:
+                    _mont_mul(&tmp, acc, base, mod, n0inv, n, &t)
+                    for j := 0; j < n; j += 1:
+                        acc[j] = tmp[j]
+    _mont_mul(&tmp, acc, one, mod, n0inv, n, &t)
+    return tmp
+
+fn _digest_info_prefix(kind: int) -> [u8]:
+    if kind == _HASH_SHA256:
+        return [to_u8(0x30), to_u8(0x31), to_u8(0x30), to_u8(0x0d), to_u8(0x06), to_u8(0x09),
+            to_u8(0x60), to_u8(0x86), to_u8(0x48), to_u8(0x01), to_u8(0x65), to_u8(0x03),
+            to_u8(0x04), to_u8(0x02), to_u8(0x01), to_u8(0x05), to_u8(0x00), to_u8(0x04), to_u8(0x20)]
+    if kind == _HASH_SHA384:
+        return [to_u8(0x30), to_u8(0x41), to_u8(0x30), to_u8(0x0d), to_u8(0x06), to_u8(0x09),
+            to_u8(0x60), to_u8(0x86), to_u8(0x48), to_u8(0x01), to_u8(0x65), to_u8(0x03),
+            to_u8(0x04), to_u8(0x02), to_u8(0x02), to_u8(0x05), to_u8(0x00), to_u8(0x04), to_u8(0x30)]
+    if kind == _HASH_SHA512:
+        return [to_u8(0x30), to_u8(0x51), to_u8(0x30), to_u8(0x0d), to_u8(0x06), to_u8(0x09),
+            to_u8(0x60), to_u8(0x86), to_u8(0x48), to_u8(0x01), to_u8(0x65), to_u8(0x03),
+            to_u8(0x04), to_u8(0x02), to_u8(0x03), to_u8(0x05), to_u8(0x00), to_u8(0x04), to_u8(0x40)]
+    if kind == _HASH_SHA1:
+        return [to_u8(0x30), to_u8(0x21), to_u8(0x30), to_u8(0x09), to_u8(0x06), to_u8(0x05),
+            to_u8(0x2b), to_u8(0x0e), to_u8(0x03), to_u8(0x02), to_u8(0x1a), to_u8(0x05),
+            to_u8(0x00), to_u8(0x04), to_u8(0x14)]
+    return []u8
+
+fn _rsa_verify_pkcs1(pub_der: bytes, tbs: bytes, sig: bytes, hash_kind: int) -> bool:
+    ok_s, tag_s, vs, ve, end_s := _der_next(pub_der, 0, len(pub_der))
+    if not ok_s or tag_s != 0x30 or end_s != len(pub_der):
+        return false
+    ok_n, tag_n, ns, ne, pos := _der_next(pub_der, vs, ve)
+    if not ok_n or tag_n != 0x02 or ne <= ns:
+        return false
+    ok_e, tag_e, es, ee, pos2 := _der_next(pub_der, pos, ve)
+    if not ok_e or tag_e != 0x02 or ee <= es or pos2 != ve:
+        return false
+    # Positive INTEGERs: reject negative, strip optional leading 0x00 sign byte.
+    if (pub_der[ns] & 0x80) != 0 or (pub_der[es] & 0x80) != 0:
+        return false
+    for ns < ne and pub_der[ns] == 0:
+        ns += 1
+    for es < ee and pub_der[es] == 0:
+        es += 1
+    mod_len := ne - ns
+    if mod_len < 64 or mod_len > 1024 or es >= ee:
+        return false
+    if (pub_der[ne - 1] & 1) == 0 or (pub_der[ee - 1] & 1) == 0:
+        return false
+    if len(sig) != mod_len:
+        return false
+    nlimbs := (mod_len + 3) / 4
+    mod_l := _be_to_limbs(pub_der, ns, ne, nlimbs)
+    sig_l := _be_to_limbs(sig, 0, len(sig), nlimbs)
+    if _limbs_cmp(sig_l, mod_l, nlimbs) >= 0:
+        return false
+    em_l := _rsa_modexp(sig_l, pub_der, es, ee, mod_l, nlimbs)
+    em := _limbs_to_be(em_l, mod_len)
+    pref := _digest_info_prefix(hash_kind)
+    dig := _hash_tbs(tbs, hash_kind)
+    if len(pref) == 0 or len(dig) == 0:
+        return false
+    tlen := len(pref) + len(dig)
+    if mod_len < tlen + 11:
+        return false
+    if em[0] != to_u8(0x00) or em[1] != to_u8(0x01):
+        return false
+    ps_end := mod_len - tlen - 1
+    for i := 2; i < ps_end; i += 1:
+        if em[i] != to_u8(0xFF):
+            return false
+    if em[ps_end] != to_u8(0x00):
+        return false
+    off := ps_end + 1
+    for i := 0; i < len(pref); i += 1:
+        if em[off + i] != pref[i]:
+            return false
+    off += len(pref)
+    for i := 0; i < len(dig); i += 1:
+        if em[off + i] != dig[i]:
+            return false
+    return true
+
+# ---- Pure-Tycho ECDSA P-256 verification (Montgomery over [8]u32) ----
+
+const _P256_P: [8]u32 = [
+    0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0x00000000,
+    0x00000000, 0x00000000, 0x00000001, 0xFFFFFFFF
+]
+const _P256_N: [8]u32 = [
+    0xFC632551, 0xF3B9CAC2, 0xA7179E84, 0xBCE6FAAD,
+    0xFFFFFFFF, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF
+]
+const _P256_GX: [8]u32 = [
+    0xD898C296, 0xF4A13945, 0x2DEB33A0, 0x77037D81,
+    0x63A440F2, 0xF8BCE6E5, 0xE12C4247, 0x6B17D1F2
+]
+const _P256_GY: [8]u32 = [
+    0x37BF51F5, 0xCBB64068, 0x6B315ECE, 0x2BCE3357,
+    0x7C0F9E16, 0x8EE7EB4A, 0xFE1A7F9B, 0x4FE342E2
+]
+
+fn _arr8_to_vec(c: [8]u32) -> [u32]:
+    v := []u32
+    reserve(v, 8)
+    for i := 0; i < 8; i += 1:
+        push(v, c[i])
+    return v
+
+fn _is_zero8(a: [u32]) -> bool:
+    for i := 0; i < 8; i += 1:
+        if a[i] != 0:
+            return false
+    return true
+
+fn _add_mod(a: [u32], b: [u32], m: [u32]) -> [u32]:
+    r := []u32
+    reserve(r, 8)
+    c := to_u64(0)
+    for i := 0; i < 8; i += 1:
+        s := to_u64(a[i]) + to_u64(b[i]) + c
+        push(r, to_u32(s & to_u64(0xFFFFFFFF)))
+        c = s >> 32
+    if c != 0 or _limbs_cmp(r, m, 8) >= 0:
+        _limbs_sub_inplace(&r, m, 8)
+    return r
+
+fn _sub_mod(a: [u32], b: [u32], m: [u32]) -> [u32]:
+    r := []u32
+    reserve(r, 8)
+    borrow := to_u64(0)
+    for i := 0; i < 8; i += 1:
+        ai := to_u64(a[i])
+        bi := to_u64(b[i]) + borrow
+        if ai >= bi:
+            push(r, to_u32(ai - bi))
+            borrow = to_u64(0)
+        else:
+            push(r, to_u32((to_u64(1) << 32) + ai - bi))
+            borrow = to_u64(1)
+    if borrow != 0:
+        c := to_u64(0)
+        for i := 0; i < 8; i += 1:
+            s := to_u64(r[i]) + to_u64(m[i]) + c
+            r[i] = to_u32(s & to_u64(0xFFFFFFFF))
+            c = s >> 32
+    return r
+
+fn _mont_pow_u32(base_m: [u32], exp_limbs: [u32], mod: [u32], n0inv: u32, one_m: [u32], t: inout [u32]) -> [u32]:
+    acc := []u32
+    tmp := []u32
+    for i := 0; i < 8; i += 1:
+        push(acc, one_m[i])
+        push(tmp, to_u32(0))
+    for wi := 7; wi >= 0; wi -= 1:
+        w := exp_limbs[wi]
+        for sh := 31; sh >= 0; sh -= 1:
+            _mont_mul(&tmp, acc, acc, mod, n0inv, 8, &t)
+            for j := 0; j < 8; j += 1:
+                acc[j] = tmp[j]
+            if ((w >> sh) & to_u32(1)) != 0:
+                _mont_mul(&tmp, acc, base_m, mod, n0inv, 8, &t)
+                for j := 0; j < 8; j += 1:
+                    acc[j] = tmp[j]
+    return acc
+
+struct _JacPt:
+    x: [u32]
+    y: [u32]
+    z: [u32]
+    inf: bool
+
+fn _p256_double(p: _JacPt, pm: [u32], n0: u32, t: inout [u32]) -> _JacPt:
+    if p.inf or _is_zero8(p.y):
+        return _JacPt(p.x, p.y, p.z, true)
+    # a = -3 mod p: delta = z^2, gamma = y^2, beta = x*gamma, alpha = 3*(x-delta)*(x+delta)
+    delta := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    gamma := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    beta := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    alpha := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    x3 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    y3 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    z3 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    g2 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    _mont_mul(&delta, p.z, p.z, pm, n0, 8, &t)
+    _mont_mul(&gamma, p.y, p.y, pm, n0, 8, &t)
+    _mont_mul(&beta, p.x, gamma, pm, n0, 8, &t)
+    d1 := _sub_mod(p.x, delta, pm)
+    d2 := _add_mod(p.x, delta, pm)
+    _mont_mul(&alpha, d1, d2, pm, n0, 8, &t)
+    alpha = _add_mod(alpha, _add_mod(alpha, alpha, pm), pm)
+    _mont_mul(&x3, alpha, alpha, pm, n0, 8, &t)
+    b4 := _add_mod(beta, beta, pm)
+    b4 = _add_mod(b4, b4, pm)
+    b8 := _add_mod(b4, b4, pm)
+    x3 = _sub_mod(x3, b8, pm)
+    yz := _add_mod(p.y, p.z, pm)
+    _mont_mul(&z3, yz, yz, pm, n0, 8, &t)
+    z3 = _sub_mod(_sub_mod(z3, gamma, pm), delta, pm)
+    _mont_mul(&g2, gamma, gamma, pm, n0, 8, &t)
+    g8 := _add_mod(g2, g2, pm)
+    g8 = _add_mod(g8, g8, pm)
+    g8 = _add_mod(g8, g8, pm)
+    _mont_mul(&y3, alpha, _sub_mod(b4, x3, pm), pm, n0, 8, &t)
+    y3 = _sub_mod(y3, g8, pm)
+    return _JacPt(x3, y3, z3, false)
+
+fn _p256_add(p: _JacPt, q: _JacPt, pm: [u32], n0: u32, t: inout [u32]) -> _JacPt:
+    if p.inf:
+        return q
+    if q.inf:
+        return p
+    z1z1 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    z2z2 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    u1 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    u2 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    s1 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    s2 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    tmp := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    _mont_mul(&z1z1, p.z, p.z, pm, n0, 8, &t)
+    _mont_mul(&z2z2, q.z, q.z, pm, n0, 8, &t)
+    _mont_mul(&u1, p.x, z2z2, pm, n0, 8, &t)
+    _mont_mul(&u2, q.x, z1z1, pm, n0, 8, &t)
+    _mont_mul(&tmp, q.z, z2z2, pm, n0, 8, &t)
+    _mont_mul(&s1, p.y, tmp, pm, n0, 8, &t)
+    _mont_mul(&tmp, p.z, z1z1, pm, n0, 8, &t)
+    _mont_mul(&s2, q.y, tmp, pm, n0, 8, &t)
+    h := _sub_mod(u2, u1, pm)
+    rr := _sub_mod(s2, s1, pm)
+    if _is_zero8(h):
+        if _is_zero8(rr):
+            return _p256_double(p, pm, n0, &t)
+        return _JacPt(p.x, p.y, p.z, true)
+    hh := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    hhh := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    v := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    x3 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    y3 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    z3 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    _mont_mul(&hh, h, h, pm, n0, 8, &t)
+    _mont_mul(&hhh, h, hh, pm, n0, 8, &t)
+    _mont_mul(&v, u1, hh, pm, n0, 8, &t)
+    _mont_mul(&x3, rr, rr, pm, n0, 8, &t)
+    x3 = _sub_mod(_sub_mod(x3, hhh, pm), _add_mod(v, v, pm), pm)
+    _mont_mul(&y3, rr, _sub_mod(v, x3, pm), pm, n0, 8, &t)
+    _mont_mul(&tmp, s1, hhh, pm, n0, 8, &t)
+    y3 = _sub_mod(y3, tmp, pm)
+    _mont_mul(&tmp, p.z, q.z, pm, n0, 8, &t)
+    _mont_mul(&z3, tmp, h, pm, n0, 8, &t)
+    return _JacPt(x3, y3, z3, false)
+
+fn _ecdsa_p256_verify(pub_bytes: bytes, tbs: bytes, sig_der: bytes, hash_kind: int) -> bool:
+    if len(pub_bytes) != 65 or pub_bytes[0] != 0x04:
+        return false
+    ok_s, tag_s, vs, ve, end_s := _der_next(sig_der, 0, len(sig_der))
+    if not ok_s or tag_s != 0x30 or end_s != len(sig_der):
+        return false
+    ok_r, tag_r, rs, re, pos := _der_next(sig_der, vs, ve)
+    if not ok_r or tag_r != 0x02 or re <= rs or (sig_der[rs] & 0x80) != 0:
+        return false
+    ok_sv, tag_sv, ss, se, pos2 := _der_next(sig_der, pos, ve)
+    if not ok_sv or tag_sv != 0x02 or se <= ss or (sig_der[ss] & 0x80) != 0 or pos2 != ve:
+        return false
+    for rs < re and sig_der[rs] == 0:
+        rs += 1
+    for ss < se and sig_der[ss] == 0:
+        ss += 1
+    if re - rs > 32 or se - ss > 32:
+        return false
+    pm := _arr8_to_vec(_P256_P)
+    nm := _arr8_to_vec(_P256_N)
+    r := _be_to_limbs(sig_der, rs, re, 8)
+    s := _be_to_limbs(sig_der, ss, se, 8)
+    if _is_zero8(r) or _is_zero8(s) or _limbs_cmp(r, nm, 8) >= 0 or _limbs_cmp(s, nm, 8) >= 0:
+        return false
+    dig := _hash_tbs(tbs, hash_kind)
+    if len(dig) < 32:
+        return false
+    z := _be_to_limbs(to_bytes(dig), 0, 32, 8)
+    if _limbs_cmp(z, nm, 8) >= 0:
+        _limbs_sub_inplace(&z, nm, 8)
+    t := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    one := [to_u32(1), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    # Compute w = s^(-1) mod n via Fermat (n - 2), then u1 = z*w mod n, u2 = r*w mod n.
+    nn0 := _mont_n0inv(nm[0])
+    nr2 := _mont_r2(nm, 8, nn0, &t)
+    n_one_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    s_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    z_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    r_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    u1_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    u2_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    u1 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    u2 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    _mont_mul(&n_one_m, one, nr2, nm, nn0, 8, &t)
+    _mont_mul(&s_m, s, nr2, nm, nn0, 8, &t)
+    _mont_mul(&z_m, z, nr2, nm, nn0, 8, &t)
+    _mont_mul(&r_m, r, nr2, nm, nn0, 8, &t)
+    nm2 := _arr8_to_vec(_P256_N)
+    nm2[0] = nm2[0] - to_u32(2)
+    w_m := _mont_pow_u32(s_m, nm2, nm, nn0, n_one_m, &t)
+    _mont_mul(&u1_m, z_m, w_m, nm, nn0, 8, &t)
+    _mont_mul(&u1, u1_m, one, nm, nn0, 8, &t)
+    _mont_mul(&u2_m, r_m, w_m, nm, nn0, 8, &t)
+    _mont_mul(&u2, u2_m, one, nm, nn0, 8, &t)
+    # Convert G and Q to Montgomery domain mod p and run Shamir's trick.
+    pn0 := _mont_n0inv(pm[0])
+    pr2 := _mont_r2(pm, 8, pn0, &t)
+    p_one_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    gx_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    gy_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    qx_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    qy_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    qx := _be_to_limbs(pub_bytes, 1, 33, 8)
+    qy := _be_to_limbs(pub_bytes, 33, 65, 8)
+    if _limbs_cmp(qx, pm, 8) >= 0 or _limbs_cmp(qy, pm, 8) >= 0:
+        return false
+    _mont_mul(&p_one_m, one, pr2, pm, pn0, 8, &t)
+    _mont_mul(&gx_m, _arr8_to_vec(_P256_GX), pr2, pm, pn0, 8, &t)
+    _mont_mul(&gy_m, _arr8_to_vec(_P256_GY), pr2, pm, pn0, 8, &t)
+    _mont_mul(&qx_m, qx, pr2, pm, pn0, 8, &t)
+    _mont_mul(&qy_m, qy, pr2, pm, pn0, 8, &t)
+    gp := _JacPt(gx_m, gy_m, p_one_m, false)
+    qp := _JacPt(qx_m, qy_m, p_one_m, false)
+    gqp := _p256_add(gp, qp, pm, pn0, &t)
+    acc := _JacPt(p_one_m, p_one_m, p_one_m, true)
+    for wi := 7; wi >= 0; wi -= 1:
+        w1 := u1[wi]
+        w2 := u2[wi]
+        for sh := 31; sh >= 0; sh -= 1:
+            acc = _p256_double(acc, pm, pn0, &t)
+            b1 := (w1 >> sh) & to_u32(1)
+            b2 := (w2 >> sh) & to_u32(1)
+            if b1 != 0 and b2 != 0:
+                acc = _p256_add(acc, gqp, pm, pn0, &t)
+            elif b1 != 0:
+                acc = _p256_add(acc, gp, pm, pn0, &t)
+            elif b2 != 0:
+                acc = _p256_add(acc, qp, pm, pn0, &t)
+    if acc.inf or _is_zero8(acc.z):
+        return false
+    pm2 := _arr8_to_vec(_P256_P)
+    pm2[0] = pm2[0] - to_u32(2)
+    zinv := _mont_pow_u32(acc.z, pm2, pm, pn0, p_one_m, &t)
+    zinv2 := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    rx_m := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    rx := [to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0), to_u32(0)]
+    _mont_mul(&zinv2, zinv, zinv, pm, pn0, 8, &t)
+    _mont_mul(&rx_m, acc.x, zinv2, pm, pn0, 8, &t)
+    _mont_mul(&rx, rx_m, one, pm, pn0, 8, &t)
+    if _limbs_cmp(rx, nm, 8) >= 0:
+        _limbs_sub_inplace(&rx, nm, 8)
+    return _limbs_cmp(rx, r, 8) == 0
