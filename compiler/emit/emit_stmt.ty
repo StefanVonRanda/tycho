@@ -561,6 +561,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             rhs := k[1]
             pre := ""
             tmps := []string
+            hm_ok := len(cs.hoist_ok)
             lhs := _hoist_legs(&cs, k[0], ind, &pre, &tmps)
             if len(tmps) > 0:
                 match rhs:
@@ -598,6 +599,8 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                         pfn := _mpfx(&cs, bt5) + "_put"
                         if fresh:
                             pfn = pfn + "_fresh"
+                        for len(cs.hoist_ok) > hm_ok:
+                            pop(cs.hoist_ok)
                         return pre + ind + keyct + " " + keytmp + " = " +
                             _keyrt(&cs, keyt, keyc) + ";\n" + ind + _cty(&cs, valt) + " " + valtmp + " = " +
                             valc + ";\n" + ind + pfn + "(" + owmap + ", &(" +
@@ -610,6 +613,8 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                         vc5, vt5 := _rhs2(&cs, k[1], _selem(&cs, bt5), ow5)
                         cs.arena = sav5
                         sp5 := _fresh(&cs, "_ps")
+                        for len(cs.hoist_ok) > hm_ok:
+                            pop(cs.hoist_ok)
                         return pre + ind + _cty(&cs, _selem(&cs, bt5)) + " " + sp5 + " = " + vc5 + ";\n" +
                             ind + _spfx(&cs, bt5) + "_set(" + ow5 + ", &(" +
                             bc5 + "), " + ic5 + ", " + sp5 + ");\n"
@@ -624,11 +629,15 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                         cs.arena = sav6
                         sp6 := _fresh(&cs, "_ps")
                         _bnote(&cs, ast.line_of(k5[1]), "kept set")
+                        for len(cs.hoist_ok) > hm_ok:
+                            pop(cs.hoist_ok)
                         return pre + ind + _cty(&cs, elt6) + " " + sp6 + " = " + vc6 + ";\n" +
                             ind + _arrf(&cs, elt6, "_set") + "(" + ow6 + ", &(" + bc5 + "), " +
                             ic6 + ", " + sp6 + ");\n"
                 _: pass
             lc, lt := _lvalue(&cs, k[0])
+            for len(cs.hoist_ok) > hm_ok:
+                pop(cs.hoist_ok)
             ow := _ownerof(&cs, k[0])
             # A subscript call as the target is rooted in its receiver, but
             # `_ownerof` sees only the wrapper (`Addr(Call(...)))`), whose
@@ -822,12 +831,101 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             push(cs.lpost, k3)
             push(cs.lmark, _mark(&cs))
             cs.arena = "&" + id3
-            # `for i := 0; i < len(A); i += 1:` proves A[i] in range for the body
-            ev3, ea3 := _for3_elide(&cs, ip, c, b)
+            # Push static range (for const-[N]T proofs) and monotone len(A)-K proof.
+            erv, erlo, erhi := _for3_static_range(ip, c, b)
+            if len(erv) > 0:
+                push(cs.elr_v, erv)
+                push(cs.elr_lo, erlo)
+                push(cs.elr_hi, erhi)
+            ev3, ea3, elo3, emg3 := _for3_elide4(&cs, ip, c, b)
             if len(ea3) > 0:
                 push(cs.elv, ev3)
                 push(cs.ela, ea3)
+                push(cs.el_lo, elo3)
+                push(cs.el_mg, emg3)
             projected_loop := cs.ret_store and cs.ret_loop_inner >= 0
+            # Sound preheader loop versioning for leaf For3 loops with runtime-bounded affine accesses.
+            vp := _LoopVerPlan(false, "", "", "", []string, []string, []int, []int, []string, []int, []int)
+            if not projected_loop:
+                vp = _loop_ver_plan(&cs, ip, c, b)
+            if vp.ok:
+                # Emit fast (guard-verified) and checked fallback branches with distinct _post labels.
+                k_fast := cs.tmp
+                cs.tmp += 1
+                k_slow := cs.tmp
+                cs.tmp += 1
+                vhi_id := _fresh(&cs, "_vhi")
+                vguard_c := _replace(vp.guard_c, "_vhi", vhi_id)
+                bm_ver := _mark(&cs)
+                cs.lpost[len(cs.lpost) - 1] = k_fast
+                cs.vfast_on = true
+                cs.vfast_iv = vp.iv
+                cs.vfast_lin_v = vp.lin_v
+                cs.vfast_lin_b = vp.lin_b
+                cs.vfast_lin_s = vp.lin_s
+                cs.vfast_lin_o = vp.lin_o
+                cs.vfast_keys = vp.keys
+                cs.vfast_min = vp.mins
+                cs.vfast_max = vp.maxs
+                bd_fast := _block(&cs, b, ind + "                ")
+                post_fast := _stmt(&cs, ip[1], ind + "            ")
+                cs.vfast_on = false
+                _restore(&cs, bm_ver)
+                cs.lpost[len(cs.lpost) - 1] = k_slow
+                bd_slow := _block(&cs, b, ind + "                ")
+                post_slow := _stmt(&cs, ip[1], ind + "            ")
+                _restore(&cs, bm_ver)
+                if len(ea3) > 0:
+                    pop(cs.elv)
+                    pop(cs.ela)
+                    pop(cs.el_lo)
+                    pop(cs.el_mg)
+                if len(erv) > 0:
+                    pop(cs.elr_v)
+                    pop(cs.elr_lo)
+                    pop(cs.elr_hi)
+                pop(cs.lpost)
+                pop(cs.lmark)
+                pop(cs.ascope)
+                cs.loopdepth -= 1
+                cs.arena = sv3
+                lab_f := ""
+                if _hassub(bd_fast, "goto _post" + str(k_fast) + ";"):
+                    lab_f = ind + "            _post" + str(k_fast) + ": ;\n"
+                lab_s := ""
+                if _hassub(bd_slow, "goto _post" + str(k_slow) + ";"):
+                    lab_s = ind + "            _post" + str(k_slow) + ": ;\n"
+                open3 := ""
+                res3 := ""
+                clos3 := ""
+                uf1, ff1 := _uses_scr(bd_fast, id3)
+                uf2, ff2 := _uses_scr(post_fast, id3)
+                us1, fs1 := _uses_scr(bd_slow, id3)
+                us2, fs2 := _uses_scr(post_slow, id3)
+                if uf1 or uf2 or us1 or us2:
+                    open3 = ind + "    Arena " + id3 + " = arena_child(" + sv3 + "); " +
+                        id3 + ".name = \"" + cs.pname + ":" + str(l3) + "\";\n"
+                    res3 = ind + "            arena_reset(&" + id3 + ");\n"
+                    clos3 = ind + "    arena_free(&" + id3 + ");\n"
+                elif ff1 or ff2 or fs1 or fs2:
+                    bd_fast = _replace(bd_fast, "arena_free(&" + id3 + "); ", "")
+                    post_fast = _replace(post_fast, "arena_free(&" + id3 + "); ", "")
+                    bd_slow = _replace(bd_slow, "arena_free(&" + id3 + "); ", "")
+                    post_slow = _replace(post_slow, "arena_free(&" + id3 + "); ", "")
+                fc3 := _fuse_close(&cs, fn3, ind + "    ")
+                out := ind + "{\n" + ind + "    " + _trim_nl(init) + open3 + fo3 +
+                    ind + "    tycho_int " + vhi_id + " = " + vp.hi_c + ";\n" +
+                    ind + "    if (__builtin_expect(" + vguard_c + ", 1)) {\n" +
+                    _unroll_hint(&cs, ind + "    ", b) + ind + "        while (" + cc + ") {\n" + res3 +
+                    ind + "            {\n" + bd_fast + ind + "            }\n" + lab_f + post_fast +
+                    ind + "        }\n" +
+                    ind + "    } else {\n" +
+                    ind + "        while (" + cc + ") {\n" + res3 +
+                    ind + "            {\n" + bd_slow + ind + "            }\n" + lab_s + post_slow +
+                    ind + "        }\n" +
+                    ind + "    }\n" + fc3 + clos3 + ind + "}\n"
+                _restore(&cs, m)
+                return out
             bd3 := _block_projection(&cs, b, ind + "            ", projected_loop, cs.ret_loop_inner)
             if projected_loop:
                 cs.ret_placed = true
@@ -835,6 +933,12 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             if len(ea3) > 0:
                 pop(cs.elv)
                 pop(cs.ela)
+                pop(cs.el_lo)
+                pop(cs.el_mg)
+            if len(erv) > 0:
+                pop(cs.elr_v)
+                pop(cs.elr_lo)
+                pop(cs.elr_hi)
             pop(cs.lpost)
             pop(cs.lmark)
             pop(cs.ascope)
@@ -900,10 +1004,15 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 elif fids:
                     bds = _replace(bds, "arena_free(&" + ids + "); ", "")
                 fcs := _fuse_close(&cs, fns, ind + "    ")
-                outs := ind + "{\n" + ind + "    char *" + fs + " = " + cc + ";\n" + opens + fos +
+                fn_s := _fresh(&cs, "_fn")
+                fd_s := _fresh(&cs, "_fd")
+                outs := ind + "{\n" + ind + "    char *" + fs + " = " + cc + ";\n" +
+                    ind + "    tycho_int " + fn_s + " = tycho_str_len(" + fs + ");\n" +
+                    ind + "    const unsigned char *" + fd_s + " = (const unsigned char *)tycho_str_data(" + fs + ");\n" +
+                    opens + fos +
                     ind + "    for (tycho_int " + fj + " = 0; " + fj +
-                    " < tycho_str_len(" + fs + "); " + fj + " += 1) {\n" + ress +
-                    ind + "        tycho_int " + scn + " = tycho_str_get(" + fs + ", " + fj + ");\n" +
+                    " < " + fn_s + "; " + fj + " += 1) {\n" + ress +
+                    ind + "        tycho_int " + scn + " = (tycho_int)" + fd_s + "[" + fj + "];\n" +
                     bds + ind + "    }\n" + fcs + closs + ind + "}\n"
                 _restore(&cs, ms)
                 return outs

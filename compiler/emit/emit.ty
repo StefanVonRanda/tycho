@@ -208,9 +208,25 @@ struct C:
     borrow_map: bool                   # top-level m[k] arg borrowed read-only by callee
     cglob_n: [string]
     cglob_d: [string]
+    clen: [int]                        # compile-time length of const [N]T (-1 for scalar consts)
+    el_lo: [int]                       # monotone loop lower bound (>= 0), parallel to elv/ela
+    el_mg: [int]                       # monotone loop upper margin (i + mg < len(A)), parallel to elv/ela
+    elr_v: [string]                    # active counted loop vars with static [lo, hi] bounds
+    elr_lo: [int]
+    elr_hi: [int]
+    vfast_on: bool                     # emitting the guard-verified fast branch of a versioned For3
+    vfast_iv: string
+    vfast_lin_v: [string]              # top-level loop-local linear aliases v := base + scale*iv + off
+    vfast_lin_b: [string]
+    vfast_lin_s: [int]
+    vfast_lin_o: [int]
+    vfast_keys: [string]               # verified "arr|base|scale" guards
+    vfast_min: [int]
+    vfast_max: [int]
+    hoist_ok: [string]                 # "tmp_name|arr_key" proven in-range before _hoist_legs
 
 fn _new() -> C:
-    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, 0, false, []string, []string)
+    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string)
 
 fn _bad(msg: string):
     die("tychoc: " + msg)

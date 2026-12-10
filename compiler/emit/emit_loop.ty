@@ -959,6 +959,8 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
             wparts := split(wb, "|")
             push(cs.elv, wparts[0])
             push(cs.ela, wparts[1])
+            push(cs.el_lo, 0)
+            push(cs.el_mg, 0)
         copyget := _safe_map_get_local(&cs, body, i)
         oldcopyget := cs.copyless_get
         cs.copyless_get = copyget
@@ -1015,6 +1017,8 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
         if len(wb) > 0:
             pop(cs.elv)
             pop(cs.ela)
+            pop(cs.el_lo)
+            pop(cs.el_mg)
         if pcap_active:
             pop(cs.pcap)
             pcap_active = false

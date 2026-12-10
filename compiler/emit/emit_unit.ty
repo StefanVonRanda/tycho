@@ -186,11 +186,13 @@ fn _collect2(cs: inout C, u: ast.Unit):
             push(cs.cnames, gname)
             push(cs.ctypes, at)
             push(cs.ccode, vname)
+            push(cs.clen, n_el)
         else:
             cc, ct := _ex(&cs, c.value)
             push(cs.cnames, p + c.name)
             push(cs.ctypes, ct)
             push(cs.ccode, cc)
+            push(cs.clen, -1)
 
 # ---------------------------------------------------------------- dead code
 #
@@ -439,6 +441,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
             push(cs.cnames, p_sz + sn)
             push(cs.ctypes, "int")
             push(cs.ccode, "((" + _vcname(&cs, cs.fds[fi].pnames[j]) + ").len)")
+            push(cs.clen, -1)
     sfb := cs.fnbase
     cs.ascope = []string
     cs.loopdepth = 0
@@ -447,8 +450,20 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.fnbase = len(cs.vnames)
     sel := cs.elv
     sea := cs.ela
+    sello := cs.el_lo
+    selmg := cs.el_mg
+    selrv := cs.elr_v
+    selrlo := cs.elr_lo
+    selrhi := cs.elr_hi
+    svf := cs.vfast_on
     cs.elv = []string
     cs.ela = []string
+    cs.el_lo = []int
+    cs.el_mg = []int
+    cs.elr_v = []string
+    cs.elr_lo = []int
+    cs.elr_hi = []int
+    cs.vfast_on = false
     pm := len(cs.pk)
     cs.pname = nm
     cs.cline = 0
@@ -459,6 +474,12 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.fnbase = sfb
     cs.elv = sel
     cs.ela = sea
+    cs.el_lo = sello
+    cs.el_mg = selmg
+    cs.elr_v = selrv
+    cs.elr_lo = selrlo
+    cs.elr_hi = selrhi
+    cs.vfast_on = svf
     # Replace the greatest placeholders first. `_PT1` is a prefix of `_PT10`
     # and `_PE1` of `_PE10`; replacing in allocation order corrupts the latter
     # and leaves its numeric suffix in the generated C.
@@ -479,6 +500,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
         pop(cs.cnames)
         pop(cs.ctypes)
         pop(cs.ccode)
+        pop(cs.clen)
     # A body that never allocates gets no scope arena. Every call still paid
     # arena_child + arena_free for it: of 6.91M arenas created compiling
     # compiler/main.ty, 5.80M never had a single allocation. The test is that

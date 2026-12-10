@@ -137,26 +137,66 @@ fn _uns_b(b: [ast.Stmt], iv: string, arr: string) -> bool:
             return true
     return false
 
-# src/tychoc.c@for3_elidable_arr -- the loop variable and the array it indexes,
-# or two empty strings. init `i := 0` with no value-if tail, cond `i < len(A)`,
-# post exactly `i += 1`, and a body that survives _uns_b.
-fn _for3_elide(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (string, string):
-    no := ("", "")
+fn _for3_step_ok(post: ast.Stmt, iv: string) -> int:
+    match post:
+        ast.Assign(l, n, r):
+            if n != iv or len(r) != 1:
+                return 0
+            match r[0]:
+                ast.Binop(l2, op2, k2):
+                    if op2 != "+" or len(k2) != 2:
+                        return 0
+                    match k2[0]:
+                        ast.Name(l3, n3):
+                            if n3 != iv:
+                                return 0
+                        _: return 0
+                    match k2[1]:
+                        ast.IntLit(l4, step):
+                            if step >= 1 and step <= 65536:
+                                return step
+                        _: pass
+                _: pass
+        _: pass
+    return 0
+
+fn _len_arg_key(cs: inout C, e: ast.Expr) -> string:
+    match e:
+        ast.Call(l3, q, fnm, ts, args):
+            if len(q) > 0 or fnm != "len" or len(ts) > 0 or len(args) != 1:
+                return ""
+            match args[0]:
+                ast.Name(l4, an): return an
+                ast.Field(l4, kf, f4):
+                    arr := _path_key(args[0])
+                    if len(arr) > 0 and _fuse_idx(&cs, arr) >= 0:
+                        return arr
+                _: pass
+        _: pass
+    return ""
+
+# Generalized monotone loop elision: `for i := lo; i < len(A) [- K]; i += step:`
+# with lo >= 0, K >= 0, 1 <= step <= 65536.
+fn _for3_elide4(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (string, string, int, int):
+    no := ("", "", 0, 0)
     if not _elision_on() or len(b) == 0:
         return no
     iv := ""
+    lo := 0
     match ip[0]:
         ast.Decl(l, n, t, r, v):
             if len(v) > 0 or len(r) != 1:
                 return no
             match r[0]:
                 ast.IntLit(l2, x):
-                    if x != 0:
+                    if x < 0 or x > 100000000:
                         return no
+                    lo = x
                 _: return no
             iv = n
         _: return no
     arr := ""
+    margin := 0
     match c[0]:
         ast.Binop(l, op, k):
             if op != "<" or len(k) != 2:
@@ -166,45 +206,525 @@ fn _for3_elide(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (st
                     if n2 != iv:
                         return no
                 _: return no
-            match k[1]:
-                ast.Call(l3, q, fnm, ts, args):
-                    if len(q) > 0 or fnm != "len" or len(ts) > 0 or len(args) != 1:
-                        return no
-                    match args[0]:
-                        ast.Name(l4, an): arr = an
-                        ast.Field(l4, kf, f4):
-                            # a projection cursor is opened only after the full
-                            # read-only proof in _fuse_open, so its presence
-                            # licenses the elision
-                            arr = _path_key(args[0])
-                            if len(arr) == 0 or _fuse_idx(&cs, arr) < 0:
-                                return no
-                        _: return no
-                _: return no
-        _: return no
-    match ip[1]:
-        ast.Assign(l, n, r):
-            if n != iv or len(r) != 1:
+            arr = _len_arg_key(&cs, k[1])
+            if len(arr) == 0:
+                match k[1]:
+                    ast.Binop(l3, op3, k3):
+                        if op3 == "-" and len(k3) == 2:
+                            arr = _len_arg_key(&cs, k3[0])
+                            if len(arr) > 0:
+                                match k3[1]:
+                                    ast.IntLit(l4, mg):
+                                        if mg >= 0 and mg <= 100000000:
+                                            margin = mg
+                                        else:
+                                            arr = ""
+                                    _: arr = ""
+                    _: pass
+            if len(arr) == 0:
                 return no
-            match r[0]:
-                ast.Binop(l2, op2, k2):
-                    if op2 != "+" or len(k2) != 2:
-                        return no
-                    match k2[0]:
-                        ast.Name(l3, n3):
-                            if n3 != iv:
-                                return no
-                        _: return no
-                    match k2[1]:
-                        ast.IntLit(l4, one):
-                            if one != 1:
-                                return no
-                        _: return no
-                _: return no
         _: return no
+    if _for3_step_ok(ip[1], iv) <= 0:
+        return no
     if arr == iv or _uns_b(b, iv, arr):
         return no
-    return (iv, arr)
+    return (iv, arr, lo, margin)
+
+# Counted loop with literal integer bounds: `for i := C0; i < C1; i += step:`
+# (or `i <= C1`), proving C0 <= i <= hi_incl inside `b` for const-[N]T checks.
+fn _for3_static_range(ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (string, int, int):
+    no := ("", 0, -1)
+    if not _elision_on() or len(b) == 0:
+        return no
+    iv := ""
+    lo := 0
+    match ip[0]:
+        ast.Decl(l, n, t, r, v):
+            if len(v) > 0 or len(r) != 1:
+                return no
+            match r[0]:
+                ast.IntLit(l2, x):
+                    if x < 0 or x > 100000000:
+                        return no
+                    lo = x
+                _: return no
+            iv = n
+        _: return no
+    hi := -1
+    match c[0]:
+        ast.Binop(l, op, k):
+            if (op != "<" and op != "<=") or len(k) != 2:
+                return no
+            match k[0]:
+                ast.Name(l2, n2):
+                    if n2 != iv:
+                        return no
+                _: return no
+            match k[1]:
+                ast.IntLit(l3, hv):
+                    if hv < 0 or hv > 100000000:
+                        return no
+                    if op == "<":
+                        hi = hv - 1
+                    else:
+                        hi = hv
+                _: return no
+        _: return no
+    if hi < lo or _for3_step_ok(ip[1], iv) <= 0:
+        return no
+    if _uns_b(b, iv, "$"):
+        return no
+    return (iv, lo, hi)
+
+fn _const_arr_len(cs: inout C, base: ast.Expr) -> int:
+    match base:
+        ast.Name(l, n):
+            if len(_vtype(&cs, n)) > 0:
+                return -1
+            ci := _cidx(&cs, n)
+            if ci >= 0 and ci < len(cs.clen):
+                return cs.clen[ci]
+        ast.Field(l, k, f):
+            if len(k) == 1:
+                match k[0]:
+                    ast.Name(l2, q):
+                        if len(_vtype(&cs, q)) == 0 and _ispkg(&cs, q):
+                            key := _qpfx(&cs, q) + f
+                            for i := len(cs.cnames) - 1; i >= 0; i -= 1:
+                                if cs.cnames[i] == key and i < len(cs.clen):
+                                    return cs.clen[i]
+                    _: pass
+        _: pass
+    return -1
+
+fn _nonneg_lit(e: ast.Expr) -> int:
+    match e:
+        ast.IntLit(l, v):
+            if v >= 0:
+                return v
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and len(ts) == 0 and len(args) == 1:
+                v := _nonneg_lit(args[0])
+                if v < 0:
+                    return -1
+                if n == "to_u8" and v <= 255:
+                    return v
+                if n == "to_u16" and v <= 65535:
+                    return v
+                if n == "to_u32" and v <= 4294967295:
+                    return v
+                if n == "to_int" or n == "to_u64":
+                    return v
+        _: pass
+    return -1
+
+fn _expr_range(cs: inout C, e: ast.Expr) -> (bool, int, int):
+    match e:
+        ast.IntLit(l, v):
+            return (true, v, v)
+        ast.Name(l, n):
+            for k := len(cs.elr_v) - 1; k >= 0; k -= 1:
+                if cs.elr_v[k] == n:
+                    return (true, cs.elr_lo[k], cs.elr_hi[k])
+            vt := _vtype(&cs, n)
+            if vt == "u8":
+                return (true, 0, 255)
+            return (false, 0, 0)
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and len(ts) == 0 and len(args) == 1:
+                if n == "to_u8":
+                    return (true, 0, 255)
+                if n == "to_int" or n == "to_u16" or n == "to_u32" or n == "to_u64":
+                    ok, lo, hi := _expr_range(&cs, args[0])
+                    if ok and lo >= 0:
+                        return (true, lo, hi)
+            return (false, 0, 0)
+        ast.Binop(l, op, k):
+            if len(k) != 2:
+                return (false, 0, 0)
+            if op == "&":
+                m0 := _nonneg_lit(k[0])
+                m1 := _nonneg_lit(k[1])
+                if m1 >= 0:
+                    return (true, 0, m1)
+                if m0 >= 0:
+                    return (true, 0, m0)
+                return (false, 0, 0)
+            if op == ">>":
+                ok, lo, hi := _expr_range(&cs, k[0])
+                sh := _nonneg_lit(k[1])
+                if ok and lo >= 0 and sh >= 0 and sh < 62:
+                    return (true, lo >> sh, hi >> sh)
+                return (false, 0, 0)
+            if op == "%":
+                ok, lo, hi := _expr_range(&cs, k[0])
+                m := _nonneg_lit(k[1])
+                if ok and lo >= 0 and m > 0:
+                    return (true, 0, m - 1)
+                return (false, 0, 0)
+            if op == "+" or op == "-":
+                ok1, lo1, hi1 := _expr_range(&cs, k[0])
+                ok2, lo2, hi2 := _expr_range(&cs, k[1])
+                if ok1 and ok2 and lo1 > -100000000 and hi1 < 100000000 and lo2 > -100000000 and hi2 < 100000000:
+                    if op == "+":
+                        return (true, lo1 + lo2, hi1 + hi2)
+                    return (true, lo1 - hi2, hi1 - lo2)
+                return (false, 0, 0)
+            if op == "*":
+                ok1, lo1, hi1 := _expr_range(&cs, k[0])
+                ok2, lo2, hi2 := _expr_range(&cs, k[1])
+                if ok1 and ok2 and lo1 >= 0 and lo2 >= 0 and hi1 < 100000 and hi2 < 100000:
+                    return (true, lo1 * lo2, hi1 * hi2)
+                return (false, 0, 0)
+            return (false, 0, 0)
+        _: return (false, 0, 0)
+    return (false, 0, 0)
+
+# ---- Sound loop versioning (preheader range guard) for leaf For3 loops ----
+
+fn _has_nested_loop_s(s: ast.Stmt) -> bool:
+    match s:
+        ast.WhileS(l, c, b): return true
+        ast.For3(l, ip, c, b): return true
+        ast.ForIn(l, n, c, b, z): return true
+        ast.ForRange(l, n, c, b): return true
+        ast.ParallelS(l, w, b): return true
+        ast.IfS(l, arms, e):
+            for arm in arms:
+                if _has_nested_loop_b(arm.body):
+                    return true
+            return _has_nested_loop_b(e)
+        ast.MatchS(l, c, arms):
+            for arm in arms:
+                if _has_nested_loop_b(arm.body):
+                    return true
+            return false
+        ast.SelectS(l, arms):
+            for arm in arms:
+                if _has_nested_loop_b(arm.body):
+                    return true
+            return false
+        _: return false
+    return false
+
+fn _has_nested_loop_b(b: [ast.Stmt]) -> bool:
+    for s in b:
+        if _has_nested_loop_s(s):
+            return true
+    return false
+
+fn _has_lambda_e(e: ast.Expr) -> bool:
+    match e:
+        ast.Lambda(l, ps, r, b): return true
+        _: pass
+    for c in ast.kids(e):
+        if _has_lambda_e(c):
+            return true
+    return false
+
+fn _has_lambda_b(b: [ast.Stmt]) -> bool:
+    for s in b:
+        for e in _stmt_es(s):
+            if _has_lambda_e(e):
+                return true
+        for sb in _stmt_bs(s):
+            if _has_lambda_b(sb):
+                return true
+    return false
+
+fn _count_decls_assigns_b(b: [ast.Stmt], nm: string) -> (int, int):
+    nd := 0
+    na := 0
+    for s in b:
+        match s:
+            ast.Decl(l, n, t, r, v):
+                if n == nm:
+                    nd += 1
+                d2, a2 := _count_decls_assigns_b(v, nm)
+                nd += d2
+                na += a2
+            ast.MDecl(l, d, ns, r):
+                for x in ns:
+                    if x == nm:
+                        if d:
+                            nd += 1
+                        else:
+                            na += 1
+            ast.Assign(l, n, r):
+                if n == nm:
+                    na += 1
+            ast.ConstS(l, n, k):
+                if n == nm:
+                    nd += 1
+            _:
+                for sb in _stmt_bs(s):
+                    d2, a2 := _count_decls_assigns_b(sb, nm)
+                    nd += d2
+                    na += a2
+    return (nd, na)
+
+# Parse `e` as affine `base_var + scale * iv + off` with 0 <= scale <= 64.
+fn _parse_affine(cs: inout C, e: ast.Expr, iv: string,
+                 lin_v: [string], lin_b: [string], lin_s: [int], lin_o: [int]) -> (bool, string, int, int):
+    match e:
+        ast.IntLit(l, v):
+            if v >= -100000000 and v <= 100000000:
+                return (true, "", 0, v)
+            return (false, "", 0, 0)
+        ast.Name(l, n):
+            if n == iv:
+                return (true, "", 1, 0)
+            for i := 0; i < len(lin_v); i += 1:
+                if lin_v[i] == n:
+                    return (true, lin_b[i], lin_s[i], lin_o[i])
+            if _vtype(&cs, n) == "int":
+                return (true, n, 0, 0)
+            return (false, "", 0, 0)
+        ast.Binop(l, op, k):
+            if len(k) != 2:
+                return (false, "", 0, 0)
+            if op == "+" or op == "-":
+                ok1, b1, s1, o1 := _parse_affine(&cs, k[0], iv, lin_v, lin_b, lin_s, lin_o)
+                ok2, b2, s2, o2 := _parse_affine(&cs, k[1], iv, lin_v, lin_b, lin_s, lin_o)
+                if not ok1 or not ok2:
+                    return (false, "", 0, 0)
+                if op == "+":
+                    if len(b1) > 0 and len(b2) > 0:
+                        return (false, "", 0, 0)
+                    bb := b1
+                    if len(bb) == 0:
+                        bb = b2
+                    ss := s1 + s2
+                    oo := o1 + o2
+                    if ss >= 0 and ss <= 64 and oo >= -100000000 and oo <= 100000000:
+                        return (true, bb, ss, oo)
+                    return (false, "", 0, 0)
+                # op == "-": disallow subtracting a base variable or making scale negative
+                if len(b2) > 0:
+                    return (false, "", 0, 0)
+                ss := s1 - s2
+                oo := o1 - o2
+                if ss >= 0 and ss <= 64 and oo >= -100000000 and oo <= 100000000:
+                    return (true, b1, ss, oo)
+                return (false, "", 0, 0)
+            if op == "*":
+                ok1, b1, s1, o1 := _parse_affine(&cs, k[0], iv, lin_v, lin_b, lin_s, lin_o)
+                ok2, b2, s2, o2 := _parse_affine(&cs, k[1], iv, lin_v, lin_b, lin_s, lin_o)
+                if not ok1 or not ok2:
+                    return (false, "", 0, 0)
+                if len(b1) == 0 and s1 == 0 and o1 >= 0 and o1 <= 64 and len(b2) == 0:
+                    ss := o1 * s2
+                    oo := o1 * o2
+                    if ss >= 0 and ss <= 64 and oo >= -100000000 and oo <= 100000000:
+                        return (true, "", ss, oo)
+                if len(b2) == 0 and s2 == 0 and o2 >= 0 and o2 <= 64 and len(b1) == 0:
+                    ss := o2 * s1
+                    oo := o2 * o1
+                    if ss >= 0 and ss <= 64 and oo >= -100000000 and oo <= 100000000:
+                        return (true, "", ss, oo)
+                return (false, "", 0, 0)
+            return (false, "", 0, 0)
+        _: return (false, "", 0, 0)
+    return (false, "", 0, 0)
+
+fn _collect_aff_e(cs: inout C, e: ast.Expr, iv: string, b: [ast.Stmt],
+                  lin_v: [string], lin_b: [string], lin_s: [int], lin_o: [int],
+                  keys: inout [string], mins: inout [int], maxs: inout [int],
+                  g_arr: inout [string], g_base: inout [string], g_scale: inout [int]):
+    match e:
+        ast.Index(l, k):
+            if len(k) == 2:
+                match k[0]:
+                    ast.Name(l0, arr):
+                        at := _vtype(&cs, arr)
+                        if (_is_arr(at) or at == "string" or at == "bytes") and arr != iv and not _uns_b(b, iv, arr):
+                            if not _in_range(&cs, k[0], k[1]):
+                                ok, bv, sc, off := _parse_affine(&cs, k[1], iv, lin_v, lin_b, lin_s, lin_o)
+                                if ok and (len(bv) == 0 or (bv != iv and not _uns_b(b, iv, bv))):
+                                    ky := arr + "|" + bv + "|" + str(sc)
+                                    found := -1
+                                    for i := 0; i < len(keys); i += 1:
+                                        if keys[i] == ky:
+                                            found = i
+                                            break
+                                    if found >= 0:
+                                        if off < mins[found]:
+                                            mins[found] = off
+                                        if off > maxs[found]:
+                                            maxs[found] = off
+                                    else:
+                                        push(keys, ky)
+                                        push(mins, off)
+                                        push(maxs, off)
+                                        push(g_arr, arr)
+                                        push(g_base, bv)
+                                        push(g_scale, sc)
+                    _: pass
+        _: pass
+    for c in ast.kids(e):
+        _collect_aff_e(&cs, c, iv, b, lin_v, lin_b, lin_s, lin_o, &keys, &mins, &maxs, &g_arr, &g_base, &g_scale)
+
+fn _collect_aff_b(cs: inout C, body: [ast.Stmt], iv: string, root_b: [ast.Stmt],
+                  lin_v: [string], lin_b: [string], lin_s: [int], lin_o: [int],
+                  keys: inout [string], mins: inout [int], maxs: inout [int],
+                  g_arr: inout [string], g_base: inout [string], g_scale: inout [int]):
+    for s in body:
+        for e in _stmt_es(s):
+            _collect_aff_e(&cs, e, iv, root_b, lin_v, lin_b, lin_s, lin_o, &keys, &mins, &maxs, &g_arr, &g_base, &g_scale)
+        for sb in _stmt_bs(s):
+            _collect_aff_b(&cs, sb, iv, root_b, lin_v, lin_b, lin_s, lin_o, &keys, &mins, &maxs, &g_arr, &g_base, &g_scale)
+
+fn _pure_hi_code(cs: inout C, e: ast.Expr, iv: string, b: [ast.Stmt]) -> string:
+    match e:
+        ast.IntLit(l, v):
+            return str(v) + "LL"
+        ast.Name(l, n):
+            if n != iv and _vtype(&cs, n) == "int" and not _uns_b(b, iv, n):
+                return _vcname(&cs, n)
+            ci := _cidx(&cs, n)
+            if ci >= 0 and cs.ctypes[ci] == "int":
+                return cs.ccode[ci]
+            return ""
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and n == "len" and len(ts) == 0 and len(args) == 1:
+                match args[0]:
+                    ast.Name(l2, an):
+                        at := _vtype(&cs, an)
+                        if an != iv and not _uns_b(b, iv, an):
+                            if _is_arr(at):
+                                return "(" + _vcname(&cs, an) + ").len"
+                            if at == "string" or at == "bytes":
+                                return "tycho_str_len(" + _vcname(&cs, an) + ")"
+                    _: pass
+            return ""
+        ast.Binop(l, op, k):
+            if (op == "+" or op == "-") and len(k) == 2:
+                lhs := _pure_hi_code(&cs, k[0], iv, b)
+                if len(lhs) > 0:
+                    match k[1]:
+                        ast.IntLit(l2, v2):
+                            if v2 >= -100000000 and v2 <= 100000000:
+                                return "((" + lhs + ") " + op + " " + str(v2) + "LL)"
+                        _: pass
+            return ""
+        _: return ""
+    return ""
+
+struct _LoopVerPlan:
+    ok: bool
+    hi_c: string
+    guard_c: string
+    iv: string
+    lin_v: [string]
+    lin_b: [string]
+    lin_s: [int]
+    lin_o: [int]
+    keys: [string]
+    mins: [int]
+    maxs: [int]
+
+# Build a sound loop-versioning plan for a leaf For3 loop.
+fn _loop_ver_plan(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> _LoopVerPlan:
+    empty_s := []string
+    empty_i := []int
+    no := _LoopVerPlan(false, "", "", "", empty_s, empty_s, empty_i, empty_i, empty_s, empty_i, empty_i)
+    if not _elision_on() or cs.brep_on or cs.vfast_on or len(b) == 0 or len(b) > 45:
+        return no
+    if _has_nested_loop_b(b) or _has_lambda_b(b):
+        return no
+    iv := ""
+    match ip[0]:
+        ast.Decl(l, n, t, r, v):
+            if len(v) > 0 or len(r) != 1:
+                return no
+            iv = n
+        _: return no
+    if _vtype(&cs, iv) != "int" or _for3_step_ok(ip[1], iv) <= 0:
+        return no
+    if _uns_b(b, iv, "$"):
+        return no
+    hi_c := ""
+    is_le := false
+    match c[0]:
+        ast.Binop(l, op, k):
+            if (op != "<" and op != "<=") or len(k) != 2:
+                return no
+            match k[0]:
+                ast.Name(l2, n2):
+                    if n2 != iv:
+                        return no
+                _: return no
+            hi_c = _pure_hi_code(&cs, k[1], iv, b)
+            is_le = op == "<="
+        _: return no
+    if len(hi_c) == 0:
+        return no
+    if is_le:
+        hi_c = "((" + hi_c + ") + 1LL)"
+    # Collect top-level loop-local linear aliases (e.g. `ro := r * 8`, `di := row_off + px * 4`).
+    lin_v := []string
+    lin_b := []string
+    lin_s := []int
+    lin_o := []int
+    for s in b:
+        match s:
+            ast.Decl(l, nm, ann, rhs, vtail):
+                if len(vtail) == 0 and len(rhs) == 1 and len(ann) == 0 and nm != iv and len(_vtype(&cs, nm)) == 0:
+                    nd, na := _count_decls_assigns_b(b, nm)
+                    if nd == 1 and na == 0:
+                        ok_a, bv, sc, off := _parse_affine(&cs, rhs[0], iv, lin_v, lin_b, lin_s, lin_o)
+                        if ok_a and (len(bv) == 0 or (bv != iv and not _uns_b(b, iv, bv))):
+                            push(lin_v, nm)
+                            push(lin_b, bv)
+                            push(lin_s, sc)
+                            push(lin_o, off)
+            _: pass
+    keys := []string
+    mins := []int
+    maxs := []int
+    g_arr := []string
+    g_base := []string
+    g_scale := []int
+    _collect_aff_b(&cs, b, iv, b, lin_v, lin_b, lin_s, lin_o, &keys, &mins, &maxs, &g_arr, &g_base, &g_scale)
+    if len(keys) == 0:
+        return no
+    ivc := _vcname(&cs, iv)
+    # Build overflow-safe C preheader guard using `ivc` (already initialized) and `_vhi`.
+    g := "(" + ivc + " >= _vhi || (" + ivc + " >= -1073741823LL && " + ivc + " <= 1073741823LL && _vhi >= -1073741823LL && _vhi <= 1073741823LL"
+    seen_base := []string: bool
+    for i := 0; i < len(keys); i += 1:
+        arr := g_arr[i]
+        bv := g_base[i]
+        sc := g_scale[i]
+        mn := mins[i]
+        mx := maxs[i]
+        ac := _vcname(&cs, arr)
+        at := _vtype(&cs, arr)
+        alen := "(" + ac + ").len"
+        if at == "string" or at == "bytes":
+            alen = "tycho_str_len(" + ac + ")"
+        bprefix := ""
+        if len(bv) > 0:
+            bc := _vcname(&cs, bv)
+            if not seen_base[bv]:
+                seen_base[bv] = true
+                g = g + " && " + bc + " >= -1073741823LL && " + bc + " <= 1073741823LL"
+            bprefix = bc + " + "
+        min_e := bprefix + str(sc) + "LL * " + ivc + " + " + str(mn) + "LL"
+        max_e := bprefix + str(sc) + "LL * (_vhi - 1LL) + " + str(mx) + "LL"
+        if sc == 0:
+            min_e = bprefix + str(mn) + "LL"
+            max_e = bprefix + str(mx) + "LL"
+        g = g + " && (" + min_e + ") >= 0LL && (" + max_e + ") < " + alen
+    g = g + "))"
+    return _LoopVerPlan(true, hi_c, g, iv, lin_v, lin_b, lin_s, lin_o, keys, mins, maxs)
+
+# src/tychoc.c@for3_elidable_arr -- preserved for emit_loop.ty presize check.
+fn _for3_elide(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (string, string):
+    ev, ea, lo, mg := _for3_elide4(&cs, ip, c, b)
+    if len(ea) > 0 and lo == 0 and mg == 0:
+        return (ev, ea)
+    return ("", "")
 
 # src/tychoc.c@index_in_range -- is `base[idx]` a loop index proven in range?
 # --bounds-report: one record per array index site, tagged with the function
@@ -338,16 +858,66 @@ fn _path_key(e: ast.Expr) -> string:
     return "$" + r + "[" + i + "]." + f
 
 fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
+    if not _elision_on():
+        return false
+    # 1. Compile-time constant-length array (`const NAME: [N]T`) with proven static index range.
+    cl := _const_arr_len(&cs, base)
+    if cl > 0:
+        ok_r, rlo, rhi := _expr_range(&cs, idx)
+        if ok_r and rlo >= 0 and rhi < cl:
+            return true
     bn := _path_key(base)
     if len(bn) == 0:
         return false
+    # 0. Index temp hoisted by _hoist_legs whose original expression was already proven in range.
+    match idx:
+        ast.Name(lh, nh):
+            hk := nh + "|" + bn
+            for hi := len(cs.hoist_ok) - 1; hi >= 0; hi -= 1:
+                if cs.hoist_ok[hi] == hk:
+                    return true
+        _: pass
+    # 2. Monotone loop index: `A[i]`, `A[i + d]` (d <= margin), `A[i - d]` (d <= lo).
     ix := ""
+    off := 0
     match idx:
         ast.Name(l, n): ix = n
-        _: return false
-    for k := len(cs.elv) - 1; k >= 0; k -= 1:
-        if cs.elv[k] == ix and cs.ela[k] == bn:
-            return true
+        ast.Binop(l, op, k):
+            if (op == "+" or op == "-") and len(k) == 2:
+                match k[0]:
+                    ast.Name(l2, n2):
+                        match k[1]:
+                            ast.IntLit(l3, d):
+                                ix = n2
+                                if op == "+":
+                                    off = d
+                                else:
+                                    off = 0 - d
+                            _: pass
+                    _: pass
+        _: pass
+    if len(ix) > 0:
+        for k := len(cs.elv) - 1; k >= 0; k -= 1:
+            if cs.elv[k] == ix and cs.ela[k] == bn:
+                lo := 0
+                mg := 0
+                if k < len(cs.el_lo):
+                    lo = cs.el_lo[k]
+                if k < len(cs.el_mg):
+                    mg = cs.el_mg[k]
+                if lo + off >= 0 and off <= mg:
+                    return true
+    # 3. Active loop-versioned fast path: index matches a preheader-checked affine guard.
+    if cs.vfast_on:
+        match base:
+            ast.Name(l0, arr):
+                ok_a, bv, sc, aoff := _parse_affine(&cs, idx, cs.vfast_iv, cs.vfast_lin_v, cs.vfast_lin_b, cs.vfast_lin_s, cs.vfast_lin_o)
+                if ok_a:
+                    ky := arr + "|" + bv + "|" + str(sc)
+                    for i := 0; i < len(cs.vfast_keys); i += 1:
+                        if cs.vfast_keys[i] == ky and aoff >= cs.vfast_min[i] and aoff <= cs.vfast_max[i]:
+                            return true
+            _: pass
     return false
 
 fn _creads_l(es: [ast.Expr], nm: string) -> int:

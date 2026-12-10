@@ -108,12 +108,17 @@ fn _hoist_legs(cs: inout C, e: ast.Expr, ind: string, pre: inout string, tmps: i
         ast.Index(l, k):
             r := _hoist_legs(&cs, k[0], ind, &pre, &tmps)
             if not _literal_expr(k[1]):
+                ok_el := _in_range(&cs, r, k[1])
                 kc, kt := _ex(&cs, k[1])
                 cs.tmp += 1
                 kn := "_mk" + str(cs.tmp)
                 cn := _push(&cs, kn, kt)
                 pre = pre + ind + _ctyz(&cs, kt) + "" + cn + " = " + kc + ";\n"
                 push(tmps, kn)
+                if ok_el:
+                    pk := _path_key(r)
+                    if len(pk) > 0:
+                        push(cs.hoist_ok, kn + "|" + pk)
                 return ast.Index(l, [r, ast.Name(l, kn)])
             return ast.Index(l, [r, k[1]])
         ast.Field(l, k, f):
@@ -370,6 +375,8 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
             rc, rt := _ex(&cs, k[0])
             ic, it := _ex(&cs, k[1])
             if rt == "string" or rt == "bytes":
+                if _in_range(&cs, k[0], k[1]):
+                    return ("((tycho_int)(unsigned char)tycho_str_data(" + rc + ")[" + ic + "])", "int")
                 return ("tycho_str_get(" + rc + ", " + ic + ")", "int")
             if _is_soa(rt):
                 return (_spfx(&cs, rt) + "_get(&(" + rc + "), " + ic + ")", _selem(&cs, rt))
@@ -1779,14 +1786,20 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
                 return ("tycho_str_concat" + str(k + 1) + "(" + cs.arena + ", " +
                     a[len(pre):len(a) - 1] + ", " + b + ")", at)
         return ("tycho_str_concat(" + cs.arena + ", " + a + ", " + b + ")", at)
-    if op == "/" and at == "int" and bt == "int":
-        return ("tycho_idiv(" + a + ", " + b + ")", "int")
-    if op == "%" and at == "int" and bt == "int":
+    if (op == "/" or op == "%") and at == "int" and bt == "int":
+        dl := _nonneg_lit(eb)
+        if dl > 0:
+            return ("((" + a + ") " + op + " " + str(dl) + "LL)", "int")
+        if op == "/":
+            return ("tycho_idiv(" + a + ", " + b + ")", "int")
         return ("tycho_imod(" + a + ", " + b + ")", "int")
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%":
         rt := _num2(at, bt)
         a, b = _widen(a, at, b, bt)
         if (op == "/" or op == "%") and (_is_sint(rt) or _is_uint(rt)):
+            dl := _nonneg_lit(eb)
+            if dl > 0:
+                return ("(" + _cty(&cs, rt) + ")((" + a + ") " + op + " (" + _cty(&cs, rt) + ")" + str(dl) + "LL)", rt)
             f := "tycho_idiv"
             if op == "%":
                 f = "tycho_imod"
@@ -1804,9 +1817,20 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
     if op == "<<" or op == ">>":
         # A count >= the operand's width is 0 and a negative one aborts, neither
         # of which C gives -- runtime/tycho_rt.c:380 onwards owns both.
+        # For compile-time constant shift counts in [0, width), emit direct C shifts.
         st := "int"
         if _is_sized(at):
             st = at
+        sh_lit := _nonneg_lit(eb)
+        if sh_lit >= 0:
+            if st == "u32" and sh_lit < 32:
+                return ("((unsigned int)((" + a + ") " + op + " " + str(sh_lit) + "))", st)
+            if st == "u64" and sh_lit < 64:
+                return ("((unsigned long long)((" + a + ") " + op + " " + str(sh_lit) + "))", st)
+            if st == "int" and sh_lit < 64:
+                if op == "<<":
+                    return ("((tycho_int)((uint64_t)(" + a + ") << " + str(sh_lit) + "))", "int")
+                return ("((" + a + ") >> " + str(sh_lit) + ")", "int")
         unsigned_count := "0"
         if _is_uint(bt):
             unsigned_count = "1"
