@@ -83,7 +83,7 @@ SHIMS=$(./tychoc "$T/h.ty" --print-shims 2>/dev/null | tr '\n' ' ')
 # NOT split it and the link fails with "cannot find <all of them as one name>".
 # shellcheck disable=SC2086
 cc -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 \
-   -o "$T/fz" "$T/h.c" $SHIMS -lz -lm -lpthread 2>"$T/cc.log" || {
+   -o "$T/fz" "$T/h.c" $SHIMS -lm -lpthread 2>"$T/cc.log" || {
     echo "fuzz-shims: SKIPPED (cannot link the sanitized harness)"; head -3 "$T/cc.log"; exit 0; }
 
 python3 - "$T" "$N" <<'PY'

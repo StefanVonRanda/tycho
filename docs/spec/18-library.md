@@ -475,29 +475,28 @@ auth failure), Ed25519 (`ed25519_pubkey`/`sign`/`verify`), X25519
 converts). Bound to OpenSSL rather than
 reimplemented because real crypto must be constant-time and audited.
 
-### 33.3 `compress` — zlib
+### 33.3 `compress`
 
-gzip (RFC 1952) compression over **zlib** (`deps` → `zlib`). `compress(data) ->
-bytes` (gzip-compress), `decompress(data) -> Result(bytes, ZErr)` (inflate a
-gzip *or* zlib stream), plus `raw_compress(data) -> bytes` and
-`raw_decompress(data) -> Result(bytes, ZErr)` for a headerless deflate stream.
+Pure-Tycho RFC 1951 DEFLATE, RFC 1952 gzip, and RFC 1950 zlib codecs (no `zlib`
+dependency), alongside optional runtime-loaded bzip2 and vendored legacy codecs.
+`compress(data) -> bytes` (gzip-compress), `decompress(data) -> Result(bytes, ZErr)`
+(inflate a gzip *or* zlib stream, including concatenated gzip members), plus
+`raw_compress(data) -> bytes` and `raw_decompress(data) -> Result(bytes, ZErr)`
+for a headerless deflate stream.
 `ZErr` has four causes: `Corrupt` (the bytes are not a valid stream), `Truncated`
-(the stream ends early), `Failed` (zlib could not complete, e.g. out of memory)
+(the stream ends early), `Failed` (could not complete)
 and `TooBig` (the decompressed output exceeds the limit). The default output
-limit is 1 GiB, or the zlib `uInt` limit when lower. **An `Ok` of length 0 is a
+limit is 1 GiB. **An `Ok` of length 0 is a
 real empty payload and is distinct from every failure** — a decompressor must
 not signal failure by returning empty bytes, or a corrupt container member reads
 as a legitimate zero-byte file. On a raw deflate
 stream `Truncated` also covers "not a deflate stream at all", since a headerless
 stream carries no wrapper or checksum to tell those apart. Binary-safe
-(`bytes`, interior NUL preserved). **`compress` is byte-deterministic**: for a
-given zlib build it is a pure function of its input, so the same bytes in give
-byte-identical bytes out across processes, wall-clock times, locales and time
-zones. Concretely, RFC 1952's MTIME header field is **zero** — an implementation
-must not fill it from the clock or from a source file's mtime, the way `gzip(1)`
-does (`tools/tycho-ar`'s reproducible archives rest on this). The compressed *length* is a
-zlib tuning detail and is not fixed by this spec. Source
-`corelib/compress/compress.ty`, `corelib/compress/deps`.
+(`bytes`, interior NUL preserved). **`compress` is byte-deterministic**: it is a
+pure function of its input, so the same bytes in give byte-identical bytes out
+across processes, wall-clock times, locales and time zones. Concretely, RFC
+1952's MTIME header field is **zero** (`tools/tycho-ar`'s reproducible archives
+rest on this). Source `corelib/compress/compress.ty`, `corelib/compress/deflate.ty`.
 
 ### 33.4 `image` — libpng
 

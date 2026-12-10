@@ -38,13 +38,15 @@ fn main():
         Err(e): println("unreadable")
 TY
 
-"$TYCHOC" "$T/m.ty" --emit-c -o "$T/g" >"$T/emit.log" 2>&1 || {
-    echo "zip-ceiling: FAIL -- could not emit C" >&2; tail -3 "$T/emit.log" >&2; exit 1; }
-# $SH unquoted on purpose: it is a LIST of shim paths and this runs under /bin/sh.
-SH=$("$TYCHOC" "$T/m.ty" --print-shims 2>/dev/null | tr '\n' ' ')
-cc -O2 -o "$T/dflt" "$T/g.c" $SH -lz -lm -lpthread 2>"$T/c1.log" || {
+"$TYCHOC" "$T/m.ty" -o "$T/dflt" >"$T/c1.log" 2>&1 || {
     echo "zip-ceiling: FAIL -- default build" >&2; tail -3 "$T/c1.log" >&2; exit 1; }
-cc -O2 -DZD_MAX_OUT=65536 -o "$T/tiny" "$T/g.c" $SH -lz -lm -lpthread 2>"$T/c2.log" || {
+cp -R corelib "$T/corelib-tiny"
+sed 's/const _DEFLATE_MAX_OUT = 1073741824/const _DEFLATE_MAX_OUT = 65536/' \
+    "$T/corelib-tiny/compress/deflate.ty" > "$T/deflate.patched" \
+    && mv "$T/deflate.patched" "$T/corelib-tiny/compress/deflate.ty"
+grep -q 'const _DEFLATE_MAX_OUT = 65536' "$T/corelib-tiny/compress/deflate.ty" || {
+    echo "zip-ceiling: FAIL -- ceiling patch did not apply" >&2; exit 1; }
+TYCHO_CORELIB="$T/corelib-tiny" "$TYCHOC" "$T/m.ty" -o "$T/tiny" >"$T/c2.log" 2>&1 || {
     echo "zip-ceiling: FAIL -- forced-ceiling build" >&2; tail -3 "$T/c2.log" >&2; exit 1; }
 
 r_dflt=$("$T/dflt" "$T/real.zip" hello.txt 2>&1 || true)

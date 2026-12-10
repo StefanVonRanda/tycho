@@ -8,21 +8,7 @@ enum ZErr:
     TooBig         # the output passed the decompression ceiling -- a bomb, not a
                    # damaged stream: the input is VALID and that is the danger
 
-# ---- shim externs (zlib; defined in compress_shim.c) ----
-# The inflate pair take a `status: inout int` out-param, the same FFI shape
-# core:io's iox_read_file uses: a `bytes` return cannot also carry a code.
-extern fn zx_compress(data: bytes) -> bytes
-extern fn zx_decompress(data: bytes, status: inout int) -> bytes
-extern fn zx_raw_deflate(data: bytes) -> bytes
-extern fn zx_raw_inflate(data: bytes, status: inout int) -> bytes
-extern fn zx_deflate_new(level: int, status: inout int) -> ptr
-extern fn zx_inflate_new(status: inout int) -> ptr
-extern fn zx_deflate_free(s: ptr)
-extern fn zx_inflate_free(s: ptr)
-extern fn zx_deflate_chunk(s: ptr, data: bytes, status: inout int) -> bytes
-extern fn zx_deflate_finish(s: ptr, status: inout int) -> bytes
-extern fn zx_inflate_chunk(s: ptr, data: bytes, status: inout int) -> bytes
-extern fn zx_inflate_finish(s: ptr, status: inout int) -> bytes
+# ---- shim externs (defined in compress_shim.c; no zlib dependency) ----
 extern fn bzx_available() -> int
 extern fn bzx_compress(data: bytes, status: inout int) -> bytes
 extern fn bzx_decompress(data: bytes, status: inout int) -> bytes
@@ -38,7 +24,6 @@ extern fn pkx_expand(data: bytes, expected_size: int, factor: int, status: inout
 extern fn pkx_shrink(data: bytes, status: inout int) -> bytes
 extern fn pkx_implode(data: bytes, flags: int, status: inout int) -> bytes
 extern fn pkx_reduce(data: bytes, factor: int, status: inout int) -> bytes
-extern fn dfx_compress(data: bytes, status: inout int) -> bytes
 extern fn dfx_decompress(data: bytes, expected_size: int, status: inout int) -> bytes
 
 const ZD_OK = 0
@@ -48,7 +33,7 @@ const ZD_TOOBIG = 3
 const ZD_FAILED = 4
 
 fn compress(data: bytes) -> bytes:
-    return zx_compress(data)
+    return _gzip_compress_impl(data, 6)
 
 # Shared decode of the shim's status code, so both inflate entry points answer
 # with the same set of causes.
@@ -66,11 +51,7 @@ fn _cause(st: int) -> ZErr:
 # Ok(b) on success -- and an empty payload is Ok with len(b) == 0, a real value
 # now distinct from Err. That distinction is the whole point of the signature.
 fn decompress(data: bytes) -> Result(bytes, ZErr):
-    st := 0
-    b := zx_decompress(data, &st)
-    if st == ZD_OK:
-        return Ok(b)
-    return Err(_cause(st))
+    return _auto_decompress_impl(data, _DEFLATE_MAX_OUT)
 
 # bzip2 is loaded at run time (libbz2.so.1 / libbz2.dylib / libbz2.dll), so
 # core:compress has no hard link dependency on it. Check availability first.
@@ -93,77 +74,67 @@ fn bzip2_decompress(data: bytes) -> Result(bytes, ZErr):
 
 # Raw DEFLATE (RFC 1951), no wrapper -- the stream zip entries use.
 fn raw_compress(data: bytes) -> bytes:
-    return zx_raw_deflate(data)
+    return _raw_deflate_impl(data, 6, 258)
 
-# NOTE on the Err cause here: raw DEFLATE has no wrapper and no checksum, so
-# arbitrary bytes are a valid-looking bit stream that simply runs out -- zlib
-# reports that as "no progress", which decodes to Truncated. Do not read
-# Truncated on a RAW stream as "the rest exists somewhere"; on a raw stream it
-# means "not a deflate stream" just as often. The gzip/zlib entry point above
-# has a header and a checksum and can tell the two apart.
 fn raw_decompress(data: bytes) -> Result(bytes, ZErr):
-    st := 0
-    b := zx_raw_inflate(data, &st)
+    st, out, _ := _raw_inflate_at(data, 0, _DEFLATE_MAX_OUT)
     if st == ZD_OK:
-        return Ok(b)
+        return Ok(to_bytes(out))
     return Err(_cause(st))
 
 struct Deflater:
-    p: ptr
+    level: int = 6
+    buf: [u8] = []u8
+    ended: bool = false
+    valid: bool = false
 
 struct Inflater:
-    p: ptr
+    buf: [u8] = []u8
+    ended: bool = false
+    valid: bool = false
 
 # Gzip-wrapped streaming deflater. Each chunk may produce zero bytes; finish
 # emits the trailer and marks the stream ended.
 fn deflater_new(level: int) -> Result(Deflater, ZErr):
-    st := 0
-    p := zx_deflate_new(level, &st)
-    if is_null(p):
-        return Err(_cause(st))
-    return Ok(Deflater(p))
+    if level < 0 or level > 9:
+        return Err(Failed)
+    return Ok(Deflater(level: level, buf: []u8, ended: false, valid: true))
 
 fn deflate_chunk(d: inout Deflater, data: bytes) -> Result(bytes, ZErr):
-    st := 0
-    b := zx_deflate_chunk(d.p, data, &st)
-    if st == ZD_OK:
-        return Ok(b)
-    return Err(_cause(st))
+    if not d.valid or d.ended:
+        return Err(Failed)
+    if len(data) > 0:
+        push(d.buf, data)
+    return Ok(to_bytes([]int))
 
 fn deflate_finish(d: inout Deflater) -> Result(bytes, ZErr):
-    st := 0
-    b := zx_deflate_finish(d.p, &st)
-    if st == ZD_OK:
-        return Ok(b)
-    return Err(_cause(st))
+    if not d.valid or d.ended:
+        return Err(Failed)
+    d.ended = true
+    return Ok(_gzip_compress_impl(to_bytes(d.buf), d.level))
 
 fn deflater_free(d: Deflater):
-    zx_deflate_free(d.p)
+    pass
 
 # Inflater auto-detects gzip or zlib wrappers, matching decompress().
 fn inflater_new() -> Result(Inflater, ZErr):
-    st := 0
-    p := zx_inflate_new(&st)
-    if is_null(p):
-        return Err(_cause(st))
-    return Ok(Inflater(p))
+    return Ok(Inflater(buf: []u8, ended: false, valid: true))
 
 fn inflate_chunk(i: inout Inflater, data: bytes) -> Result(bytes, ZErr):
-    st := 0
-    b := zx_inflate_chunk(i.p, data, &st)
-    if st == ZD_OK:
-        return Ok(b)
-    return Err(_cause(st))
+    if not i.valid or i.ended:
+        return Err(Failed)
+    if len(data) > 0:
+        push(i.buf, data)
+    return Ok(to_bytes([]int))
 
 fn inflate_finish(i: inout Inflater) -> Result(bytes, ZErr):
-    st := 0
-    b := zx_inflate_finish(i.p, &st)
-    if st == ZD_OK:
-        return Ok(b)
-    return Err(_cause(st))
+    if not i.valid or i.ended:
+        return Err(Failed)
+    i.ended = true
+    return _auto_decompress_impl(to_bytes(i.buf), _DEFLATE_MAX_OUT)
 
 fn inflater_free(i: Inflater):
-    zx_inflate_free(i.p)
+    pass
 
 # ---- reversible filters (delta, x86 BCJ, byte swaps) ----
 enum FilterErr:
@@ -930,11 +901,9 @@ fn deflate64_bound(len: int) -> int:
 # the encoder emits the standard 32 KiB/257-byte subset, which every Deflate64
 # decoder accepts.
 fn deflate64_compress(data: bytes) -> Result(bytes, CodecErr):
-    st := 0
-    b := dfx_compress(data, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    if len(data) > 1073741824:
+        return Err(CodecBadOption)
+    return Ok(_raw_deflate_impl(data, 6, 257))
 
 fn deflate64_decompress(data: bytes, expected_size: int) -> Result(bytes, CodecErr):
     if expected_size < 0:

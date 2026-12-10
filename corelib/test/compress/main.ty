@@ -74,7 +74,7 @@ fn main():
     println("raw_corrupt=" + zwhy(compress.raw_decompress(to_bytes("junk"))))
 
     # ---- streaming gzip ----
-    df := compress.Deflater(null)
+    df := compress.Deflater()
     match compress.deflater_new(6):
         Ok(v): df = v
         Err(_): pass
@@ -89,7 +89,7 @@ fn main():
         Err(_): println("def roundtrip=false")
     compress.deflater_free(df)
 
-    inf := compress.Inflater(null)
+    inf := compress.Inflater()
     match compress.inflater_new():
         Ok(v): inf = v
         Err(_): pass

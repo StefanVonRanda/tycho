@@ -1,4 +1,4 @@
-# Example: core:compress -- zlib (de)compression of byte buffers.
+# Example: core:compress -- pure-Tycho gzip/DEFLATE compression of byte buffers.
 package main
 import "core:compress"
 

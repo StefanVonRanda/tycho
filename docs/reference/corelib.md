@@ -1159,7 +1159,7 @@ example `corelib/tls/deps` is `openssl`.
 
 The `deps`-backed modules are `crypto` (libcrypto), `gfx` (sdl3),
 `gfxgpu` (sdl3, sdl3-shadercross), `sqlite` (sqlite3), `x509` (openssl), all documented
-above, and `compress`, `xz`, `image` and `tls` below. (`net`, `nbio` and `signal`
+above, and `xz`, `image` and `tls` below. (`net`, `nbio` and `signal`
 carry a `deps` file only for a Windows link flag.)
 
 - **`lz4`** — a pure LZ4 block codec, no external library and no `deps`. `compress(src)` is
@@ -1167,7 +1167,8 @@ carry a `deps` file only for a Windows link flag.)
   size because a block does not carry it, and `compress_bound(n)` is the safe
   output bound. Errors are `Truncated`, `BadOffset`, `OutputTooSmall` and
   `BadSize`. Frames and checksums are not implemented.
-- **`compress`** — gzip (RFC 1952) compress/decompress over **zlib** (`deps: zlib`).
+- **`compress`** — pure-Tycho RFC 1951 DEFLATE, RFC 1952 gzip, and RFC 1950 zlib
+  (no `zlib` dependency).
   Streaming: `deflater_new(level)`/`deflate_chunk`/`deflate_finish`/`deflater_free`
   and `inflater_new`/`inflate_chunk`/`inflate_finish`/`inflater_free`; chunks may
   produce empty bytes, and the inflater auto-detects gzip or zlib wrappers.
@@ -1177,12 +1178,10 @@ carry a `deps` file only for a Windows link flag.)
   **`Ok` with length 0 is a real empty payload**, distinct from every failure. On a RAW
   deflate stream `Truncated` also covers "not a deflate stream": there is no wrapper or
   checksum to tell those apart.
-  **`compress` is byte-deterministic** and callers may rely on it: for one zlib build
-  it is a pure function of its input — same bytes in, byte-identical bytes out. The
-  compressed *length* is a zlib tuning detail — it is not stable across zlib versions.
+  **`compress` is byte-deterministic** and callers may rely on it:
+  it is a pure function of its input — same bytes in, byte-identical bytes out.
   `raw_compress(data)` is the same deflate without the gzip framing, for callers that
-  supply their own container. Each decompression is capped at 1 GiB (or the zlib `uInt`
-  limit when lower).
+  supply their own container. Each decompression is capped at 1 GiB.
   **bzip2** is loaded at run time (`libbz2.so.1`, `libbz2.dylib`, `libbz2.dll`);
   `bzip2_available()` reports whether it loaded, and `bzip2_compress(data)` /
   `bzip2_decompress(data)` return `Result(bytes, ZErr)`. There is no hard link
@@ -1209,10 +1208,10 @@ carry a `deps` file only for a Windows link flag.)
   `CodecErr` is `CodecInvalidProps`, `CodecBadOption`, `CodecCorrupt`,
   `CodecTruncated`, `CodecTooBig` or `CodecFailed`.
   **Deflate64** (ZIP method 9) is a raw stream codec:
-  `deflate64_decompress(data, expected_size)` uses zlib's `infback9` decoder
+  `deflate64_decompress(data, expected_size)` uses the vendored `infback9` decoder
   and accepts the full 64 KiB window and extended length/distance codes;
-  `deflate64_compress(data)` emits a valid Deflate64 stream through zlib's
-  raw-deflate path and verifies it with the same decoder. The encoder uses the
+  `deflate64_compress(data)` emits a valid Deflate64 stream through the pure-Tycho
+  raw-deflate encoder capped at 257-byte matches. The encoder uses the
   standard 32 KiB/257-byte subset, so it does not exercise the extended 64 KiB
   window. `deflate64_bound(len)` is a conservative output bound.
   **shoco** short-string compression: `shoco_compress(data)` and

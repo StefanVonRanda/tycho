@@ -263,19 +263,16 @@ fn main():
                 Err(e): println("refused")
         Err(e): println("unreadable")
 TY
-    if "$TYCHOC" "$bd/m.ty" --emit-c -o "$bd/g" >"$bd/emit.log" 2>&1; then
-        SH=$("$TYCHOC" "$bd/m.ty" --print-shims 2>/dev/null | tr '
-' ' ')
-        # $SH unquoted on purpose: it is a LIST of shim paths. This lane runs under
-        # /bin/sh, which word-splits it; zsh would not, and that cost a debug round.
-        if cc -O2 -o "$bd/dflt" "$bd/g.c" $SH -lz -lm -lpthread 2>/dev/null         && cc -O2 -DZD_MAX_OUT=65536 -o "$bd/tiny" "$bd/g.c" $SH -lz -lm -lpthread 2>/dev/null; then
-            got_d=$("$bd/dflt" "$bd/small.gz" 2>&1)
-            got_t=$("$bd/tiny" "$bd/small.gz" 2>&1)
-            [ "$got_d" = "out 300000" ] || bad "bomb: under the 1 GiB ceiling a 300 KB expansion should pass, got '$got_d'"
-            [ "$got_t" = "refused" ]    || bad "bomb: with the ceiling forced to 64 KiB the SAME input should be refused, got '$got_t' -- the ceiling does not fire"
-        else
-            echo "      skip bomb leg (cc could not link the probe)"
-        fi
+    cp -R corelib "$bd/corelib-tiny"
+    sed 's/const _DEFLATE_MAX_OUT = 1073741824/const _DEFLATE_MAX_OUT = 65536/' \
+        "$bd/corelib-tiny/compress/deflate.ty" > "$bd/deflate.patched" \
+        && mv "$bd/deflate.patched" "$bd/corelib-tiny/compress/deflate.ty"
+    if "$TYCHOC" "$bd/m.ty" -o "$bd/dflt" >"$bd/emit.log" 2>&1 && \
+       TYCHO_CORELIB="$bd/corelib-tiny" "$TYCHOC" "$bd/m.ty" -o "$bd/tiny" >>"$bd/emit.log" 2>&1; then
+        got_d=$("$bd/dflt" "$bd/small.gz" 2>&1)
+        got_t=$("$bd/tiny" "$bd/small.gz" 2>&1)
+        [ "$got_d" = "out 300000" ] || bad "bomb: under the 1 GiB ceiling a 300 KB expansion should pass, got '$got_d'"
+        [ "$got_t" = "refused" ]    || bad "bomb: with the ceiling forced to 64 KiB the SAME input should be refused, got '$got_t' -- the ceiling does not fire"
     else
         bad "bomb: the probe does not compile"
     fi
