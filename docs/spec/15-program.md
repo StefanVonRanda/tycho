@@ -347,7 +347,7 @@ A package MAY carry C-backed machinery that is built and linked automatically
 when the package is imported:
 
 - **Companion shim.** A co-located `<pkg>/<pkg>_shim.c` is auto-added to the
-  link line as a compiled companion source, so a C-backed corelib package (e.g. `core:regex` over `<regex.h>`) is turnkey with
+  link line as a compiled companion source, so a C-backed corelib package (e.g. `core:os` or `core:net`) is turnkey with
   no manual `--shim`. One shim per package; it is deduplicated.
 - **`deps` file (pkg-config).** The package's sibling
   `<pkg>/deps` file is read: each line names a **pkg-config** package (blank

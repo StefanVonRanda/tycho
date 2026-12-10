@@ -1,6 +1,4 @@
-# Example: core:regex -- POSIX extended regular expressions (a C shim over libc's
-# <regex.h>; no external dependency). A compiled pattern is a C-owned handle, so
-# release it when done.
+# Example: core:regex -- pure-Tycho POSIX extended regular expressions.
 package main
 import "core:regex"
 

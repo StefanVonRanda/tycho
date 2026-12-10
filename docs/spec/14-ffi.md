@@ -133,8 +133,7 @@ from `to_str` over a constructed `bytes`, or from C.
 **A package built on this boundary does not inherit the exemption.** "Documented,
 not enforced" is a statement about the ABI, not about a library whose answer is a
 yes/no about untrusted bytes: such a caller must cross as `bytes`, or refuse the
-input by name. `core:regex` does the first — the subject crosses as
-`(pointer, length)` and `REG_STARTEND` bounds the match by it. `core:io`, `core:net` and `core:os` do the
+input by name. `core:io`, `core:net` and `core:os` do the
 second, since a path, a host and a command line have no length-bearing syscall to
 cross by: each checks the argument before anything is attempted
 and refuses — `Err(BadPath)` / `Err(BadAddr)` where

@@ -67,12 +67,12 @@ The surviving behavioural gaps are listed in [SECURITY.md](../../SECURITY.md).
 - The `deps` mechanism has a `_WIN32:` section (`compiler/driver/driver.ty`):
   raw linker flags for Windows builds, appended verbatim, never pkg-config'd,
   never listed by `--print-deps`, skipped by a non-Windows compiler. It is what
-  links `core:net` (`-lws2_32`) and `core:regex` (`-lpcre2-posix`).
+  links `core:net` (`-lws2_32`).
 - `core:io`: `getline`/`pread`/`pwrite` shims. Windows `fopen`/`open` of a
   directory fails with `EACCES`, not `EISDIR`, so the error classifier
   re-checks by `stat`; directory removal dispatches `_rmdir`; touching a
   directory's mtime uses `FILE_FLAG_BACKUP_SEMANTICS` + `SetFileTime`.
-- `core:regex`: `<pcre2posix.h>` under `_WIN32`, a POSIX-signature drop-in.
+- `core:regex`: pure Tycho Thompson NFA / PikeVM (no C shim or Windows dep).
 - `core:signal`: `SetConsoleCtrlHandler` + `shutdown`/`closesocket` on the
   listener. Whether it wakes a blocked `accept` is Windows-version dependent;
   the flag is set either way.

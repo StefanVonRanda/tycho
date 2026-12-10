@@ -128,7 +128,7 @@ fn _translate(pattern: string) -> Result(string, TmErr):
         return Err(BadPattern)
     return Ok(out)
 
-fn _compile(pattern: string) -> Result(ptr, TmErr):
+fn _compile(pattern: string) -> Result(regex.Regex, TmErr):
     match _translate(pattern):
         Ok(p):
             re := regex.compile(p)
@@ -212,7 +212,7 @@ fn gmatch(s: string, pattern: string) -> [string]:
             pass
     return out
 
-fn _expand(re: ptr, sub: string, a: int, b: int, replacement: string) -> string:
+fn _expand(re: regex.Regex, sub: string, a: int, b: int, replacement: string) -> string:
     out := ""
     i := 0
     for i < len(replacement):

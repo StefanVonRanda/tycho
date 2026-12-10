@@ -1,97 +1,828 @@
-# corelib: POSIX extended regular expressions (ERE), via a C shim over <regex.h>.
-# Import with `import "core:regex"`. The shim (regex_shim.c) is auto-compiled and
-# linked -- no --shim needed. POSIX regex is in libc, so no external library.
-#
-#     re := regex.compile("[0-9]+")
-#     if regex.ok(re):
-#         hit := regex.is_match(re, line)
-#         m   := regex.matched(re, line)     # the first matched substring
-#         regex.release(re)                     # the handle is C-malloc'd, not arena-managed
-#
-# Capture groups (parenthesized subexpressions) of the first match are available
-# by index -- group 0 is the whole match, 1.. each `(...)`:
-#
-#     d := regex.compile("([0-9]+)/([A-Za-z]+)/([0-9]+)")
-#     regex.group(d, "10/Oct/2000", 2)         # "Oct"   (or "" if it didn't match)
-#     regex.groups(d, "10/Oct/2000")           # ["10/Oct/2000", "10", "Oct", "2000"]
-#
-# A compiled pattern is an opaque handle (ptr); tycho never dereferences it. It is
-# C-owned, so FREE it with regex.release() when done (FFI memory is not in an arena).
-#
-# Interior NULs: a subject is matched IN FULL, NUL bytes included -- the length
-# crosses the FFI alongside the pointer, so a payload behind a NUL cannot slip
-# past a check. A pattern holding a NUL is refused (ok() is false) instead of
-# being compiled down to its prefix.
+# Pure-Tycho POSIX extended regular expressions (ERE) via Thompson NFA / PikeVM.
 package regex
 
-# Every subject crosses as (pointer, len) so an interior NUL is matched as an
-# ordinary byte instead of ending the subject -- see the shim's rx_exec.
-extern fn rx_compile(pattern: string, n: int) -> ptr  # compile POSIX ERE; null handle on a bad pattern
-extern fn rx_is_match(re: ptr, s: string, n: int) -> int  # 1 if `re` matches anywhere in s, else 0
-extern fn rx_find(re: ptr, s: string, n: int) -> int      # byte offset of the first match, or -1
-extern fn rx_find_end(re: ptr, s: string, n: int) -> int  # one-past-end offset of the first match, or -1
-extern fn rx_ngroups(re: ptr) -> int              # number of capturing groups in the pattern
-extern fn rx_group_start(re: ptr, s: string, slen: int, n: int) -> int  # group n start (0=whole), or -1
-extern fn rx_group_end(re: ptr, s: string, slen: int, n: int) -> int    # group n end (one past), or -1
-extern fn rx_free(re: ptr)
+struct Inst:
+    op: int
+    a: int
+    b: int
 
-# A NUL-bearing PATTERN is rejected (null handle): regcomp has no length-bearing
-# form, so it would compile only the prefix -- a looser regex than was written.
-fn compile(pattern: string) -> ptr:               # compile an extended regex; check ok()/is_null
-    return rx_compile(pattern, len(pattern))
+struct CharClass:
+    w0: u64
+    w1: u64
+    w2: u64
+    w3: u64
 
-fn ok(re: ptr) -> bool:                            # did compile() succeed?
-    return is_null(re) == false
+struct Regex:
+    valid: bool
+    ngroups: int
+    insts: [Inst]
+    classes: [CharClass]
 
-fn is_match(re: ptr, s: string) -> bool:
-    return rx_is_match(re, s, len(s)) == 1
+struct _Node:
+    kind: int
+    a: int
+    b: int
+    c: int
 
-fn find(re: ptr, s: string) -> int:                # first match start offset, or -1
-    return rx_find(re, s, len(s))
+struct _Parser:
+    pat: string
+    pos: int
+    ngroups: int
+    nodes: [_Node]
+    classes: [CharClass]
+    err: bool
 
-fn find_end(re: ptr, s: string) -> int:            # first match end offset (one past), or -1
-    return rx_find_end(re, s, len(s))
+fn _invalid() -> Regex:
+    return Regex(valid: false, ngroups: 0, insts: []Inst, classes: []CharClass)
 
-fn matched(re: ptr, s: string) -> string:          # the first matched substring, or "" if no match
-    a := rx_find(re, s, len(s))
-    if a < 0:
-        return ""
-    return substr(s, a, rx_find_end(re, s, len(s)))
+fn _cc_add(cc: inout CharClass, b: int):
+    if b < 0 or b > 255:
+        return
+    if b < 64:
+        cc.w0 = cc.w0 | (to_u64(1) << b)
+    elif b < 128:
+        cc.w1 = cc.w1 | (to_u64(1) << (b - 64))
+    elif b < 192:
+        cc.w2 = cc.w2 | (to_u64(1) << (b - 128))
+    else:
+        cc.w3 = cc.w3 | (to_u64(1) << (b - 192))
 
-# ---- capture groups (the first match) ---------------------------------------
-# Number of capturing groups (parenthesized subexpressions) in the pattern; 0 if
-# none or the handle is null. Group 0 is always the whole match (not counted).
-fn ngroups(re: ptr) -> int:
-    return rx_ngroups(re)
+fn _cc_add_range(cc: inout CharClass, lo: int, hi: int):
+    c := lo
+    for c <= hi:
+        _cc_add(&cc, c)
+        c += 1
 
-# Start / end byte offset of capture group `n` (0 = the whole match) in the first
-# match, or -1 if there is no match or the group did not participate.
-fn group_start(re: ptr, s: string, n: int) -> int:
-    return rx_group_start(re, s, len(s), n)
+fn _cc_has(cc: CharClass, b: int) -> bool:
+    if b < 64:
+        return ((cc.w0 >> b) & to_u64(1)) != 0
+    if b < 128:
+        return ((cc.w1 >> (b - 64)) & to_u64(1)) != 0
+    if b < 192:
+        return ((cc.w2 >> (b - 128)) & to_u64(1)) != 0
+    return ((cc.w3 >> (b - 192)) & to_u64(1)) != 0
 
-fn group_end(re: ptr, s: string, n: int) -> int:
-    return rx_group_end(re, s, len(s), n)
+fn _cc_add_posix(cc: inout CharClass, name: string) -> bool:
+    if name == "digit":
+        _cc_add_range(&cc, 48, 57)
+        return true
+    if name == "lower":
+        _cc_add_range(&cc, 97, 122)
+        return true
+    if name == "upper":
+        _cc_add_range(&cc, 65, 90)
+        return true
+    if name == "alpha":
+        _cc_add_range(&cc, 65, 90)
+        _cc_add_range(&cc, 97, 122)
+        return true
+    if name == "alnum":
+        _cc_add_range(&cc, 48, 57)
+        _cc_add_range(&cc, 65, 90)
+        _cc_add_range(&cc, 97, 122)
+        return true
+    if name == "xdigit":
+        _cc_add_range(&cc, 48, 57)
+        _cc_add_range(&cc, 65, 70)
+        _cc_add_range(&cc, 97, 102)
+        return true
+    if name == "space":
+        _cc_add_range(&cc, 9, 13)
+        _cc_add(&cc, 32)
+        return true
+    if name == "blank":
+        _cc_add(&cc, 9)
+        _cc_add(&cc, 32)
+        return true
+    if name == "cntrl":
+        _cc_add_range(&cc, 0, 31)
+        _cc_add(&cc, 127)
+        return true
+    if name == "graph":
+        _cc_add_range(&cc, 33, 126)
+        return true
+    if name == "print":
+        _cc_add_range(&cc, 32, 126)
+        return true
+    if name == "punct":
+        _cc_add_range(&cc, 33, 47)
+        _cc_add_range(&cc, 58, 64)
+        _cc_add_range(&cc, 91, 96)
+        _cc_add_range(&cc, 123, 126)
+        return true
+    return false
 
-# The substring captured by group `n` (0 = the whole match) in the first match,
-# or "" if there is no match or the group did not participate.
-fn group(re: ptr, s: string, n: int) -> string:
-    a := rx_group_start(re, s, len(s), n)
-    if a < 0:
-        return ""
-    return substr(s, a, rx_group_end(re, s, len(s), n))
+fn _add_node(p: inout _Parser, kind: int, a: int, b: int, c: int) -> int:
+    idx := len(p.nodes)
+    push(p.nodes, _Node(kind: kind, a: a, b: b, c: c))
+    return idx
 
-# All groups of the first match: index 0 = the whole match, 1.. = each capturing
-# group ("" for one that did not participate). Empty if there is no match.
-fn groups(re: ptr, s: string) -> [string]:
-    out := []string
-    if rx_group_start(re, s, len(s), 0) < 0:       # no match at all
-        return out
-    n := rx_ngroups(re)
+fn _repeat_too_big(pat: string) -> bool:
+    product := 1
     i := 0
-    for i <= n:
-        push(out, group(re, s, i))
-        i = i + 1
+    n := len(pat)
+    for i < n:
+        if pat[i] == 92:
+            i += 2
+            continue
+        if pat[i] == 91:
+            j := i + 1
+            if j < n and pat[j] == 94:
+                j += 1
+            if j < n and pat[j] == 93:
+                j += 1
+            for j < n and pat[j] != 93:
+                if pat[j] == 91 and j + 1 < n and pat[j + 1] == 58:
+                    j += 2
+                    for j + 1 < n and not (pat[j] == 58 and pat[j + 1] == 93):
+                        j += 1
+                    j += 2
+                else:
+                    j += 1
+            i = j + 1
+            continue
+        if pat[i] != 123:
+            i += 1
+            continue
+        j := i + 1
+        hi := 0
+        digits := 0
+        for j < n and pat[j] >= 48 and pat[j] <= 57:
+            hi = hi * 10 + (pat[j] - 48)
+            j += 1
+            digits += 1
+            if hi > 100000:
+                return true
+        if j < n and pat[j] == 44:
+            j += 1
+            if j < n and pat[j] >= 48 and pat[j] <= 57:
+                hi = 0
+                digits = 0
+                for j < n and pat[j] >= 48 and pat[j] <= 57:
+                    hi = hi * 10 + (pat[j] - 48)
+                    j += 1
+                    digits += 1
+                    if hi > 100000:
+                        return true
+        if digits > 0:
+            mult := hi
+            if mult < 1:
+                mult = 1
+            product = product * mult
+            if product > 100000:
+                return true
+        i = j + 1
+    return false
+
+fn _parse_class(p: inout _Parser) -> int:
+    n := len(p.pat)
+    p.pos += 1
+    neg := false
+    if p.pos < n and p.pat[p.pos] == 94:
+        neg = true
+        p.pos += 1
+    cc := CharClass(w0: 0, w1: 0, w2: 0, w3: 0)
+    first := true
+    for p.pos < n:
+        ch := p.pat[p.pos]
+        if ch == 93 and not first:
+            p.pos += 1
+            if neg:
+                all := to_u64(0) - to_u64(1)
+                cc.w0 = cc.w0 ^ all
+                cc.w1 = cc.w1 ^ all
+                cc.w2 = cc.w2 ^ all
+                cc.w3 = cc.w3 ^ all
+            idx := len(p.classes)
+            push(p.classes, cc)
+            return _add_node(&p, 3, idx, 0, 0)
+        first = false
+        if ch == 91 and p.pos + 1 < n and p.pat[p.pos + 1] == 58:
+            k := p.pos + 2
+            found := -1
+            for k + 1 < n:
+                if p.pat[k] == 58 and p.pat[k + 1] == 93:
+                    found = k
+                    break
+                k += 1
+            if found < 0:
+                p.err = true
+                return 0
+            name := substr(p.pat, p.pos + 2, found)
+            if not _cc_add_posix(&cc, name):
+                p.err = true
+                return 0
+            p.pos = found + 2
+            continue
+        lo := ch
+        p.pos += 1
+        if p.pos + 1 < n and p.pat[p.pos] == 45 and p.pat[p.pos + 1] != 93:
+            p.pos += 1
+            if p.pat[p.pos] == 91 and p.pos + 1 < n and p.pat[p.pos + 1] == 58:
+                p.err = true
+                return 0
+            hi := p.pat[p.pos]
+            p.pos += 1
+            if lo > hi:
+                p.err = true
+                return 0
+            _cc_add_range(&cc, lo, hi)
+        else:
+            _cc_add(&cc, lo)
+    p.err = true
+    return 0
+
+fn _parse_atom(p: inout _Parser, depth: int) -> int:
+    ch := p.pat[p.pos]
+    if ch == 40:
+        if depth >= 256:
+            p.err = true
+            return 0
+        p.pos += 1
+        p.ngroups += 1
+        g := p.ngroups
+        inner := _parse_expr(&p, depth + 1)
+        if p.err or p.pos >= len(p.pat) or p.pat[p.pos] != 41:
+            p.err = true
+            return 0
+        p.pos += 1
+        return _add_node(&p, 9, inner, g, 0)
+    if ch == 91:
+        return _parse_class(&p)
+    if ch == 46:
+        p.pos += 1
+        return _add_node(&p, 2, 0, 0, 0)
+    if ch == 94:
+        p.pos += 1
+        return _add_node(&p, 4, 0, 0, 0)
+    if ch == 36:
+        p.pos += 1
+        return _add_node(&p, 5, 0, 0, 0)
+    if ch == 92:
+        p.pos += 1
+        if p.pos >= len(p.pat):
+            p.err = true
+            return 0
+        esc := p.pat[p.pos]
+        if esc >= 49 and esc <= 57:
+            p.err = true
+            return 0
+        p.pos += 1
+        return _add_node(&p, 1, esc, 0, 0)
+    if ch == 42 or ch == 43 or ch == 63:
+        p.err = true
+        return 0
+    p.pos += 1
+    return _add_node(&p, 1, ch, 0, 0)
+
+fn _parse_bound(p: inout _Parser) -> (int, int):
+    n := len(p.pat)
+    p.pos += 1
+    lo := 0
+    d1 := 0
+    for p.pos < n and p.pat[p.pos] >= 48 and p.pat[p.pos] <= 57:
+        lo = lo * 10 + (p.pat[p.pos] - 48)
+        p.pos += 1
+        d1 += 1
+        if lo > 100000:
+            p.err = true
+            return (0, 0)
+    if d1 == 0 or p.pos >= n:
+        p.err = true
+        return (0, 0)
+    if p.pat[p.pos] == 125:
+        p.pos += 1
+        return (lo, lo)
+    if p.pat[p.pos] != 44:
+        p.err = true
+        return (0, 0)
+    p.pos += 1
+    if p.pos < n and p.pat[p.pos] == 125:
+        p.pos += 1
+        return (lo, -1)
+    hi := 0
+    d2 := 0
+    for p.pos < n and p.pat[p.pos] >= 48 and p.pat[p.pos] <= 57:
+        hi = hi * 10 + (p.pat[p.pos] - 48)
+        p.pos += 1
+        d2 += 1
+        if hi > 100000:
+            p.err = true
+            return (0, 0)
+    if d2 == 0 or p.pos >= n or p.pat[p.pos] != 125 or hi < lo:
+        p.err = true
+        return (0, 0)
+    p.pos += 1
+    return (lo, hi)
+
+fn _parse_piece(p: inout _Parser, depth: int) -> int:
+    atom := _parse_atom(&p, depth)
+    if p.err or p.pos >= len(p.pat):
+        return atom
+    ch := p.pat[p.pos]
+    has_q := false
+    if ch == 42:
+        p.pos += 1
+        atom = _add_node(&p, 8, atom, 0, -1)
+        has_q = true
+    elif ch == 43:
+        p.pos += 1
+        atom = _add_node(&p, 8, atom, 1, -1)
+        has_q = true
+    elif ch == 63:
+        p.pos += 1
+        atom = _add_node(&p, 8, atom, 0, 1)
+        has_q = true
+    elif ch == 123:
+        lo, hi := _parse_bound(&p)
+        if p.err:
+            return 0
+        atom = _add_node(&p, 8, atom, lo, hi)
+        has_q = true
+    if has_q and p.pos < len(p.pat):
+        nx := p.pat[p.pos]
+        if nx == 42 or nx == 43 or nx == 63 or nx == 123:
+            p.err = true
+            return 0
+    return atom
+
+fn _parse_branch(p: inout _Parser, depth: int) -> int:
+    acc := -1
+    for not p.err and p.pos < len(p.pat):
+        ch := p.pat[p.pos]
+        if ch == 124 or ch == 41:
+            break
+        piece := _parse_piece(&p, depth)
+        if p.err:
+            return 0
+        if acc < 0:
+            acc = piece
+        else:
+            acc = _add_node(&p, 6, acc, piece, 0)
+    if acc < 0:
+        return _add_node(&p, 0, 0, 0, 0)
+    return acc
+
+fn _parse_expr(p: inout _Parser, depth: int) -> int:
+    left := _parse_branch(&p, depth)
+    for not p.err and p.pos < len(p.pat) and p.pat[p.pos] == 124:
+        p.pos += 1
+        right := _parse_branch(&p, depth)
+        if p.err:
+            return 0
+        left = _add_node(&p, 7, left, right, 0)
+    return left
+
+fn _est_insts(nodes: [_Node], idx: int, limit: int) -> int:
+    nd := nodes[idx]
+    if nd.kind == 0:
+        return 0
+    if nd.kind >= 1 and nd.kind <= 5:
+        return 1
+    if nd.kind == 6:
+        a := _est_insts(nodes, nd.a, limit)
+        if a > limit:
+            return limit + 1
+        b := _est_insts(nodes, nd.b, limit - a)
+        return a + b
+    if nd.kind == 7:
+        a := _est_insts(nodes, nd.a, limit)
+        if a > limit:
+            return limit + 1
+        b := _est_insts(nodes, nd.b, limit - a)
+        return 2 + a + b
+    if nd.kind == 9:
+        return 2 + _est_insts(nodes, nd.a, limit)
+    # kind == 8 (REP)
+    sub := _est_insts(nodes, nd.a, limit)
+    if sub > limit:
+        return limit + 1
+    lo := nd.b
+    hi := nd.c
+    if hi < 0:
+        if lo == 0:
+            return 2 + sub
+        if lo > 1 and sub > 0 and lo > (limit / sub) + 1:
+            return limit + 1
+        return lo * sub + 1
+    if hi == 0:
+        return 0
+    if sub + 1 > 0 and hi > (limit / (sub + 1)) + 1:
+        return limit + 1
+    return lo * sub + (hi - lo) * (1 + sub)
+
+fn _emit(nodes: [_Node], idx: int, insts: inout [Inst]):
+    nd := nodes[idx]
+    if nd.kind == 0:
+        return
+    if nd.kind == 1:
+        push(insts, Inst(op: 0, a: nd.a, b: 0))
+        return
+    if nd.kind == 2:
+        push(insts, Inst(op: 1, a: 0, b: 0))
+        return
+    if nd.kind == 3:
+        push(insts, Inst(op: 2, a: nd.a, b: 0))
+        return
+    if nd.kind == 4:
+        push(insts, Inst(op: 3, a: 0, b: 0))
+        return
+    if nd.kind == 5:
+        push(insts, Inst(op: 4, a: 0, b: 0))
+        return
+    if nd.kind == 6:
+        _emit(nodes, nd.a, &insts)
+        _emit(nodes, nd.b, &insts)
+        return
+    if nd.kind == 7:
+        sp := len(insts)
+        push(insts, Inst(op: 6, a: sp + 1, b: 0))
+        _emit(nodes, nd.a, &insts)
+        jp := len(insts)
+        push(insts, Inst(op: 5, a: 0, b: 0))
+        insts[sp].b = len(insts)
+        _emit(nodes, nd.b, &insts)
+        insts[jp].a = len(insts)
+        return
+    if nd.kind == 9:
+        push(insts, Inst(op: 7, a: nd.b * 2, b: 0))
+        _emit(nodes, nd.a, &insts)
+        push(insts, Inst(op: 7, a: nd.b * 2 + 1, b: 0))
+        return
+    # kind == 8 (REP)
+    lo := nd.b
+    hi := nd.c
+    if hi < 0:
+        if lo == 0:
+            sp := len(insts)
+            push(insts, Inst(op: 6, a: sp + 1, b: 0))
+            _emit(nodes, nd.a, &insts)
+            push(insts, Inst(op: 5, a: sp, b: 0))
+            insts[sp].b = len(insts)
+            return
+        k := 0
+        for k < lo - 1:
+            _emit(nodes, nd.a, &insts)
+            k += 1
+        start := len(insts)
+        _emit(nodes, nd.a, &insts)
+        push(insts, Inst(op: 6, a: start, b: len(insts) + 1))
+        return
+    k := 0
+    for k < lo:
+        _emit(nodes, nd.a, &insts)
+        k += 1
+    opt := hi - lo
+    k = 0
+    for k < opt:
+        sp := len(insts)
+        push(insts, Inst(op: 6, a: sp + 1, b: 0))
+        _emit(nodes, nd.a, &insts)
+        insts[sp].b = len(insts)
+        k += 1
+
+fn compile(pattern: string) -> Regex:
+    n := len(pattern)
+    for i := 0; i < n; i += 1:
+        if pattern[i] == 0:
+            return _invalid()
+    if _repeat_too_big(pattern):
+        return _invalid()
+    p := _Parser(pat: pattern, pos: 0, ngroups: 0, nodes: []_Node, classes: []CharClass, err: false)
+    root := _parse_expr(&p, 0)
+    if p.err or p.pos != n or p.ngroups > 1024:
+        return _invalid()
+    est := _est_insts(p.nodes, root, 131072)
+    if est > 131072:
+        return _invalid()
+    insts := []Inst
+    reserve(insts, est + 4)
+    push(insts, Inst(op: 7, a: 0, b: 0))
+    _emit(p.nodes, root, &insts)
+    push(insts, Inst(op: 7, a: 1, b: 0))
+    push(insts, Inst(op: 8, a: 0, b: 0))
+    return Regex(valid: true, ngroups: p.ngroups, insts: insts, classes: p.classes)
+
+fn ok(re: Regex) -> bool:
+    return re.valid
+
+fn _check_subject(s: string):
+    if len(s) > 4096:
+        eprintln("tycho: core:regex: subject exceeds the 4096-byte match limit")
+        exit(1)
+
+fn _byte_matches(re: Regex, inst: Inst, b: int) -> bool:
+    if inst.op == 0:
+        return inst.a == b
+    if inst.op == 1:
+        return true
+    if inst.op == 2:
+        return _cc_has(re.classes[inst.a], b)
+    return false
+
+fn _close_bool(re: Regex, start_pc: int, pos: int, slen: int, visited: inout [int], gen: int, cur: inout [int], stk: inout [int]):
+    stk = []int
+    push(stk, start_pc)
+    for len(stk) > 0:
+        pc := pop(stk)
+        if visited[pc] == gen:
+            continue
+        visited[pc] = gen
+        inst := re.insts[pc]
+        if inst.op == 5:
+            push(stk, inst.a)
+        elif inst.op == 6:
+            push(stk, inst.b)
+            push(stk, inst.a)
+        elif inst.op == 7:
+            push(stk, pc + 1)
+        elif inst.op == 3:
+            if pos == 0:
+                push(stk, pc + 1)
+        elif inst.op == 4:
+            if pos == slen:
+                push(stk, pc + 1)
+        else:
+            push(cur, pc)
+
+fn is_match(re: Regex, s: string) -> bool:
+    if not re.valid:
+        return false
+    _check_subject(s)
+    ninst := len(re.insts)
+    slen := len(s)
+    visited := []int
+    reserve(visited, ninst)
+    for i := 0; i < ninst; i += 1:
+        push(visited, 0)
+    pend := []int
+    cur := []int
+    stk := []int
+    gen := 0
+    for i := 0; i <= slen; i += 1:
+        gen += 1
+        cur = []int
+        for k := 0; k < len(pend); k += 1:
+            _close_bool(re, pend[k], i, slen, &visited, gen, &cur, &stk)
+        _close_bool(re, 0, i, slen, &visited, gen, &cur, &stk)
+        for k := 0; k < len(cur); k += 1:
+            if re.insts[cur[k]].op == 8:
+                return true
+        if i == slen:
+            break
+        b := s[i]
+        pend = []int
+        for k := 0; k < len(cur); k += 1:
+            pc := cur[k]
+            if _byte_matches(re, re.insts[pc], b):
+                push(pend, pc + 1)
+    return false
+
+fn _close_span(re: Regex, start_pc: int, st: int, pos: int, slen: int, visited: inout [int], gen: int, cur_pc: inout [int], cur_st: inout [int], stk: inout [int]):
+    stk = []int
+    push(stk, start_pc)
+    for len(stk) > 0:
+        pc := pop(stk)
+        if visited[pc] == gen:
+            continue
+        visited[pc] = gen
+        inst := re.insts[pc]
+        if inst.op == 5:
+            push(stk, inst.a)
+        elif inst.op == 6:
+            push(stk, inst.b)
+            push(stk, inst.a)
+        elif inst.op == 7:
+            push(stk, pc + 1)
+        elif inst.op == 3:
+            if pos == 0:
+                push(stk, pc + 1)
+        elif inst.op == 4:
+            if pos == slen:
+                push(stk, pc + 1)
+        else:
+            push(cur_pc, pc)
+            push(cur_st, st)
+
+fn _exec_span(re: Regex, s: string) -> (int, int):
+    if not re.valid:
+        return (-1, -1)
+    _check_subject(s)
+    ninst := len(re.insts)
+    slen := len(s)
+    visited := []int
+    reserve(visited, ninst)
+    for i := 0; i < ninst; i += 1:
+        push(visited, 0)
+    pend_pc := []int
+    pend_st := []int
+    cur_pc := []int
+    cur_st := []int
+    stk := []int
+    gen := 0
+    best_s := -1
+    best_e := -1
+    for i := 0; i <= slen; i += 1:
+        gen += 1
+        cur_pc = []int
+        cur_st = []int
+        for k := 0; k < len(pend_pc); k += 1:
+            if best_s < 0 or pend_st[k] <= best_s:
+                _close_span(re, pend_pc[k], pend_st[k], i, slen, &visited, gen, &cur_pc, &cur_st, &stk)
+        if best_s < 0:
+            _close_span(re, 0, i, i, slen, &visited, gen, &cur_pc, &cur_st, &stk)
+        for k := 0; k < len(cur_pc); k += 1:
+            if re.insts[cur_pc[k]].op == 8:
+                st := cur_st[k]
+                if best_s < 0 or st < best_s or (st == best_s and i > best_e):
+                    best_s = st
+                    best_e = i
+        if i == slen:
+            break
+        b := s[i]
+        pend_pc = []int
+        pend_st = []int
+        for k := 0; k < len(cur_pc); k += 1:
+            st := cur_st[k]
+            if best_s >= 0 and st > best_s:
+                continue
+            pc := cur_pc[k]
+            if _byte_matches(re, re.insts[pc], b):
+                push(pend_pc, pc + 1)
+                push(pend_st, st)
+        if best_s >= 0 and len(pend_pc) == 0:
+            break
+    return (best_s, best_e)
+
+fn find(re: Regex, s: string) -> int:
+    a, _ := _exec_span(re, s)
+    return a
+
+fn find_end(re: Regex, s: string) -> int:
+    _, b := _exec_span(re, s)
+    return b
+
+fn matched(re: Regex, s: string) -> string:
+    a, b := _exec_span(re, s)
+    if a < 0:
+        return ""
+    return substr(s, a, b)
+
+fn ngroups(re: Regex) -> int:
+    if not re.valid:
+        return 0
+    return re.ngroups
+
+fn _close_caps(re: Regex, start_pc: int, init_caps: [int], init_off: int, nslots: int, pos: int, slen: int, visited: inout [int], gen: int, cur_pc: inout [int], cur_caps: inout [int], stk_pc: inout [int], stk_off: inout [int], stk_caps: inout [int]):
+    stk_pc = []int
+    stk_off = []int
+    stk_caps = []int
+    for j := 0; j < nslots; j += 1:
+        push(stk_caps, init_caps[init_off + j])
+    push(stk_pc, start_pc)
+    push(stk_off, 0)
+    for len(stk_pc) > 0:
+        pc := pop(stk_pc)
+        off := pop(stk_off)
+        if visited[pc] == gen:
+            continue
+        visited[pc] = gen
+        inst := re.insts[pc]
+        if inst.op == 5:
+            push(stk_pc, inst.a)
+            push(stk_off, off)
+        elif inst.op == 6:
+            push(stk_pc, inst.b)
+            push(stk_off, off)
+            push(stk_pc, inst.a)
+            push(stk_off, off)
+        elif inst.op == 7:
+            # Copy-on-save keeps sibling SPLIT branches isolated.
+            noff := len(stk_caps)
+            for j := 0; j < nslots; j += 1:
+                push(stk_caps, stk_caps[off + j])
+            if inst.a < nslots:
+                stk_caps[noff + inst.a] = pos
+            push(stk_pc, pc + 1)
+            push(stk_off, noff)
+        elif inst.op == 3:
+            if pos == 0:
+                push(stk_pc, pc + 1)
+                push(stk_off, off)
+        elif inst.op == 4:
+            if pos == slen:
+                push(stk_pc, pc + 1)
+                push(stk_off, off)
+        else:
+            push(cur_pc, pc)
+            for j := 0; j < nslots; j += 1:
+                push(cur_caps, stk_caps[off + j])
+
+fn _exec_caps(re: Regex, s: string) -> [int]:
+    if not re.valid:
+        return []int
+    _check_subject(s)
+    nslots := (re.ngroups + 1) * 2
+    ninst := len(re.insts)
+    slen := len(s)
+    visited := []int
+    reserve(visited, ninst)
+    for i := 0; i < ninst; i += 1:
+        push(visited, 0)
+    empty_caps := []int
+    reserve(empty_caps, nslots)
+    for j := 0; j < nslots; j += 1:
+        push(empty_caps, -1)
+    pend_pc := []int
+    pend_caps := []int
+    cur_pc := []int
+    cur_caps := []int
+    stk_pc := []int
+    stk_off := []int
+    stk_caps := []int
+    best_caps := []int
+    best_s := -1
+    best_e := -1
+    gen := 0
+    for i := 0; i <= slen; i += 1:
+        gen += 1
+        cur_pc = []int
+        cur_caps = []int
+        for k := 0; k < len(pend_pc); k += 1:
+            off := k * nslots
+            if best_s < 0 or pend_caps[off] <= best_s:
+                _close_caps(re, pend_pc[k], pend_caps, off, nslots, i, slen, &visited, gen, &cur_pc, &cur_caps, &stk_pc, &stk_off, &stk_caps)
+        if best_s < 0:
+            _close_caps(re, 0, empty_caps, 0, nslots, i, slen, &visited, gen, &cur_pc, &cur_caps, &stk_pc, &stk_off, &stk_caps)
+        for k := 0; k < len(cur_pc); k += 1:
+            if re.insts[cur_pc[k]].op == 8:
+                off := k * nslots
+                st := cur_caps[off]
+                if best_s < 0 or st < best_s or (st == best_s and i > best_e):
+                    best_s = st
+                    best_e = i
+                    best_caps = []int
+                    for j := 0; j < nslots; j += 1:
+                        push(best_caps, cur_caps[off + j])
+        if i == slen:
+            break
+        b := s[i]
+        pend_pc = []int
+        pend_caps = []int
+        for k := 0; k < len(cur_pc); k += 1:
+            off := k * nslots
+            if best_s >= 0 and cur_caps[off] > best_s:
+                continue
+            pc := cur_pc[k]
+            if _byte_matches(re, re.insts[pc], b):
+                push(pend_pc, pc + 1)
+                for j := 0; j < nslots; j += 1:
+                    push(pend_caps, cur_caps[off + j])
+        if best_s >= 0 and len(pend_pc) == 0:
+            break
+    return best_caps
+
+fn group_start(re: Regex, s: string, n: int) -> int:
+    if not re.valid or n < 0 or n > re.ngroups:
+        return -1
+    caps := _exec_caps(re, s)
+    if len(caps) == 0:
+        return -1
+    return caps[n * 2]
+
+fn group_end(re: Regex, s: string, n: int) -> int:
+    if not re.valid or n < 0 or n > re.ngroups:
+        return -1
+    caps := _exec_caps(re, s)
+    if len(caps) == 0:
+        return -1
+    return caps[n * 2 + 1]
+
+fn group(re: Regex, s: string, n: int) -> string:
+    if not re.valid or n < 0 or n > re.ngroups:
+        return ""
+    caps := _exec_caps(re, s)
+    if len(caps) == 0:
+        return ""
+    a := caps[n * 2]
+    if a < 0:
+        return ""
+    return substr(s, a, caps[n * 2 + 1])
+
+fn groups(re: Regex, s: string) -> [string]:
+    out := []string
+    if not re.valid:
+        return out
+    caps := _exec_caps(re, s)
+    if len(caps) == 0:
+        return out
+    for i := 0; i <= re.ngroups; i += 1:
+        a := caps[i * 2]
+        if a < 0:
+            push(out, "")
+        else:
+            push(out, substr(s, a, caps[i * 2 + 1]))
     return out
 
-fn release(re: ptr):                                  # release a compiled pattern (C-owned memory)
-    rx_free(re)
+fn release(re: Regex):
+    pass

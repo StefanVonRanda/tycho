@@ -322,11 +322,11 @@ and the same fail-closed contract applies, with both strings empty on failure.
 
 ### 32.23 `regex`
 
-POSIX extended regular expressions (ERE) via a **libc-only shim** (`regex_shim.c`
-over `<regex.h>`; its `deps` names only the Windows `-lpcre2-posix`). Core tier. `compile(pat) -> ptr` (opaque handle;
-`ok`/`is_null`), `is_match`, `find`/`find_end` (offset or −1), `matched` (first
-match), `release` (the pattern is C-malloc'd, **not** arena-managed — release when
-done; §31.1).
+Pure-Tycho POSIX extended regular expressions (ERE) via Thompson NFA / PikeVM
+(no C shim, no external dependency). Core tier. `compile(pat) -> Regex`
+(check with `ok`), `is_match`, `find`/`find_end` (offset or −1), `matched`
+(first match), `ngroups`/`group_start`/`group_end`/`group`/`groups`, and
+`release` (retained as a no-op for source compatibility).
 
 ### 32.24 `net`
 

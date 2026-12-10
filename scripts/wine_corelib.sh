@@ -27,8 +27,7 @@ classify() {
         compress|zip)       echo "run--lz" ;;
         crypto|http|image|sqlite|tls)
             echo "skip OpenSSL/libcurl/libpng/sqlite3 mingw lib not on this host (MSYS2)" ;;
-        regex)              echo "skip pcre2-posix mingw lib not on this host (MSYS2)" ;;
-        arrays|base64|bignum|char|cli|csv|datetime|decimal|fmath|hash|hex|intern|io|iter|json|log|markdown|math|md5|os|path|pool|rand|raster|result|sha256|sort|strings|testing|time|toml|url|utf8|uuid|wordfreq)
+        arrays|base64|bignum|char|cli|csv|datetime|decimal|fmath|hash|hex|intern|io|iter|json|log|markdown|math|md5|os|path|pool|rand|raster|regex|result|sha256|sort|strings|testing|time|toml|url|utf8|uuid|wordfreq)
             echo "run" ;;
         *) echo "UNCLASSIFIED" ;;
     esac

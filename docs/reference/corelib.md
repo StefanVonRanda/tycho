@@ -1132,8 +1132,8 @@ expression-bodied; pass a named function where you need a multi-line body.
 A core module can wrap a C library via FFI. Drop a `<module>/<module>_shim.c` next to
 the `.ty`; the transpiler auto-compiles and links it on `import "core:<module>"` (no
 `--shim` needed). The `.ty` declares the shim's functions with `extern fn` (and
-`extern "Lib" fn` auto-adds `-lLib` for an external library; `core:regex` needs none —
-POSIX regex is in libc). Opaque handles cross as `ptr` (carried by value, never
+`extern "Lib" fn` auto-adds `-lLib` for an external library; `core:os` needs none —
+POSIX APIs are in libc). Opaque handles cross as `ptr` (carried by value, never
 dereferenced or caller-managed — `null` / `is_null`). `tychoc` links a module's shim
 automatically — no `--shim` needed for a corelib package.
 
@@ -1256,7 +1256,7 @@ above, and `compress`, `xz`, `image` and `tls` below. (`net`, `nbio`, `signal` a
   and `set_timeout_ms(conn, ms)` bounds later reads/writes; timeout values outside
   0..2,147,483,647 fail closed. `write`/`read`/`close_conn` use the encrypted stream.
 
-A libc-only shim needs no `deps` — `core:regex`, `core:os`, `core:net` and `core:signal`
+A libc-only shim needs no `deps` — `core:os`, `core:net` and `core:signal`
 among them; a library with no `.pc` file can still use `extern "Lib" fn` for a bare `-lLib`.
 
 ## Testing
