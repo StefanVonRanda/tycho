@@ -160,6 +160,7 @@ indexed_place_hoist.ty
 inference.ty
 inline_arr_reassign_loop.ty
 inline_enum_ref.ty
+inout_disjoint_fields.ty
 inout_string.ty
 int64_width.ty
 int_hex.ty

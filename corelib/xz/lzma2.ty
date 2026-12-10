@@ -669,9 +669,7 @@ fn _lzma2_decode_stream(data: bytes, start: int, dict_size: int, max_out: int, h
         if hcap > 16777216:
             hcap = 16777216
         reserve(out, hcap)
-    cbuf := []u8
-    for i := 0; i < 65536; i += 1:
-        push(cbuf, to_u8(0))
+    cbuf: [u8] = [to_u8(0); 65536]
     st := _lz_new()
     need_dict_reset := true
     need_props := true
@@ -1422,9 +1420,7 @@ fn _xz_compress_impl(data: bytes) -> (int, bytes):
 
         st := _lz_new()
         _lz_set_props(&st, 93)
-        head := []int
-        for i := 0; i < 65536; i += 1:
-            push(head, -1)
+        head: [int] = [-1; 65536]
         prev := []int
         for i := 0; i < dict_size; i += 1:
             push(prev, -1)

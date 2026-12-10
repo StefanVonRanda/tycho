@@ -341,8 +341,6 @@ fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout
     for i := 0; i < n_in_use; i += 1:
         mtf[i] = to_u8(seq_to_unseq[i])
     unzftab := [0; 256]
-    if len(fast) < 4096:
-        return (ZD_CORRUPT, to_u32(0))
 
     tt := []u32
     est_tt := (len(src_b) - r.pos) * 5
@@ -1041,13 +1039,9 @@ fn _bz_heap_pop(heap: inout [int], weight: [int], n_heap: inout int) -> int:
 
 fn _bz_make_code_lengths(freqs: [int], foff: int, alpha_size: int,
                          max_bits: int, lens: inout [int], loff: int):
-    heap := []int
-    weight := []int
-    parent := []int
-    for i := 0; i < 520; i += 1:
-        push(heap, 0)
-        push(weight, 0)
-        push(parent, 0)
+    heap: [int] = [0; 520]
+    weight: [int] = [0; 520]
+    parent: [int] = [0; 520]
     for i := 0; i < alpha_size; i += 1:
         f := freqs[foff + i]
         if f == 0:
@@ -1197,9 +1191,7 @@ fn _bz_encode_block(w: inout _BzBitW, blk: [u8], block_crc: u32):
         n_groups = 5
     n_selectors := (n_mtf + 49) / 50
 
-    lens := []int
-    for i := 0; i < 2048; i += 1:
-        push(lens, 15)
+    lens: [int] = [15; 2048]
     # Initial equal-frequency partition across coding tables.
     rem_f := n_mtf
     gs := 0
@@ -1225,14 +1217,8 @@ fn _bz_encode_block(w: inout _BzBitW, blk: [u8], block_crc: u32):
     selectors := []int
     for i := 0; i < n_selectors; i += 1:
         push(selectors, 0)
-    rfreq := []int
-    for i := 0; i < 2048; i += 1:
-        push(rfreq, 0)
-    lens8 := []u8
-    for i := 0; i < 2048; i += 1:
-        push(lens8, to_u8(15))
-    if len(lens) < 2048 or len(rfreq) < 2048 or len(lens8) < 2048:
-        return
+    rfreq: [int] = [0; 2048]
+    lens8: [u8] = [to_u8(15); 2048]
 
     for iter := 0; iter < 4; iter += 1:
         for t := 0; t < n_groups; t += 1:
@@ -1343,11 +1329,7 @@ fn _bz_encode_block(w: inout _BzBitW, blk: [u8], block_crc: u32):
             _bz_write_bits(&w, 0, 1)
 
     # Assign canonical codes and emit MTF symbols.
-    codes := []int
-    for i := 0; i < 2048; i += 1:
-        push(codes, 0)
-    if len(codes) < 2048:
-        return
+    codes: [int] = [0; 2048]
     for t := 0; t < n_groups; t += 1:
         loff := t * 258
         mn := 21

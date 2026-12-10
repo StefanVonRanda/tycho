@@ -2226,7 +2226,31 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
         ast.ArrRep(l2, k):
             n := tir.node(tir.ARRAY, t, l)
             et := _elem_of(&cs, t)
-            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[0], et), et))
+            rc9 := 0
+            match k[1]:
+                ast.IntLit(l9, v9):
+                    rc9 = v9
+                ast.Name(l9, n9):
+                    if n9 in lw.sizes:
+                        rc9 = lw.sizes[n9]
+                    elif n9 in cs.tbind and _capn(cs.tbind[n9]) > 0:
+                        rc9 = _capn(cs.tbind[n9])
+                    else:
+                        rc9 = _capn(_fixsize(&cs, n9))
+                        if rc9 < 0 and (cs.prefix + n9) in cs.constv:
+                            rc9 = cs.constv[cs.prefix + n9]
+                        if rc9 < 0 and n9 in cs.constv:
+                            rc9 = cs.constv[n9]
+                _: pass
+            if rc9 <= 0 and (_head(t) == "fix" or _head(t) == "vec"):
+                rsv9 := _lw_szv(t, []int)
+                if len(rsv9) > 0:
+                    rc9 = rsv9[0]
+            if rc9 <= 0 or rc9 > 100000000:
+                _lw_err(&cs, &lw, l, "an array repeat count")
+                return _lw_int(0, l)
+            for ri9 := 0; ri9 < rc9; ri9 += 1:
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, k[0], et), et))
             return n
         ast.MapLit(l2, k):
             a := _targs(_base(&cs, t))

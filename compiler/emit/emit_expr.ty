@@ -1419,6 +1419,12 @@ fn _size_count(cs: inout C, e: ast.Expr) -> string:
                     for i := 0; i < len(cs.vnames); i += 1:
                         if cs.vcn[i] == inner:
                             return code
+                is_num := len(code) > 0
+                for i := 0; i < len(code); i += 1:
+                    if code[i] < 48 or code[i] > 57:
+                        is_num = false
+                if is_num and _dec2(code) > 0:
+                    return code
         _: pass
     return ""
 

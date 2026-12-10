@@ -447,15 +447,20 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
             cs.vowned[len(cs.vowned) - 1] = true
     sig = sig + ")"
     # A `[$N]T` parameter makes N an int CONST in the body: for a fixed array
-    # the runtime length is N, so it needs no monomorphisation over sizes.
+    # the runtime length is N, so it needs no monomorphisation over sizes. A
+    # `vector[$N]T` parameter's N is the instance's lane count, a literal.
     cm := len(cs.cnames)
     p_sz := _pfx(&cs)
     for j := 0; j < len(cs.fds[fi].psize) and j < len(cs.fds[fi].pnames); j += 1:
         sn := cs.fds[fi].psize[j]
         if len(sn) > 0 and _cidx(&cs, sn) < 0:
+            szt := cs.fds[fi].ptypes[j]
+            code_sz := "((" + _vcname(&cs, cs.fds[fi].pnames[j]) + ").len)"
+            if _is_vec(szt):
+                code_sz = str(_vn(&cs, szt))
             push(cs.cnames, p_sz + sn)
             push(cs.ctypes, "int")
-            push(cs.ccode, "((" + _vcname(&cs, cs.fds[fi].pnames[j]) + ").len)")
+            push(cs.ccode, code_sz)
             push(cs.clen, -1)
     sfb := cs.fnbase
     cs.ascope = []string

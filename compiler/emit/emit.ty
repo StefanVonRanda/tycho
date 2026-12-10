@@ -415,14 +415,19 @@ fn _tup_of(cs: inout C, es: [string]) -> string:
 # the registry key is "K|V" and the type string is "M~<index>". The emitted C
 # mirrors src/tychoc.c:17101's compact indexed dict -- an int32 index table over
 # dense insertion-ordered entries -- so keys() order and str() form agree.
-# The `$N` a parameter's written type names, if it is `[$N]T`. Emit lowers every
-# array to the dynamic one, so N is not a monomorphisation key here: inside the
-# body it is the argument's own length, which for a fixed array IS N.
+# The `$N` a parameter's written type names, if it is `[$N]T` or
+# `vector[$N]T`. Emit lowers every array to the dynamic one, so N is not a
+# monomorphisation key here: inside the body it is the argument's own length,
+# which for a fixed array IS N.
 fn _sizep_of(t: [ast.Ty]) -> string:
     if len(t) == 0:
         return ""
     match t[0]:
         ast.TFix(sz, e):
+            if len(sz) > 1 and sz[0] == 36:
+                return sz[1:]
+            return ""
+        ast.TVec(sz, e):
             if len(sz) > 1 and sz[0] == 36:
                 return sz[1:]
             return ""

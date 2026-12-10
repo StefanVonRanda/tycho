@@ -1117,10 +1117,6 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
             if avt == "string" or avt == "bytes":
                 decl = ind + "const unsigned char * const " + ed_id + " = (const unsigned char *)tycho_str_data(" + cn + ");\n"
             else:
-                is_in := len(cn) >= 2 and cn[0] == 40 and cn[1] == 42
-                if is_in and not _hassub(after, cn):
-                    decl = ind + _cty(&cs, _elem(avt)) + " * __restrict const " + ed_id + " = (" + cn + ").data;\n"
-                else:
-                    decl = ind + _cty(&cs, _elem(avt)) + " * const " + ed_id + " = (" + cn + ").data;\n"
+                decl = ind + _cty(&cs, _elem(avt)) + " * const " + ed_id + " = (" + cn + ").data;\n"
             res = res[0:pos_mk] + decl + after
     return res
