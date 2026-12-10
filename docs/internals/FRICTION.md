@@ -101,6 +101,11 @@ The reachable gaps the re-measurement found are now pinned:
 A new user-facing diagnostic in `compiler/types/` without a fixture now fails
 the pin; so does an excuse that no longer matches.
 
+Re-pinned 2026-12-10: the fixed-array `const` element diagnostic arrived with
+const fixed arrays and no fixture; `tests/diag/const_fixed_array_elem` pins it
+byte-exact. Re-measured: 396 distinct diagnostics, 327 pinned, 4 excused, 65
+emit-phase guards.
+
 ### 274. A long-lived arena grew without bound when a program kept replacing what it held — **CLOSED 2026-12-09** (found in Urani)
 
 > Pinned-by: sh tests/field_replace_scale.sh

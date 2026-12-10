@@ -1,0 +1,2 @@
+tests/diag/const_fixed_array_elem.ty:1: error: a fixed-array `const` element type must be a scalar (number, bool, or char)
+     1 | const NAMES: [2]string = ["a", "b"]

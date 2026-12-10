@@ -1,0 +1,4 @@
+const NAMES: [2]string = ["a", "b"]
+
+fn main():
+    println(NAMES[0])
