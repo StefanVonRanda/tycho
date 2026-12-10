@@ -1425,7 +1425,7 @@ ARMv8 CRC32 instructions where the compiler targets them (same polynomial, same 
 `crc32_bytes(b)` and `crc32_update(crc, b)` are new; `zip.crc32` delegates. 64 MB: 5 ms.
 
 > Pinned-by: grep -q "^crc update = cbf43926$" corelib/test/hash.out
-> Pinned-by: test -f corelib/hash/hash_shim.c
+> Pinned-by: test -f corelib/hash/crc32_tab.ty
 
 ### 238. A program could not find its own file, so data kept beside the binary was found only from its own directory — **FIXED 2026-11-24**
 

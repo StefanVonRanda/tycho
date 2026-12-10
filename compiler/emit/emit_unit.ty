@@ -432,10 +432,11 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     # A `[$N]T` parameter makes N an int CONST in the body: for a fixed array
     # the runtime length is N, so it needs no monomorphisation over sizes.
     cm := len(cs.cnames)
+    p_sz := _pfx(&cs)
     for j := 0; j < len(cs.fds[fi].psize) and j < len(cs.fds[fi].pnames); j += 1:
         sn := cs.fds[fi].psize[j]
         if len(sn) > 0 and _cidx(&cs, sn) < 0:
-            push(cs.cnames, sn)
+            push(cs.cnames, p_sz + sn)
             push(cs.ctypes, "int")
             push(cs.ccode, "((" + _vcname(&cs, cs.fds[fi].pnames[j]) + ").len)")
     sfb := cs.fnbase

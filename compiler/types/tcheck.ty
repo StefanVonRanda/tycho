@@ -653,10 +653,8 @@ fn _fixsize(cs: inout C, sz: string) -> string:
     if cs.skip:
         return "?"
     nm := ""
-    if len(cs.prefix) > 0 and (cs.prefix + sz) in cs.consts:
+    if (cs.prefix + sz) in cs.consts:
         nm = cs.prefix + sz
-    elif sz in cs.consts:
-        nm = sz
     if len(nm) == 0:
         _cperr(&cs, "a fixed-size array length must be an integer literal or an int `const` -- '" + sz + "' is not")
         return "?"
@@ -1396,10 +1394,8 @@ fn _ex2_inner(cs: inout C, e: ast.Expr, want0: string) -> string:
                     cs.line = l
                     _cerr(&cs, "a closure cannot capture a channel handle -- take it as a parameter instead")
                 return t
-            if len(cs.prefix) > 0 and (cs.prefix + n) in cs.consts:
+            if (cs.prefix + n) in cs.consts:
                 return cs.consts[cs.prefix + n]
-            if n in cs.consts:
-                return cs.consts[n]
             if len(cs.prefix) > 0 and (cs.prefix + n) in cs.vowner:
                 return _bare_variant(&cs, l, n, cs.prefix + n, cs.vowner[cs.prefix + n])
             if n in cs.vowner:
@@ -3912,7 +3908,7 @@ fn _is_const_place(cs: inout C, e: ast.Expr) -> bool:
         ast.Name(l, n):
             if _vfind(&cs, n) >= 0:
                 return false
-            return (len(cs.prefix) > 0 and (cs.prefix + n) in cs.consts) or (n in cs.consts)
+            return (cs.prefix + n) in cs.consts
         ast.Field(l, k, f):
             match k[0]:
                 ast.Name(l2, q):
