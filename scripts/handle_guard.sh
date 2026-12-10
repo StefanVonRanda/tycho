@@ -102,7 +102,6 @@ src = next(d.glob("*_shim.c"))
 s = src.read_text()
 pats = [
     re.compile(r"if \(!(\w+) \|\| \1->magic == \w+_LIVE\) return;"),
-    re.compile(r"if \(!(\w+) \|\| imgx_find\(\1\)\) return;"),
 ]
 matched = [p for p in pats if len(p.findall(s)) == 1]
 assert len(matched) == 1, f"{src}: {sum(len(p.findall(s)) for p in pats)} guard conditions, expected 1"
@@ -163,46 +162,7 @@ else
     skipped="$skipped crypto(missing: libcrypto)"
 fi
 
-# ============================ core:image =============================
-if pkg-config --exists libpng 2>/dev/null; then
-    echo "core:image"
-    mkdir -p "$T/p-image"
-    # imgx_* are the shim's own externs; core:image frees the handle inside
-    # decode(), so this is the only way a caller can hold one across statements.
-    cat > "$T/p-image/main.ty" <<'EOF'
-package main
-import "core:image"
-
-fn main():
-    mode := args()[1]
-    st := 0
-    px := [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255]
-    b := image.encode(image.make(2, 2, to_bytes(px)))
-    match b:
-        Ok(png):
-            h := imgx_decode(png, &st)
-            println("w " + str(imgx_width(h)) + " h " + str(imgx_height(h)))
-            imgx_free(h)
-            if mode == "df":
-                imgx_free(h)
-            if mode == "uaf":
-                println("w " + str(imgx_width(h)))
-            println("survived")
-        Err(e):
-            println("encode failed")
-EOF
-    ./tychoc "$T/p-image/main.ty" -o "$T/image" >"$T/b" 2>&1 || { say_fail "image: probe did not build"; sed 's/^/        /' "$T/b"; }
-    if [ -x "$T/image" ]; then
-        run_leg "image [ok]"  "$T/image" ok  0 -                                    "survived"
-        run_leg "image [df]"  "$T/image" df  1 "tycho: double free of image handle"  "w 2 h 2"
-        run_leg "image [uaf]" "$T/image" uaf 1 "tycho: image handle used after free" "w 2 h 2"
-        controls image "$T/p-image" "w 2 h 2" "tycho: double free of image handle"
-    fi
-else
-    skipped="$skipped image(missing: libpng)"
-fi
-
-# core:http returns a pure-Tycho value struct (no C ptr handle to double-free/UAF).
+# core:image and core:http return pure-Tycho value structs (no C ptr handle to double-free/UAF).
 
 # ============================== core:tls =============================
 if pkg-config --exists openssl 2>/dev/null && OPENSSL=$(ossl_cli); then

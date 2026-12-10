@@ -6,7 +6,6 @@ fail=0
 bad() { echo "image-ceiling: FAIL -- $*" >&2; fail=1; }
 
 command -v python3 >/dev/null 2>&1 || { echo "image-ceiling: SKIPPED (no python3 to build the fixtures)"; exit 0; }
-pkg-config --exists libpng 2>/dev/null || { echo "image-ceiling: SKIPPED (libpng absent -- core:image is skipped too)"; exit 0; }
 [ -x "$TYCHOC" ] || make -s tychoc >/dev/null
 
 python3 - "$T/real.png" "$T/bomb.png" <<'PY'
@@ -39,16 +38,15 @@ fn main():
         Err(e): println("unreadable")
 TY
 
-"$TYCHOC" "$T/m.ty" --emit-c -o "$T/g" >"$T/emit.log" 2>&1 || {
-    echo "image-ceiling: FAIL -- could not emit C" >&2; tail -3 "$T/emit.log" >&2; exit 1; }
-# $SH unquoted on purpose: it is a LIST of shim paths, and this script runs under
-# /bin/sh which word-splits it. Under zsh it would arrive as one argument and the
-# link fails naming a single impossible path -- that cost a debug round here too.
-SH=$("$TYCHOC" "$T/m.ty" --print-shims 2>/dev/null | tr '\n' ' ')
-PNGF=$(pkg-config --cflags --libs libpng)
-cc -O2 -o "$T/dflt" "$T/g.c" $SH $PNGF -lm -lpthread 2>"$T/c1.log" || {
+"$TYCHOC" "$T/m.ty" -o "$T/dflt" >"$T/c1.log" 2>&1 || {
     echo "image-ceiling: FAIL -- default build" >&2; tail -3 "$T/c1.log" >&2; exit 1; }
-cc -O2 -DIMG_MAX_OUT=1000 -o "$T/tiny" "$T/g.c" $SH $PNGF -lm -lpthread 2>"$T/c2.log" || {
+cp -R corelib "$T/corelib-tiny"
+sed 's/const IMG_MAX_OUT = 536870912/const IMG_MAX_OUT = 1000/' \
+    "$T/corelib-tiny/image/image.ty" > "$T/image.patched" \
+    && mv "$T/image.patched" "$T/corelib-tiny/image/image.ty"
+grep -q 'const IMG_MAX_OUT = 1000' "$T/corelib-tiny/image/image.ty" || {
+    echo "image-ceiling: FAIL -- ceiling patch did not apply" >&2; exit 1; }
+TYCHO_CORELIB="$T/corelib-tiny" "$TYCHOC" "$T/m.ty" -o "$T/tiny" >"$T/c2.log" 2>&1 || {
     echo "image-ceiling: FAIL -- forced-ceiling build" >&2; tail -3 "$T/c2.log" >&2; exit 1; }
 
 b_dflt=$("$T/dflt" "$T/bomb.png" 2>&1 || true)

@@ -1,0 +1,997 @@
+# Pure-Tycho baseline JPEG decoder (SOF0/SOF1) and encoder (quality 90, 4:4:4).
+package image
+
+const _ZZ: [64]int = [
+     0,  1,  8, 16,  9,  2,  3, 10,
+    17, 24, 32, 25, 18, 11,  4,  5,
+    12, 19, 26, 33, 40, 48, 41, 34,
+    27, 20, 13,  6,  7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36,
+    29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46,
+    53, 60, 61, 54, 47, 55, 62, 63
+]
+
+# Standard Annex K quantization tables (natural 8x8 order).
+const _STD_Y_QT: [64]int = [
+    16, 11, 10, 16,  24,  40,  51,  61,
+    12, 12, 14, 19,  26,  58,  60,  55,
+    14, 13, 16, 24,  40,  57,  69,  56,
+    14, 17, 22, 29,  51,  87,  80,  62,
+    18, 22, 37, 56,  68, 109, 103,  77,
+    24, 35, 55, 64,  81, 104, 113,  92,
+    49, 64, 78, 87, 103, 121, 120, 101,
+    72, 92, 95, 98, 112, 100, 103,  99
+]
+
+const _STD_UV_QT: [64]int = [
+    17, 18, 24, 47, 99, 99, 99, 99,
+    18, 21, 26, 66, 99, 99, 99, 99,
+    24, 26, 56, 99, 99, 99, 99, 99,
+    47, 66, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99
+]
+
+# Standard Annex K Huffman bit-count and symbol tables.
+const _STD_DC_Y_BITS: [16]u8 = [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]
+const _STD_DC_Y_VALS: [12]u8 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+const _STD_DC_UV_BITS: [16]u8 = [0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]
+const _STD_DC_UV_VALS: [12]u8 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+
+const _STD_AC_Y_BITS: [16]u8 = [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125]
+const _STD_AC_Y_VALS: [162]u8 = [
+    0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
+    0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0,
+    0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28,
+    0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+    0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+    0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
+    0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7,
+    0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5,
+    0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2,
+    0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
+    0xf9, 0xfa
+]
+
+const _STD_AC_UV_BITS: [16]u8 = [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 119]
+const _STD_AC_UV_VALS: [162]u8 = [
+    0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71,
+    0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0,
+    0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26,
+    0x27, 0x28, 0x29, 0x2a, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,
+    0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68,
+    0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+    0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5,
+    0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3,
+    0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda,
+    0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
+    0xf9, 0xfa
+]
+
+fn _clamp255(v: int) -> int:
+    if v < 0:
+        return 0
+    if v > 255:
+        return 255
+    return v
+
+# ---- Fast 9-bit Huffman table + bit-stream reader ----
+
+struct _JHuff:
+    valid: bool
+    fast: [int]        # 512 entries: (sym << 4) | len, or -1 for len > 9
+    maxcode: [int]     # 17 entries (left-aligned 16-bit exclusive upper bound)
+    valptr: [int]      # 17 entries (offset into vals - first_code)
+    vals: [int]
+
+fn _jhuff_empty() -> _JHuff:
+    return _JHuff(false, []int, []int, []int, []int)
+
+fn _jhuff_build(counts: [int], vals: [int]) -> _JHuff:
+    fast := []int
+    reserve(fast, 512)
+    for i := 0; i < 512; i += 1:
+        push(fast, -1)
+    maxcode := []int
+    valptr := []int
+    for i := 0; i < 17; i += 1:
+        push(maxcode, 0)
+        push(valptr, 0)
+    code := 0
+    idx := 0
+    for lv := 1; lv <= 16; lv += 1:
+        cnt := counts[lv - 1]
+        valptr[lv] = idx - code
+        if lv <= 9:
+            shift := 9 - lv
+            span := 1 << shift
+            for j := 0; j < cnt; j += 1:
+                c := code + j
+                ent := (vals[idx + j] << 4) | lv
+                base := c << shift
+                for k := 0; k < span; k += 1:
+                    fast[base + k] = ent
+        code += cnt
+        idx += cnt
+        maxcode[lv] = code << (16 - lv)
+        code = code << 1
+    return _JHuff(true, fast, maxcode, valptr, vals)
+
+struct _JBitReader:
+    pos: int
+    end: int
+    acc: u32
+    nbits: int
+    marker: int
+    eof: bool
+
+fn _j_fill(r: inout _JBitReader, data: bytes):
+    for r.nbits <= 24:
+        b := 0
+        if r.marker != 0 or r.pos >= r.end:
+            r.eof = true
+        else:
+            b = data[r.pos]
+            r.pos += 1
+            if b == 0xFF:
+                for r.pos < r.end and data[r.pos] == 0xFF:
+                    r.pos += 1
+                if r.pos >= r.end:
+                    r.eof = true
+                    b = 0
+                else:
+                    nxt := data[r.pos]
+                    if nxt == 0:
+                        r.pos += 1
+                    else:
+                        r.marker = nxt
+                        b = 0
+        r.acc = (r.acc << 8) | to_u32(b)
+        r.nbits += 8
+
+fn _j_decode_huff(r: inout _JBitReader, data: bytes, h: _JHuff) -> int:
+    if r.nbits < 16:
+        _j_fill(&r, data)
+    peek9 := to_int((r.acc >> (r.nbits - 9)) & to_u32(0x1FF))
+    ent := h.fast[peek9]
+    if ent >= 0:
+        r.nbits -= (ent & 15)
+        return ent >> 4
+    peek16 := to_int((r.acc >> (r.nbits - 16)) & to_u32(0xFFFF))
+    for lv := 10; lv <= 16; lv += 1:
+        if peek16 < h.maxcode[lv]:
+            code := peek16 >> (16 - lv)
+            r.nbits -= lv
+            vi := h.valptr[lv] + code
+            if vi < 0 or vi >= len(h.vals):
+                return -1
+            return h.vals[vi]
+    return -1
+
+fn _j_receive_extend(r: inout _JBitReader, data: bytes, n: int) -> int:
+    if n == 0:
+        return 0
+    if r.nbits < n:
+        _j_fill(&r, data)
+    r.nbits -= n
+    v := to_int((r.acc >> r.nbits) & ((to_u32(1) << n) - to_u32(1)))
+    if v < (1 << (n - 1)):
+        v += (-1 << n) + 1
+    return v
+
+# ---- Fast integer Loeffler/AAN 8x8 IDCT (12-bit fixed point) ----
+
+fn _idct_block(coef: [int], out: inout [u8], stride: int, out_off: int, tmp: inout [int]):
+    # Pass 1: rows (12-bit fixed-point scale).
+    for r := 0; r < 8; r += 1:
+        ro := r * 8
+        s0 := coef[ro]
+        s1 := coef[ro + 1]
+        s2 := coef[ro + 2]
+        s3 := coef[ro + 3]
+        s4 := coef[ro + 4]
+        s5 := coef[ro + 5]
+        s6 := coef[ro + 6]
+        s7 := coef[ro + 7]
+        if s1 == 0 and s2 == 0 and s3 == 0 and s4 == 0 and s5 == 0 and s6 == 0 and s7 == 0:
+            dc := s0 << 2
+            tmp[ro] = dc
+            tmp[ro + 1] = dc
+            tmp[ro + 2] = dc
+            tmp[ro + 3] = dc
+            tmp[ro + 4] = dc
+            tmp[ro + 5] = dc
+            tmp[ro + 6] = dc
+            tmp[ro + 7] = dc
+        else:
+            p2 := s2
+            p3 := s6
+            p1 := (p2 + p3) * 2217
+            t2 := p1 + p3 * -7567
+            t3 := p1 + p2 * 3135
+            p2 = s0
+            p3 = s4
+            t0 := (p2 + p3) << 12
+            t1 := (p2 - p3) << 12
+            x0 := t0 + t3 + 512
+            x3 := t0 - t3 + 512
+            x1 := t1 + t2 + 512
+            x2 := t1 - t2 + 512
+            t0 = s7
+            t1 = s5
+            t2 = s3
+            t3 = s1
+            p3 = t0 + t2
+            p4 := t1 + t3
+            p1 = t0 + t3
+            p2 = t1 + t2
+            p5 := (p3 + p4) * 4816
+            t0 = t0 * 1223
+            t1 = t1 * 8410
+            t2 = t2 * 12586
+            t3 = t3 * 6149
+            p1 = p5 + p1 * -3686
+            p2 = p5 + p2 * -10497
+            p3 = p3 * -8034
+            p4 = p4 * -1598
+            t3 += p1 + p4
+            t2 += p2 + p3
+            t1 += p2 + p4
+            t0 += p1 + p3
+            tmp[ro] = (x0 + t3) >> 10
+            tmp[ro + 7] = (x0 - t3) >> 10
+            tmp[ro + 1] = (x1 + t2) >> 10
+            tmp[ro + 6] = (x1 - t2) >> 10
+            tmp[ro + 2] = (x2 + t1) >> 10
+            tmp[ro + 5] = (x2 - t1) >> 10
+            tmp[ro + 3] = (x3 + t0) >> 10
+            tmp[ro + 4] = (x3 - t0) >> 10
+    # Pass 2: columns -> clamp to [0, 255] with +128 level shift.
+    for c := 0; c < 8; c += 1:
+        p2 := tmp[c + 16]
+        p3 := tmp[c + 48]
+        p1 := (p2 + p3) * 2217
+        t2 := p1 + p3 * -7567
+        t3 := p1 + p2 * 3135
+        p2 = tmp[c]
+        p3 = tmp[c + 32]
+        t0 := (p2 + p3) << 12
+        t1 := (p2 - p3) << 12
+        x0 := t0 + t3 + 65536 + (128 << 17)
+        x3 := t0 - t3 + 65536 + (128 << 17)
+        x1 := t1 + t2 + 65536 + (128 << 17)
+        x2 := t1 - t2 + 65536 + (128 << 17)
+        t0 = tmp[c + 56]
+        t1 = tmp[c + 40]
+        t2 = tmp[c + 24]
+        t3 = tmp[c + 8]
+        p3 = t0 + t2
+        p4 := t1 + t3
+        p1 = t0 + t3
+        p2 = t1 + t2
+        p5 := (p3 + p4) * 4816
+        t0 = t0 * 1223
+        t1 = t1 * 8410
+        t2 = t2 * 12586
+        t3 = t3 * 6149
+        p1 = p5 + p1 * -3686
+        p2 = p5 + p2 * -10497
+        p3 = p3 * -8034
+        p4 = p4 * -1598
+        t3 += p1 + p4
+        t2 += p2 + p3
+        t1 += p2 + p4
+        t0 += p1 + p3
+        out[out_off + c] = to_u8(_clamp255((x0 + t3) >> 17))
+        out[out_off + stride * 7 + c] = to_u8(_clamp255((x0 - t3) >> 17))
+        out[out_off + stride + c] = to_u8(_clamp255((x1 + t2) >> 17))
+        out[out_off + stride * 6 + c] = to_u8(_clamp255((x1 - t2) >> 17))
+        out[out_off + stride * 2 + c] = to_u8(_clamp255((x2 + t1) >> 17))
+        out[out_off + stride * 5 + c] = to_u8(_clamp255((x2 - t1) >> 17))
+        out[out_off + stride * 3 + c] = to_u8(_clamp255((x3 + t0) >> 17))
+        out[out_off + stride * 4 + c] = to_u8(_clamp255((x3 - t0) >> 17))
+
+fn _decode_block_and_idct(r: inout _JBitReader, data: bytes, dc_h: _JHuff, ac_h: _JHuff,
+                          qt: [int], dc_pred: inout int, coef: inout [int],
+                          out: inout [u8], stride: int, out_off: int, idct_tmp: inout [int]) -> bool:
+    t := _j_decode_huff(&r, data, dc_h)
+    if t < 0 or t > 15:
+        return false
+    diff := _j_receive_extend(&r, data, t)
+    dc_pred += diff
+    dc_val := dc_pred * qt[0]
+    # Peek first AC symbol: if EOB (0x00), skip zeroing coef[] and full 2D IDCT!
+    rs0 := _j_decode_huff(&r, data, ac_h)
+    if rs0 < 0:
+        return false
+    if rs0 == 0:
+        v := to_u8(_clamp255(((dc_val + 4) >> 3) + 128))
+        for ry := 0; ry < 8; ry += 1:
+            ro := out_off + ry * stride
+            out[ro] = v
+            out[ro + 1] = v
+            out[ro + 2] = v
+            out[ro + 3] = v
+            out[ro + 4] = v
+            out[ro + 5] = v
+            out[ro + 6] = v
+            out[ro + 7] = v
+        return true
+    for i := 1; i < 64; i += 1:
+        coef[i] = 0
+    coef[0] = dc_val
+    k := 1
+    rs := rs0
+    for k < 64:
+        if rs == 0:
+            break
+        run := rs >> 4
+        sz := rs & 15
+        if sz == 0:
+            if run == 15:
+                k += 16
+            else:
+                break
+        else:
+            k += run
+            if k >= 64:
+                return false
+            v := _j_receive_extend(&r, data, sz)
+            zi := _ZZ[k]
+            coef[zi] = v * qt[zi]
+            k += 1
+        if k < 64:
+            rs = _j_decode_huff(&r, data, ac_h)
+            if rs < 0:
+                return false
+    _idct_block(coef, &out, stride, out_off, &idct_tmp)
+    return true
+
+fn _decode_jpeg(data: bytes) -> Result(Image, ImgErr):
+    n := len(data)
+    if n == 0:
+        return Err(Empty)
+    if n < 4 or data[0] != 0xFF or data[1] != 0xD8:
+        return Err(Corrupt)
+    # 4 quantization tables (natural 8x8 order), 4 DC + 4 AC Huffman tables.
+    qts := []int
+    qt_ok := [false, false, false, false]
+    for i := 0; i < 256; i += 1:
+        push(qts, 0)
+    dc_h := [_jhuff_empty(), _jhuff_empty(), _jhuff_empty(), _jhuff_empty()]
+    ac_h := [_jhuff_empty(), _jhuff_empty(), _jhuff_empty(), _jhuff_empty()]
+    w := 0
+    h := 0
+    ncomp := 0
+    comp_id := [0, 0, 0, 0]
+    comp_h := [1, 1, 1, 1]
+    comp_v := [1, 1, 1, 1]
+    comp_qt := [0, 0, 0, 0]
+    comp_dc := [0, 0, 0, 0]
+    comp_ac := [0, 0, 0, 0]
+    restart_interval := 0
+    saw_sof := false
+    pos := 2
+    scan_pos := -1
+    for pos < n:
+        for pos < n and data[pos] != 0xFF:
+            pos += 1
+        for pos < n and data[pos] == 0xFF:
+            pos += 1
+        if pos >= n:
+            return Err(Corrupt)
+        mk := data[pos]
+        pos += 1
+        if mk == 0xD9:
+            return Err(Corrupt)
+        if mk == 0x00 or mk == 0x01 or (mk >= 0xD0 and mk <= 0xD7):
+            continue
+        if pos + 2 > n:
+            return Err(Corrupt)
+        seglen := _be16(data, pos)
+        if seglen < 2 or pos + seglen > n:
+            return Err(Corrupt)
+        seg_start := pos + 2
+        seg_end := pos + seglen
+        pos = seg_end
+        if mk == 0xDB:
+            # DQT
+            p := seg_start
+            for p < seg_end:
+                pq_tq := data[p]
+                p += 1
+                prec := pq_tq >> 4
+                tq := pq_tq & 15
+                if tq > 3 or (prec != 0 and prec != 1):
+                    return Err(Corrupt)
+                need_b := 64
+                if prec == 1:
+                    need_b = 128
+                if p + need_b > seg_end:
+                    return Err(Corrupt)
+                base := tq * 64
+                for k := 0; k < 64; k += 1:
+                    qv := 0
+                    if prec == 0:
+                        qv = data[p + k]
+                    else:
+                        qv = _be16(data, p + k * 2)
+                    qts[base + _ZZ[k]] = qv
+                qt_ok[tq] = true
+                p += need_b
+        elif mk == 0xC4:
+            # DHT
+            p := seg_start
+            for p < seg_end:
+                if p + 17 > seg_end:
+                    return Err(Corrupt)
+                tc_th := data[p]
+                p += 1
+                tc := tc_th >> 4
+                th := tc_th & 15
+                if (tc != 0 and tc != 1) or th > 3:
+                    return Err(Corrupt)
+                counts := []int
+                tot := 0
+                for i := 0; i < 16; i += 1:
+                    c := data[p + i]
+                    push(counts, c)
+                    tot += c
+                p += 16
+                if tot > 256 or p + tot > seg_end:
+                    return Err(Corrupt)
+                vals := []int
+                reserve(vals, tot)
+                for i := 0; i < tot; i += 1:
+                    push(vals, data[p + i])
+                p += tot
+                ht := _jhuff_build(counts, vals)
+                if tc == 0:
+                    dc_h[th] = ht
+                else:
+                    ac_h[th] = ht
+        elif mk == 0xDD:
+            # DRI
+            if seglen != 4:
+                return Err(Corrupt)
+            restart_interval = _be16(data, seg_start)
+        elif mk == 0xC0 or mk == 0xC1:
+            # SOF0 / SOF1 (baseline / extended sequential)
+            if seg_end - seg_start < 6:
+                return Err(Corrupt)
+            prec := data[seg_start]
+            h = _be16(data, seg_start + 1)
+            w = _be16(data, seg_start + 3)
+            ncomp = data[seg_start + 5]
+            if prec != 8 or w <= 0 or h <= 0 or (ncomp != 1 and ncomp != 3):
+                return Err(Corrupt)
+            if w > IMG_MAX_OUT / 4 or w * h > IMG_MAX_OUT / 4:
+                return Err(TooBig)
+            if seg_start + 6 + ncomp * 3 != seg_end:
+                return Err(Corrupt)
+            for i := 0; i < ncomp; i += 1:
+                off := seg_start + 6 + i * 3
+                comp_id[i] = data[off]
+                hv := data[off + 1]
+                comp_h[i] = hv >> 4
+                comp_v[i] = hv & 15
+                comp_qt[i] = data[off + 2]
+                if comp_h[i] < 1 or comp_h[i] > 2 or comp_v[i] < 1 or comp_v[i] > 2 or comp_qt[i] > 3:
+                    return Err(Corrupt)
+            saw_sof = true
+        elif mk == 0xC2:
+            # Progressive JPEG unsupported in baseline decoder
+            return Err(Corrupt)
+        elif mk == 0xDA:
+            # SOS
+            if not saw_sof or seg_end - seg_start < 1 + ncomp * 2 + 3:
+                return Err(Corrupt)
+            ns := data[seg_start]
+            if ns != ncomp:
+                return Err(Corrupt)
+            for i := 0; i < ns; i += 1:
+                cid := data[seg_start + 1 + i * 2]
+                td_ta := data[seg_start + 2 + i * 2]
+                idx := -1
+                for j := 0; j < ncomp; j += 1:
+                    if comp_id[j] == cid:
+                        idx = j
+                if idx < 0:
+                    return Err(Corrupt)
+                comp_dc[idx] = td_ta >> 4
+                comp_ac[idx] = td_ta & 15
+                if comp_dc[idx] > 3 or comp_ac[idx] > 3:
+                    return Err(Corrupt)
+            scan_pos = seg_end
+            break
+    if not saw_sof or scan_pos < 0:
+        return Err(Corrupt)
+    for i := 0; i < ncomp; i += 1:
+        if not qt_ok[comp_qt[i]] or not dc_h[comp_dc[i]].valid or not ac_h[comp_ac[i]].valid:
+            return Err(Corrupt)
+    # Extract per-component quantization table slices for fast inner access.
+    cqt0 := qts[comp_qt[0] * 64:comp_qt[0] * 64 + 64]
+    cqt1 := cqt0
+    cqt2 := cqt0
+    if ncomp == 3:
+        cqt1 = qts[comp_qt[1] * 64:comp_qt[1] * 64 + 64]
+        cqt2 = qts[comp_qt[2] * 64:comp_qt[2] * 64 + 64]
+    hmax := comp_h[0]
+    vmax := comp_v[0]
+    if ncomp == 3:
+        if comp_h[1] > hmax:
+            hmax = comp_h[1]
+        if comp_h[2] > hmax:
+            hmax = comp_h[2]
+        if comp_v[1] > vmax:
+            vmax = comp_v[1]
+        if comp_v[2] > vmax:
+            vmax = comp_v[2]
+    mcu_w := hmax * 8
+    mcu_h := vmax * 8
+    mcu_cols := (w + mcu_w - 1) / mcu_w
+    mcu_rows := (h + mcu_h - 1) / mcu_h
+    rgba := []u8
+    nrgba := w * h * 4
+    reserve(rgba, nrgba)
+    for i := 0; i < nrgba; i += 1:
+        push(rgba, to_u8(255))
+    br := _JBitReader(scan_pos, n, to_u32(0), 0, 0, false)
+    dc_pred := [0, 0, 0]
+    coef := []int
+    idct_tmp := []int
+    for i := 0; i < 64; i += 1:
+        push(coef, 0)
+        push(idct_tmp, 0)
+    # Per-MCU component buffers (max 16x16 per component).
+    ybuf := []u8
+    cbbuf := []u8
+    crbuf := []u8
+    for i := 0; i < 256; i += 1:
+        push(ybuf, to_u8(0))
+        push(cbbuf, to_u8(128))
+        push(crbuf, to_u8(128))
+    mcu_count := 0
+    yh := comp_h[0]
+    yv := comp_v[0]
+    cbh := comp_h[1]
+    cbv := comp_v[1]
+    crh := comp_h[2]
+    crv := comp_v[2]
+    dc0 := dc_h[comp_dc[0]]
+    ac0 := ac_h[comp_ac[0]]
+    dc1 := dc_h[comp_dc[1]]
+    ac1 := ac_h[comp_ac[1]]
+    dc2 := dc_h[comp_dc[2]]
+    ac2 := ac_h[comp_ac[2]]
+    for my := 0; my < mcu_rows; my += 1:
+        for mx := 0; mx < mcu_cols; mx += 1:
+            if restart_interval > 0 and mcu_count > 0 and (mcu_count % restart_interval) == 0:
+                # Synchronize to next RSTm marker.
+                br.acc = to_u32(0)
+                br.nbits = 0
+                if br.marker == 0:
+                    for br.pos + 1 < n:
+                        if data[br.pos] == 0xFF and data[br.pos + 1] != 0x00 and data[br.pos + 1] != 0xFF:
+                            br.marker = data[br.pos + 1]
+                            br.pos += 2
+                            break
+                        br.pos += 1
+                else:
+                    br.pos += 1
+                br.marker = 0
+                dc_pred[0] = 0
+                dc_pred[1] = 0
+                dc_pred[2] = 0
+            # Decode Y blocks
+            y_stride := yh * 8
+            for by := 0; by < yv; by += 1:
+                for bx := 0; bx < yh; bx += 1:
+                    p0 := dc_pred[0]
+                    if not _decode_block_and_idct(&br, data, dc0, ac0, cqt0, &p0, &coef, &ybuf, y_stride, by * 8 * y_stride + bx * 8, &idct_tmp):
+                        return Err(Corrupt)
+                    dc_pred[0] = p0
+            if ncomp == 3:
+                cb_stride := cbh * 8
+                for by := 0; by < cbv; by += 1:
+                    for bx := 0; bx < cbh; bx += 1:
+                        p1 := dc_pred[1]
+                        if not _decode_block_and_idct(&br, data, dc1, ac1, cqt1, &p1, &coef, &cbbuf, cb_stride, by * 8 * cb_stride + bx * 8, &idct_tmp):
+                            return Err(Corrupt)
+                        dc_pred[1] = p1
+                cr_stride := crh * 8
+                for by := 0; by < crv; by += 1:
+                    for bx := 0; bx < crh; bx += 1:
+                        p2 := dc_pred[2]
+                        if not _decode_block_and_idct(&br, data, dc2, ac2, cqt2, &p2, &coef, &crbuf, cr_stride, by * 8 * cr_stride + bx * 8, &idct_tmp):
+                            return Err(Corrupt)
+                        dc_pred[2] = p2
+            # Convert MCU to RGBA output.
+            x0 := mx * mcu_w
+            y0 := my * mcu_h
+            lim_y := mcu_h
+            if y0 + lim_y > h:
+                lim_y = h - y0
+            lim_x := mcu_w
+            if x0 + lim_x > w:
+                lim_x = w - x0
+            if ncomp == 1:
+                for py := 0; py < lim_y; py += 1:
+                    row_off := ((y0 + py) * w + x0) * 4
+                    yb_off := py * y_stride
+                    for px := 0; px < lim_x; px += 1:
+                        v := ybuf[yb_off + px]
+                        di := row_off + px * 4
+                        rgba[di] = v
+                        rgba[di + 1] = v
+                        rgba[di + 2] = v
+            elif hmax == 1 and vmax == 1:
+                for py := 0; py < lim_y; py += 1:
+                    row_off := ((y0 + py) * w + x0) * 4
+                    bo := py * 8
+                    for px := 0; px < lim_x; px += 1:
+                        yv_ := to_int(ybuf[bo + px])
+                        cbv_ := to_int(cbbuf[bo + px]) - 128
+                        crv_ := to_int(crbuf[bo + px]) - 128
+                        r := yv_ + ((91881 * crv_ + 32768) >> 16)
+                        g := yv_ - ((22554 * cbv_ + 46802 * crv_ + 32768) >> 16)
+                        b := yv_ + ((116130 * cbv_ + 32768) >> 16)
+                        di := row_off + px * 4
+                        rgba[di] = to_u8(_clamp255(r))
+                        rgba[di + 1] = to_u8(_clamp255(g))
+                        rgba[di + 2] = to_u8(_clamp255(b))
+            else:
+                cb_stride := cbh * 8
+                cr_stride := crh * 8
+                cb_shx := 0
+                if hmax == 2 and cbh == 1:
+                    cb_shx = 1
+                cb_shy := 0
+                if vmax == 2 and cbv == 1:
+                    cb_shy = 1
+                cr_shx := 0
+                if hmax == 2 and crh == 1:
+                    cr_shx = 1
+                cr_shy := 0
+                if vmax == 2 and crv == 1:
+                    cr_shy = 1
+                for py := 0; py < lim_y; py += 1:
+                    row_off := ((y0 + py) * w + x0) * 4
+                    y_ro := py * y_stride
+                    cb_ro := (py >> cb_shy) * cb_stride
+                    cr_ro := (py >> cr_shy) * cr_stride
+                    for px := 0; px < lim_x; px += 1:
+                        yv_ := to_int(ybuf[y_ro + px])
+                        cbv_ := to_int(cbbuf[cb_ro + (px >> cb_shx)]) - 128
+                        crv_ := to_int(crbuf[cr_ro + (px >> cr_shx)]) - 128
+                        r := yv_ + ((91881 * crv_ + 32768) >> 16)
+                        g := yv_ - ((22554 * cbv_ + 46802 * crv_ + 32768) >> 16)
+                        b := yv_ + ((116130 * cbv_ + 32768) >> 16)
+                        di := row_off + px * 4
+                        rgba[di] = to_u8(_clamp255(r))
+                        rgba[di + 1] = to_u8(_clamp255(g))
+                        rgba[di + 2] = to_u8(_clamp255(b))
+            mcu_count += 1
+    return Ok(Image(w, h, to_bytes(rgba)))
+
+# ---- Baseline JPEG encoder (quality 90, 4:4:4 YCbCr) ----
+
+fn _j_build_enc_huff(bits_len: [u8], vals: [u8]) -> ([int], [int]):
+    codes := []int
+    lens := []int
+    for i := 0; i < 256; i += 1:
+        push(codes, 0)
+        push(lens, 0)
+    code := 0
+    idx := 0
+    for lv := 1; lv <= 16; lv += 1:
+        cnt := to_int(bits_len[lv - 1])
+        for j := 0; j < cnt; j += 1:
+            sym := to_int(vals[idx])
+            codes[sym] = code
+            lens[sym] = lv
+            code += 1
+            idx += 1
+        code = code << 1
+    return (codes, lens)
+
+fn _j_scale_qt(base: [64]int, quality: int) -> [int]:
+    sf := (100 - quality) * 2
+    if quality < 50:
+        sf = 5000 / quality
+    out := []int
+    reserve(out, 64)
+    for i := 0; i < 64; i += 1:
+        v := (base[i] * sf + 50) / 100
+        if v < 1:
+            v = 1
+        if v > 255:
+            v = 255
+        push(out, v)
+    return out
+
+# AAN FDCT post-scale factors (1 / (8 * a_u * a_v)), scaled into integer recip table.
+const _AAN_SCALE: [8]float = [
+    1.0, 1.387039845, 1.306562965, 1.175875602,
+    1.0, 0.785694958, 0.541196100, 0.275899379
+]
+
+fn _j_build_fdct_div(qt: [int]) -> [float]:
+    out := []float
+    reserve(out, 64)
+    for y := 0; y < 8; y += 1:
+        for x := 0; x < 8; x += 1:
+            i := y * 8 + x
+            push(out, 1.0 / (8.0 * _AAN_SCALE[x] * _AAN_SCALE[y] * to_float(qt[i])))
+    return out
+
+fn _fdct_aan(d: inout [float]):
+    # Fast AAN 1D FDCT on 8 rows, then 8 columns.
+    for i := 0; i < 8; i += 1:
+        o := i * 8
+        t0 := d[o] + d[o + 7]
+        t7 := d[o] - d[o + 7]
+        t1 := d[o + 1] + d[o + 6]
+        t6 := d[o + 1] - d[o + 6]
+        t2 := d[o + 2] + d[o + 5]
+        t5 := d[o + 2] - d[o + 5]
+        t3 := d[o + 3] + d[o + 4]
+        t4 := d[o + 3] - d[o + 4]
+        t10 := t0 + t3
+        t13 := t0 - t3
+        t11 := t1 + t2
+        t12 := t1 - t2
+        d[o] = t10 + t11
+        d[o + 4] = t10 - t11
+        z1 := (t12 + t13) * 0.707106781
+        d[o + 2] = t13 + z1
+        d[o + 6] = t13 - z1
+        t10 = t4 + t5
+        t11 = t5 + t6
+        t12 = t6 + t7
+        z5 := (t10 - t12) * 0.382683433
+        z2 := 0.541196100 * t10 + z5
+        z4 := 1.306562965 * t12 + z5
+        z3 := t11 * 0.707106781
+        z11 := t7 + z3
+        z13 := t7 - z3
+        d[o + 5] = z13 + z2
+        d[o + 3] = z13 - z2
+        d[o + 1] = z11 + z4
+        d[o + 7] = z11 - z4
+    for i := 0; i < 8; i += 1:
+        t0 := d[i] + d[i + 56]
+        t7 := d[i] - d[i + 56]
+        t1 := d[i + 8] + d[i + 48]
+        t6 := d[i + 8] - d[i + 48]
+        t2 := d[i + 16] + d[i + 40]
+        t5 := d[i + 16] - d[i + 40]
+        t3 := d[i + 24] + d[i + 32]
+        t4 := d[i + 24] - d[i + 32]
+        t10 := t0 + t3
+        t13 := t0 - t3
+        t11 := t1 + t2
+        t12 := t1 - t2
+        d[i] = t10 + t11
+        d[i + 32] = t10 - t11
+        z1 := (t12 + t13) * 0.707106781
+        d[i + 16] = t13 + z1
+        d[i + 48] = t13 - z1
+        t10 = t4 + t5
+        t11 = t5 + t6
+        t12 = t6 + t7
+        z5 := (t10 - t12) * 0.382683433
+        z2 := 0.541196100 * t10 + z5
+        z4 := 1.306562965 * t12 + z5
+        z3 := t11 * 0.707106781
+        z11 := t7 + z3
+        z13 := t7 - z3
+        d[i + 40] = z13 + z2
+        d[i + 24] = z13 - z2
+        d[i + 8] = z11 + z4
+        d[i + 56] = z11 - z4
+
+struct _JBitWriter:
+    acc: u32
+    nbits: int
+
+fn _j_put_bits(bw: inout _JBitWriter, out: inout [u8], code: int, n: int):
+    if n == 0:
+        return
+    bw.acc = (bw.acc << n) | to_u32(code & ((1 << n) - 1))
+    bw.nbits += n
+    for bw.nbits >= 8:
+        bw.nbits -= 8
+        b := to_int((bw.acc >> bw.nbits) & to_u32(0xFF))
+        push(out, to_u8(b))
+        if b == 0xFF:
+            push(out, to_u8(0))
+
+fn _j_bit_size(v: int) -> int:
+    a := v
+    if a < 0:
+        a = 0 - a
+    n := 0
+    for a > 0:
+        a = a >> 1
+        n += 1
+    return n
+
+fn _j_encode_du(bw: inout _JBitWriter, out: inout [u8], blk: inout [float],
+                fdiv: [float], dc_pred: inout int,
+                dc_c: [int], dc_l: [int], ac_c: [int], ac_l: [int], zz: inout [int]):
+    _fdct_aan(&blk)
+    for i := 0; i < 64; i += 1:
+        v := blk[_ZZ[i]] * fdiv[_ZZ[i]]
+        if v >= 0.0:
+            zz[i] = to_int(v + 0.5)
+        else:
+            zz[i] = 0 - to_int(0.5 - v)
+    diff := zz[0] - dc_pred
+    dc_pred = zz[0]
+    if diff == 0:
+        _j_put_bits(&bw, &out, dc_c[0], dc_l[0])
+    else:
+        sz := _j_bit_size(diff)
+        _j_put_bits(&bw, &out, dc_c[sz], dc_l[sz])
+        bits := diff
+        if diff < 0:
+            bits = diff + ((1 << sz) - 1)
+        _j_put_bits(&bw, &out, bits, sz)
+    end_nz := 63
+    for end_nz > 0 and zz[end_nz] == 0:
+        end_nz -= 1
+    if end_nz == 0:
+        _j_put_bits(&bw, &out, ac_c[0], ac_l[0])
+        return
+    i := 1
+    for i <= end_nz:
+        start := i
+        for i <= end_nz and zz[i] == 0:
+            i += 1
+        zeros := i - start
+        for zeros >= 16:
+            _j_put_bits(&bw, &out, ac_c[0xF0], ac_l[0xF0])
+            zeros -= 16
+        v := zz[i]
+        sz := _j_bit_size(v)
+        sym := (zeros << 4) | sz
+        _j_put_bits(&bw, &out, ac_c[sym], ac_l[sym])
+        bits := v
+        if v < 0:
+            bits = v + ((1 << sz) - 1)
+        _j_put_bits(&bw, &out, bits, sz)
+        i += 1
+    if end_nz < 63:
+        _j_put_bits(&bw, &out, ac_c[0], ac_l[0])
+
+fn _j_write_dht(out: inout [u8], tc_th: int, bits_len: [u8], vals: [u8]):
+    push(out, to_u8(0xFF))
+    push(out, to_u8(0xC4))
+    seglen := 3 + 16 + len(vals)
+    push(out, to_u8((seglen >> 8) & 0xFF))
+    push(out, to_u8(seglen & 0xFF))
+    push(out, to_u8(tc_th))
+    for i := 0; i < 16; i += 1:
+        push(out, bits_len[i])
+    for i := 0; i < len(vals); i += 1:
+        push(out, vals[i])
+
+fn _j_u8_slice16(a: [16]u8) -> [u8]:
+    out := []u8
+    for i := 0; i < 16; i += 1:
+        push(out, a[i])
+    return out
+
+fn _j_u8_slice12(a: [12]u8) -> [u8]:
+    out := []u8
+    for i := 0; i < 12; i += 1:
+        push(out, a[i])
+    return out
+
+fn _j_u8_slice162(a: [162]u8) -> [u8]:
+    out := []u8
+    reserve(out, 162)
+    for i := 0; i < 162; i += 1:
+        push(out, a[i])
+    return out
+
+fn _encode_jpeg(img: Image) -> Result(bytes, ImgErr):
+    w := img.width
+    h := img.height
+    if w <= 0 or h <= 0 or w > 100000 or h > 100000:
+        return Err(BadDims)
+    if len(img.pixels) < w * h * 4:
+        return Err(ShortPixels)
+    y_qt := _j_scale_qt(_STD_Y_QT, 90)
+    uv_qt := _j_scale_qt(_STD_UV_QT, 90)
+    y_fdiv := _j_build_fdct_div(y_qt)
+    uv_fdiv := _j_build_fdct_div(uv_qt)
+    dy_b := _j_u8_slice16(_STD_DC_Y_BITS)
+    dy_v := _j_u8_slice12(_STD_DC_Y_VALS)
+    duv_b := _j_u8_slice16(_STD_DC_UV_BITS)
+    duv_v := _j_u8_slice12(_STD_DC_UV_VALS)
+    ay_b := _j_u8_slice16(_STD_AC_Y_BITS)
+    ay_v := _j_u8_slice162(_STD_AC_Y_VALS)
+    auv_b := _j_u8_slice16(_STD_AC_UV_BITS)
+    auv_v := _j_u8_slice162(_STD_AC_UV_VALS)
+    dc_yc, dc_yl := _j_build_enc_huff(dy_b, dy_v)
+    dc_uvc, dc_uvl := _j_build_enc_huff(duv_b, duv_v)
+    ac_yc, ac_yl := _j_build_enc_huff(ay_b, ay_v)
+    ac_uvc, ac_uvl := _j_build_enc_huff(auv_b, auv_v)
+    out := []u8
+    reserve(out, w * h / 2 + 1024)
+    # SOI + APP0 (JFIF 1.01)
+    hdr := [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]
+    for i := 0; i < len(hdr); i += 1:
+        push(out, to_u8(hdr[i]))
+    # DQT (Y=0, UV=1)
+    push(out, to_u8(0xFF))
+    push(out, to_u8(0xDB))
+    push(out, to_u8(0x00))
+    push(out, to_u8(0x84))
+    push(out, to_u8(0x00))
+    for i := 0; i < 64; i += 1:
+        push(out, to_u8(y_qt[_ZZ[i]]))
+    push(out, to_u8(0x01))
+    for i := 0; i < 64; i += 1:
+        push(out, to_u8(uv_qt[_ZZ[i]]))
+    # SOF0 (8-bit, 3 components, 4:4:4)
+    sof := [0xFF, 0xC0, 0x00, 0x11, 0x08, (h >> 8) & 0xFF, h & 0xFF, (w >> 8) & 0xFF, w & 0xFF,
+            0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]
+    for i := 0; i < len(sof); i += 1:
+        push(out, to_u8(sof[i]))
+    # DHT (4 tables)
+    _j_write_dht(&out, 0x00, dy_b, dy_v)
+    _j_write_dht(&out, 0x10, ay_b, ay_v)
+    _j_write_dht(&out, 0x01, duv_b, duv_v)
+    _j_write_dht(&out, 0x11, auv_b, auv_v)
+    # SOS
+    sos := [0xFF, 0xDA, 0x00, 0x0C, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3F, 0x00]
+    for i := 0; i < len(sos); i += 1:
+        push(out, to_u8(sos[i]))
+    bw := _JBitWriter(to_u32(0), 0)
+    yb := []float
+    cbb := []float
+    crb := []float
+    zz := []int
+    for i := 0; i < 64; i += 1:
+        push(yb, 0.0)
+        push(cbb, 0.0)
+        push(crb, 0.0)
+        push(zz, 0)
+    dc_y := 0
+    dc_cb := 0
+    dc_cr := 0
+    px := img.pixels
+    for by := 0; by < h; by += 8:
+        for bx := 0; bx < w; bx += 8:
+            for dy := 0; dy < 8; dy += 1:
+                sy := by + dy
+                if sy >= h:
+                    sy = h - 1
+                row_base := sy * w * 4
+                blk_row := dy * 8
+                for dx := 0; dx < 8; dx += 1:
+                    sx := bx + dx
+                    if sx >= w:
+                        sx = w - 1
+                    p := row_base + sx * 4
+                    r := px[p]
+                    g := px[p + 1]
+                    b := px[p + 2]
+                    idx := blk_row + dx
+                    yb[idx] = to_float(((19595 * r + 38470 * g + 7471 * b + 32768) >> 16) - 128)
+                    cbb[idx] = to_float((-11056 * r - 21712 * g + 32768 * b + 32768) >> 16)
+                    crb[idx] = to_float((32768 * r - 27440 * g - 5328 * b + 32768) >> 16)
+            _j_encode_du(&bw, &out, &yb, y_fdiv, &dc_y, dc_yc, dc_yl, ac_yc, ac_yl, &zz)
+            _j_encode_du(&bw, &out, &cbb, uv_fdiv, &dc_cb, dc_uvc, dc_uvl, ac_uvc, ac_uvl, &zz)
+            _j_encode_du(&bw, &out, &crb, uv_fdiv, &dc_cr, dc_uvc, dc_uvl, ac_uvc, ac_uvl, &zz)
+    if bw.nbits > 0:
+        _j_put_bits(&bw, &out, (1 << (8 - bw.nbits)) - 1, 8 - bw.nbits)
+    push(out, to_u8(0xFF))
+    push(out, to_u8(0xD9))
+    return Ok(to_bytes(out))

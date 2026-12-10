@@ -1,0 +1,550 @@
+# Pure-Tycho PNG decoder and encoder over core:compress and core:hash.
+package image
+
+import "core:compress"
+import "core:hash"
+
+fn _be32(b: bytes, off: int) -> int:
+    return (b[off] << 24) | (b[off + 1] << 16) | (b[off + 2] << 8) | b[off + 3]
+
+fn _be16(b: bytes, off: int) -> int:
+    return (b[off] << 8) | b[off + 1]
+
+fn _push_be32(out: inout [u8], v: int):
+    push(out, to_u8((v >> 24) & 0xFF))
+    push(out, to_u8((v >> 16) & 0xFF))
+    push(out, to_u8((v >> 8) & 0xFF))
+    push(out, to_u8(v & 0xFF))
+
+fn _adler32_u8(buf: [u8]) -> int:
+    a := 1
+    b := 0
+    n := len(buf)
+    i := 0
+    for i < n:
+        end := i + 5552
+        if end > n:
+            end = n
+        for i < end:
+            a += to_int(buf[i])
+            b += a
+            i += 1
+        a = a % 65521
+        b = b % 65521
+    return (b << 16) | a
+
+fn _paeth(a: int, b: int, c: int) -> int:
+    p := a + b - c
+    pa := p - a
+    if pa < 0:
+        pa = 0 - pa
+    pb := p - b
+    if pb < 0:
+        pb = 0 - pb
+    pc := p - c
+    if pc < 0:
+        pc = 0 - pc
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+fn _png_channels(ctype: int) -> int:
+    if ctype == 0:
+        return 1
+    if ctype == 2:
+        return 3
+    if ctype == 3:
+        return 1
+    if ctype == 4:
+        return 2
+    if ctype == 6:
+        return 4
+    return 0
+
+fn _png_valid_ihdr(depth: int, ctype: int) -> bool:
+    if ctype == 0:
+        return depth == 1 or depth == 2 or depth == 4 or depth == 8 or depth == 16
+    if ctype == 2 or ctype == 4 or ctype == 6:
+        return depth == 8 or depth == 16
+    if ctype == 3:
+        return depth == 1 or depth == 2 or depth == 4 or depth == 8
+    return false
+
+fn _png_unfilter_row(raw: bytes, ftype: int, src_off: int, cur: inout [u8], prev: [u8], row_bytes: int, bpp: int, has_prev: bool) -> bool:
+    if ftype == 0:
+        for i := 0; i < row_bytes; i += 1:
+            cur[i] = to_u8(raw[src_off + i])
+        return true
+    if ftype == 1:
+        for i := 0; i < bpp and i < row_bytes; i += 1:
+            cur[i] = to_u8(raw[src_off + i])
+        for i := bpp; i < row_bytes; i += 1:
+            cur[i] = to_u8((raw[src_off + i] + to_int(cur[i - bpp])) & 0xFF)
+        return true
+    if ftype == 2:
+        if has_prev:
+            for i := 0; i < row_bytes; i += 1:
+                cur[i] = to_u8((raw[src_off + i] + to_int(prev[i])) & 0xFF)
+        else:
+            for i := 0; i < row_bytes; i += 1:
+                cur[i] = to_u8(raw[src_off + i])
+        return true
+    if ftype == 3:
+        for i := 0; i < row_bytes; i += 1:
+            a := 0
+            if i >= bpp:
+                a = to_int(cur[i - bpp])
+            b := 0
+            if has_prev:
+                b = to_int(prev[i])
+            cur[i] = to_u8((raw[src_off + i] + ((a + b) >> 1)) & 0xFF)
+        return true
+    if ftype == 4:
+        for i := 0; i < row_bytes; i += 1:
+            a := 0
+            b := 0
+            c := 0
+            if i >= bpp:
+                a = to_int(cur[i - bpp])
+            if has_prev:
+                b = to_int(prev[i])
+                if i >= bpp:
+                    c = to_int(prev[i - bpp])
+            cur[i] = to_u8((raw[src_off + i] + _paeth(a, b, c)) & 0xFF)
+        return true
+    return false
+
+fn _png_expand_row(cur: [u8], pw: int, depth: int, ctype: int, plte: [u8], trns: [u8],
+                   rgba: inout [u8], out_w: int, y: int, x0: int, xstep: int) -> bool:
+    if ctype == 6 and depth == 8 and xstep == 1:
+        base := (y * out_w + x0) * 4
+        nb := pw * 4
+        for i := 0; i < nb; i += 1:
+            rgba[base + i] = cur[i]
+        return true
+    if ctype == 2 and depth == 8 and len(trns) < 6 and xstep == 1:
+        base := (y * out_w + x0) * 4
+        for x := 0; x < pw; x += 1:
+            si := x * 3
+            di := base + x * 4
+            rgba[di] = cur[si]
+            rgba[di + 1] = cur[si + 1]
+            rgba[di + 2] = cur[si + 2]
+            rgba[di + 3] = to_u8(255)
+        return true
+    has_trns_g := ctype == 0 and len(trns) >= 2
+    trns_g := 0
+    if has_trns_g:
+        trns_g = (to_int(trns[0]) << 8) | to_int(trns[1])
+    has_trns_rgb := ctype == 2 and len(trns) >= 6
+    trns_r := 0
+    trns_g2 := 0
+    trns_b := 0
+    if has_trns_rgb:
+        trns_r = (to_int(trns[0]) << 8) | to_int(trns[1])
+        trns_g2 = (to_int(trns[2]) << 8) | to_int(trns[3])
+        trns_b = (to_int(trns[4]) << 8) | to_int(trns[5])
+    plte_n := len(plte) / 3
+    for x := 0; x < pw; x += 1:
+        di := (y * out_w + x0 + x * xstep) * 4
+        r := 0
+        g := 0
+        b := 0
+        a := 255
+        if ctype == 6:
+            if depth == 8:
+                si := x * 4
+                r = to_int(cur[si])
+                g = to_int(cur[si + 1])
+                b = to_int(cur[si + 2])
+                a = to_int(cur[si + 3])
+            else:
+                si := x * 8
+                r = to_int(cur[si])
+                g = to_int(cur[si + 2])
+                b = to_int(cur[si + 4])
+                a = to_int(cur[si + 6])
+        elif ctype == 2:
+            if depth == 8:
+                si := x * 3
+                r = to_int(cur[si])
+                g = to_int(cur[si + 1])
+                b = to_int(cur[si + 2])
+                if has_trns_rgb and r == trns_r and g == trns_g2 and b == trns_b:
+                    a = 0
+            else:
+                si := x * 6
+                r16 := (to_int(cur[si]) << 8) | to_int(cur[si + 1])
+                g16 := (to_int(cur[si + 2]) << 8) | to_int(cur[si + 3])
+                b16 := (to_int(cur[si + 4]) << 8) | to_int(cur[si + 5])
+                r = r16 >> 8
+                g = g16 >> 8
+                b = b16 >> 8
+                if has_trns_rgb and r16 == trns_r and g16 == trns_g2 and b16 == trns_b:
+                    a = 0
+        elif ctype == 4:
+            if depth == 8:
+                si := x * 2
+                v := to_int(cur[si])
+                r = v
+                g = v
+                b = v
+                a = to_int(cur[si + 1])
+            else:
+                si := x * 4
+                v := to_int(cur[si])
+                r = v
+                g = v
+                b = v
+                a = to_int(cur[si + 2])
+        elif ctype == 0:
+            v := 0
+            raw_v := 0
+            if depth == 8:
+                raw_v = to_int(cur[x])
+                v = raw_v
+            elif depth == 16:
+                raw_v = (to_int(cur[x * 2]) << 8) | to_int(cur[x * 2 + 1])
+                v = raw_v >> 8
+            elif depth == 4:
+                sh := (1 - (x & 1)) * 4
+                raw_v = (to_int(cur[x >> 1]) >> sh) & 15
+                v = raw_v * 17
+            elif depth == 2:
+                sh := (3 - (x & 3)) * 2
+                raw_v = (to_int(cur[x >> 2]) >> sh) & 3
+                v = raw_v * 85
+            else:
+                sh := 7 - (x & 7)
+                raw_v = (to_int(cur[x >> 3]) >> sh) & 1
+                v = raw_v * 255
+            r = v
+            g = v
+            b = v
+            if has_trns_g and raw_v == trns_g:
+                a = 0
+        elif ctype == 3:
+            idx := 0
+            if depth == 8:
+                idx = to_int(cur[x])
+            elif depth == 4:
+                sh := (1 - (x & 1)) * 4
+                idx = (to_int(cur[x >> 1]) >> sh) & 15
+            elif depth == 2:
+                sh := (3 - (x & 3)) * 2
+                idx = (to_int(cur[x >> 2]) >> sh) & 3
+            else:
+                sh := 7 - (x & 7)
+                idx = (to_int(cur[x >> 3]) >> sh) & 1
+            if idx >= plte_n:
+                return false
+            r = to_int(plte[idx * 3])
+            g = to_int(plte[idx * 3 + 1])
+            b = to_int(plte[idx * 3 + 2])
+            if idx < len(trns):
+                a = to_int(trns[idx])
+        rgba[di] = to_u8(r)
+        rgba[di + 1] = to_u8(g)
+        rgba[di + 2] = to_u8(b)
+        rgba[di + 3] = to_u8(a)
+    return true
+
+const _ADAM7_X0: [7]int = [0, 4, 0, 2, 0, 1, 0]
+const _ADAM7_Y0: [7]int = [0, 0, 4, 0, 2, 0, 1]
+const _ADAM7_XS: [7]int = [8, 8, 4, 4, 2, 2, 1]
+const _ADAM7_YS: [7]int = [8, 8, 8, 4, 4, 2, 2]
+
+fn _decode_png(data: bytes) -> Result(Image, ImgErr):
+    n := len(data)
+    if n == 0:
+        return Err(Empty)
+    if n < 33:
+        return Err(NotPng)
+    # 8-byte PNG signature
+    if data[0] != 137 or data[1] != 80 or data[2] != 78 or data[3] != 71 or data[4] != 13 or data[5] != 10 or data[6] != 26 or data[7] != 10:
+        return Err(NotPng)
+    # First chunk MUST be IHDR (length 13, type "IHDR")
+    if _be32(data, 8) != 13 or data[12] != 73 or data[13] != 72 or data[14] != 68 or data[15] != 82:
+        return Err(NotPng)
+    ihdr_crc := _be32(data, 29)
+    if hash.crc32_bytes(data[12:29]) != ihdr_crc:
+        return Err(NotPng)
+    w := _be32(data, 16)
+    h := _be32(data, 20)
+    depth := data[24]
+    ctype := data[25]
+    comp := data[26]
+    filt := data[27]
+    interlace := data[28]
+    if w <= 0 or h <= 0 or w > 0x7FFFFFFF or h > 0x7FFFFFFF:
+        return Err(NotPng)
+    if comp != 0 or filt != 0 or (interlace != 0 and interlace != 1) or not _png_valid_ihdr(depth, ctype):
+        return Err(NotPng)
+    if w > IMG_MAX_OUT / 4 or (w * h) > IMG_MAX_OUT / 4:
+        return Err(TooBig)
+    # Scan chunks: collect PLTE, tRNS, IDAT; stop at IEND.
+    plte := []u8
+    trns := []u8
+    idat := []u8
+    idat_cnt := 0
+    idat_s := 0
+    idat_e := 0
+    saw_iend := false
+    pos := 33
+    for pos < n:
+        if pos + 12 > n:
+            return Err(Corrupt)
+        clen := _be32(data, pos)
+        if clen < 0 or pos + 12 + clen > n:
+            return Err(Corrupt)
+        c0 := data[pos + 4]
+        c1 := data[pos + 5]
+        c2 := data[pos + 6]
+        c3 := data[pos + 7]
+        dstart := pos + 8
+        dend := dstart + clen
+        want_crc := _be32(data, dend)
+        if hash.crc32_bytes(data[pos + 4:dend]) != want_crc:
+            return Err(Corrupt)
+        if c0 == 73 and c1 == 68 and c2 == 65 and c3 == 84:
+            # IDAT
+            if clen > 0:
+                if idat_cnt == 0:
+                    idat_s = dstart
+                    idat_e = dend
+                    idat_cnt = 1
+                else:
+                    if idat_cnt == 1:
+                        reserve(idat, (idat_e - idat_s) + clen)
+                        for i := idat_s; i < idat_e; i += 1:
+                            push(idat, to_u8(data[i]))
+                    for i := dstart; i < dend; i += 1:
+                        push(idat, to_u8(data[i]))
+                    idat_cnt += 1
+        elif c0 == 80 and c1 == 76 and c2 == 84 and c3 == 69:
+            # PLTE
+            if clen == 0 or (clen % 3) != 0 or clen > 768:
+                return Err(Corrupt)
+            plte = []u8
+            reserve(plte, clen)
+            for i := dstart; i < dend; i += 1:
+                push(plte, to_u8(data[i]))
+        elif c0 == 116 and c1 == 82 and c2 == 78 and c3 == 83:
+            # tRNS
+            trns = []u8
+            reserve(trns, clen)
+            for i := dstart; i < dend; i += 1:
+                push(trns, to_u8(data[i]))
+        elif c0 == 73 and c1 == 69 and c2 == 78 and c3 == 68:
+            # IEND
+            if clen != 0:
+                return Err(Corrupt)
+            saw_iend = true
+            break
+        pos = dend + 4
+    if not saw_iend or idat_cnt == 0:
+        return Err(Corrupt)
+    if ctype == 3 and len(plte) == 0:
+        return Err(Corrupt)
+    idat_bytes := to_bytes([]int)
+    if idat_cnt == 1:
+        idat_bytes = data[idat_s:idat_e]
+    else:
+        idat_bytes = to_bytes(idat)
+    raw := to_bytes([]int)
+    match compress.decompress(idat_bytes):
+        Ok(b): raw = b
+        Err(_): return Err(Corrupt)
+    ch := _png_channels(ctype)
+    bpp := (ch * depth + 7) / 8
+    rgba := []u8
+    nrgba := w * h * 4
+    reserve(rgba, nrgba)
+    if interlace == 0 and ctype == 6 and depth == 8:
+        # Fast single-pass unfilter directly into rgba (zero pre-fill, zero row copies).
+        row_bytes := w * 4
+        if len(raw) < h * (1 + row_bytes):
+            return Err(Corrupt)
+        off := 0
+        for y := 0; y < h; y += 1:
+            ft := raw[off]
+            off += 1
+            row_start := len(rgba)
+            prev_start := row_start - row_bytes
+            if ft == 0:
+                for i := 0; i < row_bytes; i += 1:
+                    push(rgba, to_u8(raw[off + i]))
+            elif ft == 1:
+                for i := 0; i < 4 and i < row_bytes; i += 1:
+                    push(rgba, to_u8(raw[off + i]))
+                for i := 4; i < row_bytes; i += 1:
+                    push(rgba, to_u8((raw[off + i] + to_int(rgba[row_start + i - 4])) & 0xFF))
+            elif ft == 2:
+                if y > 0:
+                    for i := 0; i < row_bytes; i += 1:
+                        push(rgba, to_u8((raw[off + i] + to_int(rgba[prev_start + i])) & 0xFF))
+                else:
+                    for i := 0; i < row_bytes; i += 1:
+                        push(rgba, to_u8(raw[off + i]))
+            elif ft == 3:
+                for i := 0; i < row_bytes; i += 1:
+                    a := 0
+                    if i >= 4:
+                        a = to_int(rgba[row_start + i - 4])
+                    b := 0
+                    if y > 0:
+                        b = to_int(rgba[prev_start + i])
+                    push(rgba, to_u8((raw[off + i] + ((a + b) >> 1)) & 0xFF))
+            elif ft == 4:
+                if y > 0:
+                    for i := 0; i < 4 and i < row_bytes; i += 1:
+                        push(rgba, to_u8((raw[off + i] + to_int(rgba[prev_start + i])) & 0xFF))
+                    for i := 4; i < row_bytes; i += 1:
+                        a := to_int(rgba[row_start + i - 4])
+                        b := to_int(rgba[prev_start + i])
+                        c := to_int(rgba[prev_start + i - 4])
+                        p := a + b - c
+                        pa := p - a
+                        if pa < 0:
+                            pa = 0 - pa
+                        pb := p - b
+                        if pb < 0:
+                            pb = 0 - pb
+                        pc := p - c
+                        if pc < 0:
+                            pc = 0 - pc
+                        pr := c
+                        if pa <= pb and pa <= pc:
+                            pr = a
+                        elif pb <= pc:
+                            pr = b
+                        push(rgba, to_u8((raw[off + i] + pr) & 0xFF))
+                else:
+                    for i := 0; i < 4 and i < row_bytes; i += 1:
+                        push(rgba, to_u8(raw[off + i]))
+                    for i := 4; i < row_bytes; i += 1:
+                        push(rgba, to_u8((raw[off + i] + to_int(rgba[row_start + i - 4])) & 0xFF))
+            else:
+                return Err(Corrupt)
+            off += row_bytes
+        return Ok(Image(w, h, to_bytes(rgba)))
+    for i := 0; i < nrgba; i += 1:
+        push(rgba, to_u8(0))
+    if interlace == 0:
+        row_bytes := (w * ch * depth + 7) / 8
+        need := h * (1 + row_bytes)
+        if len(raw) < need:
+            return Err(Corrupt)
+        cur := []u8
+        prev := []u8
+        reserve(cur, row_bytes)
+        reserve(prev, row_bytes)
+        for i := 0; i < row_bytes; i += 1:
+            push(cur, to_u8(0))
+            push(prev, to_u8(0))
+        off := 0
+        for y := 0; y < h; y += 1:
+            ft := raw[off]
+            off += 1
+            if not _png_unfilter_row(raw, ft, off, &cur, prev, row_bytes, bpp, y > 0):
+                return Err(Corrupt)
+            off += row_bytes
+            if not _png_expand_row(cur, w, depth, ctype, plte, trns, &rgba, w, y, 0, 1):
+                return Err(Corrupt)
+            for i := 0; i < row_bytes; i += 1:
+                prev[i] = cur[i]
+    else:
+        off := 0
+        for pass_i := 0; pass_i < 7; pass_i += 1:
+            x0 := _ADAM7_X0[pass_i]
+            y0 := _ADAM7_Y0[pass_i]
+            xs := _ADAM7_XS[pass_i]
+            ys := _ADAM7_YS[pass_i]
+            if x0 >= w or y0 >= h:
+                continue
+            pw := (w - x0 + xs - 1) / xs
+            ph := (h - y0 + ys - 1) / ys
+            row_bytes := (pw * ch * depth + 7) / 8
+            if off + ph * (1 + row_bytes) > len(raw):
+                return Err(Corrupt)
+            cur := []u8
+            prev := []u8
+            reserve(cur, row_bytes)
+            reserve(prev, row_bytes)
+            for i := 0; i < row_bytes; i += 1:
+                push(cur, to_u8(0))
+                push(prev, to_u8(0))
+            for py := 0; py < ph; py += 1:
+                ft := raw[off]
+                off += 1
+                if not _png_unfilter_row(raw, ft, off, &cur, prev, row_bytes, bpp, py > 0):
+                    return Err(Corrupt)
+                off += row_bytes
+                if not _png_expand_row(cur, pw, depth, ctype, plte, trns, &rgba, w, y0 + py * ys, x0, xs):
+                    return Err(Corrupt)
+                for i := 0; i < row_bytes; i += 1:
+                    prev[i] = cur[i]
+    return Ok(Image(w, h, to_bytes(rgba)))
+
+fn _push_png_chunk(out: inout [u8], t0: int, t1: int, t2: int, t3: int, payload: bytes):
+    _push_be32(&out, len(payload))
+    start := len(out)
+    push(out, to_u8(t0))
+    push(out, to_u8(t1))
+    push(out, to_u8(t2))
+    push(out, to_u8(t3))
+    for i := 0; i < len(payload); i += 1:
+        push(out, to_u8(payload[i]))
+    crc := hash.crc32_bytes(to_bytes(out[start:len(out)]))
+    _push_be32(&out, crc)
+
+fn _encode_png(img: Image) -> Result(bytes, ImgErr):
+    w := img.width
+    h := img.height
+    if w <= 0 or h <= 0 or w > 100000 or h > 100000:
+        return Err(BadDims)
+    need := w * h * 4
+    if len(img.pixels) < need:
+        return Err(ShortPixels)
+    # Build Sub-filtered (type 1) scanlines for fast encode + good compression ratio.
+    row_bytes := w * 4
+    raw := []u8
+    reserve(raw, h * (1 + row_bytes))
+    px := img.pixels
+    for y := 0; y < h; y += 1:
+        push(raw, to_u8(1))
+        base := y * row_bytes
+        push(raw, to_u8(px[base]))
+        push(raw, to_u8(px[base + 1]))
+        push(raw, to_u8(px[base + 2]))
+        push(raw, to_u8(px[base + 3]))
+        for i := 4; i < row_bytes; i += 1:
+            push(raw, to_u8((px[base + i] - px[base + i - 4]) & 0xFF))
+    adler := _adler32_u8(raw)
+    defl := compress.raw_compress(to_bytes(raw))
+    zbuf := []u8
+    reserve(zbuf, len(defl) + 6)
+    push(zbuf, to_u8(0x78))
+    push(zbuf, to_u8(0x01))
+    for i := 0; i < len(defl); i += 1:
+        push(zbuf, to_u8(defl[i]))
+    _push_be32(&zbuf, adler)
+    out := []u8
+    reserve(out, len(zbuf) + 64)
+    sig := [137, 80, 78, 71, 13, 10, 26, 10]
+    for i := 0; i < 8; i += 1:
+        push(out, to_u8(sig[i]))
+    ihdr := []u8
+    _push_be32(&ihdr, w)
+    _push_be32(&ihdr, h)
+    push(ihdr, to_u8(8))
+    push(ihdr, to_u8(6))
+    push(ihdr, to_u8(0))
+    push(ihdr, to_u8(0))
+    push(ihdr, to_u8(0))
+    _push_png_chunk(&out, 73, 72, 68, 82, to_bytes(ihdr))
+    _push_png_chunk(&out, 73, 68, 65, 84, to_bytes(zbuf))
+    _push_png_chunk(&out, 73, 69, 78, 68, to_bytes([]int))
+    return Ok(to_bytes(out))

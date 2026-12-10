@@ -30,7 +30,7 @@ fn make(width: int, height: int, pixels: bytes) -> Image:
 fn _empty_image() -> Image:
     return Image(0, 0, to_bytes([]int))
 
-# Decoded-size ceiling, mirroring core:image's IMG_MAX_OUT (corelib/image/image_shim.c@IMG_MAX_OUT).
+# Decoded-size ceiling, mirroring core:image's IMG_MAX_OUT (corelib/image/image.ty@IMG_MAX_OUT).
 # A header declares w and h as 32-bit fields, so w*h and rowsize*h overflow int64
 # long before either dimension does: decode_qoi's npx wrapped NEGATIVE and it
 # returned the declared dimensions with an EMPTY pixel buffer, and decode_bmp's
