@@ -970,8 +970,8 @@ fn _raw_deflate_impl(src: bytes, level: int, max_match: int) -> bytes:
     sb := []u8
     reserve(sb, n)
     push(sb, src)
-    max_chain := 32
-    use_lazy := level >= 4
+    max_chain := 16
+    use_lazy := level >= 7
     if level <= 3:
         max_chain = 8
     elif level > 6:
