@@ -339,6 +339,11 @@ FALLBACK = [
     ("is filled by the `err=neg` adapter", "SEMANTIC"),
     ("must be a scalar or a plain scalar-field struct", "SEMANTIC"),
     ("the `out=` type is the Ok payload", "SEMANTIC"),
+    # Fixed-array `const` element rule (compiler/types/tcheck.ty, FRICTION 97):
+    # raised in --typecheck only -- measured on
+    # tests/diag/const_fixed_array_elem.ty as --parse rc=0, --resolve rc=0,
+    # --typecheck rc=1, which is the TYPE contract.
+    ("a fixed-array `const` element type must be a scalar (number, bool, or char)", "TYPE"),
 ]
 
 
