@@ -22,7 +22,10 @@ LIFT="-40,10,16,0"
 # in-loop recycle of `gain = parse4(...)` emitted `.data` on an inline vector).
 $TYCHOC tools/tycho-grade/main.ty -o "$T/grade" > "$T/build.log" 2>&1 || {
     echo "grade-check: FAILED (tycho-grade does not build with $TYCHOC)"; tail -5 "$T/build.log"; exit 1; }
-if grep -q 'warning' "$T/build.log"; then note "[0] the build warns"; grep warning "$T/build.log" | head -3; fi
+# The driver's -flto=auto makes this host's cc print one benign serial-LTRANS
+# note to stderr; filter exactly that line and fail on any other warning.
+warns=$(grep 'warning' "$T/build.log" | grep -vF 'lto-wrapper: warning: using serial compilation of 2 LTRANS jobs' || true)
+if [ -n "$warns" ]; then note "[0] the build warns"; echo "$warns" | head -3; fi
 if [ "$TYCHOC" != ./tychoc ] && [ -x ./tychoc ]; then
     ./tychoc tools/tycho-grade/main.ty -o "$T/grade0" > "$T/build0.log" 2>&1 || {
         note "[0] tycho-grade does not build with ./tychoc"; tail -5 "$T/build0.log"; }
