@@ -13,12 +13,6 @@ extern fn bzx_available() -> int
 extern fn bzx_compress(data: bytes, status: inout int) -> bytes
 extern fn bzx_decompress(data: bytes, status: inout int) -> bytes
 
-# PPMd and PKZIP legacy codecs (vendored public-domain C; no runtime library).
-extern fn ppx_decompress_7z(data: bytes, order: int, mem_size: int, expected_size: int, status: inout int) -> bytes
-extern fn ppx_compress_7z(data: bytes, order: int, mem_size: int, status: inout int) -> bytes
-extern fn ppx_decompress_zip(data: bytes, order: int, mem_size: int, restore: int, expected_size: int, status: inout int) -> bytes
-extern fn ppx_compress_zip(data: bytes, order: int, mem_size: int, restore: int, status: inout int) -> bytes
-
 const ZD_OK = 0
 const ZD_CORRUPT = 1
 const ZD_TRUNCATED = 2
@@ -683,19 +677,6 @@ struct PpmdProps:
     mem_size: int
     restore: int                       # 0 restart, 1 cut-off, 2 freeze (var.I)
 
-fn _codec_cause(st: int) -> CodecErr:
-    if st == 1:
-        return CodecCorrupt
-    if st == 2:
-        return CodecTruncated
-    if st == 3:
-        return CodecTooBig
-    if st == 5:
-        return CodecInvalidProps
-    if st == 6:
-        return CodecBadOption
-    return CodecFailed
-
 fn _ppmd_valid(p: PpmdProps) -> bool:
     if p.order < 2 or p.mem_size < 2048 or p.mem_size > 4294967284:
         return false
@@ -714,22 +695,14 @@ fn ppmd_decompress_7z(data: bytes, props: PpmdProps, expected_size: int) -> Resu
         return Err(CodecInvalidProps)
     if expected_size < 0:
         return Err(CodecBadOption)
-    st := 0
-    b := ppx_decompress_7z(data, props.order, props.mem_size, expected_size, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _ppmd7_decompress(data, props.order, props.mem_size, expected_size)
 
 # PPMd var.H encoder. Output is byte-identical to 7-Zip for the same
 # order/memory properties.
 fn ppmd_compress_7z(data: bytes, props: PpmdProps) -> Result(bytes, CodecErr):
     if props.variant != H or not _ppmd_valid(props):
         return Err(CodecInvalidProps)
-    st := 0
-    b := ppx_compress_7z(data, props.order, props.mem_size, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _ppmd7_compress(data, props.order, props.mem_size)
 
 # PPMd var.I decoder for ZIP method 98. `data` starts after the two property
 # bytes; `expected_size` is the ZIP uncompressed size. The stream carries an
@@ -739,20 +712,12 @@ fn ppmd_decompress_zip(data: bytes, props: PpmdProps, expected_size: int) -> Res
         return Err(CodecInvalidProps)
     if expected_size < 0:
         return Err(CodecBadOption)
-    st := 0
-    b := ppx_decompress_zip(data, props.order, props.mem_size, props.restore, expected_size, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _ppmd8_decompress(data, props.order, props.mem_size, props.restore, expected_size)
 
 fn ppmd_compress_zip(data: bytes, props: PpmdProps) -> Result(bytes, CodecErr):
     if props.variant != I or not _ppmd_valid(props):
         return Err(CodecInvalidProps)
-    st := 0
-    b := ppx_compress_zip(data, props.order, props.mem_size, props.restore, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    return _ppmd8_compress(data, props.order, props.mem_size, props.restore)
 
 fn ppmd_decode_props_7z(data: bytes) -> Result(PpmdProps, CodecErr):
     if len(data) < 5:

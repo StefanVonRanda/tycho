@@ -1,0 +1,1432 @@
+# Pure-Tycho PPMd8 (var.I, ZIP method 98 carryless range coder) encoder and decoder.
+# Faithful port of Igor Pavlov's public-domain Ppmd8 / Dmitry Shkarin's PPMd var.I.
+package compress
+
+const _P8_INT_BITS = 7
+const _P8_PERIOD_BITS = 7
+const _P8_BIN_SCALE = 16384
+const _P8_MAX_FREQ = 124
+const _P8_UNIT_SIZE = 12
+const _P8_NUM_INDEXES = 38
+const _P8_MAX_OUT = 1073741824
+const _P8_SYM_END = -1
+const _P8_SYM_ERROR = -2
+const _P8_FLAG_RESCALED = 4
+const _P8_FLAG_PREV_HIGH = 16
+const _P8_EMPTY_NODE = 4294967295
+
+const _P8_NS2INDX: [260]u8 = [
+    0, 1, 2, 3, 4, 5, 6, 6, 7, 7, 7, 8, 8, 8, 8, 9,
+    9, 9, 9, 9, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11,
+    11, 12, 12, 12, 12, 12, 12, 12, 12, 13, 13, 13, 13, 13, 13, 13,
+    13, 13, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17,
+    18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 19, 19,
+    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 20, 20, 20,
+    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 21, 21, 21,
+    21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 22, 22,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
+    23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+    23, 23, 23, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
+    24, 24, 24, 24, 24, 24, 24, 25, 25, 25, 25, 25, 25, 25, 25, 25,
+    25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 26, 26, 26, 26,
+    26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26,
+    26, 26, 27, 27
+]
+
+struct _Ppmd8:
+    mem: [u16]
+    size: int
+    align_off: int
+    text: int
+    units_start: int
+    lo_unit: int
+    hi_unit: int
+    glue_count: int
+    min_ctx: int
+    max_ctx: int
+    found_state: int
+    order_fall: int
+    init_esc: int
+    prev_success: int
+    max_order: int
+    restore_method: int
+    run_length: int
+    init_rl: int
+    free_list: [int]
+    stamps: [int]
+    see_summ: [u16]
+    see_shift: [u8]
+    see_count: [u8]
+    bin_summ: [u16]
+    char_mask: [u32]
+    ps: [int]
+    exp_cnt: [int]
+    mask_tag: u32
+    # Carryless range coder state
+    rc_range: u32
+    rc_code: u32
+    rc_low: u32
+    in_pos: int
+    in_overrun: bool
+
+# ---- Suballocator (reuses _p7_get_u32/_p7_set_u32/_p7_text_*/_p7_copy_units/_P7_I2U/_P7_U2I) ----
+
+fn _p8_hibits3(sym: int) -> int:
+    if sym >= 64:
+        return 8
+    return 0
+
+fn _p8_hibits4(sym: int) -> int:
+    if sym >= 64:
+        return 16
+    return 0
+
+fn _p8_swap_states(mem: inout [u16], s1: int, s2: int):
+    h1 := s1 >> 1
+    h2 := s2 >> 1
+    a0 := mem[h1]
+    a1 := mem[h1 + 1]
+    a2 := mem[h1 + 2]
+    mem[h1] = mem[h2]
+    mem[h1 + 1] = mem[h2 + 1]
+    mem[h1 + 2] = mem[h2 + 2]
+    mem[h2] = a0
+    mem[h2 + 1] = a1
+    mem[h2 + 2] = a2
+
+fn _p8_insert_node(p: inout _Ppmd8, node: int, indx: int):
+    h := node >> 1
+    p.mem[h] = to_u16(65535)
+    p.mem[h + 1] = to_u16(65535)
+    fl := p.free_list[indx]
+    p.mem[h + 2] = to_u16(fl & 65535)
+    p.mem[h + 3] = to_u16((fl >> 16) & 65535)
+    nu := to_int(_P7_I2U[indx])
+    p.mem[h + 4] = to_u16(nu & 65535)
+    p.mem[h + 5] = to_u16((nu >> 16) & 65535)
+    p.free_list[indx] = node
+    p.stamps[indx] += 1
+
+fn _p8_remove_node(p: inout _Ppmd8, indx: int) -> int:
+    node := p.free_list[indx]
+    h := node >> 1
+    p.free_list[indx] = to_int(p.mem[h + 2]) | (to_int(p.mem[h + 3]) << 16)
+    p.stamps[indx] -= 1
+    return node
+
+fn _p8_split_block(p: inout _Ppmd8, blk: int, old_indx: int, new_indx: int):
+    new_u := to_int(_P7_I2U[new_indx])
+    nu := to_int(_P7_I2U[old_indx]) - new_u
+    q := blk + new_u * _P8_UNIT_SIZE
+    i := to_int(_P7_U2I[nu - 1])
+    if to_int(_P7_I2U[i]) != nu:
+        i -= 1
+        k := to_int(_P7_I2U[i])
+        _p8_insert_node(&p, q + k * _P8_UNIT_SIZE, nu - k - 1)
+    _p8_insert_node(&p, q, i)
+
+fn _p8_glue_free_blocks(p: inout _Ppmd8):
+    p.glue_count = 8192
+    for i := 0; i < _P8_NUM_INDEXES; i += 1:
+        p.stamps[i] = 0
+    if p.lo_unit != p.hi_unit:
+        _p7_set_u32(&p.mem, p.lo_unit, 0)
+
+    head := 0
+    prev_nd := 0
+    for i := 0; i < _P8_NUM_INDEXES; i += 1:
+        nxt := p.free_list[i]
+        p.free_list[i] = 0
+        for nxt != 0:
+            nd := nxt
+            h := nd >> 1
+            nu := to_int(p.mem[h + 4]) | (to_int(p.mem[h + 5]) << 16)
+            if prev_nd == 0:
+                head = nd
+            else:
+                _p7_set_u32(&p.mem, prev_nd + 4, nd)
+            nxt = to_int(p.mem[h + 2]) | (to_int(p.mem[h + 3]) << 16)
+            if nu != 0:
+                prev_nd = nd
+                for true:
+                    nd2 := nd + nu * _P8_UNIT_SIZE
+                    h2 := nd2 >> 1
+                    if p.mem[h2] != to_u16(65535) or p.mem[h2 + 1] != to_u16(65535):
+                        break
+                    nu2 := to_int(p.mem[h2 + 4]) | (to_int(p.mem[h2 + 5]) << 16)
+                    nu += nu2
+                    p.mem[h2 + 4] = to_u16(0)
+                    p.mem[h2 + 5] = to_u16(0)
+                    p.mem[h + 4] = to_u16(nu & 65535)
+                    p.mem[h + 5] = to_u16((nu >> 16) & 65535)
+    if prev_nd == 0:
+        head = 0
+    else:
+        _p7_set_u32(&p.mem, prev_nd + 4, 0)
+
+    n := head
+    for n != 0:
+        nd := n
+        h := nd >> 1
+        nu := to_int(p.mem[h + 4]) | (to_int(p.mem[h + 5]) << 16)
+        n = to_int(p.mem[h + 2]) | (to_int(p.mem[h + 3]) << 16)
+        if nu == 0:
+            continue
+        for nu > 128:
+            _p8_insert_node(&p, nd, _P8_NUM_INDEXES - 1)
+            nu -= 128
+            nd += 128 * _P8_UNIT_SIZE
+        idx := to_int(_P7_U2I[nu - 1])
+        if to_int(_P7_I2U[idx]) != nu:
+            idx -= 1
+            k := to_int(_P7_I2U[idx])
+            _p8_insert_node(&p, nd + k * _P8_UNIT_SIZE, nu - k - 1)
+        _p8_insert_node(&p, nd, idx)
+
+fn _p8_alloc_units_rare(p: inout _Ppmd8, indx: int) -> int:
+    if p.glue_count == 0:
+        _p8_glue_free_blocks(&p)
+        if p.free_list[indx] != 0:
+            return _p8_remove_node(&p, indx)
+    i := indx
+    for true:
+        i += 1
+        if i == _P8_NUM_INDEXES:
+            num_bytes := to_int(_P7_I2U[indx]) * _P8_UNIT_SIZE
+            us := p.units_start
+            p.glue_count -= 1
+            if us - p.text > num_bytes:
+                p.units_start = us - num_bytes
+                return p.units_start
+            return 0
+        if p.free_list[i] != 0:
+            break
+    blk := _p8_remove_node(&p, i)
+    _p8_split_block(&p, blk, i, indx)
+    return blk
+
+fn _p8_alloc_units(p: inout _Ppmd8, indx: int) -> int:
+    if p.free_list[indx] != 0:
+        return _p8_remove_node(&p, indx)
+    num_bytes := to_int(_P7_I2U[indx]) * _P8_UNIT_SIZE
+    lo := p.lo_unit
+    if p.hi_unit - lo >= num_bytes:
+        p.lo_unit = lo + num_bytes
+        return lo
+    return _p8_alloc_units_rare(&p, indx)
+
+fn _p8_shrink_units(p: inout _Ppmd8, old_ptr: int, old_nu: int, new_nu: int) -> int:
+    i0 := to_int(_P7_U2I[old_nu - 1])
+    i1 := to_int(_P7_U2I[new_nu - 1])
+    if i0 == i1:
+        return old_ptr
+    if p.free_list[i1] != 0:
+        np := _p8_remove_node(&p, i1)
+        _p7_copy_units(&p.mem, np, old_ptr, new_nu)
+        _p8_insert_node(&p, old_ptr, i0)
+        return np
+    _p8_split_block(&p, old_ptr, i0, i1)
+    return old_ptr
+
+fn _p8_free_units(p: inout _Ppmd8, blk: int, nu: int):
+    _p8_insert_node(&p, blk, to_int(_P7_U2I[nu - 1]))
+
+fn _p8_special_free_unit(p: inout _Ppmd8, blk: int):
+    if blk != p.units_start:
+        _p8_insert_node(&p, blk, 0)
+    else:
+        p.units_start += _P8_UNIT_SIZE
+
+fn _p8_expand_text_area(p: inout _Ppmd8):
+    for i := 0; i < _P8_NUM_INDEXES; i += 1:
+        p.exp_cnt[i] = 0
+    if p.lo_unit != p.hi_unit:
+        _p7_set_u32(&p.mem, p.lo_unit, 0)
+    nd := p.units_start
+    for true:
+        h := nd >> 1
+        if p.mem[h] != to_u16(65535) or p.mem[h + 1] != to_u16(65535):
+            break
+        nu := to_int(p.mem[h + 4]) | (to_int(p.mem[h + 5]) << 16)
+        p.mem[h] = to_u16(0)
+        p.mem[h + 1] = to_u16(0)
+        p.exp_cnt[to_int(_P7_U2I[nu - 1])] += 1
+        nd += nu * _P8_UNIT_SIZE
+    p.units_start = nd
+
+    for i := 0; i < _P8_NUM_INDEXES; i += 1:
+        cnt := p.exp_cnt[i]
+        if cnt == 0:
+            continue
+        p.stamps[i] -= cnt
+        prev_nd := 0
+        n := p.free_list[i]
+        for true:
+            cur := n
+            h := cur >> 1
+            n = to_int(p.mem[h + 2]) | (to_int(p.mem[h + 3]) << 16)
+            if p.mem[h] != to_u16(0) or p.mem[h + 1] != to_u16(0):
+                prev_nd = cur
+                continue
+            if prev_nd == 0:
+                p.free_list[i] = n
+            else:
+                _p7_set_u32(&p.mem, prev_nd + 4, n)
+            cnt -= 1
+            if cnt == 0:
+                break
+
+fn _p8_get_used_memory(p: inout _Ppmd8) -> int:
+    v := 0
+    for i := 0; i < _P8_NUM_INDEXES; i += 1:
+        v += p.stamps[i] * to_int(_P7_I2U[i])
+    return p.size - (p.hi_unit - p.lo_unit) - (p.units_start - p.text) - v * _P8_UNIT_SIZE
+
+# ---- Model initialization, refresh, cutoff, restore ----
+
+fn _p8_restart_model(p: inout _Ppmd8):
+    for i := 0; i < _P8_NUM_INDEXES; i += 1:
+        p.free_list[i] = 0
+        p.stamps[i] = 0
+    p.text = p.align_off
+    p.hi_unit = p.text + p.size
+    p.units_start = p.hi_unit - (p.size / 8 / _P8_UNIT_SIZE) * 7 * _P8_UNIT_SIZE
+    p.lo_unit = p.units_start
+    p.glue_count = 0
+    p.order_fall = p.max_order
+    ml := p.max_order
+    if ml > 12:
+        ml = 12
+    p.init_rl = -ml - 1
+    p.run_length = p.init_rl
+    p.prev_success = 0
+
+    p.hi_unit -= _P8_UNIT_SIZE
+    mc := p.hi_unit
+    s := p.lo_unit
+    p.lo_unit += 128 * _P8_UNIT_SIZE
+    p.max_ctx = mc
+    p.min_ctx = mc
+    p.found_state = s
+
+    mch := mc >> 1
+    p.mem[mch] = to_u16(255)
+    p.mem[mch + 1] = to_u16(257)
+    p.mem[mch + 2] = to_u16(s & 65535)
+    p.mem[mch + 3] = to_u16((s >> 16) & 65535)
+    p.mem[mch + 4] = to_u16(0)
+    p.mem[mch + 5] = to_u16(0)
+
+    sh := s >> 1
+    for i := 0; i < 256; i += 1:
+        p.mem[sh] = to_u16(i | 256)
+        p.mem[sh + 1] = to_u16(0)
+        p.mem[sh + 2] = to_u16(0)
+        sh += 3
+
+    idx := 0
+    for m := 0; m < 25; m += 1:
+        for to_int(_P8_NS2INDX[idx]) == m:
+            idx += 1
+        base := m * 64
+        div := idx + 1
+        for k := 0; k < 8; k += 1:
+            val := to_u16(_P8_BIN_SCALE - to_int(_P7_INIT_BIN_ESC[k]) / div)
+            for r := 0; r < 64; r += 8:
+                p.bin_summ[base + k + r] = val
+
+    idx = 0
+    for m := 0; m < 24; m += 1:
+        for to_int(_P8_NS2INDX[idx + 3]) == m + 3:
+            idx += 1
+        summ := to_u16((2 * idx + 5) << (_P8_PERIOD_BITS - 4))
+        base := m * 32
+        for k := 0; k < 32; k += 1:
+            p.see_summ[base + k] = summ
+            p.see_shift[base + k] = to_u8(_P8_PERIOD_BITS - 4)
+            p.see_count[base + k] = to_u8(7)
+
+    p.see_summ[768] = to_u16(0)
+    p.see_shift[768] = to_u8(_P8_PERIOD_BITS)
+    p.see_count[768] = to_u8(64)
+
+fn _p8_refresh(p: inout _Ppmd8, ctx: int, old_nu: int, scale_in: int):
+    ch := ctx >> 1
+    cw := to_int(p.mem[ch])
+    i := cw & 255
+    old_flags := cw >> 8
+    s := _p8_shrink_units(&p, _p7_get_u32(p.mem, ctx + 4), old_nu, (i + 2) >> 1)
+    _p7_set_u32(&p.mem, ctx + 4, s)
+    scale := scale_in
+    old_summ := to_int(p.mem[ch + 1])
+    if old_summ >= 32768:
+        scale = 1
+
+    sh := s >> 1
+    w0 := to_int(p.mem[sh])
+    sym0 := w0 & 255
+    freq0 := w0 >> 8
+    flags := sym0 + 192
+    esc_freq := old_summ - freq0
+    freq0 = (freq0 + scale) >> scale
+    sum_freq := freq0
+    p.mem[sh] = to_u16(sym0 | (freq0 << 8))
+
+    for i > 0:
+        sh += 3
+        w := to_int(p.mem[sh])
+        sym := w & 255
+        freq := w >> 8
+        esc_freq -= freq
+        freq = (freq + scale) >> scale
+        sum_freq += freq
+        p.mem[sh] = to_u16(sym | (freq << 8))
+        flags = flags | (sym + 192)
+        i -= 1
+
+    p.mem[ch + 1] = to_u16((sum_freq + ((esc_freq + scale) >> scale)) & 65535)
+    new_flags := (old_flags & (_P8_FLAG_PREV_HIGH + _P8_FLAG_RESCALED * scale)) + ((flags >> 5) & 8)
+    p.mem[ch] = to_u16((cw & 255) | (new_flags << 8))
+
+fn _p8_cut_off(p: inout _Ppmd8, ctx: int, order: int) -> int:
+    ch := ctx >> 1
+    cw := to_int(p.mem[ch])
+    ns := cw & 255
+    if ns == 0:
+        succ := to_int(p.mem[ch + 2]) | (to_int(p.mem[ch + 3]) << 16)
+        if succ >= p.units_start:
+            if order < p.max_order:
+                succ = _p8_cut_off(&p, succ, order + 1)
+            else:
+                succ = 0
+            p.mem[ch + 2] = to_u16(succ & 65535)
+            p.mem[ch + 3] = to_u16((succ >> 16) & 65535)
+            if succ != 0 or order <= 9:
+                return ctx
+        _p8_special_free_unit(&p, ctx)
+        return 0
+
+    nu := (ns + 2) >> 1
+    indx := to_int(_P7_U2I[nu - 1])
+    stats := to_int(p.mem[ch + 2]) | (to_int(p.mem[ch + 3]) << 16)
+    if stats - p.units_start <= 16384 and stats <= p.free_list[indx]:
+        np := _p8_remove_node(&p, indx)
+        p.mem[ch + 2] = to_u16(np & 65535)
+        p.mem[ch + 3] = to_u16((np >> 16) & 65535)
+        _p7_copy_units(&p.mem, np, stats, nu)
+        if stats != p.units_start:
+            _p8_insert_node(&p, stats, indx)
+        else:
+            p.units_start += to_int(_P7_I2U[indx]) * _P8_UNIT_SIZE
+        stats = np
+
+    orig_ns := ns
+    s := stats + ns * 6
+    for s >= stats:
+        sh := s >> 1
+        succ := to_int(p.mem[sh + 1]) | (to_int(p.mem[sh + 2]) << 16)
+        if succ < p.units_start:
+            s2 := stats + ns * 6
+            ns -= 1
+            if order != 0:
+                if s != s2:
+                    h2 := s2 >> 1
+                    p.mem[sh] = p.mem[h2]
+                    p.mem[sh + 1] = p.mem[h2 + 1]
+                    p.mem[sh + 2] = p.mem[h2 + 2]
+            else:
+                _p8_swap_states(&p.mem, s, s2)
+                h2 := s2 >> 1
+                p.mem[h2 + 1] = to_u16(0)
+                p.mem[h2 + 2] = to_u16(0)
+        else:
+            if order < p.max_order:
+                nsucc := _p8_cut_off(&p, succ, order + 1)
+                p.mem[sh + 1] = to_u16(nsucc & 65535)
+                p.mem[sh + 2] = to_u16((nsucc >> 16) & 65535)
+            else:
+                p.mem[sh + 1] = to_u16(0)
+                p.mem[sh + 2] = to_u16(0)
+        s -= 6
+
+    if ns != orig_ns and order != 0:
+        if ns < 0:
+            _p8_free_units(&p, stats, nu)
+            _p8_special_free_unit(&p, ctx)
+            return 0
+        old_flags := cw >> 8
+        if ns == 0:
+            sh := stats >> 1
+            sw := to_int(p.mem[sh])
+            sym := sw & 255
+            nflags := (old_flags & _P8_FLAG_PREV_HIGH) + _p8_hibits3(sym)
+            p.mem[ch] = to_u16(nflags << 8)
+            p.mem[ch + 1] = to_u16(sym | ((((sw >> 8) + 11) >> 3) << 8))
+            p.mem[ch + 2] = p.mem[sh + 1]
+            p.mem[ch + 3] = p.mem[sh + 2]
+            _p8_free_units(&p, stats, nu)
+        else:
+            p.mem[ch] = to_u16(ns | (old_flags << 8))
+            sc := 0
+            if to_int(p.mem[ch + 1]) > 16 * ns:
+                sc = 1
+            _p8_refresh(&p, ctx, nu, sc)
+    return ctx
+
+fn _p8_restore_model(p: inout _Ppmd8, ctx_err: int):
+    p.text = p.align_off
+    c := p.max_ctx
+    for c != ctx_err:
+        ch := c >> 1
+        cw := to_int(p.mem[ch])
+        ns := (cw & 255) - 1
+        old_flags := cw >> 8
+        if ns == 0:
+            s := _p7_get_u32(p.mem, c + 4)
+            sh := s >> 1
+            sw := to_int(p.mem[sh])
+            sym := sw & 255
+            nflags := (old_flags & _P8_FLAG_PREV_HIGH) + _p8_hibits3(sym)
+            p.mem[ch] = to_u16(nflags << 8)
+            p.mem[ch + 1] = to_u16(sym | ((((sw >> 8) + 11) >> 3) << 8))
+            p.mem[ch + 2] = p.mem[sh + 1]
+            p.mem[ch + 3] = p.mem[sh + 2]
+            _p8_special_free_unit(&p, s)
+        else:
+            p.mem[ch] = to_u16(ns | (old_flags << 8))
+            _p8_refresh(&p, c, (ns + 3) >> 1, 0)
+        c = _p7_get_u32(p.mem, c + 8)
+
+    for c != p.min_ctx:
+        ch := c >> 1
+        ns := to_int(p.mem[ch]) & 255
+        if ns == 0:
+            ow := to_int(p.mem[ch + 1])
+            p.mem[ch + 1] = to_u16((ow & 255) | ((((ow >> 8) + 1) >> 1) << 8))
+        else:
+            sf := (to_int(p.mem[ch + 1]) + 4) & 65535
+            p.mem[ch + 1] = to_u16(sf)
+            if sf > 128 + 4 * ns:
+                _p8_refresh(&p, c, (ns + 2) >> 1, 1)
+        c = _p7_get_u32(p.mem, c + 8)
+
+    if p.restore_method == 0 or _p8_get_used_memory(&p) < (p.size >> 1):
+        _p8_restart_model(&p)
+    else:
+        for true:
+            suf := _p7_get_u32(p.mem, p.max_ctx + 8)
+            if suf == 0:
+                break
+            p.max_ctx = suf
+        for true:
+            _p8_cut_off(&p, p.max_ctx, 0)
+            _p8_expand_text_area(&p)
+            if _p8_get_used_memory(&p) <= 3 * (p.size >> 2):
+                break
+        p.glue_count = 0
+        p.order_fall = p.max_order
+    p.min_ctx = p.max_ctx
+
+fn _p8_create_successors(p: inout _Ppmd8, skip: bool, s1_in: int, c_in: int) -> int:
+    c := c_in
+    s1 := s1_in
+    fh := p.found_state >> 1
+    up_branch := to_int(p.mem[fh + 1]) | (to_int(p.mem[fh + 2]) << 16)
+    num_ps := 0
+    if not skip:
+        p.ps[num_ps] = p.found_state
+        num_ps += 1
+    found_sym := to_int(p.mem[fh]) & 255
+
+    for true:
+        ch := c >> 1
+        suf := to_int(p.mem[ch + 4]) | (to_int(p.mem[ch + 5]) << 16)
+        if suf == 0:
+            break
+        c = suf
+        ch = c >> 1
+        s := 0
+        if s1 != 0:
+            s = s1
+            s1 = 0
+        elif (to_int(p.mem[ch]) & 255) != 0:
+            s = to_int(p.mem[ch + 2]) | (to_int(p.mem[ch + 3]) << 16)
+            for (to_int(p.mem[s >> 1]) & 255) != found_sym:
+                s += 6
+            sw := to_int(p.mem[s >> 1])
+            sf := sw >> 8
+            if sf < _P8_MAX_FREQ - 9:
+                p.mem[s >> 1] = to_u16((sw & 255) | ((sf + 1) << 8))
+                p.mem[ch + 1] = to_u16((to_int(p.mem[ch + 1]) + 1) & 65535)
+        else:
+            s = c + 2
+            sw := to_int(p.mem[ch + 1])
+            sf := sw >> 8
+            csuf := to_int(p.mem[ch + 4]) | (to_int(p.mem[ch + 5]) << 16)
+            if (to_int(p.mem[csuf >> 1]) & 255) == 0 and sf < 24:
+                p.mem[ch + 1] = to_u16((sw & 255) | ((sf + 1) << 8))
+        sh := s >> 1
+        succ := to_int(p.mem[sh + 1]) | (to_int(p.mem[sh + 2]) << 16)
+        if succ != up_branch:
+            c = succ
+            if num_ps == 0:
+                return c
+            break
+        p.ps[num_ps] = s
+        num_ps += 1
+
+    new_sym := _p7_text_get(p.mem, up_branch)
+    up_branch += 1
+    flags := _p8_hibits4(found_sym) + _p8_hibits3(new_sym)
+    new_freq := 0
+    ch := c >> 1
+    if (to_int(p.mem[ch]) & 255) == 0:
+        new_freq = to_int(p.mem[ch + 1]) >> 8
+    else:
+        s := to_int(p.mem[ch + 2]) | (to_int(p.mem[ch + 3]) << 16)
+        for (to_int(p.mem[s >> 1]) & 255) != new_sym:
+            s += 6
+        cf := (to_int(p.mem[s >> 1]) >> 8) - 1
+        s0 := to_int(p.mem[ch + 1]) - (to_int(p.mem[ch]) & 255) - cf
+        if 2 * cf <= s0:
+            if 5 * cf > s0:
+                new_freq = 2
+            else:
+                new_freq = 1
+        else:
+            new_freq = 1 + (cf + 2 * s0 - 3) / s0
+
+    for num_ps > 0:
+        c1 := 0
+        if p.hi_unit != p.lo_unit:
+            p.hi_unit -= _P8_UNIT_SIZE
+            c1 = p.hi_unit
+        elif p.free_list[0] != 0:
+            c1 = _p8_remove_node(&p, 0)
+        else:
+            c1 = _p8_alloc_units_rare(&p, 0)
+            if c1 == 0:
+                return 0
+        h1 := c1 >> 1
+        p.mem[h1] = to_u16(flags << 8)
+        p.mem[h1 + 1] = to_u16(new_sym | (new_freq << 8))
+        p.mem[h1 + 2] = to_u16(up_branch & 65535)
+        p.mem[h1 + 3] = to_u16((up_branch >> 16) & 65535)
+        p.mem[h1 + 4] = to_u16(c & 65535)
+        p.mem[h1 + 5] = to_u16((c >> 16) & 65535)
+        num_ps -= 1
+        psh := p.ps[num_ps] >> 1
+        p.mem[psh + 1] = to_u16(c1 & 65535)
+        p.mem[psh + 2] = to_u16((c1 >> 16) & 65535)
+        c = c1
+    return c
+
+fn _p8_reduce_order(p: inout _Ppmd8, s1_in: int, c_in: int) -> int:
+    s := 0
+    s1 := s1_in
+    c := c_in
+    c1 := c_in
+    up_branch := p.text
+    fh := p.found_state >> 1
+    p.mem[fh + 1] = to_u16(up_branch & 65535)
+    p.mem[fh + 2] = to_u16((up_branch >> 16) & 65535)
+    p.order_fall += 1
+    found_sym := to_int(p.mem[fh]) & 255
+
+    for true:
+        ch := c >> 1
+        if s1 != 0:
+            c = to_int(p.mem[ch + 4]) | (to_int(p.mem[ch + 5]) << 16)
+            s = s1
+            s1 = 0
+        else:
+            suf := to_int(p.mem[ch + 4]) | (to_int(p.mem[ch + 5]) << 16)
+            if suf == 0:
+                return c
+            c = suf
+            ch = c >> 1
+            if (to_int(p.mem[ch]) & 255) != 0:
+                s = to_int(p.mem[ch + 2]) | (to_int(p.mem[ch + 3]) << 16)
+                for (to_int(p.mem[s >> 1]) & 255) != found_sym:
+                    s += 6
+                sw := to_int(p.mem[s >> 1])
+                sf := sw >> 8
+                if sf < _P8_MAX_FREQ - 9:
+                    p.mem[s >> 1] = to_u16((sw & 255) | ((sf + 2) << 8))
+                    p.mem[ch + 1] = to_u16((to_int(p.mem[ch + 1]) + 2) & 65535)
+            else:
+                s = c + 2
+                sw := to_int(p.mem[ch + 1])
+                sf := sw >> 8
+                if sf < 32:
+                    p.mem[ch + 1] = to_u16((sw & 255) | ((sf + 1) << 8))
+        sh := s >> 1
+        if (to_int(p.mem[sh + 1]) | (to_int(p.mem[sh + 2]) << 16)) != 0:
+            break
+        p.mem[sh + 1] = to_u16(up_branch & 65535)
+        p.mem[sh + 2] = to_u16((up_branch >> 16) & 65535)
+        p.order_fall += 1
+
+    sh := s >> 1
+    succ := to_int(p.mem[sh + 1]) | (to_int(p.mem[sh + 2]) << 16)
+    if succ <= up_branch:
+        s2 := p.found_state
+        p.found_state = s
+        succ = _p8_create_successors(&p, false, 0, c)
+        p.mem[sh + 1] = to_u16(succ & 65535)
+        p.mem[sh + 2] = to_u16((succ >> 16) & 65535)
+        p.found_state = s2
+
+    if p.order_fall == 1 and c1 == p.max_ctx:
+        fh2 := p.found_state >> 1
+        p.mem[fh2 + 1] = to_u16(succ & 65535)
+        p.mem[fh2 + 2] = to_u16((succ >> 16) & 65535)
+        p.text -= 1
+    return succ
+
+fn _p8_update_model(p: inout _Ppmd8):
+    fh := p.found_state >> 1
+    min_succ := to_int(p.mem[fh + 1]) | (to_int(p.mem[fh + 2]) << 16)
+    fw := to_int(p.mem[fh])
+    f_sym := fw & 255
+    f_freq := fw >> 8
+    s := 0
+    mch0 := p.min_ctx >> 1
+    min_suf := to_int(p.mem[mch0 + 4]) | (to_int(p.mem[mch0 + 5]) << 16)
+    if f_freq < _P8_MAX_FREQ / 4 and min_suf != 0:
+        c0 := min_suf
+        c0h := c0 >> 1
+        if (to_int(p.mem[c0h]) & 255) == 0:
+            s = c0 + 2
+            sw := to_int(p.mem[c0h + 1])
+            sf := sw >> 8
+            if sf < 32:
+                p.mem[c0h + 1] = to_u16((sw & 255) | ((sf + 1) << 8))
+        else:
+            s = to_int(p.mem[c0h + 2]) | (to_int(p.mem[c0h + 3]) << 16)
+            if (to_int(p.mem[s >> 1]) & 255) != f_sym:
+                s += 6
+                for (to_int(p.mem[s >> 1]) & 255) != f_sym:
+                    s += 6
+                if (to_int(p.mem[s >> 1]) >> 8) >= (to_int(p.mem[(s >> 1) - 3]) >> 8):
+                    _p7_swap_prev(&p.mem, s)
+                    s -= 6
+            sw := to_int(p.mem[s >> 1])
+            sf := sw >> 8
+            if sf < _P8_MAX_FREQ - 9:
+                p.mem[s >> 1] = to_u16((sw & 255) | ((sf + 2) << 8))
+                p.mem[c0h + 1] = to_u16((to_int(p.mem[c0h + 1]) + 2) & 65535)
+
+    c := p.max_ctx
+    if p.order_fall == 0 and min_succ != 0:
+        cs := _p8_create_successors(&p, true, s, p.min_ctx)
+        if cs == 0:
+            p.mem[fh + 1] = to_u16(0)
+            p.mem[fh + 2] = to_u16(0)
+            _p8_restore_model(&p, c)
+            return
+        p.mem[fh + 1] = to_u16(cs & 65535)
+        p.mem[fh + 2] = to_u16((cs >> 16) & 65535)
+        p.min_ctx = cs
+        p.max_ctx = cs
+        return
+
+    _p7_text_set(&p.mem, p.text, f_sym)
+    p.text += 1
+    if p.text >= p.units_start:
+        _p8_restore_model(&p, c)
+        return
+    max_succ := p.text
+
+    if min_succ == 0:
+        cs := _p8_reduce_order(&p, s, p.min_ctx)
+        if cs == 0:
+            _p8_restore_model(&p, c)
+            return
+        min_succ = cs
+    elif min_succ < p.units_start:
+        cs := _p8_create_successors(&p, false, s, p.min_ctx)
+        if cs == 0:
+            _p8_restore_model(&p, c)
+            return
+        min_succ = cs
+
+    p.order_fall -= 1
+    if p.order_fall == 0:
+        max_succ = min_succ
+        if p.max_ctx != p.min_ctx:
+            p.text -= 1
+
+    flag := _p8_hibits3(f_sym)
+    mch := p.min_ctx >> 1
+    ns := to_int(p.mem[mch]) & 255
+    s0 := to_int(p.mem[mch + 1]) - ns - f_freq
+
+    for c != p.min_ctx:
+        ch := c >> 1
+        cw := to_int(p.mem[ch])
+        ns1 := cw & 255
+        old_flags := cw >> 8
+        sum := 0
+        if ns1 != 0:
+            if (ns1 & 1) != 0:
+                old_nu := (ns1 + 1) >> 1
+                idx := to_int(_P7_U2I[old_nu - 1])
+                if idx != to_int(_P7_U2I[old_nu]):
+                    nptr := _p8_alloc_units(&p, idx + 1)
+                    if nptr == 0:
+                        _p8_restore_model(&p, c)
+                        return
+                    old_ptr := to_int(p.mem[ch + 2]) | (to_int(p.mem[ch + 3]) << 16)
+                    _p7_copy_units(&p.mem, nptr, old_ptr, old_nu)
+                    _p8_insert_node(&p, old_ptr, idx)
+                    p.mem[ch + 2] = to_u16(nptr & 65535)
+                    p.mem[ch + 3] = to_u16((nptr >> 16) & 65535)
+            sum = to_int(p.mem[ch + 1])
+            if 3 * ns1 + 1 < ns:
+                sum += 1
+        else:
+            st := _p8_alloc_units(&p, 0)
+            if st == 0:
+                _p8_restore_model(&p, c)
+                return
+            ow := to_int(p.mem[ch + 1])
+            freq := ow >> 8
+            sth := st >> 1
+            p.mem[sth + 1] = p.mem[ch + 2]
+            p.mem[sth + 2] = p.mem[ch + 3]
+            p.mem[ch + 2] = to_u16(st & 65535)
+            p.mem[ch + 3] = to_u16((st >> 16) & 65535)
+            if freq < _P8_MAX_FREQ / 4 - 1:
+                freq = freq << 1
+            else:
+                freq = _P8_MAX_FREQ - 4
+            p.mem[sth] = to_u16((ow & 255) | (freq << 8))
+            sum = freq + p.init_esc
+            if ns > 2:
+                sum += 1
+
+        st_base := to_int(p.mem[ch + 2]) | (to_int(p.mem[ch + 3]) << 16)
+        sh2 := (st_base >> 1) + (ns1 + 1) * 3
+        cf := 2 * (sum + 6) * f_freq
+        sf := s0 + sum
+        p.mem[ch] = to_u16((ns1 + 1) | ((old_flags | flag) << 8))
+        p.mem[sh2 + 1] = to_u16(max_succ & 65535)
+        p.mem[sh2 + 2] = to_u16((max_succ >> 16) & 65535)
+        if cf < 6 * sf:
+            ncf := 1
+            if cf > sf:
+                ncf += 1
+            if cf >= 4 * sf:
+                ncf += 1
+            cf = ncf
+            sum += 4
+        else:
+            ncf := 4
+            if cf > 9 * sf:
+                ncf += 1
+            if cf > 12 * sf:
+                ncf += 1
+            if cf > 15 * sf:
+                ncf += 1
+            cf = ncf
+            sum += cf
+        p.mem[ch + 1] = to_u16(sum & 65535)
+        p.mem[sh2] = to_u16(f_sym | (cf << 8))
+        c = to_int(p.mem[ch + 4]) | (to_int(p.mem[ch + 5]) << 16)
+
+    p.max_ctx = min_succ
+    p.min_ctx = min_succ
+
+fn _p8_rescale(p: inout _Ppmd8):
+    mc := p.min_ctx
+    mch := mc >> 1
+    stats := _p7_get_u32(p.mem, mc + 4)
+    s := p.found_state
+    if s != stats:
+        sh := s >> 1
+        t0 := p.mem[sh]
+        t1 := p.mem[sh + 1]
+        t2 := p.mem[sh + 2]
+        for s != stats:
+            p.mem[sh] = p.mem[sh - 3]
+            p.mem[sh + 1] = p.mem[sh - 2]
+            p.mem[sh + 2] = p.mem[sh - 1]
+            s -= 6
+            sh -= 3
+        p.mem[sh] = t0
+        p.mem[sh + 1] = t1
+        p.mem[sh + 2] = t2
+
+    w0 := to_int(p.mem[s >> 1])
+    sum_freq := w0 >> 8
+    esc_freq := to_int(p.mem[mch + 1]) - sum_freq
+    adder := 0
+    if p.order_fall != 0:
+        adder = 1
+    sum_freq = (sum_freq + 4 + adder) >> 1
+    cw := to_int(p.mem[mch])
+    i := cw & 255
+    p.mem[s >> 1] = to_u16((w0 & 255) | (sum_freq << 8))
+
+    for i > 0:
+        s += 6
+        sh := s >> 1
+        w := to_int(p.mem[sh])
+        freq := w >> 8
+        esc_freq -= freq
+        freq = (freq + adder) >> 1
+        sum_freq += freq
+        p.mem[sh] = to_u16((w & 255) | (freq << 8))
+        if freq > (to_int(p.mem[sh - 3]) >> 8):
+            t0 := p.mem[sh]
+            t1 := p.mem[sh + 1]
+            t2 := p.mem[sh + 2]
+            s1 := s
+            h1 := sh
+            for true:
+                p.mem[h1] = p.mem[h1 - 3]
+                p.mem[h1 + 1] = p.mem[h1 - 2]
+                p.mem[h1 + 2] = p.mem[h1 - 1]
+                s1 -= 6
+                h1 -= 3
+                if s1 == stats or freq <= (to_int(p.mem[h1 - 3]) >> 8):
+                    break
+            p.mem[h1] = t0
+            p.mem[h1 + 1] = t1
+            p.mem[h1 + 2] = t2
+        i -= 1
+
+    if (to_int(p.mem[s >> 1]) >> 8) == 0:
+        cnt := 0
+        for true:
+            cnt += 1
+            s -= 6
+            if (to_int(p.mem[s >> 1]) >> 8) != 0:
+                break
+        esc_freq += cnt
+        num_stats := cw & 255
+        old_flags := cw >> 8
+        num_stats_new := num_stats - cnt
+        n0 := (num_stats + 2) >> 1
+        if num_stats_new == 0:
+            st0 := stats >> 1
+            sw0 := to_int(p.mem[st0])
+            sym := sw0 & 255
+            freq := (2 * (sw0 >> 8) + esc_freq - 1) / esc_freq
+            if freq > _P8_MAX_FREQ / 3:
+                freq = _P8_MAX_FREQ / 3
+            nflags := (old_flags & _P8_FLAG_PREV_HIGH) + _p8_hibits3(sym)
+            p.mem[mch] = to_u16(nflags << 8)
+            p.mem[mch + 1] = to_u16(sym | (freq << 8))
+            p.mem[mch + 2] = p.mem[st0 + 1]
+            p.mem[mch + 3] = p.mem[st0 + 2]
+            p.found_state = mc + 2
+            _p8_insert_node(&p, stats, to_int(_P7_U2I[n0 - 1]))
+            return
+        p.mem[mch] = to_u16(num_stats_new | (old_flags << 8))
+        n1 := (num_stats_new + 2) >> 1
+        if n0 != n1:
+            _p7_set_u32(&p.mem, mc + 4, _p8_shrink_units(&p, stats, n0, n1))
+
+    cw2 := to_int(p.mem[mch])
+    p.mem[mch] = to_u16((cw2 & 255) | (((cw2 >> 8) | _P8_FLAG_RESCALED) << 8))
+    p.mem[mch + 1] = to_u16((sum_freq + esc_freq - (esc_freq >> 1)) & 65535)
+    p.found_state = _p7_get_u32(p.mem, mc + 4)
+
+fn _p8_next_context(p: inout _Ppmd8):
+    fh := p.found_state >> 1
+    c := to_int(p.mem[fh + 1]) | (to_int(p.mem[fh + 2]) << 16)
+    if p.order_fall == 0 and c >= p.units_start:
+        p.max_ctx = c
+        p.min_ctx = c
+    else:
+        _p8_update_model(&p)
+
+fn _p8_update1(p: inout _Ppmd8):
+    s := p.found_state
+    sh := s >> 1
+    w := to_int(p.mem[sh])
+    freq := (w >> 8) + 4
+    mch := p.min_ctx >> 1
+    p.mem[mch + 1] = to_u16((to_int(p.mem[mch + 1]) + 4) & 65535)
+    p.mem[sh] = to_u16((w & 255) | (freq << 8))
+    if freq > (to_int(p.mem[sh - 3]) >> 8):
+        _p7_swap_prev(&p.mem, s)
+        p.found_state = s - 6
+        if freq > _P8_MAX_FREQ:
+            _p8_rescale(&p)
+    _p8_next_context(&p)
+
+fn _p8_update1_0(p: inout _Ppmd8):
+    s := p.found_state
+    sh := s >> 1
+    w := to_int(p.mem[sh])
+    freq := w >> 8
+    mch := p.min_ctx >> 1
+    summ_freq := to_int(p.mem[mch + 1])
+    if 2 * freq >= summ_freq:
+        p.prev_success = 1
+        p.run_length += 1
+    else:
+        p.prev_success = 0
+    p.mem[mch + 1] = to_u16((summ_freq + 4) & 65535)
+    freq += 4
+    p.mem[sh] = to_u16((w & 255) | (freq << 8))
+    if freq > _P8_MAX_FREQ:
+        _p8_rescale(&p)
+    _p8_next_context(&p)
+
+fn _p8_update2(p: inout _Ppmd8):
+    s := p.found_state
+    sh := s >> 1
+    w := to_int(p.mem[sh])
+    freq := (w >> 8) + 4
+    p.run_length = p.init_rl
+    mch := p.min_ctx >> 1
+    p.mem[mch + 1] = to_u16((to_int(p.mem[mch + 1]) + 4) & 65535)
+    p.mem[sh] = to_u16((w & 255) | (freq << 8))
+    if freq > _P8_MAX_FREQ:
+        _p8_rescale(&p)
+    _p8_update_model(&p)
+
+fn _p8_make_esc_freq(p: inout _Ppmd8, num_masked1: int) -> (int, int):
+    mc := p.min_ctx
+    mch := mc >> 1
+    cw := to_int(p.mem[mch])
+    num_stats := cw & 255
+    if num_stats != 255:
+        flags := cw >> 8
+        suf := to_int(p.mem[mch + 4]) | (to_int(p.mem[mch + 5]) << 16)
+        suf_ns := to_int(p.mem[suf >> 1]) & 255
+        idx := (to_int(_P8_NS2INDX[num_stats + 2]) - 3) * 32 + flags
+        if to_int(p.mem[mch + 1]) > 11 * (num_stats + 1):
+            idx += 1
+        if 2 * num_stats < suf_ns + num_masked1:
+            idx += 2
+        summ := to_int(p.see_summ[idx])
+        sh := to_int(p.see_shift[idx])
+        r := summ >> sh
+        p.see_summ[idx] = to_u16((summ - r) & 65535)
+        esc := r
+        if r == 0:
+            esc = 1
+        return (idx, esc)
+    return (768, 1)
+
+fn _p8_see_update(p: inout _Ppmd8, idx: int):
+    sh := to_int(p.see_shift[idx])
+    if sh < _P8_PERIOD_BITS:
+        cnt := to_int(p.see_count[idx]) - 1
+        if cnt == 0:
+            p.see_summ[idx] = to_u16((to_int(p.see_summ[idx]) << 1) & 65535)
+            p.see_count[idx] = to_u8(3 << sh)
+            p.see_shift[idx] = to_u8(sh + 1)
+        else:
+            p.see_count[idx] = to_u8(cnt)
+
+fn _p8_bin_summ_idx(p: inout _Ppmd8) -> int:
+    mc := p.min_ctx
+    mch := mc >> 1
+    flags := to_int(p.mem[mch]) >> 8
+    ofreq := to_int(p.mem[mch + 1]) >> 8
+    suf := to_int(p.mem[mch + 4]) | (to_int(p.mem[mch + 5]) << 16)
+    suf_ns := to_int(p.mem[suf >> 1]) & 255
+    sub := p.prev_success + to_int(_P7_NS2BS[suf_ns]) + flags
+    if p.run_length < 0:
+        sub += 32
+    return to_int(_P8_NS2INDX[ofreq - 1]) * 64 + sub
+
+# ---- Carryless Range Decoder ----
+
+fn _p8_rd_byte(p: inout _Ppmd8, data: bytes) -> u32:
+    if p.in_pos >= len(data):
+        p.in_overrun = true
+        return to_u32(0)
+    b := to_u32(data[p.in_pos])
+    p.in_pos += 1
+    return b
+
+fn _p8_rd_norm(p: inout _Ppmd8, data: bytes):
+    for true:
+        if (p.rc_low ^ (p.rc_low + p.rc_range)) < to_u32(0x01000000):
+            pass
+        elif p.rc_range < to_u32(0x00008000):
+            p.rc_range = (to_u32(0) - p.rc_low) & to_u32(0x00007FFF)
+        else:
+            break
+        p.rc_code = (p.rc_code << 8) | _p8_rd_byte(&p, data)
+        p.rc_range = p.rc_range << 8
+        p.rc_low = p.rc_low << 8
+
+fn _p8_decode_symbol(p: inout _Ppmd8, data: bytes) -> int:
+    mc := p.min_ctx
+    mch := mc >> 1
+    num_stats := to_int(p.mem[mch]) & 255
+    if num_stats != 0:
+        s := to_int(p.mem[mch + 2]) | (to_int(p.mem[mch + 3]) << 16)
+        sh := s >> 1
+        summ_freq := to_u32(to_int(p.mem[mch + 1]))
+        if summ_freq > p.rc_range:
+            summ_freq = p.rc_range
+        if summ_freq == to_u32(0):
+            return _P8_SYM_ERROR
+        p.rc_range = p.rc_range / summ_freq
+        if p.rc_range == to_u32(0):
+            return _P8_SYM_ERROR
+        count := to_int(p.rc_code / p.rc_range)
+        hi_cnt := count
+        w0 := to_int(p.mem[sh])
+        f0 := w0 >> 8
+        count -= f0
+        if count < 0:
+            p.rc_range = p.rc_range * to_u32(f0)
+            _p8_rd_norm(&p, data)
+            p.found_state = s
+            sym := w0 & 255
+            _p8_update1_0(&p)
+            return sym
+
+        p.prev_success = 0
+        n_all := num_stats + 1
+        hit, c_rem := _pp_scan_dec(p.mem, sh, n_all, count)
+        if hit >= 0:
+            w := to_int(p.mem[sh + hit * 3])
+            f := w >> 8
+            start := to_u32((hi_cnt - c_rem) - f) * p.rc_range
+            p.rc_low = p.rc_low + start
+            p.rc_code = p.rc_code - start
+            p.rc_range = p.rc_range * to_u32(f)
+            _p8_rd_norm(&p, data)
+            p.found_state = s + hit * 6
+            sym := w & 255
+            _p8_update1(&p)
+            return sym
+
+        if to_u32(hi_cnt) >= summ_freq:
+            return _P8_SYM_ERROR
+
+        hi_cnt -= c_rem
+        start := to_u32(hi_cnt) * p.rc_range
+        p.rc_low = p.rc_low + start
+        p.rc_code = p.rc_code - start
+        p.rc_range = p.rc_range * (summ_freq - to_u32(hi_cnt))
+
+        p.mask_tag += to_u32(1)
+        _pp_mark_mask(p.mem, &p.char_mask, p.mask_tag, sh, n_all)
+    else:
+        s := mc + 2
+        bidx := _p8_bin_summ_idx(&p)
+        pr := to_int(p.bin_summ[bidx])
+        size0 := (p.rc_range >> 14) * to_u32(pr)
+        pr = pr - ((pr + 32) >> 7)
+        if p.rc_code < size0:
+            p.bin_summ[bidx] = to_u16(pr + 128)
+            p.rc_range = size0
+            _p8_rd_norm(&p, data)
+            ow := to_int(p.mem[s >> 1])
+            sym := ow & 255
+            freq := ow >> 8
+            c := to_int(p.mem[mch + 2]) | (to_int(p.mem[mch + 3]) << 16)
+            p.found_state = s
+            p.prev_success = 1
+            p.run_length += 1
+            if freq < 196:
+                p.mem[s >> 1] = to_u16(sym | ((freq + 1) << 8))
+            if p.order_fall == 0 and c >= p.units_start:
+                p.max_ctx = c
+                p.min_ctx = c
+            else:
+                _p8_update_model(&p)
+            return sym
+
+        p.bin_summ[bidx] = to_u16(pr)
+        p.init_esc = to_int(_P7_EXP_ESCAPE[pr >> 10])
+        p.rc_low = p.rc_low + size0
+        p.rc_code = p.rc_code - size0
+        p.rc_range = (p.rc_range & to_u32(0xFFFFC000)) - size0
+        p.mask_tag += to_u32(1)
+        p.char_mask[to_int(p.mem[s >> 1]) & 255] = p.mask_tag
+        p.prev_success = 0
+
+    tag := p.mask_tag
+    for true:
+        _p8_rd_norm(&p, data)
+        cur := p.min_ctx
+        curh := cur >> 1
+        num_masked := to_int(p.mem[curh]) & 255
+        cur_ns := num_masked
+        for cur_ns == num_masked:
+            p.order_fall += 1
+            suf := to_int(p.mem[curh + 4]) | (to_int(p.mem[curh + 5]) << 16)
+            if suf == 0:
+                return _P8_SYM_END
+            cur = suf
+            curh = cur >> 1
+            cur_ns = to_int(p.mem[curh]) & 255
+
+        p.min_ctx = cur
+        cur_cnt := cur_ns + 1
+        stats := to_int(p.mem[curh + 2]) | (to_int(p.mem[curh + 3]) << 16)
+        sh := stats >> 1
+        hi_cnt := _pp_mask_sum(p.mem, p.char_mask, tag, sh, cur_cnt)
+
+        see_idx, esc_freq := _p8_make_esc_freq(&p, num_masked)
+        freq_sum := esc_freq + hi_cnt
+        freq_sum2 := to_u32(freq_sum)
+        if freq_sum2 > p.rc_range:
+            freq_sum2 = p.rc_range
+        if freq_sum2 == to_u32(0):
+            return _P8_SYM_ERROR
+        p.rc_range = p.rc_range / freq_sum2
+        if p.rc_range == to_u32(0):
+            return _P8_SYM_ERROR
+        count := to_int(p.rc_code / p.rc_range)
+
+        if count < hi_cnt:
+            hit, c_rem := _pp_mask_find_dec(p.mem, p.char_mask, tag, sh, cur_cnt, count)
+            if hit < 0:
+                return _P8_SYM_ERROR
+            w := to_int(p.mem[sh + hit * 3])
+            f := w >> 8
+            start := to_u32((count - c_rem) - f) * p.rc_range
+            p.rc_low = p.rc_low + start
+            p.rc_code = p.rc_code - start
+            p.rc_range = p.rc_range * to_u32(f)
+            _p8_rd_norm(&p, data)
+            _p8_see_update(&p, see_idx)
+            p.found_state = stats + hit * 6
+            sym := w & 255
+            _p8_update2(&p)
+            return sym
+
+        if to_u32(count) >= freq_sum2:
+            return _P8_SYM_ERROR
+
+        start := to_u32(hi_cnt) * p.rc_range
+        p.rc_low = p.rc_low + start
+        p.rc_code = p.rc_code - start
+        p.rc_range = p.rc_range * (freq_sum2 - to_u32(hi_cnt))
+        p.see_summ[see_idx] = to_u16((to_int(p.see_summ[see_idx]) + freq_sum) & 65535)
+        _pp_mark_mask(p.mem, &p.char_mask, tag, sh, cur_cnt)
+    return _P8_SYM_ERROR
+
+# ---- Carryless Range Encoder ----
+
+fn _p8_re_norm(p: inout _Ppmd8, out: inout [u8]):
+    for true:
+        if (p.rc_low ^ (p.rc_low + p.rc_range)) < to_u32(0x01000000):
+            pass
+        elif p.rc_range < to_u32(0x00008000):
+            p.rc_range = (to_u32(0) - p.rc_low) & to_u32(0x00007FFF)
+        else:
+            break
+        push(out, to_u8(to_int(p.rc_low >> 24)))
+        p.rc_range = p.rc_range << 8
+        p.rc_low = p.rc_low << 8
+
+fn _p8_encode_symbol(p: inout _Ppmd8, symbol: int, out: inout [u8]):
+    mc := p.min_ctx
+    mch := mc >> 1
+    num_stats := to_int(p.mem[mch]) & 255
+    if num_stats != 0:
+        s := to_int(p.mem[mch + 2]) | (to_int(p.mem[mch + 3]) << 16)
+        sh := s >> 1
+        summ_freq := to_u32(to_int(p.mem[mch + 1]))
+        if summ_freq > p.rc_range:
+            summ_freq = p.rc_range
+        w0 := to_int(p.mem[sh])
+        if (w0 & 255) == symbol:
+            p.rc_range = (p.rc_range / summ_freq) * to_u32(w0 >> 8)
+            _p8_re_norm(&p, &out)
+            p.found_state = s
+            _p8_update1_0(&p)
+            return
+
+        p.prev_success = 0
+        n_all := num_stats + 1
+        hit, sum := _pp_scan_enc(p.mem, sh, n_all, symbol, w0 >> 8)
+        if hit >= 0:
+            f := to_int(p.mem[sh + hit * 3]) >> 8
+            p.rc_range = p.rc_range / summ_freq
+            p.rc_low = p.rc_low + to_u32(sum) * p.rc_range
+            p.rc_range = p.rc_range * to_u32(f)
+            _p8_re_norm(&p, &out)
+            p.found_state = s + hit * 6
+            _p8_update1(&p)
+            return
+
+        p.rc_range = p.rc_range / summ_freq
+        p.rc_low = p.rc_low + to_u32(sum) * p.rc_range
+        p.rc_range = p.rc_range * (summ_freq - to_u32(sum))
+
+        p.mask_tag += to_u32(1)
+        _pp_mark_mask(p.mem, &p.char_mask, p.mask_tag, sh, n_all)
+    else:
+        s := mc + 2
+        bidx := _p8_bin_summ_idx(&p)
+        pr := to_int(p.bin_summ[bidx])
+        bound := (p.rc_range >> 14) * to_u32(pr)
+        pr = pr - ((pr + 32) >> 7)
+        ow := to_int(p.mem[s >> 1])
+        osym := ow & 255
+        if osym == symbol:
+            p.bin_summ[bidx] = to_u16(pr + 128)
+            p.rc_range = bound
+            _p8_re_norm(&p, &out)
+            freq := ow >> 8
+            c := to_int(p.mem[mch + 2]) | (to_int(p.mem[mch + 3]) << 16)
+            p.found_state = s
+            p.prev_success = 1
+            p.run_length += 1
+            if freq < 196:
+                p.mem[s >> 1] = to_u16(osym | ((freq + 1) << 8))
+            if p.order_fall == 0 and c >= p.units_start:
+                p.max_ctx = c
+                p.min_ctx = c
+            else:
+                _p8_update_model(&p)
+            return
+
+        p.bin_summ[bidx] = to_u16(pr)
+        p.init_esc = to_int(_P7_EXP_ESCAPE[pr >> 10])
+        p.rc_low = p.rc_low + bound
+        p.rc_range = (p.rc_range & to_u32(0xFFFFC000)) - bound
+        p.mask_tag += to_u32(1)
+        p.char_mask[osym] = p.mask_tag
+        p.prev_success = 0
+
+    tag := p.mask_tag
+    for true:
+        _p8_re_norm(&p, &out)
+        cur := p.min_ctx
+        curh := cur >> 1
+        num_masked := to_int(p.mem[curh]) & 255
+        cur_ns := num_masked
+        for cur_ns == num_masked:
+            p.order_fall += 1
+            suf := to_int(p.mem[curh + 4]) | (to_int(p.mem[curh + 5]) << 16)
+            if suf == 0:
+                return
+            cur = suf
+            curh = cur >> 1
+            cur_ns = to_int(p.mem[curh]) & 255
+
+        p.min_ctx = cur
+        see_idx, esc_freq := _p8_make_esc_freq(&p, num_masked)
+        cur_cnt := cur_ns + 1
+        stats := to_int(p.mem[curh + 2]) | (to_int(p.mem[curh + 3]) << 16)
+        sh := stats >> 1
+        hit, sum := _pp_mask_find_enc(p.mem, p.char_mask, tag, sh, cur_cnt, symbol)
+        if hit >= 0:
+            freq := to_int(p.mem[sh + hit * 3]) >> 8
+            _p8_see_update(&p, see_idx)
+            p.found_state = stats + hit * 6
+            tot_i := sum + esc_freq + freq + _pp_mask_sum(p.mem, p.char_mask, tag, sh + (hit + 1) * 3, cur_cnt - hit - 1)
+            tot := to_u32(tot_i)
+            if tot > p.rc_range:
+                tot = p.rc_range
+            p.rc_range = p.rc_range / tot
+            p.rc_low = p.rc_low + to_u32(sum) * p.rc_range
+            p.rc_range = p.rc_range * to_u32(freq)
+            _p8_re_norm(&p, &out)
+            _p8_update2(&p)
+            return
+
+        total := sum + esc_freq
+        p.see_summ[see_idx] = to_u16((to_int(p.see_summ[see_idx]) + total) & 65535)
+        tot := to_u32(total)
+        if tot > p.rc_range:
+            tot = p.rc_range
+        p.rc_range = p.rc_range / tot
+        p.rc_low = p.rc_low + to_u32(sum) * p.rc_range
+        p.rc_range = p.rc_range * (tot - to_u32(sum))
+        _pp_mark_mask(p.mem, &p.char_mask, tag, sh, cur_cnt)
+
+fn _p8_new(order: int, mem_size: int, restore: int) -> _Ppmd8:
+    align_off := (4 - mem_size) & 3
+    total_words := (align_off + mem_size) >> 1
+    p := _Ppmd8(
+        mem: _p7_zeros_u16(total_words),
+        size: mem_size,
+        align_off: align_off,
+        text: 0,
+        units_start: 0,
+        lo_unit: 0,
+        hi_unit: 0,
+        glue_count: 0,
+        min_ctx: 0,
+        max_ctx: 0,
+        found_state: 0,
+        order_fall: 0,
+        init_esc: 0,
+        prev_success: 0,
+        max_order: order,
+        restore_method: restore,
+        run_length: 0,
+        init_rl: 0,
+        free_list: _p7_zeros_int(38),
+        stamps: _p7_zeros_int(38),
+        see_summ: _p7_zeros_u16(769),
+        see_shift: _p7_zeros_u8(769),
+        see_count: _p7_zeros_u8(769),
+        bin_summ: _p7_zeros_u16(1600),
+        char_mask: _p7_zeros_u32(256),
+        ps: _p7_zeros_int(17),
+        exp_cnt: _p7_zeros_int(38),
+        mask_tag: to_u32(0),
+        rc_range: to_u32(0xFFFFFFFF),
+        rc_code: to_u32(0),
+        rc_low: to_u32(0),
+        in_pos: 0,
+        in_overrun: false
+    )
+    _p8_restart_model(&p)
+    return p
+
+fn _ppmd8_decompress(data: bytes, order: int, mem_size: int, restore: int, expected: int) -> Result(bytes, CodecErr):
+    if expected > _P8_MAX_OUT:
+        return Err(CodecTooBig)
+    if expected == 0:
+        return Ok(to_bytes([]int))
+    p := _p8_new(order, mem_size, restore)
+    for i := 0; i < 4; i += 1:
+        p.rc_code = (p.rc_code << 8) | _p8_rd_byte(&p, data)
+    if p.rc_code == to_u32(0xFFFFFFFF):
+        return Err(CodecTruncated)
+    out := []u8
+    reserve(out, expected)
+    for i := 0; i < expected; i += 1:
+        sym := _p8_decode_symbol(&p, data)
+        if sym < 0:
+            if sym == _P8_SYM_END:
+                return Err(CodecTruncated)
+            return Err(CodecCorrupt)
+        push(out, to_u8(sym))
+    if p.rc_code != to_u32(0):
+        sym := _p8_decode_symbol(&p, data)
+        if sym != _P8_SYM_END:
+            if p.in_overrun:
+                return Err(CodecTruncated)
+            return Err(CodecCorrupt)
+    return Ok(to_bytes(out))
+
+fn _ppmd8_compress(data: bytes, order: int, mem_size: int, restore: int) -> Result(bytes, CodecErr):
+    n := len(data)
+    if n > _P8_MAX_OUT:
+        return Err(CodecBadOption)
+    p := _p8_new(order, mem_size, restore)
+    out := []u8
+    cap := n / 2 + 256
+    if cap < 4096:
+        cap = 4096
+    reserve(out, cap)
+    for i := 0; i < n; i += 1:
+        _p8_encode_symbol(&p, data[i], &out)
+    _p8_encode_symbol(&p, _P8_SYM_END, &out)
+    for i := 0; i < 4; i += 1:
+        push(out, to_u8(to_int(p.rc_low >> 24)))
+        p.rc_low = p.rc_low << 8
+    return Ok(to_bytes(out))
