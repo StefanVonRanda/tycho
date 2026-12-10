@@ -2062,7 +2062,10 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
             elif nm in lw.consts:
                 k = nm
             if len(k) > 0:
-                return _lw_conv(_lw_ex(&cs, &lw, lw.consts[k], want), t)
+                cw := want
+                if lw.consts[k] is ast.ArrLit:
+                    cw = t
+                return _lw_conv(_lw_ex(&cs, &lw, lw.consts[k], cw), t)
             mv := _lw_variant(&cs, nm)
             if len(mv) > 0:
                 return _lw_mkvariant(&cs, &lw, l, mv, []ast.Expr, t)
@@ -2080,7 +2083,10 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
                     if _lw_slot(lw, q) < 0 and _is_pkg(&cs, q):
                         mc := _prefix_of(&cs, q) + f
                         if mc in lw.consts:
-                            return _lw_conv(_lw_ex(&cs, &lw, lw.consts[mc], want), t)
+                            cw := want
+                            if lw.consts[mc] is ast.ArrLit:
+                                cw = t
+                            return _lw_conv(_lw_ex(&cs, &lw, lw.consts[mc], cw), t)
                         if mc in cs.vowner:
                             return _lw_mkvariant(&cs, &lw, l, mc, []ast.Expr, t)
                         si := _sigidx(&cs, mc)

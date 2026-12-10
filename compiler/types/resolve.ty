@@ -93,6 +93,7 @@ fn _builtins() -> [string: bool]:
               "to_char", "to_float", "to_int", "to_ptr", "to_str", "to_under",
               "to_i8", "to_i16", "to_i32", "to_i64", "to_u8", "to_u16", "to_u32",
               "to_u64", "to_f32",
+              "f32_to_bits", "bits_to_f32", "f64_to_bits", "bits_to_f64",
               "wait", "write_file", "zero", "from_bytes", "size_of", "offset_of"]:
         m[n] = true
     return m
@@ -116,6 +117,7 @@ fn _shadowable() -> [string: bool]:
               "sqrt", "pow", "floor", "fabs", "to_float", "to_int", "to_str", "to_bool",
               "to_bytes", "to_ptr", "to_u8", "to_u16", "to_u32", "to_u64",
               "to_i8", "to_i16", "to_i32", "to_i64", "to_f32", "is_null",
+              "f32_to_bits", "bits_to_f32", "f64_to_bits", "bits_to_f64",
               "to_char", "hash",
               "print", "println", "eprint", "eprintln", "input", "read_all",
               "write_file", "list_dir", "getenv", "args", "die", "now", "clock",
@@ -129,7 +131,8 @@ fn _builtin_sigs() -> [string: bool]:
     for n in ["args", "char_at", "chr", "clock", "die", "eprint", "eprintln", "exit", "fabs",
               "find", "floor", "getenv", "input", "is_null", "list_dir", "ncpu",
               "now", "pow", "print", "println", "read_all", "read_file", "split",
-              "sqrt", "str", "substr", "to_char", "to_ptr", "write_file"]:
+              "sqrt", "str", "substr", "to_char", "to_ptr", "write_file",
+              "f32_to_bits", "bits_to_f32", "f64_to_bits", "bits_to_f64"]:
         m[n] = true
     return m
 
@@ -1176,6 +1179,10 @@ fn resolve(p: Program) -> R:
         rs.prefix = f.prefix
         rs.file_imports = f.unit.imports
         rs.file_in_corelib = under_corelib(p.root, f.dir)
+        for cd in f.unit.consts:
+            if len(cd.ty) > 0:
+                rs.line = cd.line
+                _tys(&rs, cd.ty)
         for fd in f.unit.fns:
             if fd.is_extern:
                 continue

@@ -1,6 +1,8 @@
 {
  "builtins": [
   "args",
+  "bits_to_f32",
+  "bits_to_f64",
   "channel",
   "char_at",
   "chr",
@@ -10,6 +12,8 @@
   "eprint",
   "eprintln",
   "exit",
+  "f32_to_bits",
+  "f64_to_bits",
   "find",
   "get",
   "getenv",

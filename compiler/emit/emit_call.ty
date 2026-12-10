@@ -1046,6 +1046,7 @@ fn _shadowable(n: string) -> bool:
               "sqrt", "pow", "floor", "fabs", "to_float", "to_int", "to_str", "to_bool",
               "to_bytes", "to_ptr", "to_u8", "to_u16", "to_u32", "to_u64",
               "to_i8", "to_i16", "to_i32", "to_i64", "to_f32", "is_null",
+              "f32_to_bits", "bits_to_f32", "f64_to_bits", "bits_to_f64",
               "to_char", "hash", "print", "println", "eprint", "eprintln", "input", "read_all",
               "write_file", "list_dir", "getenv", "args", "die", "now", "clock",
               "ncpu", "channel", "send", "recv", "close"]:
@@ -1399,6 +1400,18 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
     if n == "fabs" and len(args) == 1:
         c, t := _ex(&cs, args[0])
         return ("fabs(" + c + ")", "float")
+    if n == "f32_to_bits" and len(args) == 1:
+        c, _ := _ex(&cs, args[0])
+        return ("({ float _fb = (float)(" + c + "); uint32_t _bu; memcpy(&_bu, &_fb, 4); _bu; })", "u32")
+    if n == "bits_to_f32" and len(args) == 1:
+        c, _ := _ex(&cs, args[0])
+        return ("({ uint32_t _bu = (uint32_t)(" + c + "); float _fb; memcpy(&_fb, &_bu, 4); _fb; })", "f32")
+    if n == "f64_to_bits" and len(args) == 1:
+        c, _ := _ex(&cs, args[0])
+        return ("({ double _fb = (double)(" + c + "); uint64_t _bu; memcpy(&_bu, &_fb, 8); _bu; })", "u64")
+    if n == "bits_to_f64" and len(args) == 1:
+        c, _ := _ex(&cs, args[0])
+        return ("({ uint64_t _bu = (uint64_t)(" + c + "); double _fb; memcpy(&_fb, &_bu, 8); _fb; })", "float")
     if n == "list_dir" and len(args) == 1:
         c, t := _ex(&cs, args[0])
         return ("tycho_list_dir(" + cs.arena + ", " + c + ")", "[string]")

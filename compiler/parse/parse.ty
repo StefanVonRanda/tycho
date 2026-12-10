@@ -2827,6 +2827,27 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
         if _isid(toks, i, "const"):
             ct := _at(toks, i)
             nm, j := _ident(toks, i + 1, "a constant name after 'const'")
+            if _isop(toks, j, lex.OP_COLON):
+                cty, j2 := ty(toks, j + 1)
+                if not (cty is ast.TFix):
+                    _die(toks, ct, "a typed `const` must have a fixed-array type `[N]T`")
+                i = _op(toks, j2, lex.OP_EQ)
+                e := ast.NullLit(0)
+                k := _expr_into(toks, i, &e)
+                i = _expect(toks, k, lex.K_NEWLINE, "")
+                match e:
+                    ast.ArrLit(al, elems):
+                        folded := []ast.Expr
+                        reserve(folded, len(elems))
+                        for el in elems:
+                            fv := _const_fold(toks, el, out.consts, ct)
+                            if not _is_lit(fv):
+                                _die(toks, ct, "a fixed-array `const` element must fold to a scalar literal")
+                            push(folded, fv)
+                        push(out.consts, ast.ConstD(nm, ast.ArrLit(al, folded), ct.line, [cty]))
+                    _:
+                        _die(toks, ct, "a fixed-array `const` must be initialized with an array literal")
+                continue
             i = _op(toks, j, lex.OP_EQ)
             e := ast.NullLit(0)
             k := _expr_into(toks, i, &e)
@@ -2834,7 +2855,7 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
             v := _const_fold(toks, e, out.consts, ct)
             if not _is_lit(v):
                 _die(toks, ct, "a `const` must be a single scalar literal -- an int, float, string, bool or char. Arrays, maps and struct literals are not allowed, and neither is an expression")
-            push(out.consts, ast.ConstD(nm, v, ct.line))
+            push(out.consts, ast.ConstD(nm, v, ct.line, []ast.Ty))
             continue
         if _isid(toks, i, "subscript"):
             s, j := subscriptd(toks, i)

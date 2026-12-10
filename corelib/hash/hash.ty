@@ -43,22 +43,55 @@ fn sdbm(s: string) -> int:
         h = to_u32(s[i]) + (h << 16) + (h << 6) - h
     return to_int(h)
 
-# CRC-32 (IEEE 802.3 / zlib, reflected, polynomial 0xEDB88320). The shim
-# (hash_shim.c) does slicing-by-8, or the ARMv8 CRC32 instructions; the bit-at-a-
-# time loop this was ran at 160 MB/s (FRICTION 237).
-extern fn hashx_crc32(crc: int, data: string, n: int) -> int
-extern fn hashx_crc32_b(crc: int, data: bytes) -> int
+# CRC-32 (IEEE 802.3 / zlib, reflected, polynomial 0xEDB88320), slicing-by-8.
+fn _crc32_str(crc: int, s: string) -> int:
+    c := to_u32(crc) ^ to_u32(0xFFFFFFFF)
+    n := len(s)
+    i := 0
+    for i + 8 <= n:
+        c = _CRC7[(to_int(c) ^ s[i]) & 255] ^
+            _CRC6[(to_int(c >> 8) ^ s[i + 1]) & 255] ^
+            _CRC5[(to_int(c >> 16) ^ s[i + 2]) & 255] ^
+            _CRC4[(to_int(c >> 24) ^ s[i + 3]) & 255] ^
+            _CRC3[s[i + 4]] ^
+            _CRC2[s[i + 5]] ^
+            _CRC1[s[i + 6]] ^
+            _CRC0[s[i + 7]]
+        i += 8
+    for i < n:
+        c = _CRC0[(to_int(c) ^ s[i]) & 255] ^ (c >> 8)
+        i += 1
+    return to_int(c ^ to_u32(0xFFFFFFFF))
+
+fn _crc32_bytes(crc: int, b: bytes) -> int:
+    c := to_u32(crc) ^ to_u32(0xFFFFFFFF)
+    n := len(b)
+    i := 0
+    for i + 8 <= n:
+        c = _CRC7[(to_int(c) ^ b[i]) & 255] ^
+            _CRC6[(to_int(c >> 8) ^ b[i + 1]) & 255] ^
+            _CRC5[(to_int(c >> 16) ^ b[i + 2]) & 255] ^
+            _CRC4[(to_int(c >> 24) ^ b[i + 3]) & 255] ^
+            _CRC3[b[i + 4]] ^
+            _CRC2[b[i + 5]] ^
+            _CRC1[b[i + 6]] ^
+            _CRC0[b[i + 7]]
+        i += 8
+    for i < n:
+        c = _CRC0[(to_int(c) ^ b[i]) & 255] ^ (c >> 8)
+        i += 1
+    return to_int(c ^ to_u32(0xFFFFFFFF))
 
 fn crc32(s: string) -> int:
-    return hashx_crc32(0, s, len(s))
+    return _crc32_str(0, s)
 
-fn crc32_bytes(b: bytes) -> int:              # crc32 of raw bytes
-    return hashx_crc32_b(0, b)
+fn crc32_bytes(b: bytes) -> int:
+    return _crc32_bytes(0, b)
 
 # Continue a CRC over more data: crc32_update(crc32_bytes(a), b) is the CRC of a
 # followed by b, so a large file can be hashed in chunks (zlib's crc32(crc, buf)).
 fn crc32_update(crc: int, b: bytes) -> int:
-    return hashx_crc32_b(crc, b)
+    return _crc32_bytes(crc, b)
 
 # ---- xxHash (32/64-bit), the hash Odin's core:hash exposes ----
 fn _rd32(s: string, i: int) -> u32:

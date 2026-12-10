@@ -979,6 +979,10 @@ fn _builtin_sigs_t(cs: inout C):
     _bsig(&cs, "pow", "float", ["float", "float"])
     _bsig(&cs, "floor", "float", ["float"])
     _bsig(&cs, "fabs", "float", ["float"])
+    _bsig(&cs, "f32_to_bits", "u32", ["f32"])
+    _bsig(&cs, "bits_to_f32", "f32", ["u32"])
+    _bsig(&cs, "f64_to_bits", "u64", ["float"])
+    _bsig(&cs, "bits_to_f64", "float", ["u64"])
 
 # ---------------------------------------------------------------- scopes
 
@@ -3903,7 +3907,28 @@ fn _tail_type(cs: inout C, s: ast.Stmt, want: string) -> string:
 # declared `subscript` -- `b.get().v[0] = 9` is a call on a TEMPORARY and is
 # refused (tests/reject/place_call_receiver.ty), and a tuple element is not an
 # index-assign root at all.
+fn _is_const_place(cs: inout C, e: ast.Expr) -> bool:
+    match e:
+        ast.Name(l, n):
+            if _vfind(&cs, n) >= 0:
+                return false
+            return (len(cs.prefix) > 0 and (cs.prefix + n) in cs.consts) or (n in cs.consts)
+        ast.Field(l, k, f):
+            match k[0]:
+                ast.Name(l2, q):
+                    if _vfind(&cs, q) < 0 and _is_pkg(&cs, q):
+                        if (_prefix_of(&cs, q) + f) in cs.consts:
+                            return true
+                _: pass
+            return _is_const_place(&cs, k[0])
+        ast.Index(l, k):
+            return _is_const_place(&cs, k[0])
+        _: return false
+    return false
+
 fn _is_place(cs: inout C, e: ast.Expr) -> bool:
+    if _is_const_place(&cs, e):
+        return false
     match e:
         ast.Name(l, n): return true
         ast.Field(l, k, f): return _is_place(&cs, k[0])
@@ -4186,7 +4211,8 @@ fn _pure_builtin(n: string) -> bool:
         n == "find" or n == "char_at" or n == "map_get" or n == "map_has" or
         n == "map_set" or n == "map_del" or n == "sqrt" or n == "pow" or n == "floor" or
         n == "fabs" or n == "to_float" or n == "to_int" or n == "to_char" or
-        n == "to_str" or n == "to_bool" or n == "is_null" or n == "len" or n == "hash"
+        n == "to_str" or n == "to_bool" or n == "is_null" or n == "len" or n == "hash" or
+        n == "f32_to_bits" or n == "bits_to_f32" or n == "f64_to_bits" or n == "bits_to_f64"
 
 fn _tstmt(cs: inout C, s: ast.Stmt):
     cs.line = ast.sline_of(s)
@@ -4604,14 +4630,22 @@ fn _fill_decls(cs: inout C, p: Program):
                 cd := f.unit.consts[d.idx]
                 cs.line = cd.line
                 cs.skip = false
-                cs.consts[f.prefix + cd.name] = _ex(&cs, cd.value)
-                match cd.value:
-                    ast.IntLit(cl, cv): cs.constv[f.prefix + cd.name] = cv
-                    ast.CharLit(cl, cv): cs.constv[f.prefix + cd.name] = cv
-                    _: pass
-                lit := _neg_lit0(cd.value)
-                if (lit is ast.IntLit) or (lit is ast.FloatLit):
-                    cs.constlit[f.prefix + cd.name] = lit
+                if len(cd.ty) == 1:
+                    wt := _enc(&cs, cd.ty[0])
+                    et := _elem_of(&cs, wt)
+                    if known(et) and not (_is_num(et) or et == "bool" or et == "char"):
+                        _cerr(&cs, "a fixed-array `const` element type must be a scalar (number, bool, or char)")
+                    _ := _ex2(&cs, cd.value, wt)
+                    cs.consts[f.prefix + cd.name] = wt
+                else:
+                    cs.consts[f.prefix + cd.name] = _ex(&cs, cd.value)
+                    match cd.value:
+                        ast.IntLit(cl, cv): cs.constv[f.prefix + cd.name] = cv
+                        ast.CharLit(cl, cv): cs.constv[f.prefix + cd.name] = cv
+                        _: pass
+                    lit := _neg_lit0(cd.value)
+                    if (lit is ast.IntLit) or (lit is ast.FloatLit):
+                        cs.constlit[f.prefix + cd.name] = lit
             elif d.cat == 6:
                 sb := f.unit.subscripts[d.idx]
                 cs.subs[sb.name] = true

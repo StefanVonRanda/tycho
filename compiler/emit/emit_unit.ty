@@ -159,10 +159,38 @@ fn _collect2(cs: inout C, u: ast.Unit):
             push(psz, _sizep_of(pp.ty))
         push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, "", "", opos, oret))
     for c in u.consts:
-        cc, ct := _ex(&cs, c.value)
-        push(cs.cnames, p + c.name)
-        push(cs.ctypes, ct)
-        push(cs.ccode, cc)
+        if len(c.ty) == 1:
+            at := _ty(&cs, c.ty[0])
+            et := _elem(at)
+            ct_arr := _cty(&cs, at)
+            ct_el := _cty(&cs, et)
+            gname := p + c.name
+            dname := "cd_" + gname
+            vname := "cv_" + gname
+            epieces := []string
+            n_el := 0
+            match c.value:
+                ast.ArrLit(al, ks):
+                    n_el = len(ks)
+                    for ei := 0; ei < len(ks); ei += 1:
+                        ec, _ := _ex(&cs, ks[ei])
+                        if ei > 0:
+                            push(epieces, ", ")
+                        push(epieces, "(" + ct_el + ")(" + ec + ")")
+                _: pass
+            elems := _join_code(epieces)
+            def := "static const " + ct_el + " " + dname + "[" + str(n_el) + "] = { " + elems + " };\n" +
+                "static const " + ct_arr + " " + vname + " = { (" + ct_el + " *)" + dname + ", " + str(n_el) + ", " + str(n_el) + " };\n"
+            push(cs.cglob_n, c.name)
+            push(cs.cglob_d, def)
+            push(cs.cnames, gname)
+            push(cs.ctypes, at)
+            push(cs.ccode, vname)
+        else:
+            cc, ct := _ex(&cs, c.value)
+            push(cs.cnames, p + c.name)
+            push(cs.ctypes, ct)
+            push(cs.ccode, cc)
 
 # ---------------------------------------------------------------- dead code
 #
@@ -1174,9 +1202,13 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
         htd = htd + "typedef struct E_" + ed.name + " E_" + ed.name + ";\n"
     htd = htd + "\n" + mtd
     ied := _inline_enum_defs(&cs)
+    cglob := ""
+    for ci := 0; ci < len(cs.cglob_n); ci += 1:
+        if cs.cglob_n[ci] in used:
+            cglob = cglob + cs.cglob_d[ci]
     head = atd + asb + msb + osb + "\n" + head
     head = htd + ied + ttd + ftd + head + tsb + edefs + "\n" + apr + sproto + eproto +
-        tpr + mpr + hpr + vpr + rpr + "\n" + afb + vfb + sbody + ebody + tfb + hfb + mfb + ofb + rbd + "\n"
+        tpr + mpr + hpr + vpr + rpr + "\n" + afb + vfb + sbody + ebody + tfb + hfb + mfb + ofb + rbd + "\n" + cglob
 
     # `fn main() -> Result(void, string)`: an Err reaching the entry point is
     # PRINTED and exits 1 -- the error type is the message (src/tychoc.c:10446).

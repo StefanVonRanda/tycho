@@ -349,7 +349,7 @@ fn layer_i32(name: string, components: int, values: [int]) -> HxaLayer:
 fn layer_f32(name: string, components: int, values: [float]) -> HxaLayer:
     out := []int
     for v in values:
-        u := hxax_f32_bits(v)
+        u := f32_to_bits(to_f32(v))
         push(out, to_int(u & 255))
         push(out, to_int((u >> 8) & 255))
         push(out, to_int((u >> 16) & 255))
@@ -359,7 +359,7 @@ fn layer_f32(name: string, components: int, values: [float]) -> HxaLayer:
 fn layer_f64(name: string, components: int, values: [float]) -> HxaLayer:
     out := []int
     for v in values:
-        u := hxax_f64_bits(v)
+        u := f64_to_bits(v)
         for i := 0; i < 8; i += 1:
             push(out, to_int((u >> (8 * i)) & 255))
     return HxaLayer(name, components, 3, to_bytes(out))
@@ -377,7 +377,7 @@ fn meta_i64(name: string, values: [int]) -> HxaMeta:
 fn meta_f64(name: string, values: [float]) -> HxaMeta:
     out := []int
     for v in values:
-        u := hxax_f64_bits(v)
+        u := f64_to_bits(v)
         for i := 0; i < 8; i += 1:
             push(out, to_int((u >> (8 * i)) & 255))
     return HxaMeta(name, 1, to_bytes(out), "", []int, []HxaMeta)
@@ -425,7 +425,7 @@ fn layer_f32_at(l: HxaLayer, i: int) -> float:
         return 0.0
     p := i * 4
     u := to_u32(l.data[p] | (l.data[p + 1] << 8) | (l.data[p + 2] << 16) | (l.data[p + 3] << 24))
-    return hxax_f32_from_bits(u)
+    return to_float(bits_to_f32(u))
 
 fn layer_f64_at(l: HxaLayer, i: int) -> float:
     if l.kind != 3 or i < 0 or i * 8 + 8 > len(l.data):
@@ -434,12 +434,7 @@ fn layer_f64_at(l: HxaLayer, i: int) -> float:
     u := to_u64(0)
     for j := 0; j < 8; j += 1:
         u = (u << 8) | to_u64(l.data[p + 7 - j])
-    return hxax_f64_from_bits(u)
-
-extern fn hxax_f32_bits(v: float) -> u32
-extern fn hxax_f32_from_bits(u: u32) -> float
-extern fn hxax_f64_bits(v: float) -> u64
-extern fn hxax_f64_from_bits(u: u64) -> float
+    return bits_to_f64(u)
 
 fn meta_i64_at(m: HxaMeta, i: int) -> int:
     if m.kind != 0 or i < 0 or i * 8 + 8 > len(m.data):
@@ -457,7 +452,7 @@ fn meta_f64_at(m: HxaMeta, i: int) -> float:
     u := to_u64(0)
     for j := 0; j < 8; j += 1:
         u = u | (to_u64(m.data[p + j]) << (8 * j))
-    return hxax_f64_from_bits(u)
+    return bits_to_f64(u)
 
 fn meta_node_at(m: HxaMeta, i: int) -> int:
     if m.kind != 2 or i < 0 or i >= len(m.nodes):

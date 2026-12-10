@@ -245,6 +245,7 @@ struct ConstD:
     name: string
     value: Expr
     line: int
+    ty: [Ty]
 
 struct SubscriptD:
     name: string
