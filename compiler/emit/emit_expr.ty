@@ -1790,7 +1790,7 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
                     a[len(pre):len(a) - 1] + ", " + b + ")", at)
         return ("tycho_str_concat(" + cs.arena + ", " + a + ", " + b + ")", at)
     if (op == "/" or op == "%") and at == "int" and bt == "int":
-        dl := _nonneg_lit(eb)
+        dl := _nonneg_const(&cs, eb)
         if dl > 0:
             return ("((" + a + ") " + op + " " + str(dl) + "LL)", "int")
         if op == "/":
@@ -1800,7 +1800,7 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
         rt := _num2(at, bt)
         a, b = _widen(a, at, b, bt)
         if (op == "/" or op == "%") and (_is_sint(rt) or _is_uint(rt)):
-            dl := _nonneg_lit(eb)
+            dl := _nonneg_const(&cs, eb)
             if dl > 0:
                 return ("(" + _cty(&cs, rt) + ")((" + a + ") " + op + " (" + _cty(&cs, rt) + ")" + str(dl) + "LL)", rt)
             f := "tycho_idiv"
@@ -1824,7 +1824,7 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
         st := "int"
         if _is_sized(at):
             st = at
-        sh_lit := _nonneg_lit(eb)
+        sh_lit := _nonneg_const(&cs, eb)
         if sh_lit >= 0:
             if st == "u32" and sh_lit < 32:
                 return ("((unsigned int)((" + a + ") " + op + " " + str(sh_lit) + "))", st)
@@ -1834,6 +1834,17 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
                 if op == "<<":
                     return ("((tycho_int)((uint64_t)(" + a + ") << " + str(sh_lit) + "))", "int")
                 return ("((" + a + ") >> " + str(sh_lit) + ")", "int")
+        else:
+            ok_sh, sh_lo, sh_hi := _expr_range(&cs, eb)
+            if ok_sh and sh_lo >= 0:
+                if st == "u32" and sh_hi < 32:
+                    return ("((unsigned int)((" + a + ") " + op + " (" + b + ")))", st)
+                if st == "u64" and sh_hi < 64:
+                    return ("((unsigned long long)((" + a + ") " + op + " (" + b + ")))", st)
+                if st == "int" and sh_hi < 64:
+                    if op == "<<":
+                        return ("((tycho_int)((uint64_t)(" + a + ") << (" + b + ")))", "int")
+                    return ("((" + a + ") >> (" + b + "))", "int")
         unsigned_count := "0"
         if _is_uint(bt):
             unsigned_count = "1"

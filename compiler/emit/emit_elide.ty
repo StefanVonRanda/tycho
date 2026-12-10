@@ -297,14 +297,38 @@ fn _const_arr_len(cs: inout C, base: ast.Expr) -> int:
         _: pass
     return -1
 
-fn _nonneg_lit(e: ast.Expr) -> int:
+fn _const_int_val(cs: inout C, n: string) -> int:
+    if len(_vtype(&cs, n)) > 0:
+        return -1
+    ci := _cidx(&cs, n)
+    if ci < 0 or cs.ctypes[ci] != "int":
+        return -1
+    s := cs.ccode[ci]
+    ns := len(s)
+    if ns == 0 or s[0] < 48 or s[0] > 57:
+        return -1
+    v := 0
+    i := 0
+    for i < ns and s[i] >= 48 and s[i] <= 57:
+        v = v * 10 + (s[i] - 48)
+        if v > 100000000:
+            return -1
+        i += 1
+    rem := s[i:]
+    if len(rem) == 0 or rem == "L" or rem == "LL":
+        return v
+    return -1
+
+fn _nonneg_const(cs: inout C, e: ast.Expr) -> int:
     match e:
         ast.IntLit(l, v):
             if v >= 0:
                 return v
+        ast.Name(l, n):
+            return _const_int_val(&cs, n)
         ast.Call(l, q, n, ts, args):
             if len(q) == 0 and len(ts) == 0 and len(args) == 1:
-                v := _nonneg_lit(args[0])
+                v := _nonneg_const(&cs, args[0])
                 if v < 0:
                     return -1
                 if n == "to_u8" and v <= 255:
@@ -329,6 +353,9 @@ fn _expr_range(cs: inout C, e: ast.Expr) -> (bool, int, int):
             vt := _vtype(&cs, n)
             if vt == "u8":
                 return (true, 0, 255)
+            cv := _const_int_val(&cs, n)
+            if cv >= 0:
+                return (true, cv, cv)
             return (false, 0, 0)
         ast.Call(l, q, n, ts, args):
             if len(q) == 0 and len(ts) == 0 and len(args) == 1:
@@ -343,8 +370,8 @@ fn _expr_range(cs: inout C, e: ast.Expr) -> (bool, int, int):
             if len(k) != 2:
                 return (false, 0, 0)
             if op == "&":
-                m0 := _nonneg_lit(k[0])
-                m1 := _nonneg_lit(k[1])
+                m0 := _nonneg_const(&cs, k[0])
+                m1 := _nonneg_const(&cs, k[1])
                 if m1 >= 0:
                     return (true, 0, m1)
                 if m0 >= 0:
@@ -352,13 +379,25 @@ fn _expr_range(cs: inout C, e: ast.Expr) -> (bool, int, int):
                 return (false, 0, 0)
             if op == ">>":
                 ok, lo, hi := _expr_range(&cs, k[0])
-                sh := _nonneg_lit(k[1])
+                sh := _nonneg_const(&cs, k[1])
                 if ok and lo >= 0 and sh >= 0 and sh < 62:
                     return (true, lo >> sh, hi >> sh)
                 return (false, 0, 0)
+            if op == "<<":
+                ok, lo, hi := _expr_range(&cs, k[0])
+                sh := _nonneg_const(&cs, k[1])
+                if ok and lo >= 0 and hi <= 1000000 and sh >= 0 and sh <= 16:
+                    return (true, lo << sh, hi << sh)
+                return (false, 0, 0)
+            if op == "|":
+                ok1, lo1, hi1 := _expr_range(&cs, k[0])
+                ok2, lo2, hi2 := _expr_range(&cs, k[1])
+                if ok1 and ok2 and lo1 >= 0 and lo2 >= 0 and hi1 < 100000000 and hi2 < 100000000:
+                    return (true, 0, hi1 + hi2)
+                return (false, 0, 0)
             if op == "%":
                 ok, lo, hi := _expr_range(&cs, k[0])
-                m := _nonneg_lit(k[1])
+                m := _nonneg_const(&cs, k[1])
                 if ok and lo >= 0 and m > 0:
                     return (true, 0, m - 1)
                 return (false, 0, 0)
@@ -379,6 +418,70 @@ fn _expr_range(cs: inout C, e: ast.Expr) -> (bool, int, int):
             return (false, 0, 0)
         _: return (false, 0, 0)
     return (false, 0, 0)
+
+fn _minlen_of(cs: inout C, name: string) -> int:
+    best := -1
+    for i := len(cs.el_min_a) - 1; i >= 0; i -= 1:
+        if cs.el_min_a[i] == name and cs.el_min_n[i] > best:
+            best = cs.el_min_n[i]
+    return best
+
+fn _always_exits_b(bs: [ast.Stmt]) -> bool:
+    if len(bs) == 0:
+        return false
+    match bs[len(bs) - 1]:
+        ast.ReturnS(l, k): return true
+        ast.BreakS(l): return true
+        ast.ContinueS(l): return true
+        ast.ExprStmt(l, k):
+            if len(k) == 1:
+                match k[0]:
+                    ast.Call(l2, q, n, ts, args):
+                        return len(q) == 0 and len(ts) == 0 and (n == "die" or n == "exit")
+                    _: pass
+        _: pass
+    return false
+
+fn _len_name_of(e: ast.Expr) -> string:
+    match e:
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and len(ts) == 0 and n == "len" and len(args) == 1:
+                match args[0]:
+                    ast.Name(l2, an): return an
+                    _: pass
+        _: pass
+    return ""
+
+# Extract (arr_name, min_len) facts that hold when `cond` is FALSE (after an early-exit guard).
+fn _guard_minlens(cs: inout C, cond: ast.Expr, out_a: inout [string], out_n: inout [int]):
+    match cond:
+        ast.Binop(l, op, k):
+            if len(k) != 2:
+                return
+            if op == "or":
+                _guard_minlens(&cs, k[0], &out_a, &out_n)
+                _guard_minlens(&cs, k[1], &out_a, &out_n)
+                return
+            ln0 := _len_name_of(k[0])
+            c1 := _nonneg_const(&cs, k[1])
+            if len(ln0) > 0 and c1 >= 0:
+                if (op == "<" or op == "!=") and c1 > 0:
+                    push(out_a, ln0)
+                    push(out_n, c1)
+                elif op == "<=":
+                    push(out_a, ln0)
+                    push(out_n, c1 + 1)
+                return
+            ln1 := _len_name_of(k[1])
+            c0 := _nonneg_const(&cs, k[0])
+            if len(ln1) > 0 and c0 >= 0:
+                if (op == ">" or op == "!=") and c0 > 0:
+                    push(out_a, ln1)
+                    push(out_n, c0)
+                elif op == ">=":
+                    push(out_a, ln1)
+                    push(out_n, c0 + 1)
+        _: pass
 
 # ---- Sound loop versioning (preheader range guard) for leaf For3 loops ----
 
@@ -930,6 +1033,15 @@ fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
         ok_r, rlo, rhi := _expr_range(&cs, idx)
         if ok_r and rlo >= 0 and rhi < cl:
             return true
+    # 1b. Dominated length guard (`if len(arr) < K: return`) with proven static index range.
+    match base:
+        ast.Name(l_ml, nm_ml):
+            ml := _minlen_of(&cs, nm_ml)
+            if ml > 0:
+                ok_r, rlo, rhi := _expr_range(&cs, idx)
+                if ok_r and rlo >= 0 and rhi < ml:
+                    return true
+        _: pass
     bn := _path_key(base)
     if len(bn) == 0:
         return false

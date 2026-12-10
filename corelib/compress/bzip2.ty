@@ -149,7 +149,7 @@ fn _bz_combine_crc(combined: u32, block_crc: u32) -> u32:
 fn _bz_build_dec_table(lens: [int], t: int, alpha_size: int,
                        min_lens: inout [int], max_lens: inout [int],
                        limit: inout [int], base: inout [int],
-                       perm: inout [int], fast: inout [int]) -> bool:
+                       perm: inout [int], fast: inout [u16]) -> bool:
     mn := 21
     mx := 0
     bl_count := []int
@@ -181,7 +181,7 @@ fn _bz_build_dec_table(lens: [int], t: int, alpha_size: int,
                 pp += 1
     foff := t * _BZ_FAST_SIZE
     for i := 0; i < _BZ_FAST_SIZE; i += 1:
-        fast[foff + i] = 0
+        fast[foff + i] = to_u16(0)
     tbl_off := t * 21
     for i := 0; i < 21; i += 1:
         limit[tbl_off + i] = -1
@@ -199,7 +199,7 @@ fn _bz_build_dec_table(lens: [int], t: int, alpha_size: int,
                 for k := 0; k < c; k += 1:
                     sym := perm[poff + pp + k]
                     pref := (code + k) << shift
-                    entry := (l << 12) | sym
+                    entry := to_u16((l << 12) | sym)
                     for f := 0; f < span; f += 1:
                         fast[foff + pref + f] = entry
             code += c
@@ -210,12 +210,12 @@ fn _bz_build_dec_table(lens: [int], t: int, alpha_size: int,
 # Returns symbol >= 0, -1 on EOF, -2 on corrupt code.
 fn _bz_huff_dec(r: inout _BzBitR, t: int, alpha_size: int,
                 min_lens: [int], max_lens: [int],
-                limit: [int], base: [int], perm: [int], fast: [int]) -> int:
+                limit: [int], base: [int], perm: [int], fast: [u16]) -> int:
     if r.nbits < 24:
         _bz_refill(&r)
     if r.nbits >= _BZ_FAST_BITS:
-        peek := to_int((r.buf >> (r.nbits - _BZ_FAST_BITS)) & to_u64(_BZ_FAST_SIZE - 1))
-        entry := fast[t * _BZ_FAST_SIZE + peek]
+        peek := to_int((r.buf >> ((r.nbits - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))
+        entry := to_int(fast[t * _BZ_FAST_SIZE + peek])
         if entry != 0:
             r.nbits -= (entry >> 12)
             return entry & 4095
@@ -333,20 +333,24 @@ fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout
     perm := []int
     for i := 0; i < n_groups * 258; i += 1:
         push(perm, 0)
-    fast := []int
-    for i := 0; i < n_groups * _BZ_FAST_SIZE; i += 1:
-        push(fast, 0)
+    fast := []u16
+    for i := 0; i < 4096; i += 1:
+        push(fast, to_u16(0))
 
     for t := 0; t < n_groups; t += 1:
         if not _bz_build_dec_table(lens, t, alpha_size, &min_lens, &max_lens, &limit, &base, &perm, &fast):
             return (ZD_CORRUPT, to_u32(0))
 
-    mtf := []int
+    mtf := []u8
+    for i := 0; i < 256; i += 1:
+        push(mtf, to_u8(0))
     for i := 0; i < n_in_use; i += 1:
-        push(mtf, seq_to_unseq[i])
+        mtf[i] = to_u8(seq_to_unseq[i])
     unzftab := []int
     for i := 0; i < 256; i += 1:
         push(unzftab, 0)
+    if len(fast) < 4096 or len(mtf) < 256 or len(unzftab) < 256:
+        return (ZD_CORRUPT, to_u32(0))
 
     tt := []u32
     est_tt := (len(src_b) - r.pos) * 5
@@ -371,7 +375,7 @@ fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout
             rpos += 1
     e0 := 0
     if nb >= _BZ_FAST_BITS:
-        e0 = fast[foff + to_int((bb >> ((nb - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))]
+        e0 = to_int(fast[(foff + to_int((bb >> ((nb - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))) & 4095])
     if e0 != 0:
         nb -= (e0 >> 12)
         sym = e0 & 4095
@@ -415,7 +419,7 @@ fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout
                         rpos += 1
                 ek := 0
                 if nb >= _BZ_FAST_BITS:
-                    ek = fast[foff + to_int((bb >> ((nb - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))]
+                    ek = to_int(fast[(foff + to_int((bb >> ((nb - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))) & 4095])
                 if ek != 0:
                     nb -= (ek >> 12)
                     sym = ek & 4095
@@ -434,9 +438,9 @@ fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout
             es += 1
             if len(tt) + es > block_limit:
                 return (ZD_CORRUPT, to_u32(0))
-            ch := mtf[0]
-            unzftab[ch] += es
-            ch_u := to_u32(ch)
+            ch_b := mtf[0]
+            unzftab[to_int(ch_b)] += es
+            ch_u := to_u32(ch_b)
             for k := 0; k < es; k += 1:
                 push(tt, ch_u)
         else:
@@ -445,12 +449,12 @@ fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout
                 return (ZD_CORRUPT, to_u32(0))
             if len(tt) >= block_limit:
                 return (ZD_CORRUPT, to_u32(0))
-            ch := mtf[idx]
+            ch_b := mtf[idx & 255]
             for k := idx; k > 0; k -= 1:
-                mtf[k] = mtf[k - 1]
-            mtf[0] = ch
-            unzftab[ch] += 1
-            push(tt, to_u32(ch))
+                mtf[k & 255] = mtf[(k - 1) & 255]
+            mtf[0] = ch_b
+            unzftab[to_int(ch_b)] += 1
+            push(tt, to_u32(ch_b))
             if group_pos == 0:
                 group_no += 1
                 if group_no >= n_selectors:
@@ -466,7 +470,7 @@ fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout
                     rpos += 1
             ek := 0
             if nb >= _BZ_FAST_BITS:
-                ek = fast[foff + to_int((bb >> ((nb - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))]
+                ek = to_int(fast[(foff + to_int((bb >> ((nb - _BZ_FAST_BITS) & 63)) & to_u64(_BZ_FAST_SIZE - 1))) & 4095])
             if ek != 0:
                 nb -= (ek >> 12)
                 sym = ek & 4095
@@ -495,10 +499,12 @@ fn _bz_decode_block(r: inout _BzBitR, src_b: bytes, block_limit: int, out: inout
     for i := 0; i < 256; i += 1:
         push(cftab, acc)
         acc += unzftab[i]
+    if len(cftab) < 256:
+        return (ZD_CORRUPT, to_u32(0))
     for i := 0; i < bwt_len; i += 1:
         ch := to_int(tt[i] & to_u32(255))
-        pos := cftab[ch]
-        cftab[ch] = pos + 1
+        pos := cftab[ch & 255]
+        cftab[ch & 255] = pos + 1
         tt[pos] = tt[pos] | (to_u32(i) << 8)
 
     if len(out) + bwt_len <= _BZIP2_MAX_OUT:
@@ -633,7 +639,328 @@ fn _bzip2_decompress_impl(data: bytes) -> (int, bytes):
 
 # ---- Encoder ----
 
-# Cyclic Burrows-Wheeler Transform via 32-bit prefix-doubling radix sort (O(N log N)).
+fn _bz_induce_i32(s: [i32], n: int, k: int, is_s: [u8], bcnt: [int], sa: inout [i32]):
+    bptr := []int
+    for c := 0; c < k; c += 1:
+        push(bptr, 0)
+    acc := 1
+    for c := 0; c < k; c += 1:
+        bptr[c] = acc
+        acc += bcnt[c]
+    for i := 0; i <= n; i += 1:
+        j := to_int(sa[i]) - 1
+        if j >= 0 and is_s[j] == to_u8(0):
+            c := to_int(s[j])
+            p := bptr[c]
+            sa[p] = to_i32(j)
+            bptr[c] = p + 1
+    acc = 0
+    for c := 0; c < k; c += 1:
+        acc += bcnt[c]
+        bptr[c] = acc
+    for i := n; i >= 1; i -= 1:
+        j := to_int(sa[i]) - 1
+        if j >= 0 and is_s[j] != to_u8(0):
+            c := to_int(s[j])
+            p := bptr[c]
+            sa[p] = to_i32(j)
+            bptr[c] = p - 1
+
+fn _bz_sais_i32(s: [i32], n: int, k: int) -> [i32]:
+    sa := []i32
+    for i := 0; i <= n; i += 1:
+        push(sa, to_i32(0))
+    if n == 0:
+        return sa
+    if n == 1:
+        sa[0] = to_i32(1)
+        sa[1] = to_i32(0)
+        return sa
+    if n == 2:
+        sa[0] = to_i32(2)
+        if s[0] < s[1]:
+            sa[1] = to_i32(0)
+            sa[2] = to_i32(1)
+        else:
+            sa[1] = to_i32(1)
+            sa[2] = to_i32(0)
+        return sa
+
+    is_s := []u8
+    for i := 0; i <= n; i += 1:
+        push(is_s, to_u8(0))
+    is_s[n] = to_u8(1)
+    is_s[n - 1] = to_u8(0)
+    for i := n - 2; i >= 0; i -= 1:
+        a := s[i]
+        b := s[i + 1]
+        if a < b:
+            is_s[i] = to_u8(1)
+        elif a == b:
+            is_s[i] = is_s[i + 1]
+
+    bcnt := []int
+    for c := 0; c < k; c += 1:
+        push(bcnt, 0)
+    for i := 0; i < n; i += 1:
+        c := to_int(s[i])
+        bcnt[c] += 1
+
+    bptr := []int
+    for c := 0; c < k; c += 1:
+        push(bptr, 0)
+    acc := 0
+    for c := 0; c < k; c += 1:
+        acc += bcnt[c]
+        bptr[c] = acc
+
+    neg1 := to_i32(-1)
+    for i := 0; i <= n; i += 1:
+        sa[i] = neg1
+    sa[0] = to_i32(n)
+    for i := 1; i < n; i += 1:
+        if is_s[i] != to_u8(0) and is_s[i - 1] == to_u8(0):
+            c := to_int(s[i])
+            p := bptr[c]
+            sa[p] = to_i32(i)
+            bptr[c] = p - 1
+
+    _bz_induce_i32(s, n, k, is_s, bcnt, &sa)
+
+    n1 := 0
+    for i := 0; i <= n; i += 1:
+        p := to_int(sa[i])
+        if p > 0 and is_s[p] != to_u8(0) and is_s[p - 1] == to_u8(0):
+            sa[n1] = to_i32(p)
+            n1 += 1
+
+    for i := n1; i <= n; i += 1:
+        sa[i] = neg1
+    name := 0
+    prev := to_int(sa[0])
+    sa[n1 + (prev >> 1)] = to_i32(0)
+    for i := 1; i < n1; i += 1:
+        curr := to_int(sa[i])
+        diff := false
+        for d := 0; d <= n; d += 1:
+            if prev + d == n or curr + d == n:
+                if prev + d != curr + d:
+                    diff = true
+                break
+            if s[prev + d] != s[curr + d] or is_s[prev + d] != is_s[curr + d]:
+                diff = true
+                break
+            if d > 0 and ((is_s[prev + d] != to_u8(0) and is_s[prev + d - 1] == to_u8(0)) or (is_s[curr + d] != to_u8(0) and is_s[curr + d - 1] == to_u8(0))):
+                break
+        if diff:
+            name += 1
+        sa[n1 + (curr >> 1)] = to_i32(name)
+        prev = curr
+
+    s1 := []i32
+    reserve(s1, n1)
+    for i := n1; i <= n; i += 1:
+        v := sa[i]
+        if v >= to_i32(0):
+            push(s1, v)
+
+    sa1 := []i32
+    if name + 1 < n1:
+        sa1 = _bz_sais_i32(s1, n1 - 1, name + 1)
+    else:
+        for i := 0; i < n1; i += 1:
+            push(sa1, to_i32(0))
+        for i := 0; i < n1; i += 1:
+            sa1[to_int(s1[i])] = to_i32(i)
+
+    j := 0
+    for i := 1; i <= n; i += 1:
+        if is_s[i] != to_u8(0) and is_s[i - 1] == to_u8(0):
+            s1[j] = to_i32(i)
+            j += 1
+    for i := 0; i < n1; i += 1:
+        sa1[i] = s1[to_int(sa1[i])]
+
+    for i := 0; i <= n; i += 1:
+        sa[i] = neg1
+    acc = 0
+    for c := 0; c < k; c += 1:
+        acc += bcnt[c]
+        bptr[c] = acc
+    for i := n1 - 1; i >= 1; i -= 1:
+        p := to_int(sa1[i])
+        c := to_int(s[p])
+        pos := bptr[c]
+        sa[pos] = to_i32(p)
+        bptr[c] = pos - 1
+    sa[0] = to_i32(n)
+    _bz_induce_i32(s, n, k, is_s, bcnt, &sa)
+    return sa
+
+fn _bz_induce_u8(s: [u8], n: int, is_s: [u8], bcnt: [int], sa: inout [i32]):
+    bptr := []int
+    for c := 0; c < 256; c += 1:
+        push(bptr, 0)
+    if len(bptr) < 256 or len(bcnt) < 256:
+        return
+    acc := 1
+    for c := 0; c < 256; c += 1:
+        bptr[c] = acc
+        acc += bcnt[c]
+    for i := 0; i <= n; i += 1:
+        j := to_int(sa[i]) - 1
+        if j >= 0 and is_s[j] == to_u8(0):
+            cb := s[j]
+            p := bptr[to_int(cb)]
+            sa[p] = to_i32(j)
+            bptr[to_int(cb)] = p + 1
+    acc = 0
+    for c := 0; c < 256; c += 1:
+        acc += bcnt[c]
+        bptr[c] = acc
+    for i := n; i >= 1; i -= 1:
+        j := to_int(sa[i]) - 1
+        if j >= 0 and is_s[j] != to_u8(0):
+            cb := s[j]
+            p := bptr[to_int(cb)]
+            sa[p] = to_i32(j)
+            bptr[to_int(cb)] = p - 1
+
+fn _bz_sais_u8(s: [u8], n: int) -> [i32]:
+    sa := []i32
+    for i := 0; i <= n; i += 1:
+        push(sa, to_i32(0))
+    if n == 0:
+        return sa
+    if n == 1:
+        sa[0] = to_i32(1)
+        sa[1] = to_i32(0)
+        return sa
+    if n == 2:
+        sa[0] = to_i32(2)
+        if s[0] < s[1]:
+            sa[1] = to_i32(0)
+            sa[2] = to_i32(1)
+        else:
+            sa[1] = to_i32(1)
+            sa[2] = to_i32(0)
+        return sa
+
+    is_s := []u8
+    for i := 0; i <= n; i += 1:
+        push(is_s, to_u8(0))
+    is_s[n] = to_u8(1)
+    is_s[n - 1] = to_u8(0)
+    for i := n - 2; i >= 0; i -= 1:
+        a := s[i]
+        b := s[i + 1]
+        if a < b:
+            is_s[i] = to_u8(1)
+        elif a == b:
+            is_s[i] = is_s[i + 1]
+
+    bcnt := []int
+    for c := 0; c < 256; c += 1:
+        push(bcnt, 0)
+    bptr := []int
+    for c := 0; c < 256; c += 1:
+        push(bptr, 0)
+    if len(bcnt) < 256 or len(bptr) < 256:
+        return sa
+    for i := 0; i < n; i += 1:
+        cb := s[i]
+        bcnt[to_int(cb)] += 1
+
+    acc := 0
+    for c := 0; c < 256; c += 1:
+        acc += bcnt[c]
+        bptr[c] = acc
+
+    neg1 := to_i32(-1)
+    for i := 0; i <= n; i += 1:
+        sa[i] = neg1
+    sa[0] = to_i32(n)
+    for i := 1; i < n; i += 1:
+        if is_s[i] != to_u8(0) and is_s[i - 1] == to_u8(0):
+            cb := s[i]
+            p := bptr[to_int(cb)]
+            sa[p] = to_i32(i)
+            bptr[to_int(cb)] = p - 1
+
+    _bz_induce_u8(s, n, is_s, bcnt, &sa)
+
+    n1 := 0
+    for i := 0; i <= n; i += 1:
+        p := to_int(sa[i])
+        if p > 0 and is_s[p] != to_u8(0) and is_s[p - 1] == to_u8(0):
+            sa[n1] = to_i32(p)
+            n1 += 1
+
+    for i := n1; i <= n; i += 1:
+        sa[i] = neg1
+    name := 0
+    prev := to_int(sa[0])
+    sa[n1 + (prev >> 1)] = to_i32(0)
+    for i := 1; i < n1; i += 1:
+        curr := to_int(sa[i])
+        diff := false
+        for d := 0; d <= n; d += 1:
+            if prev + d == n or curr + d == n:
+                if prev + d != curr + d:
+                    diff = true
+                break
+            if s[prev + d] != s[curr + d] or is_s[prev + d] != is_s[curr + d]:
+                diff = true
+                break
+            if d > 0 and ((is_s[prev + d] != to_u8(0) and is_s[prev + d - 1] == to_u8(0)) or (is_s[curr + d] != to_u8(0) and is_s[curr + d - 1] == to_u8(0))):
+                break
+        if diff:
+            name += 1
+        sa[n1 + (curr >> 1)] = to_i32(name)
+        prev = curr
+
+    s1 := []i32
+    reserve(s1, n1)
+    for i := n1; i <= n; i += 1:
+        v := sa[i]
+        if v >= to_i32(0):
+            push(s1, v)
+
+    sa1 := []i32
+    if name + 1 < n1:
+        sa1 = _bz_sais_i32(s1, n1 - 1, name + 1)
+    else:
+        for i := 0; i < n1; i += 1:
+            push(sa1, to_i32(0))
+        for i := 0; i < n1; i += 1:
+            sa1[to_int(s1[i])] = to_i32(i)
+
+    j := 0
+    for i := 1; i <= n; i += 1:
+        if is_s[i] != to_u8(0) and is_s[i - 1] == to_u8(0):
+            s1[j] = to_i32(i)
+            j += 1
+    for i := 0; i < n1; i += 1:
+        sa1[i] = s1[to_int(sa1[i])]
+
+    for i := 0; i <= n; i += 1:
+        sa[i] = neg1
+    acc = 0
+    for c := 0; c < 256; c += 1:
+        acc += bcnt[c]
+        bptr[c] = acc
+    for i := n1 - 1; i >= 1; i -= 1:
+        p := to_int(sa1[i])
+        cb := s[p]
+        pos := bptr[to_int(cb)]
+        sa[pos] = to_i32(p)
+        bptr[to_int(cb)] = pos - 1
+    sa[0] = to_i32(n)
+    _bz_induce_u8(s, n, is_s, bcnt, &sa)
+    return sa
+
+# Cyclic BWT via O(N) min-rotation (Duval) + O(N) SA-IS.
+# Rotating to the lexicographically smallest cyclic rotation makes suffix order with `$` match cyclic rotation order.
 fn _bz_bwt_sort(blk: [u8]) -> (int, [u8]):
     n := len(blk)
     if n <= 1:
@@ -642,138 +969,63 @@ fn _bz_bwt_sort(blk: [u8]) -> (int, [u8]):
             push(bwt1, blk[0])
         return (0, bwt1)
 
-    sa := []u32
-    for i := 0; i < n; i += 1:
-        push(sa, to_u32(0))
-    tmp := []u32
-    for i := 0; i < n; i += 1:
-        push(tmp, to_u32(0))
-    nrank := []u32
-    for i := 0; i < n; i += 1:
-        push(nrank, to_u32(0))
-    bcnt := []u32
-    for i := 0; i < n; i += 1:
-        push(bcnt, to_u32(0))
-    rank := []u32
-    for i := 0; i < n + n; i += 1:
-        push(rank, to_u32(0))
-    z32 := to_u32(0)
+    i := 0
+    j := 1
+    k := 0
+    for i < n and j < n and k < n:
+        ia := i + k
+        if ia >= n:
+            ia -= n
+        jb := j + k
+        if jb >= n:
+            jb -= n
+        a := blk[ia]
+        b := blk[jb]
+        if a == b:
+            k += 1
+        else:
+            if a > b:
+                i += k + 1
+            else:
+                j += k + 1
+            if i == j:
+                j += 1
+            k = 0
+    if k == n and (i == 0 and j == 1):
+        bwt_same := []u8
+        reserve(bwt_same, n)
+        b0 := blk[0]
+        for t := 0; t < n; t += 1:
+            push(bwt_same, b0)
+        return (0, bwt_same)
+    r := i
+    if j < r:
+        r = j
 
-    classes := 1
-    step := 1
-    if n >= 4096:
-        # 2-byte initial radix sort jumps straight to step = 2.
-        cnt2 := []u32
-        for i := 0; i < 65536; i += 1:
-            push(cnt2, to_u32(0))
-        for i := 0; i < n - 1; i += 1:
-            k2 := (to_int(blk[i]) << 8) | to_int(blk[i + 1])
-            cnt2[k2] = cnt2[k2] + to_u32(1)
-        klast := (to_int(blk[n - 1]) << 8) | to_int(blk[0])
-        cnt2[klast] = cnt2[klast] + to_u32(1)
-        acc := to_u32(0)
-        for i := 0; i < 65536; i += 1:
-            c := cnt2[i]
-            cnt2[i] = acc
-            acc = acc + c
-        for i := 0; i < n - 1; i += 1:
-            k2 := (to_int(blk[i]) << 8) | to_int(blk[i + 1])
-            pos := to_int(cnt2[k2])
-            cnt2[k2] = to_u32(pos + 1)
-            sa[pos] = to_u32(i)
-        pos_l := to_int(cnt2[klast])
-        sa[pos_l] = to_u32(n - 1)
+    rot := blk
+    if r > 0:
+        rot = []u8
+        reserve(rot, n)
+        for t := r; t < n; t += 1:
+            push(rot, blk[t])
+        for t := 0; t < r; t += 1:
+            push(rot, blk[t])
 
-        p0 := to_int(sa[0])
-        p0n := p0 + 1
-        if p0n == n:
-            p0n = 0
-        prev_k := (to_int(blk[p0]) << 8) | to_int(blk[p0n])
-        rank[p0] = z32
-        for i := 1; i < n; i += 1:
-            pi := to_int(sa[i])
-            pin := pi + 1
-            if pin == n:
-                pin = 0
-            cur_k := (to_int(blk[pi]) << 8) | to_int(blk[pin])
-            if cur_k != prev_k:
-                classes += 1
-                prev_k = cur_k
-            rank[pi] = to_u32(classes - 1)
-        step = 2
-    else:
-        cnt := []u32
-        for i := 0; i < 256; i += 1:
-            push(cnt, z32)
-        for i := 0; i < n; i += 1:
-            b := to_int(blk[i])
-            cnt[b] = cnt[b] + to_u32(1)
-        acc := to_u32(0)
-        for i := 0; i < 256; i += 1:
-            c := cnt[i]
-            cnt[i] = acc
-            acc = acc + c
-        for i := 0; i < n; i += 1:
-            b := to_int(blk[i])
-            pos := to_int(cnt[b])
-            cnt[b] = to_u32(pos + 1)
-            sa[pos] = to_u32(i)
-        rank[to_int(sa[0])] = z32
-        for i := 1; i < n; i += 1:
-            if blk[to_int(sa[i])] != blk[to_int(sa[i - 1])]:
-                classes += 1
-            rank[to_int(sa[i])] = to_u32(classes - 1)
-
-    for i := 0; i < n; i += 1:
-        rank[i + n] = rank[i]
-
-    for step < n and classes < n and classes > 1:
-        for i := 0; i < n; i += 1:
-            j := to_int(sa[i]) - step
-            if j < 0:
-                j += n
-            tmp[i] = to_u32(j)
-        for i := 0; i < classes; i += 1:
-            bcnt[i] = z32
-        for i := 0; i < n; i += 1:
-            rk := to_int(rank[to_int(tmp[i])])
-            bcnt[rk] = bcnt[rk] + to_u32(1)
-        sacc := to_u32(0)
-        for i := 0; i < classes; i += 1:
-            c := bcnt[i]
-            bcnt[i] = sacc
-            sacc = sacc + c
-        for i := 0; i < n; i += 1:
-            idx := tmp[i]
-            rk := to_int(rank[to_int(idx)])
-            pos := to_int(bcnt[rk])
-            bcnt[rk] = to_u32(pos + 1)
-            sa[pos] = idx
-
-        nrank[to_int(sa[0])] = z32
-        classes = 1
-        for i := 1; i < n; i += 1:
-            a := to_int(sa[i - 1])
-            b := to_int(sa[i])
-            if rank[a] != rank[b] or rank[a + step] != rank[b + step]:
-                classes += 1
-            nrank[b] = to_u32(classes - 1)
-        for i := 0; i < n; i += 1:
-            v := nrank[i]
-            rank[i] = v
-            rank[i + n] = v
-        step = step << 1
-
+    sa := _bz_sais_u8(rot, n)
+    p0 := 0
+    if r > 0:
+        p0 = n - r
     orig_ptr := 0
     bwt := []u8
     reserve(bwt, n)
-    for i := 0; i < n; i += 1:
-        p := to_int(sa[i])
+    for t := 1; t <= n; t += 1:
+        p := to_int(sa[t])
+        if p == p0:
+            orig_ptr = t - 1
         if p == 0:
-            orig_ptr = i
-            push(bwt, blk[n - 1])
+            push(bwt, rot[n - 1])
         else:
-            push(bwt, blk[p - 1])
+            push(bwt, rot[p - 1])
     return (orig_ptr, bwt)
 
 fn _bz_heap_up(heap: inout [int], weight: [int], idx: int):
@@ -966,7 +1218,7 @@ fn _bz_encode_block(w: inout _BzBitW, blk: [u8], block_crc: u32):
     n_selectors := (n_mtf + 49) / 50
 
     lens := []int
-    for i := 0; i < n_groups * 258; i += 1:
+    for i := 0; i < 2048; i += 1:
         push(lens, 15)
     # Initial equal-frequency partition across coding tables.
     rem_f := n_mtf
@@ -994,36 +1246,85 @@ fn _bz_encode_block(w: inout _BzBitW, blk: [u8], block_crc: u32):
     for i := 0; i < n_selectors; i += 1:
         push(selectors, 0)
     rfreq := []int
-    for i := 0; i < n_groups * 258; i += 1:
+    for i := 0; i < 2048; i += 1:
         push(rfreq, 0)
+    lens8 := []u8
+    for i := 0; i < 2048; i += 1:
+        push(lens8, to_u8(15))
+    if len(lens) < 2048 or len(rfreq) < 2048 or len(lens8) < 2048:
+        return
 
     for iter := 0; iter < 4; iter += 1:
         for t := 0; t < n_groups; t += 1:
             foff := t * 258
             for v := 0; v < alpha_size; v += 1:
-                rfreq[foff + v] = 0
+                rfreq[(foff + v) & 2047] = 0
+                lens8[(foff + v) & 2047] = to_u8(lens[(foff + v) & 2047])
         g := 0
         pos := 0
-        for pos < n_mtf:
-            gend := pos + 50
-            if gend > n_mtf:
-                gend = n_mtf
-            best_t := 0
-            best_cost := 1000000000
-            for t := 0; t < n_groups; t += 1:
-                loff := t * 258
-                cost := 0
+        if n_groups == 6:
+            for pos < n_mtf:
+                gend := pos + 50
+                if gend > n_mtf:
+                    gend = n_mtf
+                c0 := 0
+                c1 := 0
+                c2 := 0
+                c3 := 0
+                c4 := 0
+                c5 := 0
                 for k := pos; k < gend; k += 1:
-                    cost += lens[loff + to_int(mtfv[k])]
-                if cost < best_cost:
-                    best_cost = cost
-                    best_t = t
-            selectors[g] = best_t
-            foff := best_t * 258
-            for k := pos; k < gend; k += 1:
-                rfreq[foff + to_int(mtfv[k])] += 1
-            pos = gend
-            g += 1
+                    s := to_int(mtfv[k])
+                    c0 += to_int(lens8[s & 511])
+                    c1 += to_int(lens8[258 + (s & 511)])
+                    c2 += to_int(lens8[516 + (s & 511)])
+                    c3 += to_int(lens8[774 + (s & 511)])
+                    c4 += to_int(lens8[1032 + (s & 511)])
+                    c5 += to_int(lens8[1290 + (s & 511)])
+                best_t := 0
+                best_cost := c0
+                if c1 < best_cost:
+                    best_cost = c1
+                    best_t = 1
+                if c2 < best_cost:
+                    best_cost = c2
+                    best_t = 2
+                if c3 < best_cost:
+                    best_cost = c3
+                    best_t = 3
+                if c4 < best_cost:
+                    best_cost = c4
+                    best_t = 4
+                if c5 < best_cost:
+                    best_t = 5
+                selectors[g] = best_t
+                foff := best_t * 258
+                for k := pos; k < gend; k += 1:
+                    s := to_int(mtfv[k])
+                    rfreq[(foff + (s & 511)) & 2047] += 1
+                pos = gend
+                g += 1
+        else:
+            for pos < n_mtf:
+                gend := pos + 50
+                if gend > n_mtf:
+                    gend = n_mtf
+                best_t := 0
+                best_cost := 1000000000
+                for t := 0; t < n_groups; t += 1:
+                    loff := t * 258
+                    cost := 0
+                    for k := pos; k < gend; k += 1:
+                        cost += to_int(lens8[(loff + (to_int(mtfv[k]) & 511)) & 2047])
+                    if cost < best_cost:
+                        best_cost = cost
+                        best_t = t
+                selectors[g] = best_t
+                foff := best_t * 258
+                for k := pos; k < gend; k += 1:
+                    rfreq[(foff + (to_int(mtfv[k]) & 511)) & 2047] += 1
+                pos = gend
+                g += 1
         for t := 0; t < n_groups; t += 1:
             _bz_make_code_lengths(rfreq, t * 258, alpha_size, 17, &lens, t * 258)
 
@@ -1063,14 +1364,16 @@ fn _bz_encode_block(w: inout _BzBitW, blk: [u8], block_crc: u32):
 
     # Assign canonical codes and emit MTF symbols.
     codes := []int
-    for i := 0; i < n_groups * 258; i += 1:
+    for i := 0; i < 2048; i += 1:
         push(codes, 0)
+    if len(codes) < 2048:
+        return
     for t := 0; t < n_groups; t += 1:
         loff := t * 258
         mn := 21
         mx := 0
         for v := 0; v < alpha_size; v += 1:
-            l := lens[loff + v]
+            l := lens[(loff + v) & 2047]
             if l < mn:
                 mn = l
             if l > mx:
@@ -1078,23 +1381,32 @@ fn _bz_encode_block(w: inout _BzBitW, blk: [u8], block_crc: u32):
         code := 0
         for l := mn; l <= mx; l += 1:
             for v := 0; v < alpha_size; v += 1:
-                if lens[loff + v] == l:
-                    codes[loff + v] = code
+                if lens[(loff + v) & 2047] == l:
+                    codes[(loff + v) & 2047] = code
                     code += 1
             code = code << 1
 
     g := 0
     pos := 0
+    wbuf := w.buf
+    wnbits := w.nbits
     for pos < n_mtf:
         gend := pos + 50
         if gend > n_mtf:
             gend = n_mtf
         loff := selectors[g] * 258
         for k := pos; k < gend; k += 1:
-            sym := to_int(mtfv[k])
-            _bz_write_bits(&w, codes[loff + sym], lens[loff + sym])
+            idx := (loff + (to_int(mtfv[k]) & 511)) & 2047
+            clen := lens[idx]
+            wbuf = (wbuf << (clen & 63)) | to_u64(codes[idx])
+            wnbits += clen
+            for wnbits >= 8:
+                wnbits -= 8
+                push(w.out, to_u8(to_int((wbuf >> (wnbits & 63)) & to_u64(255))))
         pos = gend
         g += 1
+    w.buf = wbuf
+    w.nbits = wnbits
 
 fn _bz_flush_rle1(blk: inout [u8], ch: int, run_len: int):
     if run_len <= 0:

@@ -891,6 +891,7 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
     out := ""
     pcap_active := false
     dest_start := len(cs.destvi)
+    minlen_start := len(cs.el_min_a)
     for i := 0; i < len(body); i += 1:
         s := body[i]
         # Keep obsolete builder versions local; only the final write escapes.
@@ -1026,6 +1027,21 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
             pop(cs.pcap)
             pcap_active = false
         if i + 1 < len(body):
+            match s:
+                ast.IfS(l_ml, arms_ml, els_ml):
+                    if len(arms_ml) == 1 and len(els_ml) == 0 and len(arms_ml[0].cond) == 1 and _always_exits_b(arms_ml[0].body) and not _has_impure_call_e(arms_ml[0].cond[0]):
+                        ga := []string
+                        gn := []int
+                        _guard_minlens(&cs, arms_ml[0].cond[0], &ga, &gn)
+                        if len(ga) > 0:
+                            tail := body[i + 1:]
+                            for gi := 0; gi < len(ga); gi += 1:
+                                anm := ga[gi]
+                                avt := _vtype(&cs, anm)
+                                if (_is_arr(avt) or avt == "string" or avt == "bytes") and not _uns_b(tail, "", anm):
+                                    push(cs.el_min_a, anm)
+                                    push(cs.el_min_n, gn[gi])
+                _: pass
             pr := _presize_pair(&cs, s, body[i + 1])
             if len(pr) > 0:
                 out = out + ind + pr + "\n"
@@ -1034,6 +1050,9 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
                     if len(pc) > 0:
                         push(cs.pcap, pc)
                         pcap_active = true
+    for len(cs.el_min_a) > minlen_start:
+        pop(cs.el_min_a)
+        pop(cs.el_min_n)
     for len(cs.destvi) > dest_start:
         pop(cs.destvi)
         pop(cs.destva)

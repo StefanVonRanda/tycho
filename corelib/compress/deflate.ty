@@ -37,10 +37,9 @@ const _HUFF_FAST_MASK = 1023
 struct _Huff:
     counts: [int]
     symbols: [int]
-    fast: [u16]
+    fast: [u32]
 
 struct _BitR:
-    src: bytes
     pos: int
     bitbuf: u64
     nbits: int
@@ -53,25 +52,25 @@ fn _bitrev(v: int, bits: int) -> int:
         x = x >> 1
     return r
 
-fn _pull(r: inout _BitR, need: int):
-    n := len(r.src)
+fn _pull(r: inout _BitR, src: [u8], need: int):
+    n := len(src)
     for r.nbits < need and r.pos < n:
-        r.bitbuf = r.bitbuf | (to_u64(r.src[r.pos]) << r.nbits)
+        r.bitbuf = r.bitbuf | (to_u64(src[r.pos]) << (r.nbits & 63))
         r.nbits += 8
         r.pos += 1
 
-fn _read_bits(r: inout _BitR, n: int) -> int:
+fn _read_bits(r: inout _BitR, src: [u8], n: int) -> int:
     if n == 0:
         return 0
-    _pull(&r, n)
+    _pull(&r, src, n)
     if r.nbits < n:
         return -1
-    v := to_int(r.bitbuf & ((to_u64(1) << n) - to_u64(1)))
-    r.bitbuf = r.bitbuf >> n
+    v := to_int(r.bitbuf & ((to_u64(1) << (n & 63)) - to_u64(1)))
+    r.bitbuf = r.bitbuf >> (n & 63)
     r.nbits -= n
     return v
 
-fn _build_huff(lens: [int], nsym: int, allow_incomplete: bool) -> (bool, _Huff):
+fn _build_huff(lens: [int], nsym: int, allow_incomplete: bool, mode: int) -> (bool, _Huff):
     counts := []int
     reserve(counts, 16)
     for i := 0; i < 16; i += 1:
@@ -79,23 +78,22 @@ fn _build_huff(lens: [int], nsym: int, allow_incomplete: bool) -> (bool, _Huff):
     for i := 0; i < nsym; i += 1:
         l := lens[i]
         if l < 0 or l > 15:
-            return (false, _Huff(counts, []int, []u16))
+            return (false, _Huff(counts, []int, []u32))
         counts[l] = counts[l] + 1
     if counts[0] == nsym:
         # Empty distance tree is valid when a block has only literals.
-        fast0 := []u16
-        reserve(fast0, _HUFF_FAST_SIZE)
+        fast0 := []u32
         for i := 0; i < _HUFF_FAST_SIZE; i += 1:
-            push(fast0, to_u16(0))
+            push(fast0, to_u32(0))
         return (allow_incomplete, _Huff(counts, []int, fast0))
     left := 1
     for b := 1; b <= 15; b += 1:
         left = (left << 1) - counts[b]
         if left < 0:
-            return (false, _Huff(counts, []int, []u16))
+            return (false, _Huff(counts, []int, []u32))
     if left > 0 and not allow_incomplete:
         if not (counts[1] == 1 and left == 1):
-            return (false, _Huff(counts, []int, []u16))
+            return (false, _Huff(counts, []int, []u32))
     offs := []int
     reserve(offs, 16)
     for i := 0; i < 16; i += 1:
@@ -113,10 +111,9 @@ fn _build_huff(lens: [int], nsym: int, allow_incomplete: bool) -> (bool, _Huff):
         if l > 0:
             syms[offs[l]] = i
             offs[l] = offs[l] + 1
-    fast := []u16
-    reserve(fast, _HUFF_FAST_SIZE)
+    fast := []u32
     for i := 0; i < _HUFF_FAST_SIZE; i += 1:
-        push(fast, to_u16(0))
+        push(fast, to_u32(0))
     code := 0
     si := 0
     for b := 1; b <= _HUFF_FAST_BITS; b += 1:
@@ -124,23 +121,44 @@ fn _build_huff(lens: [int], nsym: int, allow_incomplete: bool) -> (bool, _Huff):
         step := 1 << b
         for k := 0; k < cnt; k += 1:
             rev := _bitrev(code, b)
-            entry := to_u16((syms[si] << 4) | b)
-            j := rev
-            for j < _HUFF_FAST_SIZE:
-                fast[j] = entry
-                j += step
+            sym := syms[si]
+            entry := to_u32(0)
+            if mode == 0:
+                entry = to_u32((sym << 4) | b)
+            elif mode == 1 or mode == 2:
+                if sym < 256:
+                    entry = to_u32(b | (sym << 16))
+                elif sym == 256:
+                    entry = to_u32(b | 16)
+                elif sym <= 285:
+                    if mode == 2 and sym == 285:
+                        entry = to_u32(b | 64 | (16 << 8) | (3 << 16))
+                    else:
+                        li := sym - 257
+                        entry = to_u32(b | 32 | (_LEN_EXTRA[li] << 8) | (_LEN_BASE[li] << 16))
+            else:
+                max_d := 30
+                if mode == 4:
+                    max_d = 32
+                if sym < max_d:
+                    entry = to_u32(b | (_DIST_EXTRA[sym] << 8) | (_DIST_BASE[sym] << 16))
+            if entry != to_u32(0):
+                j := rev
+                for j < _HUFF_FAST_SIZE:
+                    fast[j] = entry
+                    j += step
             code += 1
             si += 1
         code = code << 1
     return (true, _Huff(counts, syms, fast))
 
-fn _decode_sym_slow(r: inout _BitR, counts: [int], symbols: [int]) -> int:
+fn _decode_sym_slow(r: inout _BitR, src: [u8], counts: [int], symbols: [int]) -> int:
     code := 0
     first := 0
     idx := 0
     for b := 1; b <= 15; b += 1:
         if r.nbits == 0:
-            _pull(&r, 1)
+            _pull(&r, src, 1)
             if r.nbits == 0:
                 return -2
         bit := to_int(r.bitbuf & to_u64(1))
@@ -154,20 +172,20 @@ fn _decode_sym_slow(r: inout _BitR, counts: [int], symbols: [int]) -> int:
         first = (first + cnt) << 1
     return -1
 
-fn _decode_sym(r: inout _BitR, h: _Huff) -> int:
+fn _decode_sym(r: inout _BitR, src: [u8], h: _Huff) -> int:
     if r.nbits < 15:
-        _pull(&r, 15)
+        _pull(&r, src, 15)
     e := to_int(h.fast[to_int(r.bitbuf & to_u64(_HUFF_FAST_MASK))])
     if e != 0:
         blen := e & 15
         if blen > r.nbits:
             return -2
-        r.bitbuf = r.bitbuf >> blen
+        r.bitbuf = r.bitbuf >> (blen & 15)
         r.nbits -= blen
         return e >> 4
-    return _decode_sym_slow(&r, h.counts, h.symbols)
+    return _decode_sym_slow(&r, src, h.counts, h.symbols)
 
-fn _fixed_tables() -> (_Huff, _Huff):
+fn _fixed_tables(d64: bool) -> (_Huff, _Huff):
     ll := []int
     reserve(ll, 288)
     for i := 0; i < 144; i += 1:
@@ -182,8 +200,13 @@ fn _fixed_tables() -> (_Huff, _Huff):
     reserve(dl, 32)
     for i := 0; i < 32; i += 1:
         push(dl, 5)
-    ok1, lh := _build_huff(ll, 288, false)
-    ok2, dh := _build_huff(dl, 32, false)
+    lmode := 1
+    dmode := 3
+    if d64:
+        lmode = 2
+        dmode = 4
+    ok1, lh := _build_huff(ll, 288, false, lmode)
+    ok2, dh := _build_huff(dl, 32, false, dmode)
     if not ok1 or not ok2:
         return (lh, dh)
     return (lh, dh)
@@ -208,8 +231,13 @@ fn _ensure_out(out: inout [u8], need: int, max_out: int):
     for i := 0; i < add; i += 1:
         push(out, to_u8(0))
 
-fn _raw_inflate_mode(src: bytes, start: int, max_out: int, d64: bool, reserve_hint: int) -> (int, [u8], int):
-    r := _BitR(src, start, to_u64(0), 0)
+fn _raw_inflate_buf(src: bytes, start: int, max_out: int, d64: bool, reserve_hint: int) -> (int, [u8], int, int):
+    sb := []u8
+    n_tot := len(src)
+    if start < n_tot:
+        reserve(sb, n_tot - start)
+        push(sb, src[start:n_tot])
+    r := _BitR(0, to_u64(0), 0)
     out := []u8
     init_cap := reserve_hint
     if init_cap < 4096:
@@ -222,19 +250,23 @@ fn _raw_inflate_mode(src: bytes, start: int, max_out: int, d64: bool, reserve_hi
         for i := 0; i < init_cap; i += 1:
             push(out, to_u8(0))
     op := 0
-    n := len(src)
+    n := len(sb)
     max_dist_sym := 30
+    lmode := 1
+    dmode := 3
     if d64:
         max_dist_sym = 32
+        lmode = 2
+        dmode = 4
     bfinal := 0
     for bfinal == 0:
-        bf := _read_bits(&r, 1)
+        bf := _read_bits(&r, sb, 1)
         if bf < 0:
-            return (ZD_TRUNCATED, []u8, r.pos)
+            return (ZD_TRUNCATED, []u8, 0, start + r.pos)
         bfinal = bf
-        bt := _read_bits(&r, 2)
+        bt := _read_bits(&r, sb, 2)
         if bt < 0:
-            return (ZD_TRUNCATED, []u8, r.pos)
+            return (ZD_TRUNCATED, []u8, 0, start + r.pos)
         if bt == 0:
             drop := r.nbits & 7
             r.bitbuf = r.bitbuf >> drop
@@ -243,164 +275,189 @@ fn _raw_inflate_mode(src: bytes, start: int, max_out: int, d64: bool, reserve_hi
             r.bitbuf = to_u64(0)
             r.nbits = 0
             if r.pos + 4 > n:
-                return (ZD_TRUNCATED, []u8, r.pos)
-            blen := src[r.pos] | (src[r.pos + 1] << 8)
-            nlen := src[r.pos + 2] | (src[r.pos + 3] << 8)
+                return (ZD_TRUNCATED, []u8, 0, start + r.pos)
+            blen := to_int(sb[r.pos]) | (to_int(sb[r.pos + 1]) << 8)
+            nlen := to_int(sb[r.pos + 2]) | (to_int(sb[r.pos + 3]) << 8)
             r.pos += 4
             if (blen ^ nlen) != 65535:
-                return (ZD_CORRUPT, []u8, r.pos)
+                return (ZD_CORRUPT, []u8, 0, start + r.pos)
             if blen > max_out - op:
-                return (ZD_TOOBIG, []u8, r.pos)
+                return (ZD_TOOBIG, []u8, 0, start + r.pos)
             if r.pos + blen > n:
-                return (ZD_TRUNCATED, []u8, r.pos)
+                return (ZD_TRUNCATED, []u8, 0, start + r.pos)
             if blen > 0:
                 if op + blen > len(out):
                     _ensure_out(&out, op + blen, max_out)
                 sp := r.pos
                 for k := 0; k < blen; k += 1:
-                    out[op + k] = to_u8(src[sp + k])
+                    out[op + k] = sb[sp + k]
                 op += blen
                 r.pos += blen
             continue
         if bt == 3:
-            return (ZD_CORRUPT, []u8, r.pos)
-        lh := _Huff([]int, []int, []u16)
-        dh := _Huff([]int, []int, []u16)
+            return (ZD_CORRUPT, []u8, 0, start + r.pos)
+        lh := _Huff([]int, []int, []u32)
+        dh := _Huff([]int, []int, []u32)
         if bt == 1:
-            lh, dh = _fixed_tables()
+            lh, dh = _fixed_tables(d64)
         else:
-            hlit := _read_bits(&r, 5)
-            hdist := _read_bits(&r, 5)
-            hclen := _read_bits(&r, 4)
+            hlit := _read_bits(&r, sb, 5)
+            hdist := _read_bits(&r, sb, 5)
+            hclen := _read_bits(&r, sb, 4)
             if hlit < 0 or hdist < 0 or hclen < 0:
-                return (ZD_TRUNCATED, []u8, r.pos)
+                return (ZD_TRUNCATED, []u8, 0, start + r.pos)
             hlit += 257
             hdist += 1
             hclen += 4
             if hlit > 286 or hdist > max_dist_sym:
-                return (ZD_CORRUPT, []u8, r.pos)
+                return (ZD_CORRUPT, []u8, 0, start + r.pos)
             cl_lens := []int
             reserve(cl_lens, 19)
             for i := 0; i < 19; i += 1:
                 push(cl_lens, 0)
             for i := 0; i < hclen; i += 1:
-                v := _read_bits(&r, 3)
+                v := _read_bits(&r, sb, 3)
                 if v < 0:
-                    return (ZD_TRUNCATED, []u8, r.pos)
+                    return (ZD_TRUNCATED, []u8, 0, start + r.pos)
                 cl_lens[_CL_ORDER[i]] = v
-            ok_cl, cl_h := _build_huff(cl_lens, 19, false)
+            ok_cl, cl_h := _build_huff(cl_lens, 19, false, 0)
             if not ok_cl:
-                return (ZD_CORRUPT, []u8, r.pos)
+                return (ZD_CORRUPT, []u8, 0, start + r.pos)
             total_lens := hlit + hdist
             lens := []int
             reserve(lens, total_lens)
             for len(lens) < total_lens:
-                sym := _decode_sym(&r, cl_h)
+                sym := _decode_sym(&r, sb, cl_h)
                 if sym == -2:
-                    return (ZD_TRUNCATED, []u8, r.pos)
+                    return (ZD_TRUNCATED, []u8, 0, start + r.pos)
                 if sym < 0:
-                    return (ZD_CORRUPT, []u8, r.pos)
+                    return (ZD_CORRUPT, []u8, 0, start + r.pos)
                 if sym < 16:
                     push(lens, sym)
                 elif sym == 16:
                     if len(lens) == 0:
-                        return (ZD_CORRUPT, []u8, r.pos)
-                    ex := _read_bits(&r, 2)
+                        return (ZD_CORRUPT, []u8, 0, start + r.pos)
+                    ex := _read_bits(&r, sb, 2)
                     if ex < 0:
-                        return (ZD_TRUNCATED, []u8, r.pos)
+                        return (ZD_TRUNCATED, []u8, 0, start + r.pos)
                     rep := 3 + ex
                     if len(lens) + rep > total_lens:
-                        return (ZD_CORRUPT, []u8, r.pos)
+                        return (ZD_CORRUPT, []u8, 0, start + r.pos)
                     prev := lens[len(lens) - 1]
                     for k := 0; k < rep; k += 1:
                         push(lens, prev)
                 elif sym == 17:
-                    ex := _read_bits(&r, 3)
+                    ex := _read_bits(&r, sb, 3)
                     if ex < 0:
-                        return (ZD_TRUNCATED, []u8, r.pos)
+                        return (ZD_TRUNCATED, []u8, 0, start + r.pos)
                     rep := 3 + ex
                     if len(lens) + rep > total_lens:
-                        return (ZD_CORRUPT, []u8, r.pos)
+                        return (ZD_CORRUPT, []u8, 0, start + r.pos)
                     for k := 0; k < rep; k += 1:
                         push(lens, 0)
                 else:
-                    ex := _read_bits(&r, 7)
+                    ex := _read_bits(&r, sb, 7)
                     if ex < 0:
-                        return (ZD_TRUNCATED, []u8, r.pos)
+                        return (ZD_TRUNCATED, []u8, 0, start + r.pos)
                     rep := 11 + ex
                     if len(lens) + rep > total_lens:
-                        return (ZD_CORRUPT, []u8, r.pos)
+                        return (ZD_CORRUPT, []u8, 0, start + r.pos)
                     for k := 0; k < rep; k += 1:
                         push(lens, 0)
             if lens[256] == 0:
-                return (ZD_CORRUPT, []u8, r.pos)
+                return (ZD_CORRUPT, []u8, 0, start + r.pos)
             ll := lens[0:hlit]
             dl := lens[hlit:total_lens]
-            ok_l, lh2 := _build_huff(ll, hlit, false)
+            ok_l, lh2 := _build_huff(ll, hlit, false, lmode)
             if not ok_l:
-                return (ZD_CORRUPT, []u8, r.pos)
-            ok_d, dh2 := _build_huff(dl, hdist, true)
+                return (ZD_CORRUPT, []u8, 0, start + r.pos)
+            ok_d, dh2 := _build_huff(dl, hdist, true, dmode)
             if not ok_d:
-                return (ZD_CORRUPT, []u8, r.pos)
+                return (ZD_CORRUPT, []u8, 0, start + r.pos)
             lh = lh2
             dh = dh2
         lfast := lh.fast
         dfast := dh.fast
+        if len(lfast) < _HUFF_FAST_SIZE or len(dfast) < _HUFF_FAST_SIZE:
+            return (ZD_CORRUPT, []u8, 0, start + r.pos)
         bb := r.bitbuf
         nb := r.nbits
         rpos := r.pos
         for true:
             if nb < 32:
                 if rpos + 4 <= n:
-                    w := to_u64(src[rpos]) | (to_u64(src[rpos + 1]) << 8) | (to_u64(src[rpos + 2]) << 16) | (to_u64(src[rpos + 3]) << 24)
+                    w := to_u64(sb[rpos]) | (to_u64(sb[rpos + 1]) << 8) | (to_u64(sb[rpos + 2]) << 16) | (to_u64(sb[rpos + 3]) << 24)
                     bb = bb | (w << (nb & 63))
                     nb += 32
                     rpos += 4
                 else:
                     for nb <= 56 and rpos < n:
-                        bb = bb | (to_u64(src[rpos]) << (nb & 63))
+                        bb = bb | (to_u64(sb[rpos]) << (nb & 63))
                         nb += 8
                         rpos += 1
-            le := to_int(lfast[to_int(bb & to_u64(_HUFF_FAST_MASK))])
-            sym := 0
-            if le != 0:
-                blen := le & 15
+            le := lfast[to_int(bb & to_u64(_HUFF_FAST_MASK))]
+            mlen := 0
+            if le != to_u32(0):
+                blen := to_int(le & to_u32(15))
                 if blen > nb:
-                    return (ZD_TRUNCATED, []u8, rpos)
-                bb = bb >> (le & 15)
+                    return (ZD_TRUNCATED, []u8, 0, start + rpos)
+                bb = bb >> (blen & 15)
                 nb -= blen
-                sym = le >> 4
+                if (le & to_u32(112)) == to_u32(0):
+                    if op >= max_out:
+                        return (ZD_TOOBIG, []u8, 0, start + rpos)
+                    if op >= len(out):
+                        _ensure_out(&out, op + 1, max_out)
+                    out[op] = to_u8(to_int(le >> 16))
+                    op += 1
+                    continue
+                if (le & to_u32(16)) != to_u32(0):
+                    break
+                mlen = to_int(le >> 16)
+                lex := to_int((le >> 8) & to_u32(31))
+                if lex > 0:
+                    if nb < lex:
+                        for nb <= 56 and rpos < n:
+                            bb = bb | (to_u64(sb[rpos]) << (nb & 63))
+                            nb += 8
+                            rpos += 1
+                        if nb < lex:
+                            return (ZD_TRUNCATED, []u8, 0, start + rpos)
+                    mlen += to_int(bb & ((to_u64(1) << (lex & 31)) - to_u64(1)))
+                    bb = bb >> (lex & 31)
+                    nb -= lex
             else:
                 r.bitbuf = bb
                 r.nbits = nb
                 r.pos = rpos
-                sym = _decode_sym_slow(&r, lh.counts, lh.symbols)
+                sym := _decode_sym_slow(&r, sb, lh.counts, lh.symbols)
                 bb = r.bitbuf
                 nb = r.nbits
                 rpos = r.pos
                 if sym == -2:
-                    return (ZD_TRUNCATED, []u8, rpos)
+                    return (ZD_TRUNCATED, []u8, 0, start + rpos)
                 if sym < 0:
-                    return (ZD_CORRUPT, []u8, rpos)
-            if sym < 256:
-                if op >= max_out:
-                    return (ZD_TOOBIG, []u8, rpos)
-                if op >= len(out):
-                    _ensure_out(&out, op + 1, max_out)
-                out[op] = to_u8(sym)
-                op += 1
-            elif sym == 256:
-                break
-            elif sym <= 285:
-                mlen := 0
+                    return (ZD_CORRUPT, []u8, 0, start + rpos)
+                if sym < 256:
+                    if op >= max_out:
+                        return (ZD_TOOBIG, []u8, 0, start + rpos)
+                    if op >= len(out):
+                        _ensure_out(&out, op + 1, max_out)
+                    out[op] = to_u8(sym)
+                    op += 1
+                    continue
+                if sym == 256:
+                    break
+                if sym > 285:
+                    return (ZD_CORRUPT, []u8, 0, start + rpos)
                 if d64 and sym == 285:
                     if nb < 16:
                         for nb <= 56 and rpos < n:
-                            bb = bb | (to_u64(src[rpos]) << (nb & 63))
+                            bb = bb | (to_u64(sb[rpos]) << (nb & 63))
                             nb += 8
                             rpos += 1
                         if nb < 16:
-                            return (ZD_TRUNCATED, []u8, rpos)
+                            return (ZD_TRUNCATED, []u8, 0, start + rpos)
                     mlen = 3 + to_int(bb & to_u64(65535))
                     bb = bb >> 16
                     nb -= 16
@@ -410,85 +467,101 @@ fn _raw_inflate_mode(src: bytes, start: int, max_out: int, d64: bool, reserve_hi
                     if lex > 0:
                         if nb < lex:
                             for nb <= 56 and rpos < n:
-                                bb = bb | (to_u64(src[rpos]) << (nb & 63))
+                                bb = bb | (to_u64(sb[rpos]) << (nb & 63))
                                 nb += 8
                                 rpos += 1
                             if nb < lex:
-                                return (ZD_TRUNCATED, []u8, rpos)
+                                return (ZD_TRUNCATED, []u8, 0, start + rpos)
                         mlen = _LEN_BASE[li] + to_int(bb & ((to_u64(1) << (lex & 31)) - to_u64(1)))
                         bb = bb >> (lex & 31)
                         nb -= lex
                     else:
                         mlen = _LEN_BASE[li]
-                if nb < 32:
-                    if rpos + 4 <= n:
-                        w := to_u64(src[rpos]) | (to_u64(src[rpos + 1]) << 8) | (to_u64(src[rpos + 2]) << 16) | (to_u64(src[rpos + 3]) << 24)
-                        bb = bb | (w << (nb & 63))
-                        nb += 32
-                        rpos += 4
-                    else:
-                        for nb <= 56 and rpos < n:
-                            bb = bb | (to_u64(src[rpos]) << (nb & 63))
-                            nb += 8
-                            rpos += 1
-                de := to_int(dfast[to_int(bb & to_u64(_HUFF_FAST_MASK))])
-                dsym := 0
-                if de != 0:
-                    blen := de & 15
-                    if blen > nb:
-                        return (ZD_TRUNCATED, []u8, rpos)
-                    bb = bb >> (de & 15)
-                    nb -= blen
-                    dsym = de >> 4
+            if nb < 25:
+                if rpos + 4 <= n:
+                    w := to_u64(sb[rpos]) | (to_u64(sb[rpos + 1]) << 8) | (to_u64(sb[rpos + 2]) << 16) | (to_u64(sb[rpos + 3]) << 24)
+                    bb = bb | (w << (nb & 63))
+                    nb += 32
+                    rpos += 4
                 else:
-                    r.bitbuf = bb
-                    r.nbits = nb
-                    r.pos = rpos
-                    dsym = _decode_sym_slow(&r, dh.counts, dh.symbols)
-                    bb = r.bitbuf
-                    nb = r.nbits
-                    rpos = r.pos
-                    if dsym == -2:
-                        return (ZD_TRUNCATED, []u8, rpos)
-                    if dsym < 0:
-                        return (ZD_CORRUPT, []u8, rpos)
-                if dsym >= max_dist_sym:
-                    return (ZD_CORRUPT, []u8, rpos)
-                dex := _DIST_EXTRA[dsym]
-                dist := _DIST_BASE[dsym]
+                    for nb <= 56 and rpos < n:
+                        bb = bb | (to_u64(sb[rpos]) << (nb & 63))
+                        nb += 8
+                        rpos += 1
+            de := dfast[to_int(bb & to_u64(_HUFF_FAST_MASK))]
+            dist := 0
+            if de != to_u32(0):
+                blen := to_int(de & to_u32(15))
+                if blen > nb:
+                    return (ZD_TRUNCATED, []u8, 0, start + rpos)
+                bb = bb >> (blen & 15)
+                nb -= blen
+                dist = to_int(de >> 16)
+                dex := to_int((de >> 8) & to_u32(15))
                 if dex > 0:
                     if nb < dex:
                         for nb <= 56 and rpos < n:
-                            bb = bb | (to_u64(src[rpos]) << (nb & 63))
+                            bb = bb | (to_u64(sb[rpos]) << (nb & 63))
                             nb += 8
                             rpos += 1
                         if nb < dex:
-                            return (ZD_TRUNCATED, []u8, rpos)
+                            return (ZD_TRUNCATED, []u8, 0, start + rpos)
                     dist += to_int(bb & ((to_u64(1) << (dex & 31)) - to_u64(1)))
                     bb = bb >> (dex & 31)
                     nb -= dex
-                if dist > op:
-                    return (ZD_CORRUPT, []u8, rpos)
-                if mlen > max_out - op:
-                    return (ZD_TOOBIG, []u8, rpos)
-                if op + mlen > len(out):
-                    _ensure_out(&out, op + mlen, max_out)
-                base := op - dist
-                if dist == 1:
-                    vb := out[base]
-                    for k := 0; k < mlen; k += 1:
-                        out[op + k] = vb
-                else:
-                    for k := 0; k < mlen; k += 1:
-                        out[op + k] = out[base + k]
-                op += mlen
             else:
-                return (ZD_CORRUPT, []u8, rpos)
+                r.bitbuf = bb
+                r.nbits = nb
+                r.pos = rpos
+                dsym := _decode_sym_slow(&r, sb, dh.counts, dh.symbols)
+                bb = r.bitbuf
+                nb = r.nbits
+                rpos = r.pos
+                if dsym == -2:
+                    return (ZD_TRUNCATED, []u8, 0, start + rpos)
+                if dsym < 0 or dsym >= max_dist_sym:
+                    return (ZD_CORRUPT, []u8, 0, start + rpos)
+                dex := _DIST_EXTRA[dsym]
+                dist = _DIST_BASE[dsym]
+                if dex > 0:
+                    if nb < dex:
+                        for nb <= 56 and rpos < n:
+                            bb = bb | (to_u64(sb[rpos]) << (nb & 63))
+                            nb += 8
+                            rpos += 1
+                        if nb < dex:
+                            return (ZD_TRUNCATED, []u8, 0, start + rpos)
+                    dist += to_int(bb & ((to_u64(1) << (dex & 31)) - to_u64(1)))
+                    bb = bb >> (dex & 31)
+                    nb -= dex
+            if dist > op:
+                return (ZD_CORRUPT, []u8, 0, start + rpos)
+            if mlen > max_out - op:
+                return (ZD_TOOBIG, []u8, 0, start + rpos)
+            if op + mlen > len(out):
+                _ensure_out(&out, op + mlen, max_out)
+            base := op - dist
+            if dist == 1:
+                vb := out[base]
+                for k := 0; k < mlen; k += 1:
+                    out[op + k] = vb
+            else:
+                for k := 0; k < mlen; k += 1:
+                    out[op + k] = out[base + k]
+            op += mlen
         r.bitbuf = bb
         r.nbits = nb
         r.pos = rpos
     r.pos -= r.nbits / 8
-    return (ZD_OK, out[0:op], r.pos)
+    return (ZD_OK, out, op, start + r.pos)
+
+fn _raw_inflate_mode(src: bytes, start: int, max_out: int, d64: bool, reserve_hint: int) -> (int, [u8], int):
+    st, out, op, nxt := _raw_inflate_buf(src, start, max_out, d64, reserve_hint)
+    if st != ZD_OK:
+        return (st, []u8, nxt)
+    if op == len(out):
+        return (ZD_OK, out, nxt)
+    return (ZD_OK, out[0:op], nxt)
 
 struct _BitW:
     out: [u8]
@@ -656,10 +729,9 @@ fn _raw_deflate_impl(src: bytes, level: int, max_match: int) -> bytes:
         return _write_stored(src)
     return to_bytes(w.out)
 
-fn _adler32_bytes(b: [u8]) -> int:
+fn _adler32_bytes(b: [u8], n: int) -> int:
     s1 := 1
     s2 := 0
-    n := len(b)
     i := 0
     for i < n:
         end := i + 5552
@@ -751,15 +823,21 @@ fn _auto_decompress_impl(data: bytes, max_out: int) -> Result(bytes, ZErr):
                 isize := data[n - 4] | (data[n - 3] << 8) | (data[n - 2] << 16) | (data[n - 1] << 24)
                 if isize > 0 and isize <= 16777216:
                     hint = isize
-            st, member, nxt := _raw_inflate_mode(data, pos, max_out - len(total), false, hint)
+            st, member, mop, nxt := _raw_inflate_buf(data, pos, max_out - len(total), false, hint)
             if st != ZD_OK:
                 return Err(_cause(st))
             if nxt + 8 > n:
                 return Err(Truncated)
             want_crc := data[nxt] | (data[nxt + 1] << 8) | (data[nxt + 2] << 16) | (data[nxt + 3] << 24)
             want_sz := data[nxt + 4] | (data[nxt + 5] << 8) | (data[nxt + 6] << 16) | (data[nxt + 7] << 24)
-            mb := to_bytes(member)
-            if hash.crc32_bytes(mb) != want_crc or (len(member) & 4294967295) != want_sz:
+            mb := to_bytes([]int)
+            if mop == len(member):
+                mb = to_bytes(member)
+            elif len(member) <= mop + (mop >> 1):
+                mb = to_bytes(member)[0:mop]
+            else:
+                mb = to_bytes(member[0:mop])
+            if hash.crc32_bytes(mb) != want_crc or (mop & 4294967295) != want_sz:
                 return Err(Corrupt)
             if len(total) == 0 and nxt + 8 == n:
                 return Ok(mb)
@@ -774,7 +852,7 @@ fn _auto_decompress_impl(data: bytes, max_out: int) -> Result(bytes, ZErr):
     flg := data[1]
     if (cmf & 15) != 8 or (cmf >> 4) > 7 or ((cmf << 8) | flg) % 31 != 0 or (flg & 32) != 0:
         return Err(Corrupt)
-    st, out, nxt := _raw_inflate_mode(data, 2, max_out, false, n * 4)
+    st, out, op, nxt := _raw_inflate_buf(data, 2, max_out, false, n * 4)
     if st != ZD_OK:
         return Err(_cause(st))
     if nxt + 4 > n:
@@ -782,6 +860,10 @@ fn _auto_decompress_impl(data: bytes, max_out: int) -> Result(bytes, ZErr):
     if nxt + 4 != n:
         return Err(Corrupt)
     want_a := (data[nxt] << 24) | (data[nxt + 1] << 16) | (data[nxt + 2] << 8) | data[nxt + 3]
-    if _adler32_bytes(out) != want_a:
+    if _adler32_bytes(out, op) != want_a:
         return Err(Corrupt)
-    return Ok(to_bytes(out))
+    if op == len(out):
+        return Ok(to_bytes(out))
+    if len(out) <= op + (op >> 1):
+        return Ok(to_bytes(out)[0:op])
+    return Ok(to_bytes(out[0:op]))

@@ -79,12 +79,27 @@ const _XZ_CRC64_LO: [256]u32 = [
     0x300F9E5E, 0x33A8C131, 0x984F3E05, 0x9BE8616A, 0xCF80C06D, 0xCC279F02, 0x67C06036, 0x64673F59
 ]
 
-fn _xz_crc64(data: bytes) -> u64:
+fn _xz_crc64_u8(b: [u8]) -> u64:
     ones := (to_u64(0xFFFFFFFF) << 32) | to_u64(0xFFFFFFFF)
     c := ones
-    n := len(data)
+    n := len(b)
     for i := 0; i < n; i += 1:
-        c = ((to_u64(_XZ_CRC64_HI[(to_int(c) ^ data[i]) & 255]) << 32) | to_u64(_XZ_CRC64_LO[(to_int(c) ^ data[i]) & 255])) ^ (c >> 8)
+        x := to_int(c) ^ to_int(b[i])
+        c = ((to_u64(_XZ_CRC64_HI[x & 255]) << 32) | to_u64(_XZ_CRC64_LO[x & 255])) ^ (c >> 8)
+    return c ^ ones
+
+fn _xz_crc64(data: bytes) -> u64:
+    n := len(data)
+    if n >= 1024:
+        buf := []u8
+        reserve(buf, n)
+        push(buf, data)
+        return _xz_crc64_u8(buf)
+    ones := (to_u64(0xFFFFFFFF) << 32) | to_u64(0xFFFFFFFF)
+    c := ones
+    for i := 0; i < n; i += 1:
+        x := to_int(c) ^ data[i]
+        c = ((to_u64(_XZ_CRC64_HI[x & 255]) << 32) | to_u64(_XZ_CRC64_LO[x & 255])) ^ (c >> 8)
     return c ^ ones
 
 fn _xz_le32(b: bytes, off: int) -> u32:
@@ -165,7 +180,7 @@ fn _lz_reset_state(st: inout _LzState):
     st.rep1 = 0
     st.rep2 = 0
     st.rep3 = 0
-    need := _P_LIT + (768 << ((st.lc + st.lp) & 7))
+    need := 16384
     v := to_u16(_XZ_PROB_INIT)
     if len(st.probs) == need:
         for i := 0; i < need; i += 1:
@@ -173,7 +188,9 @@ fn _lz_reset_state(st: inout _LzState):
         return
     p := []u16
     for i := 0; i < need; i += 1:
-        push(p, v)
+        push(p, to_u16(0))
+    for i := 0; i < need; i += 1:
+        p[i] = v
     st.probs = p
 
 fn _lz_set_props(st: inout _LzState, prop: int) -> bool:
@@ -217,76 +234,15 @@ fn _lz_state_short_rep(s: int) -> int:
 
 # ---- LZMA Range Decoder ----
 
-struct _RcDec:
-    pos: int
-    end: int
-    range: u32
-    code: u32
-    bad: bool
-
-fn _rc_dec_norm(rc: inout _RcDec, src: [u8]):
-    if rc.range < to_u32(0x01000000):
-        if rc.pos >= rc.end:
-            rc.bad = true
-            return
-        rc.range = rc.range << 8
-        rc.code = (rc.code << 8) | to_u32(src[rc.pos])
-        rc.pos += 1
-
-fn _rc_dec_bit(rc: inout _RcDec, src: [u8], probs: inout [u16], idx: int) -> int:
-    p := to_u32(probs[idx])
-    bound := (rc.range >> 11) * p
-    bit := 0
-    if rc.code < bound:
-        rc.range = bound
-        p = p + ((to_u32(2048) - p) >> 5)
-    else:
-        rc.range = rc.range - bound
-        rc.code = rc.code - bound
-        p = p - (p >> 5)
-        bit = 1
-    probs[idx] = to_u16(to_int(p))
-    _rc_dec_norm(&rc, src)
-    return bit
-
-fn _rc_dec_direct(rc: inout _RcDec, src: [u8], n: int) -> int:
-    res := 0
-    for i := 0; i < n; i += 1:
-        rc.range = rc.range >> 1
-        if rc.code >= rc.range:
-            rc.code = rc.code - rc.range
-            res = (res << 1) | 1
-        else:
-            res = res << 1
-        _rc_dec_norm(&rc, src)
-    return res
-
-fn _rc_dec_tree(rc: inout _RcDec, src: [u8], probs: inout [u16], base: int, bits: int) -> int:
-    m := 1
-    for i := 0; i < bits; i += 1:
-        m = (m << 1) | _rc_dec_bit(&rc, src, &probs, base + m)
-    return m - (1 << (bits & 15))
-
-fn _rc_dec_rev_tree(rc: inout _RcDec, src: [u8], probs: inout [u16], base: int, bits: int) -> int:
-    m := 1
-    sym := 0
-    for i := 0; i < bits; i += 1:
-        bit := _rc_dec_bit(&rc, src, &probs, base + m)
-        m = (m << 1) | bit
-        sym = sym | (bit << (i & 15))
-    return sym
-
-fn _lz_dec_len(rc: inout _RcDec, src: [u8], probs: inout [u16], lbase: int, pos_state: int) -> int:
-    if _rc_dec_bit(&rc, src, &probs, lbase) == 0:
-        return 2 + _rc_dec_tree(&rc, src, &probs, lbase + 2 + (pos_state << 3), 3)
-    if _rc_dec_bit(&rc, src, &probs, lbase + 1) == 0:
-        return 10 + _rc_dec_tree(&rc, src, &probs, lbase + 130 + (pos_state << 3), 3)
-    return 18 + _rc_dec_tree(&rc, src, &probs, lbase + 258, 8)
-
-fn _lz_dec_chunk(st: inout _LzState, src: [u8], cend: int,
+fn _lz_dec_chunk(lc: int, pos_mask: int, lp_mask: int,
+                 st_state: inout int, st_rep0: inout int, st_rep1: inout int,
+                 st_rep2: inout int, st_rep3: inout int,
+                 probs: inout [u16], src: [u8], cend: int,
                  uncomp_size: int, dict_start: int, dict_size: int,
                  out: inout [u8], op_start: int) -> int:
-    if cend < 5 or src[0] != to_u8(0):
+    if cend < 5 or cend > 65536 or len(src) < 65536 or len(probs) < 16384:
+        return XZ_CORRUPT
+    if src[0] != to_u8(0):
         return XZ_CORRUPT
     rng := to_u32(0xFFFFFFFF)
     code := (to_u32(src[1]) << 24) | (to_u32(src[2]) << 16) |
@@ -294,36 +250,33 @@ fn _lz_dec_chunk(st: inout _LzState, src: [u8], cend: int,
     rpos := 5
     op := op_start
     target := op_start + uncomp_size
-    state := st.state
-    rep0 := st.rep0
-    rep1 := st.rep1
-    rep2 := st.rep2
-    rep3 := st.rep3
-    pos_mask := st.pos_mask
-    lp_mask := st.lp_mask
-    lc_m := st.lc & 7
-    rshift_m := (8 - st.lc) & 7
-    rc := _RcDec(rpos, cend, rng, code, false)
+    state := st_state
+    rep0 := st_rep0
+    rep1 := st_rep1
+    rep2 := st_rep2
+    rep3 := st_rep3
+    lc_m := lc & 7
+    rshift_m := (8 - lc) & 7
 
     for op < target:
         dpos := op - dict_start
         pstate := dpos & pos_mask
-        im_idx := _P_IS_MATCH + (state << 4) + pstate
-        p := to_u32(st.probs[im_idx])
+        im_idx := (_P_IS_MATCH + (state << 4) + pstate) & 16383
+        p := to_u32(probs[im_idx & 16383])
         bound := (rng >> 11) * p
         if code < bound:
             rng = bound
-            st.probs[im_idx] = to_u16(to_int(p + ((to_u32(2048) - p) >> 5)))
+            probs[im_idx & 16383] = to_u16(to_int(p + ((to_u32(2048) - p) >> 5)))
             if rng < to_u32(0x01000000):
                 if rpos >= cend:
                     return XZ_CORRUPT
                 rng = rng << 8
-                code = (code << 8) | to_u32(src[rpos])
+                code = (code << 8) | to_u32(src[rpos & 65535])
                 rpos += 1
             prev_b := 0
             if dpos > 0:
                 prev_b = to_int(out[op - 1])
-            lctx := _P_LIT + ((((dpos & lp_mask) << lc_m) + (prev_b >> rshift_m)) * 768)
+            lctx := _P_LIT + ((((dpos & lp_mask) << (lc_m & 7)) + (prev_b >> (rshift_m & 7))) * 768)
             sym := 1
             if state >= 7:
                 dist := rep0 + 1
@@ -334,51 +287,42 @@ fn _lz_dec_chunk(st: inout _LzState, src: [u8], cend: int,
                     mb = mb << 1
                     mbit := mb & 256
                     pidx := lctx + 256 + mbit + sym
-                    pl := to_u32(st.probs[pidx])
+                    pl := to_u32(probs[pidx & 16383])
                     bl := (rng >> 11) * pl
-                    bit := 0
-                    nr := bl
-                    nc := code
-                    np := pl + ((to_u32(2048) - pl) >> 5)
-                    if code >= bl:
-                        nr = rng - bl
-                        nc = code - bl
-                        np = pl - (pl >> 5)
-                        bit = 1
-                    rng = nr
-                    code = nc
-                    st.probs[pidx] = to_u16(to_int(np))
+                    bit := to_u32(1) - to_u32((to_u64(code) - to_u64(bl)) >> 63)
+                    mask := to_u32(0) - bit
+                    rng = bl ^ (((rng - bl) ^ bl) & mask)
+                    code = code - (bl & mask)
+                    p0 := pl + ((to_u32(2048) - pl) >> 5)
+                    p1 := pl - (pl >> 5)
+                    probs[pidx & 16383] = to_u16(to_int(p0 ^ ((p0 ^ p1) & mask)))
                     if rng < to_u32(0x01000000):
                         if rpos >= cend:
                             return XZ_CORRUPT
                         rng = rng << 8
-                        code = (code << 8) | to_u32(src[rpos])
+                        code = (code << 8) | to_u32(src[rpos & 65535])
                         rpos += 1
-                    sym = (sym << 1) | bit
-                    if (bit != 0) != (mbit != 0):
+                    bi := to_int(bit)
+                    sym = (sym << 1) | bi
+                    if (bi != 0) != (mbit != 0):
                         break
             for sym < 256:
                 pidx := lctx + sym
-                pl := to_u32(st.probs[pidx])
+                pl := to_u32(probs[pidx & 16383])
                 bl := (rng >> 11) * pl
-                bit := 0
-                nr := bl
-                nc := code
-                np := pl + ((to_u32(2048) - pl) >> 5)
-                if code >= bl:
-                    nr = rng - bl
-                    nc = code - bl
-                    np = pl - (pl >> 5)
-                    bit = 1
-                rng = nr
-                code = nc
-                st.probs[pidx] = to_u16(to_int(np))
-                sym = (sym << 1) | bit
+                bit := to_u32(1) - to_u32((to_u64(code) - to_u64(bl)) >> 63)
+                mask := to_u32(0) - bit
+                rng = bl ^ (((rng - bl) ^ bl) & mask)
+                code = code - (bl & mask)
+                p0 := pl + ((to_u32(2048) - pl) >> 5)
+                p1 := pl - (pl >> 5)
+                probs[pidx & 16383] = to_u16(to_int(p0 ^ ((p0 ^ p1) & mask)))
+                sym = (sym << 1) | to_int(bit)
                 if rng < to_u32(0x01000000):
                     if rpos >= cend:
                         return XZ_CORRUPT
                     rng = rng << 8
-                    code = (code << 8) | to_u32(src[rpos])
+                    code = (code << 8) | to_u32(src[rpos & 65535])
                     rpos += 1
             out[op] = to_u8(sym & 255)
             op += 1
@@ -386,64 +330,315 @@ fn _lz_dec_chunk(st: inout _LzState, src: [u8], cend: int,
         else:
             rng = rng - bound
             code = code - bound
-            st.probs[im_idx] = to_u16(to_int(p - (p >> 5)))
+            probs[im_idx & 16383] = to_u16(to_int(p - (p >> 5)))
             if rng < to_u32(0x01000000):
                 if rpos >= cend:
                     return XZ_CORRUPT
                 rng = rng << 8
-                code = (code << 8) | to_u32(src[rpos])
+                code = (code << 8) | to_u32(src[rpos & 65535])
                 rpos += 1
-            rc.pos = rpos
-            rc.range = rng
-            rc.code = code
+
             mlen := 0
-            if _rc_dec_bit(&rc, src, &st.probs, _P_IS_REP + state) == 1:
-                if _rc_dec_bit(&rc, src, &st.probs, _P_IS_REP_G0 + state) == 0:
-                    if _rc_dec_bit(&rc, src, &st.probs, _P_IS_REP0_LONG + (state << 4) + pstate) == 0:
+            lbase := _P_MLEN
+            is_match_path := false
+
+            pi_rep := _P_IS_REP + state
+            pr := to_u32(probs[pi_rep & 16383])
+            br := (rng >> 11) * pr
+            if code >= br:
+                rng = rng - br
+                code = code - br
+                probs[pi_rep & 16383] = to_u16(to_int(pr - (pr >> 5)))
+                if rng < to_u32(0x01000000):
+                    if rpos >= cend:
+                        return XZ_CORRUPT
+                    rng = rng << 8
+                    code = (code << 8) | to_u32(src[rpos & 65535])
+                    rpos += 1
+                pi_g0 := _P_IS_REP_G0 + state
+                pg0 := to_u32(probs[pi_g0 & 16383])
+                bg0 := (rng >> 11) * pg0
+                if code < bg0:
+                    rng = bg0
+                    probs[pi_g0 & 16383] = to_u16(to_int(pg0 + ((to_u32(2048) - pg0) >> 5)))
+                    if rng < to_u32(0x01000000):
+                        if rpos >= cend:
+                            return XZ_CORRUPT
+                        rng = rng << 8
+                        code = (code << 8) | to_u32(src[rpos & 65535])
+                        rpos += 1
+                    pi_r0l := _P_IS_REP0_LONG + (state << 4) + pstate
+                    pr0l := to_u32(probs[pi_r0l & 16383])
+                    br0l := (rng >> 11) * pr0l
+                    if code < br0l:
+                        rng = br0l
+                        probs[pi_r0l & 16383] = to_u16(to_int(pr0l + ((to_u32(2048) - pr0l) >> 5)))
+                        if rng < to_u32(0x01000000):
+                            if rpos >= cend:
+                                return XZ_CORRUPT
+                            rng = rng << 8
+                            code = (code << 8) | to_u32(src[rpos & 65535])
+                            rpos += 1
                         state = _lz_state_short_rep(state)
                         mlen = 1
-                else:
-                    dist := 0
-                    if _rc_dec_bit(&rc, src, &st.probs, _P_IS_REP_G1 + state) == 0:
-                        dist = rep1
                     else:
-                        if _rc_dec_bit(&rc, src, &st.probs, _P_IS_REP_G2 + state) == 0:
-                            dist = rep2
+                        rng = rng - br0l
+                        code = code - br0l
+                        probs[pi_r0l & 16383] = to_u16(to_int(pr0l - (pr0l >> 5)))
+                        if rng < to_u32(0x01000000):
+                            if rpos >= cend:
+                                return XZ_CORRUPT
+                            rng = rng << 8
+                            code = (code << 8) | to_u32(src[rpos & 65535])
+                            rpos += 1
+                else:
+                    rng = rng - bg0
+                    code = code - bg0
+                    probs[pi_g0 & 16383] = to_u16(to_int(pg0 - (pg0 >> 5)))
+                    if rng < to_u32(0x01000000):
+                        if rpos >= cend:
+                            return XZ_CORRUPT
+                        rng = rng << 8
+                        code = (code << 8) | to_u32(src[rpos & 65535])
+                        rpos += 1
+                    dist_r := 0
+                    pi_g1 := _P_IS_REP_G1 + state
+                    pg1 := to_u32(probs[pi_g1 & 16383])
+                    bg1 := (rng >> 11) * pg1
+                    if code < bg1:
+                        rng = bg1
+                        probs[pi_g1 & 16383] = to_u16(to_int(pg1 + ((to_u32(2048) - pg1) >> 5)))
+                        if rng < to_u32(0x01000000):
+                            if rpos >= cend:
+                                return XZ_CORRUPT
+                            rng = rng << 8
+                            code = (code << 8) | to_u32(src[rpos & 65535])
+                            rpos += 1
+                        dist_r = rep1
+                    else:
+                        rng = rng - bg1
+                        code = code - bg1
+                        probs[pi_g1 & 16383] = to_u16(to_int(pg1 - (pg1 >> 5)))
+                        if rng < to_u32(0x01000000):
+                            if rpos >= cend:
+                                return XZ_CORRUPT
+                            rng = rng << 8
+                            code = (code << 8) | to_u32(src[rpos & 65535])
+                            rpos += 1
+                        pi_g2 := _P_IS_REP_G2 + state
+                        pg2 := to_u32(probs[pi_g2 & 16383])
+                        bg2 := (rng >> 11) * pg2
+                        if code < bg2:
+                            rng = bg2
+                            probs[pi_g2 & 16383] = to_u16(to_int(pg2 + ((to_u32(2048) - pg2) >> 5)))
+                            if rng < to_u32(0x01000000):
+                                if rpos >= cend:
+                                    return XZ_CORRUPT
+                                rng = rng << 8
+                                code = (code << 8) | to_u32(src[rpos & 65535])
+                                rpos += 1
+                            dist_r = rep2
                         else:
-                            dist = rep3
+                            rng = rng - bg2
+                            code = code - bg2
+                            probs[pi_g2 & 16383] = to_u16(to_int(pg2 - (pg2 >> 5)))
+                            if rng < to_u32(0x01000000):
+                                if rpos >= cend:
+                                    return XZ_CORRUPT
+                                rng = rng << 8
+                                code = (code << 8) | to_u32(src[rpos & 65535])
+                                rpos += 1
+                            dist_r = rep3
                             rep3 = rep2
                         rep2 = rep1
                     rep1 = rep0
-                    rep0 = dist
+                    rep0 = dist_r
                 if mlen == 0:
-                    mlen = _lz_dec_len(&rc, src, &st.probs, _P_RLEN, pstate)
+                    lbase = _P_RLEN
                     state = _lz_state_rep(state)
             else:
+                rng = br
+                probs[pi_rep & 16383] = to_u16(to_int(pr + ((to_u32(2048) - pr) >> 5)))
+                if rng < to_u32(0x01000000):
+                    if rpos >= cend:
+                        return XZ_CORRUPT
+                    rng = rng << 8
+                    code = (code << 8) | to_u32(src[rpos & 65535])
+                    rpos += 1
                 rep3 = rep2
                 rep2 = rep1
                 rep1 = rep0
-                mlen = _lz_dec_len(&rc, src, &st.probs, _P_MLEN, pstate)
                 state = _lz_state_match(state)
+                lbase = _P_MLEN
+                is_match_path = true
+
+            if mlen == 0:
+                pc0 := to_u32(probs[lbase & 16383])
+                bc0 := (rng >> 11) * pc0
+                lt_base := 0
+                lt_bits := 3
+                lt_off := 2
+                if code < bc0:
+                    rng = bc0
+                    probs[lbase & 16383] = to_u16(to_int(pc0 + ((to_u32(2048) - pc0) >> 5)))
+                    if rng < to_u32(0x01000000):
+                        if rpos >= cend:
+                            return XZ_CORRUPT
+                        rng = rng << 8
+                        code = (code << 8) | to_u32(src[rpos & 65535])
+                        rpos += 1
+                    lt_base = lbase + 2 + (pstate << 3)
+                else:
+                    rng = rng - bc0
+                    code = code - bc0
+                    probs[lbase & 16383] = to_u16(to_int(pc0 - (pc0 >> 5)))
+                    if rng < to_u32(0x01000000):
+                        if rpos >= cend:
+                            return XZ_CORRUPT
+                        rng = rng << 8
+                        code = (code << 8) | to_u32(src[rpos & 65535])
+                        rpos += 1
+                    pc1 := to_u32(probs[(lbase + 1) & 16383])
+                    bc1 := (rng >> 11) * pc1
+                    if code < bc1:
+                        rng = bc1
+                        probs[(lbase + 1) & 16383] = to_u16(to_int(pc1 + ((to_u32(2048) - pc1) >> 5)))
+                        if rng < to_u32(0x01000000):
+                            if rpos >= cend:
+                                return XZ_CORRUPT
+                            rng = rng << 8
+                            code = (code << 8) | to_u32(src[rpos & 65535])
+                            rpos += 1
+                        lt_base = lbase + 130 + (pstate << 3)
+                        lt_off = 10
+                    else:
+                        rng = rng - bc1
+                        code = code - bc1
+                        probs[(lbase + 1) & 16383] = to_u16(to_int(pc1 - (pc1 >> 5)))
+                        if rng < to_u32(0x01000000):
+                            if rpos >= cend:
+                                return XZ_CORRUPT
+                            rng = rng << 8
+                            code = (code << 8) | to_u32(src[rpos & 65535])
+                            rpos += 1
+                        lt_base = lbase + 258
+                        lt_bits = 8
+                        lt_off = 18
+                lm := 1
+                for li := 0; li < lt_bits; li += 1:
+                    pi := lt_base + lm
+                    pl := to_u32(probs[pi & 16383])
+                    bl := (rng >> 11) * pl
+                    bit := to_u32(1) - to_u32((to_u64(code) - to_u64(bl)) >> 63)
+                    mask := to_u32(0) - bit
+                    rng = bl ^ (((rng - bl) ^ bl) & mask)
+                    code = code - (bl & mask)
+                    p0 := pl + ((to_u32(2048) - pl) >> 5)
+                    p1 := pl - (pl >> 5)
+                    probs[pi & 16383] = to_u16(to_int(p0 ^ ((p0 ^ p1) & mask)))
+                    lm = (lm << 1) | to_int(bit)
+                    if rng < to_u32(0x01000000):
+                        if rpos >= cend:
+                            return XZ_CORRUPT
+                        rng = rng << 8
+                        code = (code << 8) | to_u32(src[rpos & 65535])
+                        rpos += 1
+                mlen = lt_off + (lm - (1 << (lt_bits & 15)))
+
+            if is_match_path:
                 lslot := mlen - 2
                 if lslot > 3:
                     lslot = 3
-                pslot := _rc_dec_tree(&rc, src, &st.probs, _P_POS_SLOT + (lslot << 6), 6)
+                ps_base := _P_POS_SLOT + (lslot << 6)
+                pm := 1
+                for pi_k := 0; pi_k < 6; pi_k += 1:
+                    pi := ps_base + pm
+                    pl := to_u32(probs[pi & 16383])
+                    bl := (rng >> 11) * pl
+                    bit := to_u32(1) - to_u32((to_u64(code) - to_u64(bl)) >> 63)
+                    mask := to_u32(0) - bit
+                    rng = bl ^ (((rng - bl) ^ bl) & mask)
+                    code = code - (bl & mask)
+                    p0 := pl + ((to_u32(2048) - pl) >> 5)
+                    p1 := pl - (pl >> 5)
+                    probs[pi & 16383] = to_u16(to_int(p0 ^ ((p0 ^ p1) & mask)))
+                    pm = (pm << 1) | to_int(bit)
+                    if rng < to_u32(0x01000000):
+                        if rpos >= cend:
+                            return XZ_CORRUPT
+                        rng = rng << 8
+                        code = (code << 8) | to_u32(src[rpos & 65535])
+                        rpos += 1
+                pslot := pm - 64
                 if pslot < 4:
                     rep0 = pslot
                 else:
                     fbits := (pslot >> 1) - 1
                     base := (2 | (pslot & 1)) << (fbits & 31)
                     if pslot < 14:
-                        rep0 = base + _rc_dec_rev_tree(&rc, src, &st.probs, _P_SPEC_POS + base - pslot, fbits)
+                        rt_base := _P_SPEC_POS + base - pslot
+                        rm := 1
+                        rsym := 0
+                        for ri := 0; ri < fbits; ri += 1:
+                            pi := rt_base + rm
+                            pl := to_u32(probs[pi & 16383])
+                            bl := (rng >> 11) * pl
+                            bit := to_u32(1) - to_u32((to_u64(code) - to_u64(bl)) >> 63)
+                            mask := to_u32(0) - bit
+                            rng = bl ^ (((rng - bl) ^ bl) & mask)
+                            code = code - (bl & mask)
+                            p0 := pl + ((to_u32(2048) - pl) >> 5)
+                            p1 := pl - (pl >> 5)
+                            probs[pi & 16383] = to_u16(to_int(p0 ^ ((p0 ^ p1) & mask)))
+                            bi := to_int(bit)
+                            rm = (rm << 1) | bi
+                            rsym = rsym | (bi << (ri & 15))
+                            if rng < to_u32(0x01000000):
+                                if rpos >= cend:
+                                    return XZ_CORRUPT
+                                rng = rng << 8
+                                code = (code << 8) | to_u32(src[rpos & 65535])
+                                rpos += 1
+                        rep0 = base + rsym
                     else:
-                        db := _rc_dec_direct(&rc, src, fbits - 4) << 4
-                        ab := _rc_dec_rev_tree(&rc, src, &st.probs, _P_ALIGN, 4)
-                        rep0 = base + db + ab
-            if rc.bad:
-                return XZ_CORRUPT
-            rpos = rc.pos
-            rng = rc.range
-            code = rc.code
+                        dn := fbits - 4
+                        db := 0
+                        for di := 0; di < dn; di += 1:
+                            rng = rng >> 1
+                            bit := to_u32(1) - to_u32((to_u64(code) - to_u64(rng)) >> 63)
+                            mask := to_u32(0) - bit
+                            code = code - (rng & mask)
+                            db = (db << 1) | to_int(bit)
+                            if rng < to_u32(0x01000000):
+                                if rpos >= cend:
+                                    return XZ_CORRUPT
+                                rng = rng << 8
+                                code = (code << 8) | to_u32(src[rpos & 65535])
+                                rpos += 1
+                        rm := 1
+                        ab := 0
+                        for ri := 0; ri < 4; ri += 1:
+                            pi := _P_ALIGN + rm
+                            pl := to_u32(probs[pi & 16383])
+                            bl := (rng >> 11) * pl
+                            bit := to_u32(1) - to_u32((to_u64(code) - to_u64(bl)) >> 63)
+                            mask := to_u32(0) - bit
+                            rng = bl ^ (((rng - bl) ^ bl) & mask)
+                            code = code - (bl & mask)
+                            p0 := pl + ((to_u32(2048) - pl) >> 5)
+                            p1 := pl - (pl >> 5)
+                            probs[pi & 16383] = to_u16(to_int(p0 ^ ((p0 ^ p1) & mask)))
+                            bi := to_int(bit)
+                            rm = (rm << 1) | bi
+                            ab = ab | (bi << (ri & 15))
+                            if rng < to_u32(0x01000000):
+                                if rpos >= cend:
+                                    return XZ_CORRUPT
+                                rng = rng << 8
+                                code = (code << 8) | to_u32(src[rpos & 65535])
+                                rpos += 1
+                        rep0 = base + (db << 4) + ab
+
             dist := rep0 + 1
             if dist <= 0 or dist > dict_size or dist > dpos:
                 return XZ_CORRUPT
@@ -459,20 +654,27 @@ fn _lz_dec_chunk(st: inout _LzState, src: [u8], cend: int,
                     out[op + k] = out[mbase + k]
             op += mlen
 
-    st.state = state
-    st.rep0 = rep0
-    st.rep1 = rep1
-    st.rep2 = rep2
-    st.rep3 = rep3
+    st_state = state
+    st_rep0 = rep0
+    st_rep1 = rep1
+    st_rep2 = rep2
+    st_rep3 = rep3
     if rpos != cend or code != to_u32(0):
         return XZ_CORRUPT
     return XZ_OK
 
-# Returns (status, end_pos, block_bytes).
-fn _lzma2_decode_stream(data: bytes, start: int, dict_size: int, max_out: int) -> (int, int, bytes):
+# Returns (status, end_pos, block_u8).
+fn _lzma2_decode_stream(data: bytes, start: int, dict_size: int, max_out: int, hint: int) -> (int, int, [u8]):
     n := len(data)
     pos := start
     out := []u8
+    if hint > 0:
+        hcap := hint
+        if hcap > max_out:
+            hcap = max_out
+        if hcap > 16777216:
+            hcap = 16777216
+        reserve(out, hcap)
     cbuf := []u8
     for i := 0; i < 65536; i += 1:
         push(cbuf, to_u8(0))
@@ -483,22 +685,22 @@ fn _lzma2_decode_stream(data: bytes, start: int, dict_size: int, max_out: int) -
 
     for true:
         if pos >= n:
-            return (XZ_TRUNCATED, pos, to_bytes([]int))
+            return (XZ_TRUNCATED, pos, []u8)
         ctrl := data[pos]
         pos += 1
         if ctrl == 0:
-            return (XZ_OK, pos, to_bytes(out))
+            return (XZ_OK, pos, out)
         if ctrl == 1 or ctrl == 2:
             if ctrl == 2 and need_dict_reset:
-                return (XZ_CORRUPT, pos, to_bytes([]int))
+                return (XZ_CORRUPT, pos, []u8)
             if pos + 2 > n:
-                return (XZ_TRUNCATED, pos, to_bytes([]int))
+                return (XZ_TRUNCATED, pos, []u8)
             usize := ((data[pos] << 8) | data[pos + 1]) + 1
             pos += 2
             if pos + usize > n:
-                return (XZ_TRUNCATED, pos, to_bytes([]int))
+                return (XZ_TRUNCATED, pos, []u8)
             if len(out) + usize > max_out:
-                return (XZ_TOOBIG, pos, to_bytes([]int))
+                return (XZ_TOOBIG, pos, []u8)
             if ctrl == 1:
                 dict_start = len(out)
                 need_dict_reset = false
@@ -509,46 +711,56 @@ fn _lzma2_decode_stream(data: bytes, start: int, dict_size: int, max_out: int) -
                 out[op0 + k] = to_u8(data[pos + k])
             pos += usize
         elif ctrl < 128:
-            return (XZ_CORRUPT, pos, to_bytes([]int))
+            return (XZ_CORRUPT, pos, []u8)
         else:
             mode := (ctrl >> 5) & 3
             if pos + 4 > n:
-                return (XZ_TRUNCATED, pos, to_bytes([]int))
+                return (XZ_TRUNCATED, pos, []u8)
             usize := (((ctrl & 31) << 16) | (data[pos] << 8) | data[pos + 1]) + 1
             csize := ((data[pos + 2] << 8) | data[pos + 3]) + 1
             pos += 4
             if mode >= 2:
                 if pos >= n:
-                    return (XZ_TRUNCATED, pos, to_bytes([]int))
+                    return (XZ_TRUNCATED, pos, []u8)
                 prop := data[pos]
                 pos += 1
                 if mode == 2 and need_dict_reset:
-                    return (XZ_CORRUPT, pos, to_bytes([]int))
+                    return (XZ_CORRUPT, pos, []u8)
                 if not _lz_set_props(&st, prop):
-                    return (XZ_CORRUPT, pos, to_bytes([]int))
+                    return (XZ_CORRUPT, pos, []u8)
                 need_props = false
                 if mode == 3:
                     dict_start = len(out)
                     need_dict_reset = false
             else:
                 if need_dict_reset or need_props:
-                    return (XZ_CORRUPT, pos, to_bytes([]int))
+                    return (XZ_CORRUPT, pos, []u8)
                 if mode == 1:
                     _lz_reset_state(&st)
             if pos + csize > n:
-                return (XZ_TRUNCATED, pos, to_bytes([]int))
+                return (XZ_TRUNCATED, pos, []u8)
             if len(out) + usize > max_out:
-                return (XZ_TOOBIG, pos, to_bytes([]int))
+                return (XZ_TOOBIG, pos, []u8)
             op0 := len(out)
             for k := 0; k < usize; k += 1:
                 push(out, to_u8(0))
             for k := 0; k < csize; k += 1:
                 cbuf[k] = to_u8(data[pos + k])
-            rc_st := _lz_dec_chunk(&st, cbuf, csize, usize, dict_start, dict_size, &out, op0)
+            st_s := st.state
+            st_r0 := st.rep0
+            st_r1 := st.rep1
+            st_r2 := st.rep2
+            st_r3 := st.rep3
+            rc_st := _lz_dec_chunk(st.lc, st.pos_mask, st.lp_mask, &st_s, &st_r0, &st_r1, &st_r2, &st_r3, &st.probs, cbuf, csize, usize, dict_start, dict_size, &out, op0)
+            st.state = st_s
+            st.rep0 = st_r0
+            st.rep1 = st_r1
+            st.rep2 = st_r2
+            st.rep3 = st_r3
             if rc_st != XZ_OK:
-                return (rc_st, pos, to_bytes([]int))
+                return (rc_st, pos, []u8)
             pos += csize
-    return (XZ_CORRUPT, pos, to_bytes([]int))
+    return (XZ_CORRUPT, pos, []u8)
 
 # ---- XZ Container Decoder ----
 
@@ -747,21 +959,17 @@ fn _xz_decompress_impl(data: bytes) -> (int, bytes):
             rem_cap := _XZ_MAX_OUT - total_len
             if has_usize and exp_usize > rem_cap:
                 return (XZ_TOOBIG, to_bytes([]int))
-            dst, comp_end, blk_bytes := _lzma2_decode_stream(data, comp_start, dict_size, rem_cap)
+            hint := (n - comp_start) * 6
+            if has_usize and exp_usize > 0:
+                hint = exp_usize
+            dst, comp_end, blk_u8 := _lzma2_decode_stream(data, comp_start, dict_size, rem_cap, hint)
             if dst != XZ_OK:
                 return (dst, to_bytes([]int))
             comp_len := comp_end - comp_start
             if has_csize and comp_len != exp_csize:
                 return (XZ_CORRUPT, to_bytes([]int))
-            if has_usize and len(blk_bytes) != exp_usize:
+            if has_usize and len(blk_u8) != exp_usize:
                 return (XZ_CORRUPT, to_bytes([]int))
-
-            # Apply non-LZMA2 filters in reverse order.
-            for fi := len(fids) - 1; fi >= 0; fi -= 1:
-                fst, nb := _xz_apply_filter(fids[fi], fparams[fi], blk_bytes)
-                if fst != XZ_OK:
-                    return (fst, to_bytes([]int))
-                blk_bytes = nb
 
             bpad := (4 - (comp_len & 3)) & 3
             if comp_end + bpad + csize > n:
@@ -770,8 +978,26 @@ fn _xz_decompress_impl(data: bytes) -> (int, bytes):
                 if data[comp_end + k] != 0:
                     return (XZ_CORRUPT, to_bytes([]int))
             check_off := comp_end + bpad
-            if not _xz_verify_check(ctype, blk_bytes, data, check_off):
-                return (XZ_CORRUPT, to_bytes([]int))
+
+            blk_bytes := to_bytes([]int)
+            if len(fids) == 0:
+                if ctype == 4:
+                    if _xz_crc64_u8(blk_u8) != _xz_le64(data, check_off):
+                        return (XZ_CORRUPT, to_bytes([]int))
+                    blk_bytes = to_bytes(blk_u8)
+                else:
+                    blk_bytes = to_bytes(blk_u8)
+                    if not _xz_verify_check(ctype, blk_bytes, data, check_off):
+                        return (XZ_CORRUPT, to_bytes([]int))
+            else:
+                blk_bytes = to_bytes(blk_u8)
+                for fi := len(fids) - 1; fi >= 0; fi -= 1:
+                    fst, nb := _xz_apply_filter(fids[fi], fparams[fi], blk_bytes)
+                    if fst != XZ_OK:
+                        return (fst, to_bytes([]int))
+                    blk_bytes = nb
+                if not _xz_verify_check(ctype, blk_bytes, data, check_off):
+                    return (XZ_CORRUPT, to_bytes([]int))
 
             push(rec_unpad, hdr_size + comp_len + csize)
             push(rec_uncomp, len(blk_bytes))
