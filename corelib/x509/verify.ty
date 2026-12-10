@@ -51,9 +51,7 @@ fn _sha1_raw(data: bytes) -> [u8]:
     bits := to_u64(n) * to_u64(8)
     for s := 56; s >= 0; s -= 8:
         push(msg, to_u8(to_int((bits >> s) & to_u64(0xFF))))
-    w := []u32
-    for i := 0; i < 80; i += 1:
-        push(w, to_u32(0))
+    w: [u32] = [to_u32(0); 80]
     for off := 0; off < len(msg); off += 64:
         for i := 0; i < 16; i += 1:
             p := off + i * 4
@@ -170,9 +168,7 @@ fn _sha512_core(data: bytes, is384: bool) -> [u8]:
     bits := to_u64(n) * to_u64(8)
     for s := 56; s >= 0; s -= 8:
         push(msg, to_u8(to_int((bits >> s) & to_u64(0xFF))))
-    w := []u64
-    for i := 0; i < 80; i += 1:
-        push(w, to_u64(0))
+    w: [u64] = [to_u64(0); 80]
     for off := 0; off < len(msg); off += 128:
         for i := 0; i < 16; i += 1:
             p := off + i * 8

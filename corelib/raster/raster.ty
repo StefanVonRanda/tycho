@@ -529,9 +529,7 @@ fn encode_qoi(img: Image) -> bytes:
     push(out, h & 255)
     push(out, 4)                           # channels = RGBA
     push(out, 0)                           # colorspace = sRGB with linear alpha
-    index := []int
-    for i := 0; i < 256; i += 1:
-        push(index, 0)
+    index: [int] = [0; 256]
     pr := 0
     pg := 0
     pb := 0
@@ -604,9 +602,7 @@ fn decode_qoi(data: bytes) -> Image:
     if too_big(w, h):                      # before npx can overflow
         return _empty_image()
     npx := w * h
-    index := []int
-    for i := 0; i < 256; i += 1:
-        push(index, 0)
+    index: [int] = [0; 256]
     pr := 0
     pg := 0
     pb := 0

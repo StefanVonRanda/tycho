@@ -1,0 +1,16 @@
+# ArrRep in a loop body, then a UFCS push: elision must not keep reading the
+# pre-push data pointer. xs[0], a for-in pass and a counted-index pass must
+# all see the post-push buffer (99 first, then 7 7 7 9; sum 129).
+fn main():
+    for i := 0; i < 2; i += 1:
+        xs: [int] = [7; 4]
+        xs[0] = 42
+        xs.push(9)
+        xs[0] = 99
+        println(str(xs[0]))
+        for v in xs:
+            println(str(v))
+        s := 0
+        for j := 0; j < len(xs); j += 1:
+            s = s + xs[j]
+        println(str(s))

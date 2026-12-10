@@ -55,6 +55,8 @@ was never written**. A valgrind memcheck pass over the fixtures, corelib,
 examples and tools came back clean, with the instrument proved able to fire
 (method: `git show ba952872:docs/internals/probe-uninit-arena-2026-09-11.md`).
 
+- Corrections land with a committed check (fixture, lint or golden) in the same commit; /tmp probes do not count as evidence.
+
 `make ci` runs the whole gate locally — there is no hosted CI, by policy. What each
 step proves:
 

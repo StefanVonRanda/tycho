@@ -91,15 +91,9 @@ fn _jhuff_empty() -> _JHuff:
     return _JHuff(false, []int, []int, []int, []int)
 
 fn _jhuff_build(counts: [int], vals: [int]) -> _JHuff:
-    fast := []int
-    reserve(fast, 512)
-    for i := 0; i < 512; i += 1:
-        push(fast, -1)
-    maxcode := []int
-    valptr := []int
-    for i := 0; i < 17; i += 1:
-        push(maxcode, 0)
-        push(valptr, 0)
+    fast: [int] = [-1; 512]
+    maxcode: [int] = [0; 17]
+    valptr: [int] = [0; 17]
     code := 0
     idx := 0
     for lv := 1; lv <= 16; lv += 1:
@@ -357,10 +351,8 @@ fn _decode_jpeg(data: bytes) -> Result(Image, ImgErr):
     if n < 4 or data[0] != 0xFF or data[1] != 0xD8:
         return Err(Corrupt)
     # 4 quantization tables (natural 8x8 order), 4 DC + 4 AC Huffman tables.
-    qts := []int
+    qts: [int] = [0; 256]
     qt_ok := [false, false, false, false]
-    for i := 0; i < 256; i += 1:
-        push(qts, 0)
     dc_h := [_jhuff_empty(), _jhuff_empty(), _jhuff_empty(), _jhuff_empty()]
     ac_h := [_jhuff_empty(), _jhuff_empty(), _jhuff_empty(), _jhuff_empty()]
     w := 0
@@ -541,11 +533,8 @@ fn _decode_jpeg(data: bytes) -> Result(Image, ImgErr):
         push(rgba, to_u8(255))
     br := _JBitReader(scan_pos, n, to_u32(0), 0, 0, false)
     dc_pred := [0, 0, 0]
-    coef := []int
-    idct_tmp := []int
-    for i := 0; i < 64; i += 1:
-        push(coef, 0)
-        push(idct_tmp, 0)
+    coef: [int] = [0; 64]
+    idct_tmp: [int] = [0; 64]
     # Per-MCU component buffers (max 16x16 per component).
     ybuf := []u8
     cbbuf := []u8
@@ -680,11 +669,8 @@ fn _decode_jpeg(data: bytes) -> Result(Image, ImgErr):
 # ---- Baseline JPEG encoder (quality 90, 4:4:4 YCbCr) ----
 
 fn _j_build_enc_huff(bits_len: [u8], vals: [u8]) -> ([int], [int]):
-    codes := []int
-    lens := []int
-    for i := 0; i < 256; i += 1:
-        push(codes, 0)
-        push(lens, 0)
+    codes: [int] = [0; 256]
+    lens: [int] = [0; 256]
     code := 0
     idx := 0
     for lv := 1; lv <= 16; lv += 1:

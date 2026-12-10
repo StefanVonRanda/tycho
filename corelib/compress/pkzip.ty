@@ -88,16 +88,9 @@ fn _sh_partial_clear_enc(ht_p: inout [int], ht_e: inout [u8], ht_c: inout [int],
         p := ht_p[i]
         if p != _SH_INVALID:
             is_pref[p] = to_u8(1)
-    np := []int
-    ne := []u8
-    nc := []int
-    reserve(np, _SH_HT_SIZE)
-    reserve(ne, _SH_HT_SIZE)
-    reserve(nc, _SH_HT_SIZE)
-    for i := 0; i < _SH_HT_SIZE; i += 1:
-        push(np, _SH_INVALID)
-        push(ne, to_u8(0))
-        push(nc, 0)
+    np: [int] = [_SH_INVALID; _SH_HT_SIZE]
+    ne: [u8] = [to_u8(0); _SH_HT_SIZE]
+    nc: [int] = [0; _SH_HT_SIZE]
     for i := 0; i < _SH_HT_SIZE; i += 1:
         p := ht_p[i]
         if p != _SH_INVALID and is_pref[ht_c[i]] != 0:
@@ -127,16 +120,9 @@ fn _pk_shrink(data: bytes) -> Result(bytes, CodecErr):
         return Err(CodecBadOption)
     if n == 0:
         return Ok(to_bytes([]int))
-    ht_p := []int
-    ht_e := []u8
-    ht_c := []int
-    reserve(ht_p, _SH_HT_SIZE)
-    reserve(ht_e, _SH_HT_SIZE)
-    reserve(ht_c, _SH_HT_SIZE)
-    for i := 0; i < _SH_HT_SIZE; i += 1:
-        push(ht_p, _SH_INVALID)
-        push(ht_e, to_u8(0))
-        push(ht_c, 0)
+    ht_p: [int] = [_SH_INVALID; _SH_HT_SIZE]
+    ht_e: [u8] = [to_u8(0); _SH_HT_SIZE]
+    ht_c: [int] = [0; _SH_HT_SIZE]
     q_codes := []int
     reserve(q_codes, _SH_MAX_CODE - _SH_CTRL + 1)
     for code := _SH_CTRL + 1; code <= _SH_MAX_CODE; code += 1:
@@ -348,12 +334,9 @@ fn _pk_lz77(src: bytes, max_dist: int, min_len: int, max_len: int, allow_overlap
     litlens := []int
     reserve(dists, n / 2 + 16)
     reserve(litlens, n / 2 + 16)
-    head := []int
+    head: [int] = [-1; _PK_LZ_HT_SIZE]
     prev := []int
-    reserve(head, _PK_LZ_HT_SIZE)
     reserve(prev, n)
-    for i := 0; i < _PK_LZ_HT_SIZE; i += 1:
-        push(head, -1)
     for i := 0; i < n; i += 1:
         push(prev, -1)
     i := 0

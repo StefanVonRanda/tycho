@@ -1,0 +1,5 @@
+# An ArrRep repeat count past the cap must be refused, not wrapped.
+# expect: a fixed-size array length must be at most 100000000
+fn main():
+    xs: [int] = [0; 2305843009213693953]
+    print(str(xs[0]))

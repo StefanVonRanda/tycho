@@ -76,10 +76,7 @@ fn _h_init() -> [u32]:
     return r
 
 fn _new_w() -> [u32]:
-    w := []u32
-    reserve(w, 64)
-    for i := 0; i < 64; i += 1:
-        push(w, to_u32(0))
+    w: [u32] = [to_u32(0); 64]
     return w
 
 # The 32 raw digest bytes.

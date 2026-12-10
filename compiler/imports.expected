@@ -1,0 +1,17 @@
+driver -> ast
+driver -> emit
+driver -> lex
+driver -> parse
+driver -> tir
+driver -> types
+emit -> ast
+emit -> lex
+emit -> parse
+emit -> types
+main -> driver
+parse -> ast
+parse -> lex
+types -> ast
+types -> lex
+types -> parse
+types -> tir

@@ -12,6 +12,7 @@ array_bcast.ty
 array_of_maps.ty
 array_of_map_valued_map.ty
 arr_lit_adapt.ty
+arrrep_ufcs_elision.ty
 bitops.ty
 bool_array.ty
 borrow_alias.ty

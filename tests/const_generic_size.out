@@ -6,3 +6,5 @@ wph=7
 avg=2.5
 fi=10 fs=hi
 ci=3 cs=2
+mv=3 mvlen=4
+rep=10 10 replen=3

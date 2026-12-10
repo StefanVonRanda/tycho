@@ -44,6 +44,7 @@ tests/reject/arr_lit_none_first.ty	SEMANTIC	7126	cannot infer the array's elemen
 tests/reject/array_arith_fixlen.ty	TYPE	8476	element-wise `*` on a fixed array requires the same static length (got [3]int and [2]int)
 tests/reject/array_div_lit_zero.ty	SEMANTIC	8418	division by zero
 tests/reject/array_void_element.ty	TYPE	2978	'void' is a type only as a Result's ok payload, as in Result(void, string)
+tests/reject/arrrep_count_cap.ty	TYPE	0	a fixed-size array length must be at most 100000000
 tests/reject/assign_to_literal.ty	SYNTAX	4808	cannot assign to this expression
 tests/reject/assign_unknown_plain.ty	NAME	9524	assignment to unknown variable 'zzqqww' (use ':=' to declare)
 tests/reject/assign_unknown_suggest.ty	NAME	9523	assignment to unknown variable 'counr' (use ':=' to declare); did you mean 'count'?

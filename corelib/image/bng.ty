@@ -83,10 +83,7 @@ fn _p4_build_enc() -> ([u32], [int]):
 
 fn _p4_build_dec_lut() -> [int]:
     # 12-bit direct lookup table: entry = (sym << 4) | len, or -1 if invalid.
-    lut := []int
-    reserve(lut, 4096)
-    for i := 0; i < 4096; i += 1:
-        push(lut, -1)
+    lut: [int] = [-1; 4096]
     code := 0
     for lv := 1; lv <= _P4_MAXLEN; lv += 1:
         cnt := 0

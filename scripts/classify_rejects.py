@@ -344,6 +344,11 @@ FALLBACK = [
     # tests/diag/const_fixed_array_elem.ty as --parse rc=0, --resolve rc=0,
     # --typecheck rc=1, which is the TYPE contract.
     ("a fixed-array `const` element type must be a scalar (number, bool, or char)", "TYPE"),
+    # ArrRep count cap (compiler/types/tcheck.ty): newer than the frozen
+    # index, raised in --typecheck only -- measured on
+    # tests/reject/arrrep_count_cap.ty as --parse rc=0, --resolve rc=0,
+    # --typecheck rc=1, which is the TYPE contract.
+    ("a fixed-size array length must be at most 100000000", "TYPE"),
 ]
 
 

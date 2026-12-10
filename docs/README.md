@@ -39,6 +39,8 @@ The case that the model works, and what it costs:
   where the test gates proved they can fail.
 - **[Architecture](architecture.md)** — how the project is built, what each
   verification gate proves, what's shipped, and the decided non-goals.
+- **[Feature map](feature-map.md)** — every user-visible feature, where to
+  reach it, and the committed check that proves it.
 
 ## Maintain
 
