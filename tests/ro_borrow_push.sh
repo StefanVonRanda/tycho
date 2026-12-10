@@ -48,7 +48,7 @@ fn main():
 
 
 def region(code, fn):
-    m = re.search(r'^tycho_int ' + fn + r'\(.*\) \{', code, re.M)
+    m = re.search(r'^.*tycho_int ' + fn + r'\(.*\) \{$', code, re.M)
     assert m, fn
     return code[m.start():code.index('\n}', m.start())]
 
