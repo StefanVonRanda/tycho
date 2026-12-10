@@ -104,7 +104,9 @@ for compiler in ('tychoc1', 'tychoc'):
     stem = emit(compiler, 'declined', declined)
     body = main_region(stem)
     assert '.f_freqs.data' not in body, f'{compiler} declined: cursor opened\n{body}'
-    assert body.count('tycho_arr_int_get') == 2, f'{compiler} declined: fallback missing\n{body}'
+    # Loop versioning clones the freqs loop (guarded data[0] clone + checked-get
+    # fallback), so the count is the docs get plus one get per clone.
+    assert body.count('tycho_arr_int_get') == 3, f'{compiler} declined: fallback missing\n{body}'
     run(stem, 'walk 60\ngrow 5 6\n')
     print(f'projection-cursor: {compiler}: cached + declined')
 PY
