@@ -4357,6 +4357,50 @@ char *tycho_sha256_hex_bytes(const unsigned char *data, tycho_int len) {
     return out;
 }
 
+/* Zero-initialized allocation for primitive zero-fill loops. Allocations larger
+ * than blocksz go straight to calloc() so the OS backs untouched pages lazily
+ * instead of faulting every page in a user push loop. */
+static TYCHO_UNUSED void *arena_alloc_zero(Arena *a, size_t n) {
+    if (n == 0) return NULL;
+    size_t rn = (n + 7u) & ~(size_t)7u;
+    if (rn > a->blocksz) {
+        uint64_t t_os = g_arena_stats ? st_now_ns() : 0;
+        HBlock *b = (HBlock *)calloc(1, sizeof(HBlock) + rn);
+        if (!b) tycho_oom();
+        if (g_arena_stats) {
+            st_tl.alloc_reqs++;
+            st_tl.alloc_calls++;
+            st_tl.alloc_bytes += rn;
+            st_live_add((long long)rn);
+            st_lbl_alloc(a, rn);
+            st_tl.ns_os += (size_t)(st_now_ns() - t_os);
+            st_tl.os_bytes += sizeof(HBlock) + rn;
+            st_tl.os_blocks++;
+        }
+        b->cap = rn;
+        b->off = rn;
+        b->owner = a->name ? a->name : "(unlabeled)";
+        {
+            pthread_mutex_lock(&g_all_mu);
+            b->all_next = g_all_blocks;
+            if (g_all_blocks) g_all_blocks->all_prev = b;
+            g_all_blocks = b;
+            pthread_mutex_unlock(&g_all_mu);
+        }
+        if (a->head) {
+            b->next = a->head->next;
+            a->head->next = b;
+        } else {
+            b->next = NULL;
+            a->head = b;
+        }
+        return (void *)(b + 1);
+    }
+    void *p = arena_alloc_i(a, n);
+    memset(p, 0, n);
+    return p;
+}
+
 /* Program code calls the trapping helpers through these, so the call site
  * rides along to TYCHO_EXIT (tycho_str_get / _get_n reach them through
  * their own macros). */

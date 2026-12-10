@@ -422,12 +422,12 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
         if not _heap(&cs, cs.fds[fi].ret):
             pa = "_parent"
             # ...but inside a loop _parent is the caller's own arena and lives for
-            # the whole call, so a transient built for this callee survives every
-            # iteration. Hand it the innermost scratch, as src/tychoc.c does
-            # (bench/heap_transient.ty retained all 400 trees).
+            # the whole call, so a transient built as an ARGUMENT for this callee
+            # survives every iteration. Evaluate arguments in the innermost scratch
+            # (bench/heap_transient.ty), while still passing _parent to the callee
+            # itself since a non-heap return puts nothing into _parent.
             if len(cs.ascope) > 0:
-                pa = _curown(&cs)
-                cs.arena = pa
+                cs.arena = _curown(&cs)
         # O5: the outer `t = f(t, ...)` site forces its variant; inside a
         # variant, a recursive call whose owned argument is a terminal
         # field/payload move calls the same variant.

@@ -126,14 +126,17 @@ fn _arr_defs(cs: inout C) -> (string, string, string, string):
                 "    r.data = cap > 0 ? (" + et + " *)arena_alloc(a, (size_t)cap * sizeof(" + et + ")) : 0;\n" +
                 "    return r;\n}\n"
         if _need(&cs, p + "_push"):
-            pr = pr + "static void " + p + "_push(Arena *, " + ct + " *, " + et + ");\n"
-            fb = fb + "static void " + p + "_push(Arena *a, " + ct + " *xs, " + et + " v) {\n" +
-                "    if (xs->len == xs->cap) {\n" +
-                "        tycho_int nc = xs->cap ? xs->cap * 2 : 4;\n" +
-                "        " + et + " *nd = (" + et + " *)arena_alloc(a, (size_t)nc * sizeof(" + et + "));\n" +
-                "        for (tycho_int i = 0; i < xs->len; i++) nd[i] = xs->data[i];\n" +
-                "        if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(" + et + "));\n" +
-                "        xs->data = nd; xs->cap = nc;\n    }\n" +
+            pr = pr + "static void " + p + "_push_slow(Arena *, " + ct + " *, " + et + ");\n" +
+                "static inline void " + p + "_push(Arena *, " + ct + " *, " + et + ");\n"
+            fb = fb + "static void " + p + "_push_slow(Arena *a, " + ct + " *xs, " + et + " v) {\n" +
+                "    tycho_int nc = xs->cap ? xs->cap * 2 : 4;\n" +
+                "    " + et + " *nd = (" + et + " *)arena_alloc(a, (size_t)nc * sizeof(" + et + "));\n" +
+                "    for (tycho_int i = 0; i < xs->len; i++) nd[i] = xs->data[i];\n" +
+                "    if (xs->cap) arena_recycle(a, xs->data, (size_t)xs->cap * sizeof(" + et + "));\n" +
+                "    xs->data = nd; xs->cap = nc;\n" +
+                "    xs->data[xs->len++] = v;\n}\n" +
+                "static inline void " + p + "_push(Arena *a, " + ct + " *xs, " + et + " v) {\n" +
+                "    if (__builtin_expect(xs->len == xs->cap, 0)) { " + p + "_push_slow(a, xs, v); return; }\n" +
                 "    xs->data[xs->len++] = v;\n}\n"
         if _need(&cs, p + "_grow"):
             pr = pr + "static void " + p + "_grow(Arena *, " + et + " **, tycho_int *, tycho_int);\n"

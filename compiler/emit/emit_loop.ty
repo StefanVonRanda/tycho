@@ -514,6 +514,9 @@ fn _presize_pair(cs: inout C, prev: ast.Stmt, s: ast.Stmt) -> string:
                 _: return ""
             match s:
                 ast.For3(l3, ip, c, b):
+                    z_ok, z_arr, _ := _for3_zero_push(&cs, ip, c, b)
+                    if z_ok and z_arr == n:
+                        return ""
                     if _pushn_b(b, n) == 0:
                         return ""
                     ev, ea := _for3_elide(&cs, ip, c, b)

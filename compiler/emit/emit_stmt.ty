@@ -61,6 +61,9 @@ fn _lvalue(cs: inout C, e: ast.Expr) -> (string, string):
             et := _elem(rt)
             if _in_range(&cs, k[0], k[1]):   # monotone loop index: project without the check
                 _bnote(&cs, l, "elided monotone")
+                vd := _vdata_of(&cs, k[0])
+                if len(vd) > 0:
+                    return ("(" + vd + "[" + ic + "])", et)
                 return ("((" + rc + ").data[" + ic + "])", et)
             _bnote(&cs, l, "kept set")
             return ("(*" + _arrf(&cs, et, "_ptr") + "(&(" + rc + "), " + ic + "))", et)
@@ -812,6 +815,34 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             return ind + "{\n" + openw + fow + _unroll_hint(&cs, ind, b) + ind + "    while (" + cc + ") {\n" + resw +
                 bdw + ind + "    }\n" + fcw + closw + ind + "}\n"
         ast.For3(l, ip, c, b):
+            z_ok, z_arr, z_hi := _for3_zero_push(&cs, ip, c, b)
+            if z_ok:
+                hi_c, hi_t := _ex(&cs, z_hi)
+                if hi_t == "int":
+                    et := _elem(_vtype(&cs, z_arr))
+                    ect := _cty(&cs, et)
+                    cn := _vcname(&cs, z_arr)
+                    own := _ownerof(&cs, ast.Name(0, z_arr))
+                    resf := _arrf(&cs, et, "_reserve")
+                    zn := _fresh(&cs, "_zn")
+                    zt := _fresh(&cs, "_zt")
+                    return ind + "{\n" +
+                        ind + "    tycho_int " + zn + " = " + hi_c + ";\n" +
+                        ind + "    if (" + zn + " > 0) {\n" +
+                        ind + "        tycho_cap_check(" + zn + ", sizeof(" + ect + "));\n" +
+                        ind + "        if (" + cn + ".len == 0 && " + cn + ".cap == 0) {\n" +
+                        ind + "            " + cn + ".data = (" + ect + " *)arena_alloc_zero(" + own + ", (size_t)" + zn + " * sizeof(" + ect + "));\n" +
+                        ind + "            " + cn + ".len = " + zn + ";\n" +
+                        ind + "            " + cn + ".cap = " + zn + ";\n" +
+                        ind + "        } else {\n" +
+                        ind + "            tycho_int " + zt + " = " + cn + ".len + " + zn + ";\n" +
+                        ind + "            if (" + zt + " < " + cn + ".len) tycho_die(\"tycho: array length overflow\");\n" +
+                        ind + "            " + resf + "(" + own + ", &(" + cn + "), " + zt + ");\n" +
+                        ind + "            memset(" + cn + ".data + " + cn + ".len, 0, (size_t)" + zn + " * sizeof(" + ect + "));\n" +
+                        ind + "            " + cn + ".len = " + zt + ";\n" +
+                        ind + "        }\n" +
+                        ind + "    }\n" +
+                        ind + "}\n"
             m := _mark(&cs)
             # init runs once and the loop variable is written by the post clause
             # and by the body, so its storage must NOT be the scratch a reset
@@ -845,7 +876,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 push(cs.el_mg, emg3)
             projected_loop := cs.ret_store and cs.ret_loop_inner >= 0
             # Sound preheader loop versioning for leaf For3 loops with runtime-bounded affine accesses.
-            vp := _LoopVerPlan(false, "", "", "", []string, []string, []int, []int, []string, []int, []int)
+            vp := _LoopVerPlan(false, "", "", "", []string, []string, []int, []int, []string, []int, []int, []string)
             if not projected_loop:
                 vp = _loop_ver_plan(&cs, ip, c, b)
             if vp.ok:
@@ -867,9 +898,23 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 cs.vfast_keys = vp.keys
                 cs.vfast_min = vp.mins
                 cs.vfast_max = vp.maxs
+                vd_decl := ""
+                vdk := []string
+                vdc := []string
+                for an in vp.arrs:
+                    if _fuse_idx(&cs, an) < 0:
+                        et_v := _elem(_vtype(&cs, an))
+                        vid := _fresh(&cs, "_vd")
+                        vd_decl = vd_decl + ind + "        " + _cty(&cs, et_v) + " *" + vid + " = (" + _vcname(&cs, an) + ").data;\n"
+                        push(vdk, an)
+                        push(vdc, vid)
+                cs.vfast_dk = vdk
+                cs.vfast_dc = vdc
                 bd_fast := _block(&cs, b, ind + "                ")
                 post_fast := _stmt(&cs, ip[1], ind + "            ")
                 cs.vfast_on = false
+                cs.vfast_dk = []string
+                cs.vfast_dc = []string
                 _restore(&cs, bm_ver)
                 cs.lpost[len(cs.lpost) - 1] = k_slow
                 bd_slow := _block(&cs, b, ind + "                ")
@@ -915,7 +960,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 fc3 := _fuse_close(&cs, fn3, ind + "    ")
                 out := ind + "{\n" + ind + "    " + _trim_nl(init) + open3 + fo3 +
                     ind + "    tycho_int " + vhi_id + " = " + vp.hi_c + ";\n" +
-                    ind + "    if (__builtin_expect(" + vguard_c + ", 1)) {\n" +
+                    ind + "    if (__builtin_expect(" + vguard_c + ", 1)) {\n" + vd_decl +
                     _unroll_hint(&cs, ind + "    ", b) + ind + "        while (" + cc + ") {\n" + res3 +
                     ind + "            {\n" + bd_fast + ind + "            }\n" + lab_f + post_fast +
                     ind + "        }\n" +
