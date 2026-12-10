@@ -128,8 +128,11 @@ fn vmul(a: vector[4]float, s: float) -> vector[4]float:
     return a * s
 
 fn main():
-    a: vector[4]float = [1.0, 2.0, 3.0, 4.0]
-    b: vector[4]float = [5.0, 6.0, 7.0, 8.0]
+    # Runtime-valued (from args()): all-literal inputs are constant-folded
+    # away at -O1, leaving no packed op to count (0 at -O1 vs 4 at -O0).
+    x := to_float(len(args())) + 1.0
+    a: vector[4]float = [x, x + 1.0, x + 2.0, x + 3.0]
+    b: vector[4]float = [x + 4.0, x + 5.0, x + 6.0, x + 7.0]
     c := vmul(vadd(a, b), 0.5)
     println(str(c[0]) + " " + str(c[3]))
 TY
@@ -194,9 +197,13 @@ package main
 import "core:math"
 
 fn main():
-    a: vector[4]f32 = [1.0, 300.0, 7.0, 0.5]
-    lo: vector[4]f32 = [0.0, 0.0, 0.0, 1.0]
-    hi: vector[4]f32 = [255.0, 255.0, 255.0, 255.0]
+    # Runtime-valued, as in leg [3]: all-literal inputs fold to constants at
+    # -O1 and emit no packed compare. With no arguments s is 2.0, so the
+    # lanes below are the original [1, 300, 7, 0.5] / [0,0,0,1] / [255 x4].
+    s := to_f32(to_float(len(args())) + 1.0)
+    a: vector[4]f32 = [s - 1.0, s + 298.0, s + 5.0, s - 1.5]
+    lo: vector[4]f32 = [s - 2.0, s - 2.0, s - 2.0, s - 1.0]
+    hi: vector[4]f32 = [s + 253.0, s + 253.0, s + 253.0, s + 253.0]
     println(str(math.clamp(a, lo, hi)) + " " + str(math.min(a, hi)) + " " + str(math.max(a, lo)))
 TY
 "$CC" "$D/pm/m.ty" --emit-c -o "$D/m" > /dev/null || fail "$CC: the lane-wise math probe does not compile"
@@ -304,8 +311,11 @@ fn v_dot(a: vector[4]float, b: vector[4]float) -> float:
     return c[0] + c[1] + c[2] + c[3]
 
 fn main():
-    a: vector[4]float = [1.0, 2.0, 3.0, 4.0]
-    b: vector[4]float = [5.0, 6.0, 7.0, 8.0]
+    # Runtime-valued, as in leg [3]: literal inputs fold away at the default
+    # build's optimisation level and no multiply survives to split or pack.
+    x := to_float(len(args())) + 1.0
+    a: vector[4]float = [x, x + 1.0, x + 2.0, x + 3.0]
+    b: vector[4]float = [x + 4.0, x + 5.0, x + 6.0, x + 7.0]
     println(str(v_dot(a, b)))
 TY
 n_op() { objdump -d "$1" | grep -cE "\\b$2\\b" || true; }
