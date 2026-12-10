@@ -24,7 +24,6 @@ extern fn pkx_expand(data: bytes, expected_size: int, factor: int, status: inout
 extern fn pkx_shrink(data: bytes, status: inout int) -> bytes
 extern fn pkx_implode(data: bytes, flags: int, status: inout int) -> bytes
 extern fn pkx_reduce(data: bytes, factor: int, status: inout int) -> bytes
-extern fn dfx_decompress(data: bytes, expected_size: int, status: inout int) -> bytes
 
 const ZD_OK = 0
 const ZD_CORRUPT = 1
@@ -908,8 +907,15 @@ fn deflate64_compress(data: bytes) -> Result(bytes, CodecErr):
 fn deflate64_decompress(data: bytes, expected_size: int) -> Result(bytes, CodecErr):
     if expected_size < 0:
         return Err(CodecBadOption)
-    st := 0
-    b := dfx_decompress(data, expected_size, &st)
-    if st == 0:
-        return Ok(b)
-    return Err(_codec_cause(st))
+    if expected_size > _DEFLATE_MAX_OUT:
+        return Err(CodecTooBig)
+    st, out, _ := _raw_inflate_mode(data, 0, expected_size, true, expected_size)
+    if st == ZD_OK:
+        if len(out) == expected_size:
+            return Ok(to_bytes(out))
+        return Err(CodecTruncated)
+    if st == ZD_TOOBIG:
+        return Err(CodecTooBig)
+    if st == ZD_TRUNCATED:
+        return Err(CodecTruncated)
+    return Err(CodecCorrupt)

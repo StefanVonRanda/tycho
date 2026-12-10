@@ -15,15 +15,15 @@ const _LEN_EXTRA: [29]int = [
     3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
 ]
 
-const _DIST_BASE: [30]int = [
+const _DIST_BASE: [32]int = [
     1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
     257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
-    8193, 12289, 16385, 24577
+    8193, 12289, 16385, 24577, 32769, 49153
 ]
 
-const _DIST_EXTRA: [30]int = [
+const _DIST_EXTRA: [32]int = [
     0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
-    7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+    7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14
 ]
 
 const _CL_ORDER: [19]int = [
@@ -181,9 +181,22 @@ fn _fixed_tables() -> (_Huff, _Huff):
     return (lh, dh)
 
 fn _raw_inflate_at(src: bytes, start: int, max_out: int) -> (int, [u8], int):
+    return _raw_inflate_mode(src, start, max_out, false, 0)
+
+fn _raw_inflate_mode(src: bytes, start: int, max_out: int, d64: bool, reserve_hint: int) -> (int, [u8], int):
     r := _BitR(src, start, to_u64(0), 0)
     out := []u8
+    if reserve_hint > 0:
+        cap := reserve_hint
+        if cap > max_out:
+            cap = max_out
+        if cap > 16777216:
+            cap = 16777216
+        reserve(out, cap)
     n := len(src)
+    max_dist_sym := 30
+    if d64:
+        max_dist_sym = 32
     bfinal := 0
     for bfinal == 0:
         bf := _read_bits(&r, 1)
@@ -230,7 +243,7 @@ fn _raw_inflate_at(src: bytes, start: int, max_out: int) -> (int, [u8], int):
             hlit += 257
             hdist += 1
             hclen += 4
-            if hlit > 286 or hdist > 30:
+            if hlit > 286 or hdist > max_dist_sym:
                 return (ZD_CORRUPT, []u8, r.pos)
             cl_lens := []int
             reserve(cl_lens, 19)
@@ -310,15 +323,22 @@ fn _raw_inflate_at(src: bytes, start: int, max_out: int) -> (int, [u8], int):
             elif sym == 256:
                 break
             elif sym <= 285:
-                li := sym - 257
-                ex := _read_bits(&r, _LEN_EXTRA[li])
-                if ex < 0:
-                    return (ZD_TRUNCATED, []u8, r.pos)
-                mlen := _LEN_BASE[li] + ex
+                mlen := 0
+                if d64 and sym == 285:
+                    ex := _read_bits(&r, 16)
+                    if ex < 0:
+                        return (ZD_TRUNCATED, []u8, r.pos)
+                    mlen = 3 + ex
+                else:
+                    li := sym - 257
+                    ex := _read_bits(&r, _LEN_EXTRA[li])
+                    if ex < 0:
+                        return (ZD_TRUNCATED, []u8, r.pos)
+                    mlen = _LEN_BASE[li] + ex
                 dsym := _decode_sym(&r, dh)
                 if dsym == -2:
                     return (ZD_TRUNCATED, []u8, r.pos)
-                if dsym < 0 or dsym >= 30:
+                if dsym < 0 or dsym >= max_dist_sym:
                     return (ZD_CORRUPT, []u8, r.pos)
                 dex := _read_bits(&r, _DIST_EXTRA[dsym])
                 if dex < 0:
@@ -329,8 +349,19 @@ fn _raw_inflate_at(src: bytes, start: int, max_out: int) -> (int, [u8], int):
                 if mlen > max_out - len(out):
                     return (ZD_TOOBIG, []u8, r.pos)
                 base := len(out) - dist
-                for k := 0; k < mlen; k += 1:
-                    push(out, out[base + k])
+                if mlen >= 16 and dist >= 16:
+                    rem := mlen
+                    span := dist
+                    for rem > 0:
+                        chunk := rem
+                        if chunk > span:
+                            chunk = span
+                        push(out, to_bytes(out[base:base + chunk]))
+                        rem -= chunk
+                        span += chunk
+                else:
+                    for k := 0; k < mlen; k += 1:
+                        push(out, out[base + k])
             else:
                 return (ZD_CORRUPT, []u8, r.pos)
     r.pos -= r.nbits / 8
