@@ -30,10 +30,9 @@ does not compile unchanged.
 
 ## Platforms
 
-Prebuilt archives are attached for **Linux x86-64** and **Windows x86-64**
-(mingw-w64). The **macOS arm64** archive is built natively on Apple Silicon
-and is **not attached yet** (pending); it will be uploaded separately once
-built there. It is not a cross-compiled binary.
+Prebuilt archives are attached for **Linux x86-64**, **Windows x86-64**
+(mingw-w64) and **macOS arm64**. The macOS archive is built natively on Apple
+Silicon and smoke-tested there; it is not a cross-compiled binary.
 
 **Android** and **iOS** remain compiler target gates, not end-user platforms
 in 0.9.3: `make android-check` and `make ios-check` build and run
