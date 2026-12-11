@@ -36,22 +36,36 @@ def programs():
 
 
 def record(prog):
-    fd, tsv = tempfile.mkstemp(suffix=".tsv")
+    # Temp files live in build/ (disk), not /tmp: on hosts where /tmp is tmpfs
+    # its pages charge the memcap cgroup and cannot be reclaimed, and the
+    # largest TSVs reach 1.9 GiB on top of a ~6 GiB tychoc peak.
+    tmp = os.path.join(ROOT, "build")
+    os.makedirs(tmp, exist_ok=True)
+    fd, tsv = tempfile.mkstemp(suffix=".tsv", dir=tmp)
     os.close(fd)
     os.unlink(tsv)
-    c = tempfile.mktemp()
+    c = tempfile.mktemp(dir=tmp)
     env = dict(os.environ, TYCHO_TYPEAGREE=tsv, TYCHO_CORELIB=os.path.join(ROOT, "corelib"))
     r = subprocess.run([os.path.join(ROOT, "tychoc"), prog, "--emit-c", "-o", c],
                        env=env, capture_output=True, text=True, cwd=ROOT)
-    rows = []
-    if os.path.exists(tsv):
-        with open(tsv) as f:
-            rows = f.read().splitlines()
-        os.unlink(tsv)
     for x in (c + ".c",):
         if os.path.exists(x):
             os.unlink(x)
-    return prog, r.returncode, rows
+
+    # Stream the TSV instead of materializing it: the largest are 1.9 GiB, and
+    # holding every row live at once inflates the parent by gigabytes that
+    # then sit alongside the next compile under the cap.
+    def rows():
+        try:
+            if os.path.exists(tsv):
+                with open(tsv) as f:
+                    for line in f:
+                        yield line.rstrip("\n")
+        finally:
+            if os.path.exists(tsv):
+                os.unlink(tsv)
+
+    return prog, r.returncode, rows()
 
 
 def line_of(path, n):
@@ -188,6 +202,21 @@ def is_literal(fp):
     return re.match(r"^(i-?\d|f-?\d|c\d|un\(-,i|un\(-,f|n:[A-Z][A-Z0-9_]*$|fld\(n:\w+\.[A-Z][A-Z0-9_]*\)$)", fp) is not None
 
 
+def worker_count():
+    n = os.cpu_count() or 1
+    try:
+        cap = int(os.environ.get("MEMCAP_MB") or 0)
+    except ValueError:
+        cap = 0
+    if cap <= 0:
+        return n
+    # Under a cap (make exports MEMCAP_MB=8192) fanning out to every core
+    # OOMs the scope: tychoc recording peaks at 6066 MiB on
+    # corelib/test/textmatch and corelib/test/unicode (next largest 56 MiB).
+    # 9100 MiB per worker is that peak x1.5; capped runs also stop at 8.
+    return max(1, min(8, n, cap // 9100))
+
+
 def main():
     gate = "--gate" in sys.argv
     rec = "--record" in sys.argv
@@ -195,8 +224,9 @@ def main():
     cs = collections.defaultdict(set)
     es = collections.defaultdict(set)
     eparent = collections.defaultdict(set)   # the emitter's record of each expression's parent shape
+    chains = {}
     failed = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count()) as ex:
         for prog, rc, rows in ex.map(record, progs):
             if rc != 0:
                 failed.append(prog)
@@ -209,7 +239,10 @@ def main():
                 key = (f, int(ln), fp)
                 (cs if side == "C" else es)[key].add(t)
                 if side == "E" and len(p) > 5:
-                    eparent[key].add(p[5])
+                    # Parent chains repeat verbatim and can be ~256 KiB each
+                    # (1.9 GiB over 88k rows, 7.6k distinct, in textmatch):
+                    # keep one shared copy per distinct chain, not one per key.
+                    eparent[key].add(chains.setdefault(p[5], p[5]))
     both = [k for k in es if k in cs]
     agree = 0
     unknown = []      # the checker could not type it; the emitter did
