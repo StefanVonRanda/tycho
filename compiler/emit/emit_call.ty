@@ -1152,7 +1152,8 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
             et0 = _elem(rt)
         elif _is_soa(rt):
             et0 = _selem(&cs, rt)
-        elscr := va != _curown(&cs) and len(et0) > 0 and _heap(&cs, et0) and not _place(args[1])
+        elscr := va != _curown(&cs) and len(et0) > 0 and _heap(&cs, et0) and not _place(args[1]) and
+            not _push_build_in_owner(&cs, args[1], et0)
         vc := ""
         vt := ""
         if va == _curown(&cs) or elscr:

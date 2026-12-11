@@ -1478,6 +1478,55 @@ fn _canmove_push(cs: inout C, arr: ast.Expr, val: ast.Expr, et: string) -> bool:
             return false
     return false
 
+fn _has_heap_temp_e(e: ast.Expr) -> bool:
+    match e:
+        ast.Binop(l, op, k): return true
+        ast.ArrLit(l, k): return true
+        ast.ArrRep(l, k): return true
+        ast.Slice(l, a, b, k): return true
+        ast.Lambda(l, p, r, b): return true
+        _: pass
+    for c in ast.kids(e):
+        if _has_heap_temp_e(c):
+            return true
+    return false
+
+# A fresh call/constructor pushed into an outer-arena array may be built in
+# that arena and adopted shallow, when its arguments allocate no heap temp in
+# the building arena (a temp would leak there, FRICTION 277). Value arguments
+# pass by pointer and a callee copies at retention into the arena it was
+# handed, so building there puts the retained copies in the owner directly;
+# extern calls are excluded (their argument packing allocates in cs.arena).
+# Strings/bytes stay scratch-built: their helpers copy, and their temps are
+# the leak this avoids.
+fn _push_build_in_owner(cs: inout C, val: ast.Expr, et: string) -> bool:
+    if len(getenv("TYCHOC_NO_OWNER_PUSH")) > 0:
+        return false
+    if et == "string" or et == "bytes" or not _heap(&cs, et):
+        return false
+    match val:
+        ast.Call(l, q, n, ts, args):
+            fnm := n
+            if len(q) > 0:
+                fnm = _qpfx(&cs, q) + n
+            elif len(_pfx(&cs)) > 0:
+                fnm = _pfx(&cs) + n
+            fi9 := _fidx(&cs, fnm)
+            if fi9 < 0:
+                fi9 = _fidx(&cs, n)
+            is_fn := fi9 >= 0 or _gfidx(&cs, n) >= 0
+            is_ctor := _sidx(&cs, fnm) >= 0 or _sidx(&cs, n) >= 0 or _gsidx(&cs, n) >= 0 or _bare_variant(&cs, n) >= 0
+            if not is_fn and not is_ctor:
+                return false
+            if fi9 >= 0 and _isext(&cs, cs.fds[fi9].name):
+                return false
+            for a in args:
+                if _has_heap_temp_e(a):
+                    return false
+            return true
+        _: return false
+    return false
+
 # O3: a loop-local built only to be pushed into an enclosing array is built in
 # that array's arena, so the push can adopt it instead of copying out of the
 # per-iteration scratch. Mirrors src/tychoc.c@push_decl_arena.

@@ -352,6 +352,44 @@ fn _stmt_weight_b(bs: [ast.Stmt]) -> int:
                 return n
     return n
 
+fn _calls_self_e(cs: inout C, e: ast.Expr, nm: string) -> bool:
+    match e:
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and (n == nm or _pfx(&cs) + n == nm):
+                return true
+        _: pass
+    for c in ast.kids(e):
+        if _calls_self_e(&cs, c, nm):
+            return true
+    return false
+
+fn _calls_self_b(cs: inout C, bs: [ast.Stmt], nm: string) -> bool:
+    for s in bs:
+        for e in _stmt_es(s):
+            if _calls_self_e(&cs, e, nm):
+                return true
+        for sb in _stmt_bs(s):
+            if _calls_self_b(&cs, sb, nm):
+                return true
+    return false
+
+# Inlining a match-recursive fn into itself (maptree) duplicates its dispatch
+# at every call site and costs ~25ms on bench/prongB/maptree; a ctor-recursive
+# fn (make/build: self-calls as constructor arguments) inlines profitably on
+# bench/prongB/binary_trees, so only match-arm self-calls refuse the hint.
+fn _match_self_call_b(cs: inout C, bs: [ast.Stmt], nm: string) -> bool:
+    for s in bs:
+        match s:
+            ast.MatchS(l, c, a):
+                for arm in a:
+                    if _calls_self_b(&cs, arm.body, nm):
+                        return true
+            _: pass
+        for sb in _stmt_bs(s):
+            if _match_self_call_b(&cs, sb, nm):
+                return true
+    return false
+
 fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.cfi = fi
     nm := cs.fds[fi].name
@@ -421,7 +459,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     spfx := "static TYCHO_UNUSED "
     if nm == "main":
         spfx = ""
-    elif _stmt_weight_b(body) <= 16:
+    elif _stmt_weight_b(body) <= 16 and not _match_self_call_b(&cs, body, nm):
         spfx = "static inline TYCHO_UNUSED "
     sig := spfx + _ctyz(&cs, rt) + "h_" + nm + "(Arena *_parent"
     m := _mark(&cs)

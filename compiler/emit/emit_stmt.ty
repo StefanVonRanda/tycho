@@ -628,7 +628,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                         scratch6 := _curown(&cs)
                         sav6 := cs.arena
                         cs.arena = scratch6
-                        vc6, _vt6 := _rhs2(&cs, k[1], elt6, scratch6)
+                        vc6, _vt6 := _rhs3(&cs, k[1], elt6, scratch6, true)
                         cs.arena = sav6
                         sp6 := _fresh(&cs, "_ps")
                         _bnote(&cs, ast.line_of(k5[1]), "kept set")
@@ -681,7 +681,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 _: pass
             sav2 := cs.arena
             cs.arena = ow
-            rc2, rt2 := _rhs2(&cs, rhs2, lt, ow)
+            rc2, rt2 := _rhs3(&cs, rhs2, lt, ow, true)
             if cs.ret_store:
                 cs.ret_placed = true
             cs.arena = sav2
