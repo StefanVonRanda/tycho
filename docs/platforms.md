@@ -28,7 +28,7 @@ MSVC is not a supported C target and is not planned. Native Windows means MSYS2
 ## macOS / Apple Silicon
 
 `make ci` is green on `darwin-arm64`. Setup is `xcode-select --install`.
-0.9.2 ships a `darwin-arm64` archive built natively on Apple Silicon;
+0.9.3 ships a `darwin-arm64` archive built natively on Apple Silicon;
 `scripts/release.sh` compiles a program from the extracted tarball before
 publishing it.
 

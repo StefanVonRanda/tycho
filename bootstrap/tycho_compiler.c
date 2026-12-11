@@ -110331,7 +110331,7 @@ static TYCHO_UNUSED void h_driver__emit_symbols(Arena *_parent, char *h_src_path
 
 static inline TYCHO_UNUSED char *h_VERSION(Arena *_parent) {
 #line 9 "compiler/main.ty"
-    { char *_ret = TYCHO_LIT("0.9.2"); return _ret; }
+    { char *_ret = TYCHO_LIT("0.9.3"); return _ret; }
 }
 
 static inline TYCHO_UNUSED char *h__strip_ext(Arena *_parent, char *h_p) {

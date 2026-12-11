@@ -57,7 +57,7 @@ execution is jitter-free. See [the memory model](docs/memory-model.md) and
 
 ## What is not done
 
-**Platforms.** 0.9.2 attaches archives for `linux-x86_64`, `mingw64-x86_64` and
+**Platforms.** 0.9.3 attaches archives for `linux-x86_64`, `mingw64-x86_64` and
 **`darwin-arm64`**, each built by `scripts/release.sh` on the matching host.
 The `darwin-arm64` gate is green with enumerated skips, one of them a real
 coverage loss (Apple's ASan ships no LeakSanitizer). Details are in

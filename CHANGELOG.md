@@ -7,6 +7,8 @@ builtins and corelib signatures.
 
 ## [Unreleased]
 
+## [0.9.3] — 2026-12-11
+
 ### Language
 
 - **`core:io.symlink(target, link)`** (FRICTION 273).
