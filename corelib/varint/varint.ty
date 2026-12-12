@@ -56,3 +56,14 @@ fn get_i64(b: bytes, at: int) -> Result((int, int), VarintErr):
             return Ok((n, pair.1))
         Err(e):
             return Err(e)
+
+# As get_i64, but the value must lie in lo..hi (a count is 0..cap): outside
+# the range is Overflow, never a partial value.
+fn get_i64_range(b: bytes, at: int, lo: int, hi: int) -> Result((int, int), VarintErr):
+    match get_i64(b, at):
+        Ok(pair):
+            if pair.0 < lo or pair.0 > hi:
+                return Err(Overflow)
+            return Ok(pair)
+        Err(e):
+            return Err(e)

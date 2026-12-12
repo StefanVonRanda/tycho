@@ -59,9 +59,11 @@ not proposed here. The borrowable 80%:
   UMSH/UMS9/UMS11 readers' caps collapse to the calls; the validation stays,
   in the library. (The readers themselves migrate as Urani next touches
   them; this change lands the primitive and its tests.)
-- [ ] **Varint/index contracts.** `varint.get_i64` keeps its signature
-  (locked) but gains a bounded companion used by the readers, so the
-  overflow/cap arithmetic lives once in corelib with its own tests.
+- [x] **Varint/index contracts.** `varint.get_i64` keeps its signature
+  (locked) but gains `get_i64_range(b, at, lo, hi)`, a bounded companion
+  erring `Overflow` outside `lo..hi`, so the overflow/cap arithmetic lives
+  once in corelib with its own tests. (The readers themselves migrate as
+  Urani next touches them; this change lands the primitive and its tests.)
 
 Deliberately refused: general refinements over integers. The readers' real
 requirement is "this read cannot run off the end", which a checked-slice API

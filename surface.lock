@@ -1384,6 +1384,7 @@
   "uuid.v4": "(st: inout int)-> string",
   "uuid.version": "(s: string)-> int",
   "varint.get_i64": "(b: bytes, at: int)-> Result((int, int), VarintErr)",
+  "varint.get_i64_range": "(b: bytes, at: int, lo: int, hi: int)-> Result((int, int), VarintErr)",
   "varint.get_u64": "(b: bytes, at: int)-> Result((u64, int), VarintErr)",
   "varint.put_i64": "(v: int)-> bytes",
   "varint.put_u64": "(v: u64)-> bytes",

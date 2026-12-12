@@ -32,3 +32,26 @@ fn main():
     println("truncated=" + show_u(varint.get_u64(to_bytes([128]), 0)))
     println("empty=" + show_u(varint.get_u64(to_bytes([]int), 0)))
     println("overflow=" + show_u(varint.get_u64(to_bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 255]), 0)))
+
+    for v in [-1, 0, 4, 5]:
+        println("cap " + str(v) + "=" + show_i(varint.get_i64_range(varint.put_i64(v), 0, 0, 4)))
+    for v in [-6, -5, 5, 6]:
+        println("rng " + str(v) + "=" + show_i(varint.get_i64_range(varint.put_i64(v), 0, -5, 5)))
+    for v in [0, 1, 64, 65]:
+        println("lo1 " + str(v) + "=" + show_i(varint.get_i64_range(varint.put_i64(v), 0, 1, 64)))
+    println("cap-offset=" + show_i(varint.get_i64_range(to_bytes([170]) + varint.put_i64(4), 1, 0, 4)))
+    println("empty-range=" + show_i(varint.get_i64_range(varint.put_i64(0), 0, 1, 0)))
+    one := varint.put_i64(1)
+    for at in [-1, 1, 6]:
+        println("at " + str(at) + "=" + show_i(varint.get_i64_range(one, at, 0, 9)))
+
+    imax := to_int(to_u64(-1) >> 1)
+    imin := -imax - 1
+    println("i max=" + show_i(varint.get_i64(varint.put_i64(imax), 0)))
+    println("i min=" + show_i(varint.get_i64(varint.put_i64(imin), 0)))
+
+    enc := varint.put_i64(100000000000)
+    for k := 0; k < len(enc); k += 1:
+        println("prefix " + str(k) + "=" + show_i(varint.get_i64_range(enc[0:k], 0, imin, imax)))
+    println("ten-ok=" + show_i(varint.get_i64_range(to_bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 1]), 0, imin, imax)))
+    println("ten-over=" + show_i(varint.get_i64_range(to_bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 2]), 0, imin, imax)))
