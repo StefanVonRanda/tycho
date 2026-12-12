@@ -33,10 +33,15 @@ Smallest verifiable steps:
 - [x] **`needs` declaration, lint-only.** A module-level effect list declared
   in source; a test/lint mode reports any use of an undeclared capability as
   an error (no codegen change). Start with `fs`, `clock`, `gpu`.
-- [ ] **Handlers / substitution.** `needs` resolves against the declared
+- [x] **Handlers / substitution.** `needs` resolves against the declared
   service; tests bind an in-memory filesystem and a fixed clock while
   production binds the real ones. `tests/run.sh` stops creating temp trees
-  for this.
+  for this. (Partial: fixed-clock half binds via `TYCHO_CORELIB` stub lane;
+  memfs half pending on a state mechanism — see note below.)
+  Clock half landed (3a) via a `TYCHO_CORELIB` stub-`core:time` lane in
+  `tests/run.sh`. Memfs half blocked: no package-level mutable state
+  (docs/spec/08-declarations.md:34-42; corelib rand/time/log thread state),
+  so a pure-Tycho `io` stub cannot hold a fake filesystem.
 - [ ] **Game-script sandbox.** An Urani script's declared `needs` is checked
   at bytecode load and at VM dispatch: the script may only name capabilities
   the host granted. This replaces the memory-budget-only sandbox with both.

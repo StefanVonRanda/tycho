@@ -680,6 +680,92 @@ for d in $G_warnpkg; do
     fi
 done
 
+# Fixed-clock substitution (blood-roadmap item 1 step 3a): a stub corelib tree
+# bound via TYCHO_CORELIB replaces ONLY core:time, so the same fixture runs
+# against a frozen clock. The negative twin (real corelib, env unset) proves
+# the swap fired: every boolean flips exactly where the stub world is frozen.
+# Clock ONLY -- the memfs/io half is blocked: Tycho has no package-level
+# mutable state (docs/spec/08-declarations.md §12.2; corelib rand/time/log
+# thread state explicitly), so a pure-Tycho io stub cannot hold a fake fs.
+# Limit: this binds the corelib wrappers only; a program calling the
+# clock()/now() builtins directly bypasses the stub. --print-shims still
+# lists the stub tree's time_shim.c (package closure, not extern use): the
+# stub declares no externs and the emitted C references no tmx_* symbol, so
+# the linked shim compiles unused. Margin: sleep_ms(50) twice -- a 5ms sleep
+# could round to elapsed 0 on a coarse timer and blur stub vs twin.
+FC="$TMP/fixedclock"; rm -rf "$FC"; mkdir -p "$FC/stub" "$FC/twin"
+cp -R corelib "$FC/stubcorelib" || exit 2
+cat > "$FC/stubcorelib/time/time.ty" <<'EOF'
+# Fixed-clock stub core:time (blood step 3a). Signatures copied from real
+# corelib/time/time.ty -- start l.18, elapsed_ms l.27, unix_secs l.43,
+# sleep_ms l.52. Fixed values: start()->0 (handle is a monotonic ns reading),
+# elapsed_ms(any)->0, sleep_ms no-op, unix_secs()->0 (fixed epoch).
+# Pure Tycho: no extern declarations, no clock()/now() builtin calls.
+package time
+
+fn start() -> int:
+    return 0
+
+fn elapsed_ms(sw: int) -> int:
+    return 0
+
+fn unix_secs() -> int:
+    return 0
+
+fn sleep_ms(ms: int):
+    pass
+EOF
+cat > "$FC/fixture.ty" <<'EOF'
+package main
+import "core:time"
+
+fn main():
+    t := time.start()
+    time.sleep_ms(50)
+    e := time.elapsed_ms(t)
+    time.sleep_ms(50)
+    e2 := time.elapsed_ms(t)
+    println("e==0: " + str(e == 0))
+    println("e2==e: " + str(e2 == e))
+    println("e>=50: " + str(e >= 50))
+    println("unix==0: " + str(time.unix_secs() == 0))
+EOF
+printf 'e==0: true\ne2==e: true\ne>=50: false\nunix==0: true\n' > "$FC/stub.expected"
+printf 'e==0: false\ne2==e: false\ne>=50: true\nunix==0: false\n' > "$FC/twin.expected"
+fc_ok=1; fc_why=''
+TYCHO_CORELIB="$FC/stubcorelib" "$TYCHOC" "$FC/fixture.ty" --emit-c -o "$FC/stub/out" >"$FC/stub/log" 2>&1 || { fc_ok=0; fc_why='stub transpile'; }
+if [ "$fc_ok" = 1 ]; then
+    fc_shims=$(TYCHO_CORELIB="$FC/stubcorelib" "$TYCHOC" "$FC/fixture.ty" --print-shims 2>/dev/null | tr '\n' ' ')
+    # shellcheck disable=SC2086
+    $CC -O2 -fwrapv -std=c11 -o "$FC/stub/bin$EXE" "$FC/stub/out.c" $fc_shims -lm 2>"$FC/stub/log" || { fc_ok=0; fc_why='stub cc'; }
+fi
+if [ "$fc_ok" = 1 ]; then
+    "$FC/stub/bin$EXE" </dev/null >"$FC/stub/out.txt" 2>/dev/null || { fc_ok=0; fc_why='stub run'; }
+fi
+if [ "$fc_ok" = 1 ]; then
+    env -u TYCHO_CORELIB "$TYCHOC" "$FC/fixture.ty" --emit-c -o "$FC/twin/out" >"$FC/twin/log" 2>&1 || { fc_ok=0; fc_why='twin transpile'; }
+fi
+if [ "$fc_ok" = 1 ]; then
+    fc_shims=$(env -u TYCHO_CORELIB "$TYCHOC" "$FC/fixture.ty" --print-shims 2>/dev/null | tr '\n' ' ')
+    # shellcheck disable=SC2086
+    $CC -O2 -fwrapv -std=c11 -o "$FC/twin/bin$EXE" "$FC/twin/out.c" $fc_shims -lm 2>"$FC/twin/log" || { fc_ok=0; fc_why='twin cc'; }
+fi
+if [ "$fc_ok" = 1 ]; then
+    ( cd "$FC/twin" && "$FC/twin/bin$EXE" </dev/null >"$FC/twin/out.txt" 2>/dev/null ) || { fc_ok=0; fc_why='twin run'; }
+fi
+if [ "$fc_ok" = 1 ] && ! cmp -s "$FC/stub/out.txt" "$FC/stub.expected"; then fc_ok=0; fc_why='stub output != frozen golden'; fi
+if [ "$fc_ok" = 1 ] && ! cmp -s "$FC/twin/out.txt" "$FC/twin.expected"; then fc_ok=0; fc_why='twin output != real-clock golden'; fi
+if [ "$fc_ok" = 1 ]; then
+    echo "ok    fixed_clock_stub"; pass=$((pass + 1))
+else
+    note "fixed_clock_stub" "$fc_why"
+    [ -s "$FC/stub/log" ] && sed 's/^/      /' "$FC/stub/log"
+    [ -s "$FC/twin/log" ] && sed 's/^/      /' "$FC/twin/log"
+    [ -f "$FC/stub/out.txt" ] && ! cmp -s "$FC/stub/out.txt" "$FC/stub.expected" && diff "$FC/stub.expected" "$FC/stub/out.txt" | head | sed 's/^/      /'
+    [ -f "$FC/twin/out.txt" ] && ! cmp -s "$FC/twin/out.txt" "$FC/twin.expected" && diff "$FC/twin.expected" "$FC/twin/out.txt" | head | sed 's/^/      /'
+    fail=$((fail + 1)); fails="$fails fixed_clock_stub"
+fi
+
 # Driver behaviour, like the clobber cases above: the corpus this runner walks
 # must still be the corpus on disk.
 if corpus_census quiet; then
@@ -693,11 +779,11 @@ fi
 # is also a zero-failure run, and nothing above reddens when a whole class stops
 # being globbed. Moved here from scripts/tychoc1_check.sh 2026-09-05: that leg
 # scored the same run this file does, because TYCHOC defaults to ./tychoc1 here.
-# 8 = the standalone cases this runner adds on top of the corpus --
+# 9 = the standalone cases this runner adds on top of the corpus --
 # clobber_refused_{bare,out,shim}, clobber_emit_c, bundle_clean,
-# bundle_blames_right_file, dashname_after_ddash, corpus_census. It moves when a
-# CASE is added, never when a fixture is.
-STANDALONE=8
+# bundle_blames_right_file, dashname_after_ddash, fixed_clock_stub,
+# corpus_census. It moves when a CASE is added, never when a fixture is.
+STANDALONE=9
 cc_want=$((cc_total + STANDALONE))
 if [ "$fail" -eq 0 ] && [ "$pass" -ne "$cc_want" ]; then
     note "pass_count" "passed $pass, but the corpus is $cc_total + $STANDALONE standalone = $cc_want"
