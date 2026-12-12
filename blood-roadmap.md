@@ -49,8 +49,8 @@ Smallest verifiable steps:
   and the other entry points still hit the real filesystem under the gate.
 - [x] **Game-script sandbox.** An Urani script's named calls — its verified
   Ext table, inferrable at load — are checked against the host grant in
-  `prepare` (`vm.needs_violation` + `script.cap_of`/`host_grant`, Urani
-  `665f66b`+`17c1ae3`): default grant is every capability class except
+  `prepare` (`vm.needs_violation` + `script.cap_of`/`host_grant` on Urani
+  branch `blood-sandbox`): default grant is every capability class except
   debug, which `r_debug_lines` grants; PRINT counts as `log`. No per-call
   dispatch check is needed: verify bounds SYSCALL immediates to the Ext
   table, bind bounds the table to the engine's, and the needs check bounds
