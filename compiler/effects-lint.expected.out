@@ -1,3 +1,4 @@
 efflint/badclock/main.ty:4: error: undeclared effect 'clock' (clock) is not declared in this package's NEEDS
 efflint/nodecl/main.ty:3: error: undeclared effect 'fs' (read_file) is not declared in this package's NEEDS
+efflint/badgpu/main.ty:5: error: undeclared effect 'gpu' (gfxgpu_ping) is not declared in this package's NEEDS
 efflint/multi/app/../lib/lib.ty:3: error: undeclared effect 'fs' (read_file) is not declared in this package's NEEDS

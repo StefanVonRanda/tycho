@@ -797,15 +797,23 @@ echo "leg15 conc + pkg rules by MESSAGE: refused=$n15r/57 disagree=$n15d accepte
 # use site for the closed prefix map in driver.ty (fs/clock/net/os/gpu). The
 # fixture carries one site of each shape that must be seen -- a bare fs
 # builtin, a bare clock builtin, a qualified time.* call, a qualified gpu.*
-# call and the vgpu_* shim name that call reaches, and platform.ticks_ns over
-# its platformx_ticks_ns shim -- and the capability-free
-# twin must print nothing. Paths are $T-relative so the golden is stable.
-mkdir -p "$T/eff/app" "$T/eff/gpu" "$T/eff/platform" "$T/eff/none"
+# call and the vgpu_* shim name that call reaches, a qualified gfxgpu.* call
+# (corelib's real GPU package) and its gfxgpu_* shim name, and
+# platform.ticks_ns over its platformx_ticks_ns shim -- and the
+# capability-free twin must print nothing. Paths are $T-relative so the
+# golden is stable.
+mkdir -p "$T/eff/app" "$T/eff/gpu" "$T/eff/gfxgpu" "$T/eff/platform" "$T/eff/none"
 cat > "$T/eff/gpu/gpu.ty" <<'EOF'
 package gpu
 extern "x" fn vgpu_ping(v: int) -> int
 fn ping(v: int) -> int:
     return vgpu_ping(v)
+EOF
+cat > "$T/eff/gfxgpu/gfxgpu.ty" <<'EOF'
+package gfxgpu
+extern "x" fn gfxgpu_ping(v: int) -> int
+fn ping(v: int) -> int:
+    return gfxgpu_ping(v)
 EOF
 cat > "$T/eff/platform/platform.ty" <<'EOF'
 package platform
@@ -817,12 +825,13 @@ cat > "$T/eff/app/main.ty" <<'EOF'
 package main
 import "core:time"
 import "../gpu"
+import "../gfxgpu"
 import "../platform"
 fn main():
     b := read_file("x.txt")
     n := clock()
     t := time.start()
-    print(str(len(b) + n + time.elapsed_ms(t) + gpu.ping(1) + platform.ticks_ns()))
+    print(str(len(b) + n + time.elapsed_ms(t) + gpu.ping(1) + gfxgpu.ping(1) + platform.ticks_ns()))
 EOF
 cat > "$T/eff/none/main.ty" <<'EOF'
 package main
@@ -847,7 +856,7 @@ echo "leg16 effect census: fixture matches $EGOLDEN, capability-free program pri
 # each package's sites against its `const NEEDS = "..."` declaration (no
 # declaration = default-deny). Each refusal is paired with an accepting twin;
 # exit codes are asserted, and the error text is golden-checked.
-mkdir -p "$T/efflint/okfs" "$T/efflint/badclock" "$T/efflint/nodecl" "$T/efflint/okall" "$T/efflint/none" "$T/efflint/multi/app" "$T/efflint/multi/lib"
+mkdir -p "$T/efflint/okfs" "$T/efflint/badclock" "$T/efflint/nodecl" "$T/efflint/badgpu" "$T/efflint/okgpu" "$T/efflint/okall" "$T/efflint/none" "$T/efflint/multi/app" "$T/efflint/multi/lib"
 cat > "$T/efflint/okfs/main.ty" <<'EOF'
 package main
 const NEEDS = "fs"
@@ -867,6 +876,20 @@ package main
 fn main():
     b := read_file("x.txt")
     print(str(len(b)))
+EOF
+cat > "$T/efflint/badgpu/main.ty" <<'EOF'
+package main
+const NEEDS = "fs"
+extern "x" fn gfxgpu_ping(v: int) -> int
+fn main():
+    print(str(gfxgpu_ping(1)))
+EOF
+cat > "$T/efflint/okgpu/main.ty" <<'EOF'
+package main
+const NEEDS = "gpu"
+extern "x" fn gfxgpu_ping(v: int) -> int
+fn main():
+    print(str(gfxgpu_ping(1)))
 EOF
 cat > "$T/efflint/okall/main.ty" <<'EOF'
 package main
@@ -901,6 +924,8 @@ lint_bad() { o17=$("$TYCHOC1" "$1" --effect-lint 2>&1); c17=$?; if [ $c17 -eq 0 
 lint_ok "$T/efflint/okfs/main.ty" declares-fs-uses-fs
 lint_bad "$T/efflint/badclock/main.ty" declares-fs-uses-clock
 lint_bad "$T/efflint/nodecl/main.ty" no-declaration-uses-fs
+lint_bad "$T/efflint/badgpu/main.ty" declares-fs-uses-gfxgpu-shim
+lint_ok "$T/efflint/okgpu/main.ty" declares-gpu-uses-gfxgpu-shim
 lint_ok "$T/efflint/okall/main.ty" declares-all-uses-all
 lint_ok "$T/efflint/none/main.ty" capability-free-undeclared
 lint_bad "$T/efflint/multi/app/main.ty" per-package-lib-undeclared
