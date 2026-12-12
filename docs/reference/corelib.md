@@ -142,7 +142,12 @@ expression-bodied; pass a named function where you need a multi-line body.
   (LF/CRLF, `Some("")` for an empty line), `read_int` (optional sign plus at
   least one digit; advances only on success), `rest`, `remaining`, `pos`, `eof`.
   `Writer` accumulates text: `new_writer`, `write`, `write_byte`, `write_line`,
-  `text`, `reset`. This is a string buffer, not an fd-buffering layer.
+  `text`, `reset`. `Cursor` is a checked byte cursor for untrusted readers:
+  `new_cursor(b)`; `take(c, n)` (exactly `n` bytes), `byte(c)` and
+  `words(c, n)` (`n` f32 words) return `Option` — `Some` only when the
+  remaining bytes prove the read, and a failed read never advances;
+  `cur_remaining`, `cur_pos` and `cur_eof` report position. This is a string
+  buffer, not an fd-buffering layer.
 - **`filepath`** — the host's lexical paths, for paths that come from or go to
   the OS: Windows rules on Windows, `core:path`'s elsewhere. `is_abs`, `volume`,
   `split_volume`, `clean`, `join`, `base`, `dir`, `ext` and `stem`. Their
