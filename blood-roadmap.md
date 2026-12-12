@@ -47,9 +47,16 @@ Smallest verifiable steps:
   read/write in the builtins and the `core:io` shim to one in-memory table.
   Not covered (3b): append, stat, list, remove, make_dir, read_at, rename
   and the other entry points still hit the real filesystem under the gate.
-- [ ] **Game-script sandbox.** An Urani script's declared `needs` is checked
-  at bytecode load and at VM dispatch: the script may only name capabilities
-  the host granted. This replaces the memory-budget-only sandbox with both.
+- [x] **Game-script sandbox.** An Urani script's named calls — its verified
+  Ext table, inferrable at load — are checked against the host grant in
+  `prepare` (`vm.needs_violation` + `script.cap_of`/`host_grant`, Urani
+  `665f66b`+`17c1ae3`): default grant is every capability class except
+  debug, which `r_debug_lines` grants; PRINT counts as `log`. No per-call
+  dispatch check is needed: verify bounds SYSCALL immediates to the Ext
+  table, bind bounds the table to the engine's, and the needs check bounds
+  it to the grant, so dispatch can only reach granted calls. The prior
+  sandbox was verify + binding + a 10M instruction budget (the memory
+  budget was never set outside vmcheck); the grant check joins it.
 
 Deliberately refused: general algebraic effects with handlers as a language
 feature. Algebraic effect inference (row polymorphism, resumable handlers) is
