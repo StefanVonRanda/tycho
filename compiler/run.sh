@@ -73,6 +73,7 @@ GOLDEN=compiler/census.expected.out
 RGOLDEN=compiler/rcensus.expected.out
 TGOLDEN=compiler/tcensus.expected.out
 EGOLDEN=compiler/effects.expected.out
+LGOLDEN=compiler/effects-lint.expected.out
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 rc=0
@@ -841,6 +842,77 @@ none_out=$("$TYCHOC1" "$T/eff/none/main.ty" --effect-census 2>/dev/null)
 [ -z "$none_out" ] || { echo "  EFFECT-NONE-NONEMPTY :: $none_out"; l16=1; }
 echo "leg16 effect census: fixture matches $EGOLDEN, capability-free program prints nothing: $( [ $l16 = 0 ] && echo ok || echo FAILED )"
 [ "$l16" = 0 ] || { echo "parse-check: the effect census moved"; rc=1; }
+
+# [17] -- THE EFFECT LINT (blood-roadmap item 1, step 2). --effect-lint checks
+# each package's sites against its `const NEEDS = "..."` declaration (no
+# declaration = default-deny). Each refusal is paired with an accepting twin;
+# exit codes are asserted, and the error text is golden-checked.
+mkdir -p "$T/efflint/okfs" "$T/efflint/badclock" "$T/efflint/nodecl" "$T/efflint/okall" "$T/efflint/none" "$T/efflint/multi/app" "$T/efflint/multi/lib"
+cat > "$T/efflint/okfs/main.ty" <<'EOF'
+package main
+const NEEDS = "fs"
+fn main():
+    b := read_file("x.txt")
+    print(str(len(b)))
+EOF
+cat > "$T/efflint/badclock/main.ty" <<'EOF'
+package main
+const NEEDS = "fs"
+fn main():
+    n := clock()
+    print(str(n))
+EOF
+cat > "$T/efflint/nodecl/main.ty" <<'EOF'
+package main
+fn main():
+    b := read_file("x.txt")
+    print(str(len(b)))
+EOF
+cat > "$T/efflint/okall/main.ty" <<'EOF'
+package main
+const NEEDS = "fs clock gpu"
+extern "x" fn vgpu_ping(v: int) -> int
+fn main():
+    b := read_file("x.txt")
+    n := clock() + vgpu_ping(1)
+    print(str(len(b) + n))
+EOF
+cat > "$T/efflint/none/main.ty" <<'EOF'
+package main
+fn main():
+    print(str(1 + len("hi")))
+EOF
+cat > "$T/efflint/multi/app/main.ty" <<'EOF'
+package main
+const NEEDS = "fs"
+import "../lib"
+fn main():
+    b := read_file("x.txt")
+    print(str(len(b) + lib.touch()))
+EOF
+cat > "$T/efflint/multi/lib/lib.ty" <<'EOF'
+package lib
+fn touch() -> int:
+    return len(read_file("y.txt"))
+EOF
+l17=0; : > "$T/efflint.out"
+lint_ok() { o17=$("$TYCHOC1" "$1" --effect-lint 2>&1); c17=$?; if [ $c17 -ne 0 ] || [ -n "$o17" ]; then echo "  EFFLINT $2: exit=$c17 out=$o17"; l17=1; fi; }
+lint_bad() { o17=$("$TYCHOC1" "$1" --effect-lint 2>&1); c17=$?; if [ $c17 -eq 0 ]; then echo "  EFFLINT $2: exit=0, want an undeclared-effect error"; l17=1; else echo "$o17" | sed "s|$T/||g" >> "$T/efflint.out"; fi; }
+lint_ok "$T/efflint/okfs/main.ty" declares-fs-uses-fs
+lint_bad "$T/efflint/badclock/main.ty" declares-fs-uses-clock
+lint_bad "$T/efflint/nodecl/main.ty" no-declaration-uses-fs
+lint_ok "$T/efflint/okall/main.ty" declares-all-uses-all
+lint_ok "$T/efflint/none/main.ty" capability-free-undeclared
+lint_bad "$T/efflint/multi/app/main.ty" per-package-lib-undeclared
+if [ -n "$RECORD" ]; then
+    cp "$T/efflint.out" "$LGOLDEN"; echo "parse-check: recorded $LGOLDEN"
+elif ! cmp -s "$T/efflint.out" "$LGOLDEN"; then
+    echo "parse-check: the EFFECT lint verdict moved"
+    diff "$LGOLDEN" "$T/efflint.out" | head -20
+    l17=1
+fi
+echo "leg17 effect lint: declarations honoured per package, refusals golden-matched: $( [ $l17 = 0 ] && echo ok || echo FAILED )"
+[ "$l17" = 0 ] || { echo "parse-check: the effect lint moved"; rc=1; }
 
 # [5] -- the whole tree, both verdicts, split by the same site table. See the
 # header of compiler/verdict_diff.py; it is the only leg that reaches

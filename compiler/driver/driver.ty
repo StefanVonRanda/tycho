@@ -754,9 +754,11 @@ fn type_census(src_path: string, argv0: string):
         out = out + l + "\n"
     print(out)
 
-# --- --effect-census ---------------------------------------------------------
-# The capability inventory (blood-roadmap item 1, step 1): no enforcement, no
-# declaration -- it only LISTS, per use site, the capability a call reaches.
+# --- --effect-census / --effect-lint -----------------------------------------
+# The capability inventory (blood-roadmap item 1, steps 1-2). The census only
+# LISTS, per use site, the capability a call reaches; the lint checks those
+# sites against each package's declared `const NEEDS = "fs clock"` (a string
+# scalar both parsers already accept -- no grammar change, no codegen change).
 # The map is a closed prefix table, grounded in surface.lock: io.* and the
 # read_file/write_file/read_all/list_dir builtins are fs; time.* and the
 # clock/now builtins are clock; net.* is net; os.* and getenv are os; gpu.*
@@ -795,7 +797,14 @@ fn _effect_cap(q: string, n: string) -> string:
         return "gpu"
     return ""
 
-fn _eff_expr(e: ast.Expr, file: string, out: inout [string]):
+struct EffSite:
+    cap: string
+    name: string
+    file: string
+    line: int
+    dir: string
+
+fn _eff_expr(e: ast.Expr, file: string, dir: string, out: inout [EffSite]):
     match e:
         ast.Call(l, q, n, tas, args):
             cap := _effect_cap(q, n)
@@ -803,89 +812,106 @@ fn _eff_expr(e: ast.Expr, file: string, out: inout [string]):
                 name := n
                 if len(q) > 0:
                     name = q + "." + n
-                push(out, cap + " " + name + " " + file + ":" + str(l))
+                push(out, EffSite(cap, name, file, l, dir))
             for a in args:
-                _eff_expr(a, file, &out)
+                _eff_expr(a, file, dir, &out)
         ast.FStrLit(l, v, hs):
             for h in hs:
-                _eff_expr(h, file, &out)
+                _eff_expr(h, file, dir, &out)
         _:
             for k in ast.kids(e):
-                _eff_expr(k, file, &out)
+                _eff_expr(k, file, dir, &out)
     return
 
-fn _eff_block(b: [ast.Stmt], file: string, out: inout [string]):
+fn _eff_block(b: [ast.Stmt], file: string, dir: string, out: inout [EffSite]):
     for s in b:
-        _eff_stmt(s, file, &out)
+        _eff_stmt(s, file, dir, &out)
     return
 
-fn _eff_arms(arms: [ast.Arm], file: string, out: inout [string]):
+fn _eff_arms(arms: [ast.Arm], file: string, dir: string, out: inout [EffSite]):
     for a in arms:
         for c in a.ch:
-            _eff_expr(c, file, &out)
-        _eff_block(a.body, file, &out)
+            _eff_expr(c, file, dir, &out)
+        _eff_block(a.body, file, dir, &out)
     return
 
-fn _eff_stmt(s: ast.Stmt, file: string, out: inout [string]):
+fn _eff_stmt(s: ast.Stmt, file: string, dir: string, out: inout [EffSite]):
     match s:
         ast.ExprStmt(l, k):
             for e in k:
-                _eff_expr(e, file, &out)
+                _eff_expr(e, file, dir, &out)
         ast.Decl(l, n, t, r, v):
             for e in r:
-                _eff_expr(e, file, &out)
-            _eff_block(v, file, &out)
+                _eff_expr(e, file, dir, &out)
+            _eff_block(v, file, dir, &out)
         ast.MDecl(l, d, ns, r):
             for e in r:
-                _eff_expr(e, file, &out)
+                _eff_expr(e, file, dir, &out)
         ast.Assign(l, n, k):
             for e in k:
-                _eff_expr(e, file, &out)
+                _eff_expr(e, file, dir, &out)
         ast.PlaceSet(l, k):
             for e in k:
-                _eff_expr(e, file, &out)
+                _eff_expr(e, file, dir, &out)
         ast.ConstS(l, n, k):
             for e in k:
-                _eff_expr(e, file, &out)
+                _eff_expr(e, file, dir, &out)
         ast.ReturnS(l, k):
             for e in k:
-                _eff_expr(e, file, &out)
+                _eff_expr(e, file, dir, &out)
         ast.IfS(l, arms, e):
             for arm in arms:
                 for c in arm.cond:
-                    _eff_expr(c, file, &out)
-                _eff_block(arm.body, file, &out)
-            _eff_block(e, file, &out)
+                    _eff_expr(c, file, dir, &out)
+                _eff_block(arm.body, file, dir, &out)
+            _eff_block(e, file, dir, &out)
         ast.WhileS(l, c, b):
             for e2 in c:
-                _eff_expr(e2, file, &out)
-            _eff_block(b, file, &out)
+                _eff_expr(e2, file, dir, &out)
+            _eff_block(b, file, dir, &out)
         ast.For3(l, ip, c, b):
-            _eff_block(ip, file, &out)
+            _eff_block(ip, file, dir, &out)
             for e3 in c:
-                _eff_expr(e3, file, &out)
-            _eff_block(b, file, &out)
+                _eff_expr(e3, file, dir, &out)
+            _eff_block(b, file, dir, &out)
         ast.ForIn(l, n, c, b, z):
             for e4 in c:
-                _eff_expr(e4, file, &out)
-            _eff_block(b, file, &out)
+                _eff_expr(e4, file, dir, &out)
+            _eff_block(b, file, dir, &out)
         ast.ForRange(l, n, c, b):
-            _eff_block(b, file, &out)
+            _eff_block(b, file, dir, &out)
         ast.ParallelS(l, w, b):
             for e5 in w:
-                _eff_expr(e5, file, &out)
-            _eff_block(b, file, &out)
+                _eff_expr(e5, file, dir, &out)
+            _eff_block(b, file, dir, &out)
         ast.MatchS(l, c, arms):
             for e6 in c:
-                _eff_expr(e6, file, &out)
-            _eff_arms(arms, file, &out)
+                _eff_expr(e6, file, dir, &out)
+            _eff_arms(arms, file, dir, &out)
         ast.SelectS(l, arms):
-            _eff_arms(arms, file, &out)
+            _eff_arms(arms, file, dir, &out)
         ast.DeleteS(l, k):
             for e7 in k:
-                _eff_expr(e7, file, &out)
+                _eff_expr(e7, file, dir, &out)
         _: pass
     return
+
+fn _effect_sites(p: types.Program) -> [EffSite]:
+    sites := []EffSite
+    for f in p.files:
+        if types.under_corelib(p.root, f.dir):
+            continue
+        for fd in f.unit.fns:
+            _eff_block(fd.body, f.path, f.dir, &sites)
+        for sd in f.unit.structs:
+            for fld in sd.fields:
+                for e in fld.dflt:
+                    _eff_expr(e, f.path, f.dir, &sites)
+        for c in f.unit.consts:
+            _eff_expr(c.value, f.path, f.dir, &sites)
+        for sb in f.unit.subscripts:
+            _eff_expr(sb.place, f.path, f.dir, &sites)
+    return sites
 
 fn effect_census(src_path: string, argv0: string):
     p := types.Program([]types.File, "", "", "", "")
@@ -897,23 +923,12 @@ fn effect_census(src_path: string, argv0: string):
             out = out + e + "\n"
         eprint(out)
         exit(1)
-    sites := []string
-    for f in p.files:
-        if types.under_corelib(p.root, f.dir):
-            continue
-        for fd in f.unit.fns:
-            _eff_block(fd.body, f.path, &sites)
-        for sd in f.unit.structs:
-            for fld in sd.fields:
-                for e in fld.dflt:
-                    _eff_expr(e, f.path, &sites)
-        for c in f.unit.consts:
-            _eff_expr(c.value, f.path, &sites)
-        for sb in f.unit.subscripts:
-            _eff_expr(sb.place, f.path, &sites)
-    sites = sort.asc(sites)
+    lines := []string
+    for s in _effect_sites(p):
+        push(lines, s.cap + " " + s.name + " " + s.file + ":" + str(s.line))
+    lines = sort.asc(lines)
     counts := []string: int
-    for s in sites:
+    for s in lines:
         cap, _ := strings.split_once(s, " ")
         counts[cap] = counts.get(cap, 0) + 1
     caps := keys(counts)
@@ -921,9 +936,49 @@ fn effect_census(src_path: string, argv0: string):
     out2 := ""
     for c in caps:
         out2 = out2 + c + " " + str(counts[c]) + "\n"
-    for s in sites:
+    for s in lines:
         out2 = out2 + s + "\n"
     print(out2)
+
+# A package with no NEEDS declaration may use no capability at all; a declared
+# capability that goes unused is not an error in v1.
+fn effect_lint(src_path: string, argv0: string):
+    p := types.Program([]types.File, "", "", "", "")
+    types.load_into(src_path, argv0, &p)
+    rs := types.resolve(p)
+    if len(rs.errs) > 0:
+        out := ""
+        for e in rs.errs:
+            out = out + e + "\n"
+        eprint(out)
+        exit(1)
+    declared := []string: [string: bool]
+    for f in p.files:
+        if types.under_corelib(p.root, f.dir):
+            continue
+        for c in f.unit.consts:
+            if c.name != "NEEDS":
+                continue
+            match c.value:
+                ast.StrLit(_, v):
+                    if not (f.dir in declared):
+                        declared[f.dir] = []string: bool
+                    for w in strings.fields(v):
+                        declared[f.dir][w] = true
+                _: pass
+    errs := []string
+    for s in _effect_sites(p):
+        caps := declared.get(s.dir, []string: bool)
+        if not (s.cap in caps):
+            push(errs, s.file + ":" + str(s.line) + ": error: undeclared effect '" + s.cap + "' (" + s.name + ") is not declared in this package's NEEDS")
+    if len(errs) > 0:
+        errs = sort.asc(errs)
+        out := ""
+        for e in errs:
+            out = out + e + "\n"
+        eprint(out)
+        exit(1)
+    return
 
 # A written type back as source text, for the --symbols index. _enc and _ty
 # both need their pass's context; this needs neither.

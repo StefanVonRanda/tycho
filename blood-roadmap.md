@@ -30,7 +30,7 @@ Smallest verifiable steps:
 - [x] **Effect inventory.** A compiler pass that lists, for one existing
   Tycho program (the Urani engine), every capability the linked program uses,
   with file:line evidence. No enforcement yet.
-- [ ] **`needs` declaration, lint-only.** A module-level effect list declared
+- [x] **`needs` declaration, lint-only.** A module-level effect list declared
   in source; a test/lint mode reports any use of an undeclared capability as
   an error (no codegen change). Start with `fs`, `clock`, `gpu`.
 - [ ] **Handlers / substitution.** `needs` resolves against the declared
