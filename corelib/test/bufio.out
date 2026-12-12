@@ -15,3 +15,7 @@ negint=-12 rest=[x]
 writer=[aBc
 ]
 reset=[]
+take2 len=2 pos=2 rem=3
+take9 ok=false pos=2
+byte=108 eof=false
+past=108 eof=false

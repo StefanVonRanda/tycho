@@ -93,6 +93,49 @@ fn read_int(r: inout Reader) -> Option(int):
 fn rest(r: Reader) -> string:
     return r.s[r.pos:len(r.s)]
 
+# A checked cursor over bytes for untrusted data (pack and mesh readers):
+# every read proves its length against what remains before it touches a
+# byte, so callers write `take(n)` instead of checking `pos + n <= len`
+# themselves. A failed read never advances the cursor.
+struct Cursor:
+    b: bytes
+    at: int
+
+fn new_cursor(b: bytes) -> Cursor:
+    return Cursor(b, 0)
+
+fn cur_remaining(c: Cursor) -> int:
+    return len(c.b) - c.at
+
+fn cur_eof(c: Cursor) -> bool:
+    return c.at >= len(c.b)
+
+fn cur_pos(c: Cursor) -> int:
+    return c.at
+
+# Exactly n bytes, only when n remain: the proof is the cursor's own length.
+fn take(c: inout Cursor, n: int) -> Option(bytes):
+    if n < 0 or c.at + n > len(c.b):
+        return None
+    out := c.b[c.at:c.at + n]
+    c.at = c.at + n
+    return Some(out)
+
+fn byte(c: inout Cursor) -> Option(int):
+    if c.at >= len(c.b):
+        return None
+    v := c.b[c.at]
+    c.at += 1
+    return Some(v)
+
+# n little-endian u32 words as f32s, only when 4n bytes remain.
+fn words(c: inout Cursor, n: int) -> Option([f32]):
+    if n < 0 or c.at + 4 * n > len(c.b):
+        return None
+    out := from_bytes$([f32])(c.b[c.at:c.at + 4 * n])
+    c.at = c.at + 4 * n
+    return Some(out)
+
 fn write(w: inout Writer, s: string):
     w.s = w.s + s
 

@@ -53,3 +53,17 @@ fn main():
     println("writer=[" + bufio.text(w) + "]")
     bufio.reset(&w)
     println("reset=[" + bufio.text(w) + "]")
+
+    c := bufio.new_cursor(to_bytes("hello"))
+    t1 := bufio.take(&c, 2)
+    ln := -1
+    match t1:
+        Some(b): ln = len(b)
+        None: ln = -2
+    println("take2 len=" + str(ln) + " pos=" + str(bufio.cur_pos(c)) + " rem=" + str(bufio.cur_remaining(c)))
+    t2 := bufio.take(&c, 9)
+    println("take9 ok=" + str(t2 is Some) + " pos=" + str(bufio.cur_pos(c)))
+    cb := bufio.byte(&c)
+    println("byte=" + showb(cb) + " eof=" + str(bufio.cur_eof(c)))
+    bp := bufio.byte(&c)
+    println("past=" + showb(bp) + " eof=" + str(bufio.cur_eof(c)))
