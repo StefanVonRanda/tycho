@@ -27,7 +27,7 @@ compile time. Tycho/Urani is ambient capability by convention everywhere —
 
 Smallest verifiable steps:
 
-- [ ] **Effect inventory.** A compiler pass that lists, for one existing
+- [x] **Effect inventory.** A compiler pass that lists, for one existing
   Tycho program (the Urani engine), every capability the linked program uses,
   with file:line evidence. No enforcement yet.
 - [ ] **`needs` declaration, lint-only.** A module-level effect list declared

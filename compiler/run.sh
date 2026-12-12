@@ -72,6 +72,7 @@ TSV=compiler/reject_class.tsv
 GOLDEN=compiler/census.expected.out
 RGOLDEN=compiler/rcensus.expected.out
 TGOLDEN=compiler/tcensus.expected.out
+EGOLDEN=compiler/effects.expected.out
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 rc=0
@@ -789,6 +790,49 @@ done
 echo "leg15 conc + pkg rules by MESSAGE: refused=$n15r/57 disagree=$n15d accepted=$n15a/49"
 [ "$n15r" = 57 ] && [ "$n15a" = 49 ] || { echo "parse-check: leg15 corpus moved -- update the literals"; l15=1; }   # +3 accepted: the three 274/277 scale pkg mains (2026-12-06); +1 refused: tests/reject/pkg/dym_unreachable; +1 accepted: tests/pkg/struct_defaults (2026-11-27)
 [ "$l15" = 0 ] || { echo "parse-check: a concurrency or match-arm rule moved"; rc=1; }
+
+# [16] -- THE EFFECT CENSUS (blood-roadmap item 1, step 1). An inventory, not
+# a verdict: --effect-census lists per-capability counts and one file:line per
+# use site for the closed prefix map in driver.ty (fs/clock/net/os/gpu). The
+# fixture carries one site of each shape that must be seen -- a bare fs
+# builtin, a bare clock builtin, a qualified time.* call, a qualified gpu.*
+# call and the vgpu_* shim name that call reaches -- and the capability-free
+# twin must print nothing. Paths are $T-relative so the golden is stable.
+mkdir -p "$T/eff/app" "$T/eff/gpu" "$T/eff/none"
+cat > "$T/eff/gpu/gpu.ty" <<'EOF'
+package gpu
+extern "x" fn vgpu_ping(v: int) -> int
+fn ping(v: int) -> int:
+    return vgpu_ping(v)
+EOF
+cat > "$T/eff/app/main.ty" <<'EOF'
+package main
+import "core:time"
+import "../gpu"
+fn main():
+    b := read_file("x.txt")
+    n := clock()
+    t := time.start()
+    print(str(len(b) + n + time.elapsed_ms(t) + gpu.ping(1)))
+EOF
+cat > "$T/eff/none/main.ty" <<'EOF'
+package main
+fn main():
+    print(str(1 + len("hi")))
+EOF
+"$TYCHOC1" "$T/eff/app/main.ty" --effect-census 2>/dev/null | sed "s|$T/||g" > "$T/effects.out"
+l16=0
+if [ -n "$RECORD" ]; then
+    cp "$T/effects.out" "$EGOLDEN"; echo "parse-check: recorded $EGOLDEN"
+elif ! cmp -s "$T/effects.out" "$EGOLDEN"; then
+    echo "parse-check: the EFFECT census moved -- a capability site was gained, lost or reclassified"
+    diff "$EGOLDEN" "$T/effects.out" | head -20
+    l16=1
+fi
+none_out=$("$TYCHOC1" "$T/eff/none/main.ty" --effect-census 2>/dev/null)
+[ -z "$none_out" ] || { echo "  EFFECT-NONE-NONEMPTY :: $none_out"; l16=1; }
+echo "leg16 effect census: fixture matches $EGOLDEN, capability-free program prints nothing: $( [ $l16 = 0 ] && echo ok || echo FAILED )"
+[ "$l16" = 0 ] || { echo "parse-check: the effect census moved"; rc=1; }
 
 # [5] -- the whole tree, both verdicts, split by the same site table. See the
 # header of compiler/verdict_diff.py; it is the only leg that reaches

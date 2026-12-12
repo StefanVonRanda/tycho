@@ -129,6 +129,8 @@ fn main():
             mode = "typecheck"
         elif a == "--type-census":
             mode = "tcensus"
+        elif a == "--effect-census":
+            mode = "effcensus"
         elif a == "--bundle":
             mode = "bundle"
         elif a == "--print-shims":
@@ -259,6 +261,9 @@ fn main():
         return
     if mode == "tcensus":
         driver.type_census(src, av[0])
+        return
+    if mode == "effcensus":
+        driver.effect_census(src, av[0])
         return
     if mode == "lspsym":
         driver.emit_symbols(src, av[0])

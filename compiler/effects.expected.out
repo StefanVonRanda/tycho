@@ -1,0 +1,9 @@
+clock 3
+fs 1
+gpu 2
+clock clock eff/app/main.ty:6
+clock time.elapsed_ms eff/app/main.ty:8
+clock time.start eff/app/main.ty:7
+fs read_file eff/app/main.ty:5
+gpu gpu.ping eff/app/main.ty:8
+gpu vgpu_ping eff/app/../gpu/gpu.ty:4

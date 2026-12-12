@@ -754,6 +754,172 @@ fn type_census(src_path: string, argv0: string):
         out = out + l + "\n"
     print(out)
 
+# --- --effect-census ---------------------------------------------------------
+# The capability inventory (blood-roadmap item 1, step 1): no enforcement, no
+# declaration -- it only LISTS, per use site, the capability a call reaches.
+# The map is a closed prefix table, grounded in surface.lock: io.* and the
+# read_file/write_file/read_all/list_dir builtins are fs; time.* and the
+# clock/now builtins are clock; net.* is net; os.* and getenv are os; gpu.*
+# and the vgpu_* shim names the gpu package wraps are gpu. Corelib's own
+# files are not inventoried: their internal uses are the library's, and the
+# sites that matter are the program's. Method-style (UFCS) calls and
+# capability functions taken as VALUES are not seen -- an AST Call carries a
+# package qualifier, a method call does not, and guessing its package from
+# the receiver's type is the type checker's job, not this pass's.
+
+fn _effect_cap(q: string, n: string) -> string:
+    if q == "io":
+        return "fs"
+    if q == "time":
+        return "clock"
+    if q == "net":
+        return "net"
+    if q == "os":
+        return "os"
+    if q == "gpu":
+        return "gpu"
+    if len(q) > 0:
+        return ""
+    if n == "read_file" or n == "write_file" or n == "read_all" or n == "list_dir":
+        return "fs"
+    if n == "clock" or n == "now":
+        return "clock"
+    if n == "getenv":
+        return "os"
+    if strings.starts_with(n, "vgpu_"):
+        return "gpu"
+    return ""
+
+fn _eff_expr(e: ast.Expr, file: string, out: inout [string]):
+    match e:
+        ast.Call(l, q, n, tas, args):
+            cap := _effect_cap(q, n)
+            if len(cap) > 0:
+                name := n
+                if len(q) > 0:
+                    name = q + "." + n
+                push(out, cap + " " + name + " " + file + ":" + str(l))
+            for a in args:
+                _eff_expr(a, file, &out)
+        ast.FStrLit(l, v, hs):
+            for h in hs:
+                _eff_expr(h, file, &out)
+        _:
+            for k in ast.kids(e):
+                _eff_expr(k, file, &out)
+    return
+
+fn _eff_block(b: [ast.Stmt], file: string, out: inout [string]):
+    for s in b:
+        _eff_stmt(s, file, &out)
+    return
+
+fn _eff_arms(arms: [ast.Arm], file: string, out: inout [string]):
+    for a in arms:
+        for c in a.ch:
+            _eff_expr(c, file, &out)
+        _eff_block(a.body, file, &out)
+    return
+
+fn _eff_stmt(s: ast.Stmt, file: string, out: inout [string]):
+    match s:
+        ast.ExprStmt(l, k):
+            for e in k:
+                _eff_expr(e, file, &out)
+        ast.Decl(l, n, t, r, v):
+            for e in r:
+                _eff_expr(e, file, &out)
+            _eff_block(v, file, &out)
+        ast.MDecl(l, d, ns, r):
+            for e in r:
+                _eff_expr(e, file, &out)
+        ast.Assign(l, n, k):
+            for e in k:
+                _eff_expr(e, file, &out)
+        ast.PlaceSet(l, k):
+            for e in k:
+                _eff_expr(e, file, &out)
+        ast.ConstS(l, n, k):
+            for e in k:
+                _eff_expr(e, file, &out)
+        ast.ReturnS(l, k):
+            for e in k:
+                _eff_expr(e, file, &out)
+        ast.IfS(l, arms, e):
+            for arm in arms:
+                for c in arm.cond:
+                    _eff_expr(c, file, &out)
+                _eff_block(arm.body, file, &out)
+            _eff_block(e, file, &out)
+        ast.WhileS(l, c, b):
+            for e2 in c:
+                _eff_expr(e2, file, &out)
+            _eff_block(b, file, &out)
+        ast.For3(l, ip, c, b):
+            _eff_block(ip, file, &out)
+            for e3 in c:
+                _eff_expr(e3, file, &out)
+            _eff_block(b, file, &out)
+        ast.ForIn(l, n, c, b, z):
+            for e4 in c:
+                _eff_expr(e4, file, &out)
+            _eff_block(b, file, &out)
+        ast.ForRange(l, n, c, b):
+            _eff_block(b, file, &out)
+        ast.ParallelS(l, w, b):
+            for e5 in w:
+                _eff_expr(e5, file, &out)
+            _eff_block(b, file, &out)
+        ast.MatchS(l, c, arms):
+            for e6 in c:
+                _eff_expr(e6, file, &out)
+            _eff_arms(arms, file, &out)
+        ast.SelectS(l, arms):
+            _eff_arms(arms, file, &out)
+        ast.DeleteS(l, k):
+            for e7 in k:
+                _eff_expr(e7, file, &out)
+        _: pass
+    return
+
+fn effect_census(src_path: string, argv0: string):
+    p := types.Program([]types.File, "", "", "", "")
+    types.load_into(src_path, argv0, &p)
+    rs := types.resolve(p)
+    if len(rs.errs) > 0:
+        out := ""
+        for e in rs.errs:
+            out = out + e + "\n"
+        eprint(out)
+        exit(1)
+    sites := []string
+    for f in p.files:
+        if types.under_corelib(p.root, f.dir):
+            continue
+        for fd in f.unit.fns:
+            _eff_block(fd.body, f.path, &sites)
+        for sd in f.unit.structs:
+            for fld in sd.fields:
+                for e in fld.dflt:
+                    _eff_expr(e, f.path, &sites)
+        for c in f.unit.consts:
+            _eff_expr(c.value, f.path, &sites)
+        for sb in f.unit.subscripts:
+            _eff_expr(sb.place, f.path, &sites)
+    sites = sort.asc(sites)
+    counts := []string: int
+    for s in sites:
+        cap, _ := strings.split_once(s, " ")
+        counts[cap] = counts.get(cap, 0) + 1
+    caps := keys(counts)
+    caps = sort.asc(caps)
+    out2 := ""
+    for c in caps:
+        out2 = out2 + c + " " + str(counts[c]) + "\n"
+    for s in sites:
+        out2 = out2 + s + "\n"
+    print(out2)
+
 # A written type back as source text, for the --symbols index. _enc and _ty
 # both need their pass's context; this needs neither.
 # `pk` is the package name ("cli") and `own` the type names that package
