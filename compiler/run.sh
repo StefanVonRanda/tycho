@@ -796,24 +796,32 @@ echo "leg15 conc + pkg rules by MESSAGE: refused=$n15r/57 disagree=$n15d accepte
 # use site for the closed prefix map in driver.ty (fs/clock/net/os/gpu). The
 # fixture carries one site of each shape that must be seen -- a bare fs
 # builtin, a bare clock builtin, a qualified time.* call, a qualified gpu.*
-# call and the vgpu_* shim name that call reaches -- and the capability-free
+# call and the vgpu_* shim name that call reaches, and platform.ticks_ns over
+# its platformx_ticks_ns shim -- and the capability-free
 # twin must print nothing. Paths are $T-relative so the golden is stable.
-mkdir -p "$T/eff/app" "$T/eff/gpu" "$T/eff/none"
+mkdir -p "$T/eff/app" "$T/eff/gpu" "$T/eff/platform" "$T/eff/none"
 cat > "$T/eff/gpu/gpu.ty" <<'EOF'
 package gpu
 extern "x" fn vgpu_ping(v: int) -> int
 fn ping(v: int) -> int:
     return vgpu_ping(v)
 EOF
+cat > "$T/eff/platform/platform.ty" <<'EOF'
+package platform
+extern "x" fn platformx_ticks_ns() -> int
+fn ticks_ns() -> int:
+    return platformx_ticks_ns()
+EOF
 cat > "$T/eff/app/main.ty" <<'EOF'
 package main
 import "core:time"
 import "../gpu"
+import "../platform"
 fn main():
     b := read_file("x.txt")
     n := clock()
     t := time.start()
-    print(str(len(b) + n + time.elapsed_ms(t) + gpu.ping(1)))
+    print(str(len(b) + n + time.elapsed_ms(t) + gpu.ping(1) + platform.ticks_ns()))
 EOF
 cat > "$T/eff/none/main.ty" <<'EOF'
 package main

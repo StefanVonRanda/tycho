@@ -760,7 +760,8 @@ fn type_census(src_path: string, argv0: string):
 # The map is a closed prefix table, grounded in surface.lock: io.* and the
 # read_file/write_file/read_all/list_dir builtins are fs; time.* and the
 # clock/now builtins are clock; net.* is net; os.* and getenv are os; gpu.*
-# and the vgpu_* shim names the gpu package wraps are gpu. Corelib's own
+# and the vgpu_* shim names the gpu package wraps are gpu; platform.ticks_ns
+# and the platformx_ticks_ns shim it wraps are clock. Corelib's own
 # files are not inventoried: their internal uses are the library's, and the
 # sites that matter are the program's. Method-style (UFCS) calls and
 # capability functions taken as VALUES are not seen -- an AST Call carries a
@@ -778,11 +779,15 @@ fn _effect_cap(q: string, n: string) -> string:
         return "os"
     if q == "gpu":
         return "gpu"
+    if q == "platform" and n == "ticks_ns":
+        return "clock"
     if len(q) > 0:
         return ""
     if n == "read_file" or n == "write_file" or n == "read_all" or n == "list_dir":
         return "fs"
     if n == "clock" or n == "now":
+        return "clock"
+    if n == "platformx_ticks_ns":
         return "clock"
     if n == "getenv":
         return "os"
