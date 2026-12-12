@@ -5,9 +5,9 @@
 # Ordering functions carry `where comparable(T)` (int/char/float/string, sized numerics),
 # arithmetic ones `where numeric(T)` (int/float), formatting `where has_str(T)`.
 # Value semantics: functions that "modify" (sort/reverse/...) return a NEW array;
-# the input is never mutated, except the in-place `extend`, `truncate` and
-# `clear`. `min`/`max`/`sum`/`product` seed from `xs[0]`, so they require a
-# non-empty array.
+# the input is never mutated, except the in-place `extend`, `insert_at`,
+# `truncate`, `remove_at`, `drop_front` and `clear`. `min`/`max`/`sum`/`product`
+# seed from `xs[0]`, so they require a non-empty array.
 package arrays
 
 # ---- membership / search (any element type; value equality) ----
@@ -97,6 +97,30 @@ fn clear(xs: inout [$T]):                     # remove every element, in place
     for len(xs) > 0:
         pop(xs)
 
+# `remove_at` twice at the same index deletes two elements (Urani's arrays_cut).
+fn remove_at(xs: inout [$T], i: int) -> $T:    # remove + return xs[i]; aborts out of range, like indexing/pop
+    if i < 0 or i >= len(xs):
+        die("arrays.remove_at: index " + str(i) + " out of range (len " + str(len(xs)) + ")")
+    out := xs[i]
+    j := i
+    for j + 1 < len(xs):
+        xs[j] = xs[j + 1]
+        j = j + 1
+    truncate(xs, len(xs) - 1)
+    return out
+
+fn drop_front(xs: inout [$T], n: int):         # drop the first n, in place; n <= 0 unchanged; n >= len -> empty
+    if n <= 0:
+        return
+    if n >= len(xs):
+        truncate(xs, 0)
+        return
+    j := 0
+    for j + n < len(xs):
+        xs[j] = xs[j + n]
+        j = j + 1
+    truncate(xs, len(xs) - n)
+
 fn concat(a: [$T], b: [$T]) -> [$T]:          # a followed by b (new array)
     out := a
     for v in b:
@@ -110,6 +134,16 @@ fn extend(xs: inout [$T], ys: [$T]):          # append every element of ys to xs
     # reallocate every time; push's own doubling is the amortized growth.
     for v in ys:
         push(xs, v)
+
+fn insert_at(xs: inout [$T], i: int, v: $T):   # insert v at i, shifting right; i == len appends; aborts outside 0..len
+    if i < 0 or i > len(xs):
+        die("arrays.insert_at: index " + str(i) + " out of range (len " + str(len(xs)) + ")")
+    push(xs, v)
+    j := len(xs) - 1
+    for j > i:
+        xs[j] = xs[j - 1]
+        j = j - 1
+    xs[i] = v
 
 fn fill(n: int, v: $T) -> [$T]:               # n copies of v; n <= 0 -> []
     out := []$T

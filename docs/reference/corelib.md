@@ -247,8 +247,11 @@ expression-bodied; pass a named function where you need a multi-line body.
   `is_sorted`, `min`, `max` (`where comparable` — int/char/float/string and the sized numerics); `sum`, `product`
   (`where numeric` — int/float); `join(xs, sep)` (`where` the element converts to a string).
   All return a new array — value semantics, the input is never mutated — except
-  `extend(&xs, ys)` (append every element of `ys`), `truncate(&xs, n)` (keep the
-  first `n`; `n <= 0` clears, `n >= len` is a no-op) and `clear(&xs)`, which mutate
+  `extend(&xs, ys)` (append every element of `ys`), `insert_at(&xs, i, v)` (insert at `i`,
+  shifting right; `i == len` appends; aborts outside `0..len`), `truncate(&xs, n)` (keep the
+  first `n`; `n <= 0` clears, `n >= len` is a no-op), `remove_at(&xs, i) -> removed`
+  (delete element `i`, shifting left; aborts out of range), `drop_front(&xs, n)`
+  (drop the first `n`; `n <= 0` unchanged, `n >= len` clears) and `clear(&xs)`, which mutate
   `xs` **in place**. Shrink with `truncate`/`clear` rather than a `pop` loop or
   `xs = take(xs, n)`; the dropped elements are reclaimed. Use `extend` rather than
   `xs = concat(xs, ys)` in a loop, which copies `xs` every time. `min`/`max`/`sum`/

@@ -75,10 +75,11 @@ Tycho's slice semantics (value/COW) bit the Urani streamer twice this week:
 `arrays_cut` rebuild scratch arrays on every pool operation — per-frame
 allocation in the renderer's hottest loop.
 
-- [ ] **Non-copying mutator as the default.** A corelib/container audit for
+- [x] **Non-copying mutator as the default.** A corelib/container audit for
   the append/removal shapes used on frame paths (`push` into a nested
   element, remove-from-middle), replaced with `inout`-shaped operations that
   cannot alias a copy. Rule first, rewrite second.
+  (Rule: place-mutating `inout` ops are the frame-path default; array-returning ops are load-time only. Urani callsites migrate as hot-path work touches them.)
 - [ ] **Documented ownership page.** `docs/` gains one page: what a Tycho
   slice owns, what a copy costs, and the three container shapes that do not
   allocate on the hot path. The streamer and the VSM code are the worked

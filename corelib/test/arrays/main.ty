@@ -28,3 +28,51 @@ fn main():
     # floats: numeric + comparable + has_str
     fs := [1.5, 0.5, 2.5]
     println("f_sum=" + str(arrays.sum(fs)) + " f_min=" + str(arrays.min(fs)) + " f_max=" + str(arrays.max(fs)) + " f_sort=" + arrays.join(arrays.sort(fs), ","))
+    # remove_at: first/mid/last/only, repeated (two at one index = Urani arrays_cut)
+    ra := [10, 20, 30, 40, 50]
+    r_first := arrays.remove_at(&ra, 0)
+    r_mid := arrays.remove_at(&ra, 1)
+    r_last := arrays.remove_at(&ra, len(ra) - 1)
+    println("rm=" + str(r_first) + "," + str(r_mid) + "," + str(r_last) + " left=" + arrays.join(ra, ","))
+    arrays.remove_at(&ra, 0)
+    arrays.remove_at(&ra, 0)
+    println("rm_empty_len=" + str(len(ra)))
+    only := [7]
+    r_only := arrays.remove_at(&only, 0)
+    println("rm_only=" + str(r_only) + " left=" + str(len(only)))
+    words := ["a", "b", "c"]
+    r_str := arrays.remove_at(&words, 1)
+    println("rm_str=" + r_str + " left=" + arrays.join(words, ","))
+    # drop_front: 0 / negative / mid / exact-len / over-len
+    df := [1, 2, 3, 4]
+    arrays.drop_front(&df, 0)
+    arrays.drop_front(&df, 0 - 2)
+    println("df0=" + arrays.join(df, ","))
+    arrays.drop_front(&df, 2)
+    println("dfmid=" + arrays.join(df, ","))
+    arrays.drop_front(&df, 2)
+    println("dfexact_len=" + str(len(df)))
+    df2 := [9, 8]
+    arrays.drop_front(&df2, 99)
+    println("dfover_len=" + str(len(df2)))
+    # insert_at: 0 / mid / len (append)
+    ia := [2, 4]
+    arrays.insert_at(&ia, 0, 1)
+    arrays.insert_at(&ia, 2, 3)
+    arrays.insert_at(&ia, len(ia), 5)
+    println("ins=" + arrays.join(ia, ","))
+    ias := ["b"]
+    arrays.insert_at(&ias, 0, "a")
+    arrays.insert_at(&ias, len(ias), "c")
+    println("ins_str=" + arrays.join(ias, ","))
+    # nested elements + value semantics: mutating a copy must not touch the original
+    nest := [[1, 2], [3], [4, 5]]
+    arrays.remove_at(&nest, 1)
+    arrays.insert_at(&nest, 1, [9])
+    println("nest_len=" + str(len(nest)) + " nest0=" + arrays.join(nest[0], ",") + " nest1=" + arrays.join(nest[1], ",") + " nest2=" + arrays.join(nest[2], ","))
+    orig := [1, 2, 3]
+    cp := orig
+    arrays.remove_at(&cp, 0)
+    arrays.insert_at(&cp, 0, 99)
+    arrays.drop_front(&cp, 1)
+    println("orig=" + arrays.join(orig, ",") + " cp=" + arrays.join(cp, ","))
