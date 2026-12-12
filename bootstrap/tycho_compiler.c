@@ -2152,21 +2152,101 @@ char *tycho_read_all(Arena *a) {
     return r;
 }
 
+/* Test substitution (blood step 3b), env-gated and read once lazily:
+ * TYCHO_MEMFS=1 routes tycho_read_file/tycho_write_file -- and the core:io
+ * shim's whole-file read/write, via tycho_memfs_* below -- to an in-memory
+ * path->bytes table instead of the OS filesystem. Flat namespace: any path
+ * is a key, there are no directories, nothing persists. Default off.
+ * TYCHO_FIXED_CLOCK_NS=<int64>: tycho_clock returns it verbatim, tycho_now
+ * returns it / 10^9. Internal runtime timers call clock_gettime directly,
+ * never these builtins, so fixing them cannot stall runtime logic. */
+typedef struct TyMemfsEnt { char *path; unsigned char *data; tycho_int len; struct TyMemfsEnt *next; } TyMemfsEnt;
+static TyMemfsEnt *ty_memfs_head = NULL;
+static pthread_mutex_t ty_memfs_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t ty_memfs_once = PTHREAD_ONCE_INIT;
+static int ty_memfs_on = 0;
+static void ty_memfs_init(void) { const char *e = getenv("TYCHO_MEMFS"); ty_memfs_on = (e && *e && strcmp(e, "0") != 0); }
+int tycho_memfs_enabled(void) { pthread_once(&ty_memfs_once, ty_memfs_init); return ty_memfs_on; }
+int tycho_memfs_get(const char *path, unsigned char **out, tycho_int *len) {
+    *out = NULL; *len = 0;
+    pthread_mutex_lock(&ty_memfs_mu);
+    for (TyMemfsEnt *e = ty_memfs_head; e; e = e->next) {
+        if (strcmp(e->path, path) == 0) {
+            unsigned char *copy = (unsigned char *)malloc(e->len > 0 ? (size_t)e->len : 1);
+            if (!copy) { pthread_mutex_unlock(&ty_memfs_mu); return -1; }
+            if (e->len > 0) memcpy(copy, e->data, (size_t)e->len);
+            *out = copy; *len = e->len;
+            pthread_mutex_unlock(&ty_memfs_mu);
+            return 1;
+        }
+    }
+    pthread_mutex_unlock(&ty_memfs_mu);
+    return 0;
+}
+int tycho_memfs_put(const char *path, const unsigned char *data, tycho_int len) {
+    pthread_mutex_lock(&ty_memfs_mu);
+    for (TyMemfsEnt *e = ty_memfs_head; e; e = e->next) {
+        if (strcmp(e->path, path) == 0) {
+            unsigned char *copy = (unsigned char *)malloc(len > 0 ? (size_t)len : 1);
+            if (!copy) { pthread_mutex_unlock(&ty_memfs_mu); return 0; }
+            if (len > 0) memcpy(copy, data, (size_t)len);
+            free(e->data); e->data = copy; e->len = len;
+            pthread_mutex_unlock(&ty_memfs_mu);
+            return 1;
+        }
+    }
+    TyMemfsEnt *e = (TyMemfsEnt *)malloc(sizeof *e);
+    if (!e) { pthread_mutex_unlock(&ty_memfs_mu); return 0; }
+    size_t plen = strlen(path) + 1;
+    e->path = (char *)malloc(plen);
+    e->data = (unsigned char *)malloc(len > 0 ? (size_t)len : 1);
+    if (!e->path || !e->data) { free(e->path); free(e->data); free(e); pthread_mutex_unlock(&ty_memfs_mu); return 0; }
+    memcpy(e->path, path, plen);
+    if (len > 0) memcpy(e->data, data, (size_t)len);
+    e->len = len; e->next = ty_memfs_head; ty_memfs_head = e;
+    pthread_mutex_unlock(&ty_memfs_mu);
+    return 1;
+}
+static pthread_once_t ty_fixed_clock_once = PTHREAD_ONCE_INIT;
+static int ty_fixed_clock_on = 0;
+static tycho_int ty_fixed_clock_ns = 0;
+static void ty_fixed_clock_init(void) {
+    const char *e = getenv("TYCHO_FIXED_CLOCK_NS");
+    if (!e || !*e) return;
+    char *end = NULL;
+    long long v = strtoll(e, &end, 10);
+    if (end != e) { ty_fixed_clock_on = 1; ty_fixed_clock_ns = (tycho_int)v; }
+}
+static int ty_fixed_clock(tycho_int *ns) {
+    pthread_once(&ty_fixed_clock_once, ty_fixed_clock_init);
+    if (!ty_fixed_clock_on) return 0;
+    *ns = ty_fixed_clock_ns;
+    return 1;
+}
+
 /* clock(): monotonic nanoseconds since an arbitrary epoch -- for measuring
  * elapsed time (diffs are meaningful; the absolute value is not). now():
  * wall-clock seconds since the UNIX epoch -- for timestamps. Both return Tycho
  * `int` (C tycho_int, 64-bit), so ns fit for ~292 years. */
 tycho_int tycho_clock(void) {
+    tycho_int fixed;
+    if (ty_fixed_clock(&fixed)) return fixed;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (tycho_int)ts.tv_sec * 1000000000L + (tycho_int)ts.tv_nsec;
 }
-tycho_int tycho_now(void) { return (tycho_int)time(NULL); }
+tycho_int tycho_now(void) {
+    tycho_int fixed;
+    if (ty_fixed_clock(&fixed)) return fixed / 1000000000L;
+    return (tycho_int)time(NULL);
+}
 
 /* write_file(path, data): write data's exact bytes (length from the string
  * header, so embedded NULs survive) to path, truncating it. 1 on success, 0 if
  * the file couldn't be opened or the write was short. */
 tycho_int tycho_write_file(const char *path, const char *data) {
+    if (tycho_memfs_enabled())
+        return tycho_memfs_put(path, (const unsigned char *)tycho_str_data(data), tycho_str_len(data)) ? 1 : 0;
     FILE *f = fopen(path, "wb");
     if (!f) return 0;
     tycho_int n = tycho_str_len(data);
@@ -2186,6 +2266,14 @@ char *tycho_getenv(Arena *a, const char *name) {
 
 /* read_file(path): the whole file as a string, or "" if it can't be opened. */
 char *tycho_read_file(Arena *a, const char *path) {
+    if (tycho_memfs_enabled()) {
+        unsigned char *copy = NULL; tycho_int n = 0;
+        if (tycho_memfs_get(path, &copy, &n) != 1) return tycho_str_from_c(a, "");
+        char *r = tycho_str_alloc(a, n);
+        if (n > 0) memcpy(r, copy, (size_t)n);
+        free(copy);
+        return r;
+    }
     FILE *f = fopen(path, "rb");
     if (!f) return tycho_str_from_c(a, "");
     size_t cap = 4096, len = 0;

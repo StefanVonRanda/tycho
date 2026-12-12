@@ -36,12 +36,17 @@ Smallest verifiable steps:
 - [x] **Handlers / substitution.** `needs` resolves against the declared
   service; tests bind an in-memory filesystem and a fixed clock while
   production binds the real ones. `tests/run.sh` stops creating temp trees
-  for this. (Partial: fixed-clock half binds via `TYCHO_CORELIB` stub lane;
-  memfs half pending on a state mechanism — see note below.)
+  for this. Fixed clock binds via the `TYCHO_CORELIB` stub lane (3a) and
+  the `TYCHO_FIXED_CLOCK_NS` builtin gate; memfs via `TYCHO_MEMFS` (3b).
   Clock half landed (3a) via a `TYCHO_CORELIB` stub-`core:time` lane in
-  `tests/run.sh`. Memfs half blocked: no package-level mutable state
-  (docs/spec/08-declarations.md:34-42; corelib rand/time/log thread state),
-  so a pure-Tycho `io` stub cannot hold a fake filesystem.
+  `tests/run.sh`, plus (3b) `TYCHO_FIXED_CLOCK_NS` fixing the `clock()`/
+  `now()` builtins; internal runtime timers read `clock_gettime` directly
+  and are unaffected. Memfs landed (3b) at the C runtime, Tycho having no
+  package-level mutable state for a pure-Tycho `io` stub to hold
+  (docs/spec/08-declarations.md:34-42): `TYCHO_MEMFS=1` swaps whole-file
+  read/write in the builtins and the `core:io` shim to one in-memory table.
+  Not covered (3b): append, stat, list, remove, make_dir, read_at, rename
+  and the other entry points still hit the real filesystem under the gate.
 - [ ] **Game-script sandbox.** An Urani script's declared `needs` is checked
   at bytecode load and at VM dispatch: the script may only name capabilities
   the host granted. This replaces the memory-budget-only sandbox with both.

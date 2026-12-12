@@ -766,6 +766,74 @@ else
     fail=$((fail + 1)); fails="$fails fixed_clock_stub"
 fi
 
+# Runtime memfs substitution (blood step 3b): TYCHO_MEMFS=1 swaps the C
+# runtime's whole-file read/write -- the read_file/write_file builtins AND
+# core:io's shim path -- to one in-memory table, proved by the cross-layer
+# roundtrips below on a single path. The env-unset twin in its own fresh cwd
+# proves the gate: same writes, a real file on disk, clock unfixed. Native
+# lane, no ASan (the 3a precedent). NOT covered under the gate: append,
+# stat/list, remove, make_dir, read_at and the rest still hit the real fs.
+MF="$TMP/memfs"; rm -rf "$MF"; mkdir -p "$MF/stub-cwd" "$MF/twin-cwd"
+cat > "$MF/fixture.ty" <<'EOF'
+package main
+import "core:io"
+
+fn main():
+    p := "memfs_probe.txt"
+    println("bw: " + str(write_file(p, "cross-layer")))
+    println("br: " + read_file(p))
+    match io.read_text(p):
+        Ok(s): println("io-sees-builtin: " + s)
+        Err(_): println("io-sees-builtin: ERR")
+    match io.write_text(p, "via-io"):
+        Ok: println("io-write: ok")
+        Err(_): println("io-write: ERR")
+    println("builtin-sees-io: " + read_file(p))
+    write_file(p, "longer-content")
+    write_file(p, "ab")
+    println("trunc: " + read_file(p) + ":" + str(len(read_file(p))))
+    println("miss-builtin-len: " + str(len(read_file("memfs_missing.txt"))))
+    match io.read_text("memfs_missing.txt"):
+        Ok(_): println("io-miss: Ok")
+        Err(io.NotFound): println("io-miss: NotFound")
+        Err(_): println("io-miss: other")
+    match io.read_bytes("memfs_missing.txt"):
+        Ok(_): println("bytes-miss: Ok")
+        Err(io.NotFound): println("bytes-miss: NotFound")
+        Err(_): println("bytes-miss: other")
+    println("clock-fixed: " + str(clock() == 1234567890123))
+    println("now-fixed: " + str(now() == 1234))
+EOF
+printf 'bw: true\nbr: cross-layer\nio-sees-builtin: cross-layer\nio-write: ok\nbuiltin-sees-io: via-io\ntrunc: ab:2\nmiss-builtin-len: 0\nio-miss: NotFound\nbytes-miss: NotFound\nclock-fixed: true\nnow-fixed: true\n' > "$MF/stub.expected"
+printf 'bw: true\nbr: cross-layer\nio-sees-builtin: cross-layer\nio-write: ok\nbuiltin-sees-io: via-io\ntrunc: ab:2\nmiss-builtin-len: 0\nio-miss: NotFound\nbytes-miss: NotFound\nclock-fixed: false\nnow-fixed: false\n' > "$MF/twin.expected"
+mf_ok=1; mf_why=''
+"$TYCHOC" "$MF/fixture.ty" --emit-c -o "$MF/out" >"$MF/log" 2>&1 || { mf_ok=0; mf_why='transpile'; }
+if [ "$mf_ok" = 1 ]; then
+    mf_shims=$("$TYCHOC" "$MF/fixture.ty" --print-shims 2>/dev/null | tr '\n' ' ')
+    # shellcheck disable=SC2086
+    $CC -O2 -fwrapv -std=c11 -o "$MF/bin$EXE" "$MF/out.c" $mf_shims -lm 2>"$MF/log" || { mf_ok=0; mf_why='cc'; }
+fi
+if [ "$mf_ok" = 1 ]; then
+    ( cd "$MF/stub-cwd" && TYCHO_MEMFS=1 TYCHO_FIXED_CLOCK_NS=1234567890123 "$MF/bin$EXE" </dev/null >"$MF/stub.out" 2>/dev/null ) || { mf_ok=0; mf_why='stub run'; }
+fi
+if [ "$mf_ok" = 1 ]; then
+    ( cd "$MF/twin-cwd" && env -u TYCHO_MEMFS -u TYCHO_FIXED_CLOCK_NS "$MF/bin$EXE" </dev/null >"$MF/twin.out" 2>/dev/null ) || { mf_ok=0; mf_why='twin run'; }
+fi
+if [ "$mf_ok" = 1 ] && ! cmp -s "$MF/stub.out" "$MF/stub.expected"; then mf_ok=0; mf_why='stub output != memfs golden'; fi
+if [ "$mf_ok" = 1 ] && ! cmp -s "$MF/twin.out" "$MF/twin.expected"; then mf_ok=0; mf_why='twin output != real-fs golden'; fi
+if [ "$mf_ok" = 1 ] && [ -n "$(ls -A "$MF/stub-cwd")" ]; then mf_ok=0; mf_why='memfs run left files in cwd'; fi
+if [ "$mf_ok" = 1 ] && [ ! -f "$MF/twin-cwd/memfs_probe.txt" ]; then mf_ok=0; mf_why='twin created no real file'; fi
+if [ "$mf_ok" = 1 ] && [ "$(cat "$MF/twin-cwd/memfs_probe.txt")" != "ab" ]; then mf_ok=0; mf_why='twin file content != ab'; fi
+if [ "$mf_ok" = 1 ]; then
+    echo "ok    memfs_runtime"; pass=$((pass + 1))
+else
+    note "memfs_runtime" "$mf_why"
+    [ -s "$MF/log" ] && sed 's/^/      /' "$MF/log"
+    [ -f "$MF/stub.out" ] && ! cmp -s "$MF/stub.out" "$MF/stub.expected" && diff "$MF/stub.expected" "$MF/stub.out" | head | sed 's/^/      /'
+    [ -f "$MF/twin.out" ] && ! cmp -s "$MF/twin.out" "$MF/twin.expected" && diff "$MF/twin.expected" "$MF/twin.out" | head | sed 's/^/      /'
+    fail=$((fail + 1)); fails="$fails memfs_runtime"
+fi
+
 # Driver behaviour, like the clobber cases above: the corpus this runner walks
 # must still be the corpus on disk.
 if corpus_census quiet; then
@@ -779,11 +847,12 @@ fi
 # is also a zero-failure run, and nothing above reddens when a whole class stops
 # being globbed. Moved here from scripts/tychoc1_check.sh 2026-09-05: that leg
 # scored the same run this file does, because TYCHOC defaults to ./tychoc1 here.
-# 9 = the standalone cases this runner adds on top of the corpus --
+# 10 = the standalone cases this runner adds on top of the corpus --
 # clobber_refused_{bare,out,shim}, clobber_emit_c, bundle_clean,
 # bundle_blames_right_file, dashname_after_ddash, fixed_clock_stub,
-# corpus_census. It moves when a CASE is added, never when a fixture is.
-STANDALONE=9
+# memfs_runtime, corpus_census. It moves when a CASE is added, never when a
+# fixture is.
+STANDALONE=10
 cc_want=$((cc_total + STANDALONE))
 if [ "$fail" -eq 0 ] && [ "$pass" -ne "$cc_want" ]; then
     note "pass_count" "passed $pass, but the corpus is $cc_total + $STANDALONE standalone = $cc_want"

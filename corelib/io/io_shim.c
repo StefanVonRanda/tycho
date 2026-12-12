@@ -136,6 +136,13 @@ void iox_close_lines(void *p) {
 #define TY_FS_EXISTS 4
 static tycho_int ty_rf_errno(const char *path);
 
+/* tycho_rt.c's env-gated memfs (TYCHO_MEMFS=1); the runtime is linked into
+ * every emitted binary, beside this shim. get: 1 hit (*out is a malloc'd
+ * copy the caller frees), 0 miss, -1 out of memory. */
+extern int tycho_memfs_enabled(void);
+extern int tycho_memfs_get(const char *path, unsigned char **out, tycho_int *len);
+extern int tycho_memfs_put(const char *path, const unsigned char *data, tycho_int len);
+
 /* core:io's database lock is intentionally process-lifetime: tycho-db opens
  * exactly one store per process, and the kernel releases the lock on exit. */
 static char *ty_io_lock_path = NULL;
@@ -287,6 +294,11 @@ void iox_read_file(const char *path, tycho_int *status,
     *out = NULL;
     *outlen = 0;
     *status = TY_RF_ERR;
+    if (tycho_memfs_enabled()) {
+        int g = tycho_memfs_get(path, out, outlen);
+        *status = g == 1 ? TY_RF_OK : (g == 0 ? TY_RF_MISS : TY_RF_ERR);
+        return;
+    }
     errno = 0;
     FILE *f = fopen(path, "rb");
     if (!f) { *status = ty_rf_errno(path); return; }      /* fail closed: empty result */
@@ -711,6 +723,10 @@ void iox_write_at(const char *path, tycho_int off,
 void iox_write_bytes(const char *path, const unsigned char *data,
                      tycho_int datalen, tycho_int *status) {
     *status = TY_RF_ERR;
+    if (tycho_memfs_enabled()) {
+        *status = tycho_memfs_put(path, data, datalen) ? TY_RF_OK : TY_RF_ERR;
+        return;
+    }
     errno = 0;
     FILE *f = fopen(path, "wb");
     if (!f) { *status = ty_rf_errno(path); return; }       /* fail closed: nothing written */
