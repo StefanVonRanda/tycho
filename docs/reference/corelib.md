@@ -547,8 +547,10 @@ expression-bodied; pass a named function where you need a multi-line body.
   `put_u16_le`/`put_u16_be`, `put_u32_le`/`put_u32_be`, `put_u64_le`/`put_u64_be`
   return the encoded `bytes`.
 - **`varint`** — LEB128: `put_u64` and `get_u64` (value plus bytes consumed),
-  `put_i64` and `get_i64` (zigzag signed). `get_*` fails with `Truncated` or
-  `Overflow`, never a partial value.
+  `put_i64` and `get_i64` (zigzag signed), and `get_i64_range`, the bounded
+  companion: the zigzag value must lie in `lo..hi` (a count is `0..cap`).
+  `get_*` fails with `Truncated` or `Overflow` (`get_i64_range` also when the
+  value lies outside `lo..hi`), never a partial value.
 - **`pem`** — RFC 7468-style PEM blocks. `Block{label, data}`; `encode(label,
   data)` wraps Base64 at 64 columns, and `decode(s)` returns the first block and
   ignores text outside its markers. `PemErr` separates `NoBlock`,
