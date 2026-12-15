@@ -45,7 +45,7 @@ fn sign(x: $T) -> int where numeric(T):  # -1 / 0 / 1; the zero is derived as x-
 fn abs(x: int) -> int:
     # EDGE: abs(min int64) is not representable; negating it would overflow (UB).
     # Like C labs in practice, that one input returns min int64 itself — checked
-    # explicitly so no signed negation ever overflows. (Floats: use the fabs builtin.)
+    # explicitly so no signed negation ever overflows. (Floats: use fmath.abs.)
     if x == (0 - 9223372036854775807) - 1:
         return x
     if x < 0:

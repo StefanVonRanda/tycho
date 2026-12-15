@@ -502,6 +502,8 @@ fn corelib_hint(root: string, name: string, argc: int) -> (string, bool):
     fn_best := ""
     fn_pkg := ""
     fn_rank := 99
+    exact := []string        # packages exporting this exact name
+    exact_ar := []string     # ... whose parameter count also fits the call
     lv_best := ""
     lv_pkg := ""
     lv_d := 99
@@ -528,6 +530,10 @@ fn corelib_hint(root: string, name: string, argc: int) -> (string, bool):
                 fn_rank = rank
                 fn_best = fnm
                 fn_pkg = pk
+            if rank == 0:
+                push(exact, pk)
+                if far == str(argc):
+                    push(exact_ar, pk)
             ed := _edit(name, fnm)
             if ed < lv_d:
                 lv_d = ed
@@ -541,6 +547,20 @@ fn corelib_hint(root: string, name: string, argc: int) -> (string, bool):
                 lv_best = fnm
                 lv_pkg = pk
                 lv_ar = far
+    if len(exact) > 0:
+        pick := exact
+        if len(exact_ar) > 0:
+            pick = exact_ar
+        if len(pick) == 1:
+            return ("core:" + pick[0] + " provides `" + name + "` -- add `import \"core:" + pick[0] +
+                "\"` and call `" + pick[0] + "." + name + "(...)`", true)
+        lst := ""
+        for i := 0; i < len(pick); i += 1:
+            if i > 0:
+                lst = lst + ", "
+            lst = lst + "core:" + pick[i]
+        return ("corelib provides `" + name + "` in " + lst +
+            " -- add the import matching your type and call `pkg." + name + "(...)`", true)
     if len(fn_best) > 0 and fn_rank <= 1:
         return ("core:" + fn_pkg + " provides `" + fn_best + "` -- add `import \"core:" + fn_pkg +
             "\"` and call `" + fn_pkg + "." + fn_best + "(...)`", true)

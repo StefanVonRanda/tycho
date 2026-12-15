@@ -338,7 +338,7 @@ elision-diff: tychoc1
 # prunner-check: prunner runs end to end on one fixture per kind. test-fast is
 # not in the sweep (it repeats make test), so this is what keeps it honest.
 prunner-check: build/prunner
-	@out=$$(./build/prunner --only hello 2>&1); echo "$$out" | grep -q "all green" \
+	@out=$$(./build/prunner --only=hello 2>&1); echo "$$out" | grep -q "all green" \
 	    || { echo "prunner-check: FAILED"; echo "$$out" | tail -5; exit 1; }; \
 	echo "prunner-check: ok (prunner ran the hello fixtures to all green)"
 

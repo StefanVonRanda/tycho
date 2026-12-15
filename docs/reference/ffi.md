@@ -19,6 +19,10 @@ extern "z" fn zlibVersion() -> string                # links -lz; C string out, 
 and the emitted C will not compile. Declare the width the header actually uses
 (`i32`, `u32`, …) when it is not 64-bit. A C `long` has no Tycho spelling: its
 width varies by platform. Prefer a C API whose header type is fixed everywhere.
+An `extern fn ... -> int` bound to a C function returning 32-bit `int` is a
+type mismatch the linker-radius LTO sees: optimized builds turn it into
+`-Werror=lto-type-mismatch`; without LTO a negative C `int` returned as `int`
+zero-extends instead of keeping its sign, so declare C `int` results as `i32`.
 
 ## The boundary
 

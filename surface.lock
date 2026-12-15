@@ -593,6 +593,7 @@
   "fixed.sub": "(a: Fixed, b: Fixed)-> Fixed",
   "fixed.to_int_trunc": "(x: Fixed)-> int",
   "fixed.zero": "()-> Fixed",
+  "fmath.abs": "(x: float)-> float",
   "fmath.acos": "(x: float)-> float",
   "fmath.approx_eq": "(a: float, b: float, eps: float)-> bool",
   "fmath.asin": "(x: float)-> float",

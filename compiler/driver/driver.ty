@@ -304,6 +304,17 @@ fn cc_has_flto_auto(cc9: string) -> bool:
     pr := os.run(cc9 + " -flto=auto -E -x c " + dev + " -o " + dev + " 2>" + dev)
     return pr.code == 0
 
+# -Wlto-type-mismatch: under LTO the cc compares Tycho's `extern` prototypes with
+# the C definitions in a --shim file. A mismatch (Tycho `int` is 64-bit against a
+# C `int` function returning 32-bit) zero-extends negative returns and is always a
+# bug; clang does not know the warning, so probe it like -flto=auto.
+fn cc_has_lto_mismatch(cc9: string) -> bool:
+    dev := "/dev/null"
+    if os.is_windows():
+        dev = "nul"
+    pr := os.run(cc9 + " -Werror -Werror=lto-type-mismatch -x c " + dev + " -c -o " + dev + " 2>" + dev)
+    return pr.code == 0
+
 # `cc9` is the C compiler to drive (--cc), `xtra` the -L/-I/-l/pkg-config flags
 # (--link, --pkg, -L, -I), `shim9` the extra shim sources (--shim), `nat`
 # is --native and `tgt` is --target. src/tychoc.c takes all six; tychoc1 took
@@ -391,6 +402,8 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     for w in ["incompatible-pointer-types", "int-conversion", "implicit-function-declaration"]:
         push(argv, "-Werror=" + w)
     if use_lto:
+        if cc_has_lto_mismatch(cc9):
+            push(argv, "-Werror=lto-type-mismatch")
         # A small generated unit gets no wall-clock benefit from all-core
         # LTRANS (measured: hello.ty 520ms at -flto=2, 517ms at -flto=auto).
         # `make test` runs many such builds at once, so auto there multiplies

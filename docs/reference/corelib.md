@@ -44,7 +44,7 @@ expression-bodied; pass a named function where you need a multi-line body.
   type (returns an int −1/0/1); `abs`, `gcd`, `ipow(base, exp)` (exp ≥ 0) are integer-
   specific. (`sqrt`/`pow`/`floor`/`fabs` are float builtins.)
 - **`fmath`** — pure-Tycho IEEE-754 float helpers (scalar `min`/`max`/`clamp`/`sign` live in `math`):
-  `pi`, `e`, `round` (half away from zero), `trunc`, `lerp(a, b, t)`,
+  `pi`, `e`, `abs(x)`, `round` (half away from zero), `trunc`, `lerp(a, b, t)`,
   `approx_eq(a, b, eps)`, `degrees`/`radians`,
   `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`,
   `tanh`, `exp`, `log`, `log2`, `log10`, `hypot(a, b)`.
