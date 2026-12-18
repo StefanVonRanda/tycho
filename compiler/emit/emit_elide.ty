@@ -209,9 +209,25 @@ fn _for3_elide4(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (s
                 ast.Name(l2, n2):
                     if n2 != iv:
                         return no
+                ast.Binop(l2, op2, k2):
+                    if op2 == "+" and len(k2) == 2:
+                        match k2[0]:
+                            ast.Name(l2a, n2a):
+                                if n2a != iv:
+                                    return no
+                            _: return no
+                        match k2[1]:
+                            ast.IntLit(l2b, mg0):
+                                if mg0 >= 0 and mg0 <= 100000000:
+                                    margin = mg0
+                                else:
+                                    return no
+                            _: return no
+                    else:
+                        return no
                 _: return no
             arr = _len_arg_key(&cs, k[1])
-            if len(arr) == 0:
+            if len(arr) == 0 and margin == 0:
                 match k[1]:
                     ast.Binop(l3, op3, k3):
                         if op3 == "-" and len(k3) == 2:
@@ -456,36 +472,435 @@ fn _len_name_of(e: ast.Expr) -> string:
         _: pass
     return ""
 
-# Extract (arr_name, min_len) facts that hold when `cond` is FALSE (after an early-exit guard).
-fn _guard_minlens(cs: inout C, cond: ast.Expr, out_a: inout [string], out_n: inout [int]):
-    match cond:
-        ast.Binop(l, op, k):
-            if len(k) != 2:
-                return
-            if op == "or":
-                _guard_minlens(&cs, k[0], &out_a, &out_n)
-                _guard_minlens(&cs, k[1], &out_a, &out_n)
-                return
-            ln0 := _len_name_of(k[0])
-            c1 := _nonneg_const(&cs, k[1])
-            if len(ln0) > 0 and c1 >= 0:
-                if (op == "<" or op == "!=") and c1 > 0:
-                    push(out_a, ln0)
-                    push(out_n, c1)
-                elif op == "<=":
-                    push(out_a, ln0)
-                    push(out_n, c1 + 1)
-                return
-            ln1 := _len_name_of(k[1])
-            c0 := _nonneg_const(&cs, k[0])
-            if len(ln1) > 0 and c0 >= 0:
-                if (op == ">" or op == "!=") and c0 > 0:
-                    push(out_a, ln1)
-                    push(out_n, c0)
-                elif op == ">=":
-                    push(out_a, ln1)
-                    push(out_n, c0 + 1)
+fn _fact_mark(cs: inout C) -> _FactMark:
+    return _FactMark(len(cs.el_min_a), len(cs.elr_v), len(cs.elv), len(cs.el_sv), len(cs.el_bn))
+
+fn _fact_pop(cs: inout C, mk: _FactMark):
+    for len(cs.el_min_a) > mk.m_min:
+        pop(cs.el_min_a)
+        pop(cs.el_min_n)
+    for len(cs.elr_v) > mk.m_r:
+        pop(cs.elr_v)
+        pop(cs.elr_lo)
+        pop(cs.elr_hi)
+    for len(cs.elv) > mk.m_v:
+        pop(cs.elv)
+        pop(cs.ela)
+        pop(cs.el_lo)
+        pop(cs.el_mg)
+    for len(cs.el_sv) > mk.m_s:
+        pop(cs.el_sv)
+        pop(cs.el_sa)
+        pop(cs.el_ss)
+        pop(cs.el_sm)
+    for len(cs.el_bn) > mk.m_b:
+        pop(cs.el_bn)
+        pop(cs.el_bs)
+        pop(cs.el_ba)
+
+fn _is_assert_stmt(cs: inout C, s: ast.Stmt) -> (bool, ast.Expr):
+    if not cs.has_core_debug:
+        return (false, ast.NullLit(0))
+    match s:
+        ast.ExprStmt(l, k):
+            if len(k) == 1:
+                match k[0]:
+                    ast.Call(l2, q, n, ts, args):
+                        if n == "assert" and len(ts) == 0 and len(args) == 2 and len(q) > 0 and len(_vtype(&cs, q)) == 0 and _qpfx(&cs, q) == "debug__":
+                            return (true, args[0])
+                    _: pass
         _: pass
+    return (false, ast.NullLit(0))
+
+fn _var_nonneg(cs: inout C, n: string, lo_map: [string: int]) -> bool:
+    if n in lo_map and lo_map[n] >= 0:
+        return true
+    for k := len(cs.elr_v) - 1; k >= 0; k -= 1:
+        if cs.elr_v[k] == n and cs.elr_lo[k] >= 0:
+            return true
+    for k := len(cs.elv) - 1; k >= 0; k -= 1:
+        if cs.elv[k] == n and k < len(cs.el_lo) and cs.el_lo[k] >= 0:
+            return true
+    for k := len(cs.el_sv) - 1; k >= 0; k -= 1:
+        if cs.el_sv[k] == n:
+            return true
+    return false
+
+fn _var_bounded_for_mul(cs: inout C, n: string, arr: string, hi_map: [string: int], has_one: [string: bool]) -> bool:
+    if n in hi_map and hi_map[n] <= 1000000000:
+        return true
+    if (n + "|" + arr) in has_one:
+        return true
+    for k := len(cs.elr_v) - 1; k >= 0; k -= 1:
+        if cs.elr_v[k] == n and cs.elr_hi[k] <= 1000000000:
+            return true
+    for k := len(cs.el_bn) - 1; k >= 0; k -= 1:
+        if cs.el_bn[k] == n and cs.el_ba[k] == arr:
+            return true
+    return false
+
+fn _parse_mul_var(cs: inout C, e: ast.Expr) -> (bool, string, int):
+    match e:
+        ast.Name(l, n):
+            if _vtype(&cs, n) == "int":
+                return (true, n, 1)
+        ast.Binop(l, op, k):
+            if op == "*" and len(k) == 2:
+                match k[0]:
+                    ast.Name(l0, n0):
+                        c1 := _nonneg_const(&cs, k[1])
+                        if _vtype(&cs, n0) == "int" and c1 >= 1 and c1 <= 64:
+                            return (true, n0, c1)
+                    _: pass
+                match k[1]:
+                    ast.Name(l1, n1):
+                        c0 := _nonneg_const(&cs, k[0])
+                        if _vtype(&cs, n1) == "int" and c0 >= 1 and c0 <= 64:
+                            return (true, n1, c0)
+                    _: pass
+        _: pass
+    return (false, "", 0)
+
+fn _parse_strided(cs: inout C, e: ast.Expr) -> (bool, string, int, int):
+    ok0, v0, s0 := _parse_mul_var(&cs, e)
+    if ok0:
+        return (true, v0, s0, 0)
+    match e:
+        ast.Binop(l, op, k):
+            if op == "+" and len(k) == 2:
+                ok1, v1, s1 := _parse_mul_var(&cs, k[0])
+                c1 := _nonneg_const(&cs, k[1])
+                if ok1 and c1 >= 0 and c1 <= 1000000:
+                    return (true, v1, s1, c1)
+                ok2, v2, s2 := _parse_mul_var(&cs, k[1])
+                c0 := _nonneg_const(&cs, k[0])
+                if ok2 and c0 >= 0 and c0 <= 1000000:
+                    return (true, v2, s2, c0)
+        _: pass
+    return (false, "", 0, 0)
+
+fn _parse_len_minus(cs: inout C, e: ast.Expr) -> (string, int):
+    ln := _len_name_of(e)
+    if len(ln) > 0:
+        return (ln, 0)
+    match e:
+        ast.Binop(l, op, k):
+            if op == "-" and len(k) == 2:
+                ln0 := _len_name_of(k[0])
+                c1 := _nonneg_const(&cs, k[1])
+                if len(ln0) > 0 and c1 >= 0 and c1 <= 1000000:
+                    return (ln0, c1)
+        _: pass
+    return ("", 0)
+
+fn _parse_len_div(cs: inout C, e: ast.Expr) -> (string, int):
+    match e:
+        ast.Binop(l, op, k):
+            if op == "/" and len(k) == 2:
+                ln0 := _len_name_of(k[0])
+                c1 := _nonneg_const(&cs, k[1])
+                if len(ln0) > 0 and c1 >= 2 and c1 <= 64:
+                    return (ln0, c1)
+        _: pass
+    return ("", 0)
+
+fn _flip_cmp(op: string) -> string:
+    if op == "<":
+        return ">="
+    if op == "<=":
+        return ">"
+    if op == ">":
+        return "<="
+    if op == ">=":
+        return "<"
+    if op == "==":
+        return "!="
+    if op == "!=":
+        return "=="
+    return ""
+
+fn _collect_atoms(e: ast.Expr, pos: bool, out_e: inout [ast.Expr], out_p: inout [bool]):
+    match e:
+        ast.Unop(l, op, k):
+            if op == "not" and len(k) == 1:
+                _collect_atoms(k[0], not pos, &out_e, &out_p)
+                return
+        ast.Binop(l, op, k):
+            if len(k) == 2:
+                if pos and op == "and":
+                    _collect_atoms(k[0], true, &out_e, &out_p)
+                    _collect_atoms(k[1], true, &out_e, &out_p)
+                    return
+                if not pos and op == "or":
+                    _collect_atoms(k[0], false, &out_e, &out_p)
+                    _collect_atoms(k[1], false, &out_e, &out_p)
+                    return
+        _: pass
+    push(out_e, e)
+    push(out_p, pos)
+
+fn _arr_ok(cs: inout C, nm: string) -> bool:
+    avt := _vtype(&cs, nm)
+    return _is_arr(avt) or avt == "string" or avt == "bytes"
+
+fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -> _FactMark:
+    mk := _fact_mark(&cs)
+    if not _elision_on() or len(scope) == 0 or _has_impure_call_e(cond):
+        return mk
+    atoms := []ast.Expr
+    ap := []bool
+    _collect_atoms(cond, pos, &atoms, &ap)
+    lo_map := []string: int
+    hi_map := []string: int
+    has_one := []string: bool
+    for ai := 0; ai < len(atoms); ai += 1:
+        match atoms[ai]:
+            ast.Binop(l, op0, k):
+                if len(k) != 2:
+                    continue
+                op := op0
+                if not ap[ai]:
+                    op = _flip_cmp(op0)
+                if len(op) == 0:
+                    continue
+                lhs := k[0]
+                rhs := k[1]
+                if op == ">" or op == ">=":
+                    tmp := lhs
+                    lhs = rhs
+                    rhs = tmp
+                    if op == ">":
+                        op = "<"
+                    else:
+                        op = "<="
+                # Pass 1a: minlen facts (`K <= len(A)` / `K < len(A)` / `len(A) == K`).
+                ln_r := _len_name_of(rhs)
+                c_l := _nonneg_const(&cs, lhs)
+                if len(ln_r) > 0 and c_l >= 0:
+                    ml := 0
+                    if op == "<=":
+                        ml = c_l
+                    elif op == "<":
+                        ml = c_l + 1
+                    elif op == "==":
+                        ml = c_l
+                    if ml > 0 and _arr_ok(&cs, ln_r) and not _uns_b(scope, "", ln_r):
+                        push(cs.el_min_a, ln_r)
+                        push(cs.el_min_n, ml)
+                ln_l := _len_name_of(lhs)
+                c_r := _nonneg_const(&cs, rhs)
+                if len(ln_l) > 0 and c_r >= 0 and op == "==" and c_r > 0 and _arr_ok(&cs, ln_l) and not _uns_b(scope, "", ln_l):
+                    push(cs.el_min_a, ln_l)
+                    push(cs.el_min_n, c_r)
+                # Pass 1b: scalar lower/upper constant bounds on `int` locals/params.
+                match rhs:
+                    ast.Name(lr, nr):
+                        if _vtype(&cs, nr) == "int":
+                            cv := _nonneg_const(&cs, lhs)
+                            if cv >= 0 and (op == "<=" or op == "<" or op == "=="):
+                                lv := cv
+                                if op == "<":
+                                    lv = cv + 1
+                                if not (nr in lo_map) or lv > lo_map[nr]:
+                                    lo_map[nr] = lv
+                            elif op == "<":
+                                match lhs:
+                                    ast.Unop(lu, opu, ku):
+                                        if opu == "-" and len(ku) == 1:
+                                            match ku[0]:
+                                                ast.IntLit(li, vi):
+                                                    if vi == 1 and (not (nr in lo_map) or 0 > lo_map[nr]):
+                                                        lo_map[nr] = 0
+                                                _: pass
+                                    _: pass
+                    _: pass
+                match lhs:
+                    ast.Name(ll, nl):
+                        if _vtype(&cs, nl) == "int":
+                            cv := _nonneg_const(&cs, rhs)
+                            if cv >= 0 and (op == "<=" or op == "<" or op == "=="):
+                                hv := cv
+                                if op == "<":
+                                    hv = cv - 1
+                                if hv >= 0 and (not (nl in hi_map) or hv < hi_map[nl]):
+                                    hi_map[nl] = hv
+                            if op == "==" and cv >= 0 and (not (nl in lo_map) or cv > lo_map[nl]):
+                                lo_map[nl] = cv
+                            if (op == "<" or op == "<="):
+                                ln2 := _len_name_of(rhs)
+                                if len(ln2) > 0:
+                                    has_one[nl + "|" + ln2] = true
+                    _: pass
+            _: pass
+    for vn in keys(lo_map):
+        if vn in hi_map and lo_map[vn] >= 0 and lo_map[vn] <= hi_map[vn] and not _uns_b(scope, vn, "$"):
+            push(cs.elr_v, vn)
+            push(cs.elr_lo, lo_map[vn])
+            push(cs.elr_hi, hi_map[vn])
+    # Pass 2: array-relative dynamic, strided, and symbolic-count bounds.
+    for ai := 0; ai < len(atoms); ai += 1:
+        match atoms[ai]:
+            ast.Binop(l, op0, k):
+                if len(k) != 2:
+                    continue
+                op := op0
+                if not ap[ai]:
+                    op = _flip_cmp(op0)
+                if len(op) == 0:
+                    continue
+                lhs := k[0]
+                rhs := k[1]
+                if op == ">" or op == ">=":
+                    tmp := lhs
+                    lhs = rhs
+                    rhs = tmp
+                    if op == ">":
+                        op = "<"
+                    else:
+                        op = "<="
+                if op != "<" and op != "<=":
+                    continue
+                # Case D: `v < len(A) / S` or `v <= len(A) / S` (overflow-free).
+                da, ds := _parse_len_div(&cs, rhs)
+                if len(da) > 0 and _arr_ok(&cs, da):
+                    match lhs:
+                        ast.Name(lv, nv):
+                            if _vtype(&cs, nv) == "int" and not _uns_b(scope, nv, da):
+                                push(cs.el_bn, nv)
+                                push(cs.el_bs, ds)
+                                push(cs.el_ba, da)
+                                if op == "<" and _var_nonneg(&cs, nv, lo_map):
+                                    push(cs.el_sv, nv)
+                                    push(cs.el_sa, da)
+                                    push(cs.el_ss, ds)
+                                    push(cs.el_sm, ds - 1)
+                        _: pass
+                    continue
+                # Cases A/B/C: `v * S + off < len(A) - K` (or `<=`).
+                arr, rsub := _parse_len_minus(&cs, rhs)
+                if len(arr) == 0 or not _arr_ok(&cs, arr):
+                    continue
+                ok_s, sv, sc, soff := _parse_strided(&cs, lhs)
+                if not ok_s or _uns_b(scope, sv, arr):
+                    continue
+                mg := soff + rsub
+                if op == "<=":
+                    mg = mg - 1
+                if sc == 1:
+                    if soff == 0 and rsub == 0:
+                        push(cs.el_bn, sv)
+                        push(cs.el_bs, 1)
+                        push(cs.el_ba, arr)
+                    if mg >= 0 and _var_nonneg(&cs, sv, lo_map):
+                        push(cs.elv, sv)
+                        push(cs.ela, arr)
+                        push(cs.el_lo, 0)
+                        push(cs.el_mg, mg)
+                else:
+                    if not _var_bounded_for_mul(&cs, sv, arr, hi_map, has_one):
+                        continue
+                    if soff == 0 and rsub == 0:
+                        push(cs.el_bn, sv)
+                        push(cs.el_bs, sc)
+                        push(cs.el_ba, arr)
+                    if mg >= 0 and _var_nonneg(&cs, sv, lo_map):
+                        push(cs.el_sv, sv)
+                        push(cs.el_sa, arr)
+                        push(cs.el_ss, sc)
+                        push(cs.el_sm, mg)
+            _: pass
+    return mk
+
+# Strided (`for i := 0; i * S + K < len(A); i += step`) and symbolic-count
+# (`for i := 0; i < n; i += step` with `n <= len(A) / S` in scope) loop facts.
+fn _for3_elide_extra(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> _FactMark:
+    mk := _fact_mark(&cs)
+    if not _elision_on() or len(b) == 0 or len(c) != 1:
+        return mk
+    iv := ""
+    lo := 0
+    match ip[0]:
+        ast.Decl(l, n, t, r, v):
+            if len(v) > 0 or len(r) != 1:
+                return mk
+            match r[0]:
+                ast.IntLit(l2, x):
+                    if x < 0 or x > 100000000:
+                        return mk
+                    lo = x
+                _: return mk
+            iv = n
+        _: return mk
+    if _for3_step_ok(ip[1], iv) <= 0:
+        return mk
+    match c[0]:
+        ast.Binop(l, op, k):
+            if (op != "<" and op != "<=") or len(k) != 2:
+                return mk
+            # Form 1: `i < len(A) / S` (overflow-free strided loop).
+            da, ds := _parse_len_div(&cs, k[1])
+            if op == "<" and len(da) > 0 and _arr_ok(&cs, da):
+                match k[0]:
+                    ast.Name(l0, n0):
+                        if n0 == iv and not _uns_b(b, iv, da):
+                            push(cs.el_sv, iv)
+                            push(cs.el_sa, da)
+                            push(cs.el_ss, ds)
+                            push(cs.el_sm, ds - 1)
+                            return mk
+                    _: pass
+            # Form 2: `i * S + K < len(A) [- R]` (overflow-free: starts at lo >= 0, small step).
+            arr, rsub := _parse_len_minus(&cs, k[1])
+            if len(arr) > 0 and _arr_ok(&cs, arr):
+                ok_s, sv, sc, soff := _parse_strided(&cs, k[0])
+                if ok_s and sv == iv and sc >= 2 and not _uns_b(b, iv, arr):
+                    mg := soff + rsub
+                    if op == "<=":
+                        mg = mg - 1
+                    if mg >= 0:
+                        push(cs.el_sv, iv)
+                        push(cs.el_sa, arr)
+                        push(cs.el_ss, sc)
+                        push(cs.el_sm, mg)
+                        return mk
+            # Form 3: `i < n` (or `i < n - K`) where `n <= len(A) / S` is in scope.
+            if op == "<":
+                match k[0]:
+                    ast.Name(l0, n0):
+                        if n0 == iv:
+                            bnm := ""
+                            bsub := 0
+                            match k[1]:
+                                ast.Name(l1, n1): bnm = n1
+                                ast.Binop(l1, op1, k1):
+                                    if op1 == "-" and len(k1) == 2:
+                                        match k1[0]:
+                                            ast.Name(l1a, n1a):
+                                                c1b := _nonneg_const(&cs, k1[1])
+                                                if c1b >= 0 and c1b <= 1000000:
+                                                    bnm = n1a
+                                                    bsub = c1b
+                                            _: pass
+                                _: pass
+                            if len(bnm) > 0:
+                                for bi := len(cs.el_bn) - 1; bi >= 0; bi -= 1:
+                                    if cs.el_bn[bi] == bnm:
+                                        ta := cs.el_ba[bi]
+                                        ts := cs.el_bs[bi]
+                                        if not _uns_b(b, iv, ta) and not _uns_b(b, bnm, ta):
+                                            if ts == 1:
+                                                push(cs.elv, iv)
+                                                push(cs.ela, ta)
+                                                push(cs.el_lo, lo)
+                                                push(cs.el_mg, bsub)
+                                            else:
+                                                push(cs.el_sv, iv)
+                                                push(cs.el_sa, ta)
+                                                push(cs.el_ss, ts)
+                                                push(cs.el_sm, (bsub + 1) * ts - 1)
+                    _: pass
+        _: pass
+    return mk
 
 # ---- Sound loop versioning (preheader range guard) for leaf For3 loops ----
 
@@ -937,6 +1352,84 @@ fn _brep_text(cs: inout C) -> string:
         out = out + "fn " + f + ":\n" + rows[f] + "  " + f + ": " + str(nk[f]) + " kept, " + str(ne[f]) + " elided\n"
     return out
 
+fn _jstr(s: string) -> string:
+    out := "\""
+    for i := 0; i < len(s); i += 1:
+        c := s[i]
+        if c == 34:
+            out = out + "\\\""
+        elif c == 92:
+            out = out + "\\\\"
+        elif c == 10:
+            out = out + "\\n"
+        elif c == 13:
+            out = out + "\\r"
+        elif c == 9:
+            out = out + "\\t"
+        else:
+            out = out + s[i:i + 1]
+    return out + "\""
+
+fn _split_site_row(row: string) -> (string, int, string):
+    c2 := find(row, ": ")
+    if c2 < 0:
+        return ("?", 0, row)
+    loc := row[0:c2]
+    rest := row[c2 + 2:]
+    sep := -1
+    for i := len(loc) - 1; i >= 0; i -= 1:
+        if loc[i] == 58:
+            sep = i
+            break
+    if sep < 0:
+        return (loc, 0, rest)
+    return (loc[0:sep], strings.parse_int_prefix(loc[sep + 1:]), rest)
+
+fn _brep_json(cs: inout C) -> string:
+    seen := []string: bool
+    fns := []string
+    sites := []string: [string]
+    nk := []string: int
+    ne := []string: int
+    tot_k := 0
+    tot_e := 0
+    for r in cs.brep:
+        if seen[r]:
+            continue
+        seen[r] = true
+        t := find(r, "\t")
+        f := r[0:t]
+        row := r[t + 1:len(r)]
+        if nk[f] + ne[f] == 0:
+            push(fns, f)
+            sites[f] = []string
+        fp, ln, rest := _split_site_row(row)
+        kind := "elided"
+        if strings.starts_with(rest, "kept "):
+            kind = "kept"
+            nk[f] = nk[f] + 1
+            tot_k += 1
+        else:
+            ne[f] = ne[f] + 1
+            tot_e += 1
+        cur := sites[f]
+        push(cur, "{\"file\":" + _jstr(fp) + ",\"line\":" + str(ln) + ",\"kind\":" + _jstr(kind) + ",\"detail\":" + _jstr(rest) + "}")
+        sites[f] = cur
+    parts := ["{\"report\":\"bounds\",\"kept\":" + str(tot_k) + ",\"elided\":" + str(tot_e) + ",\"functions\":["]
+    for fi := 0; fi < len(fns); fi += 1:
+        f := fns[fi]
+        if fi > 0:
+            push(parts, ",")
+        push(parts, "{\"name\":" + _jstr(f) + ",\"kept\":" + str(nk[f]) + ",\"elided\":" + str(ne[f]) + ",\"sites\":[")
+        fs := sites[f]
+        for si := 0; si < len(fs); si += 1:
+            if si > 0:
+                push(parts, ",")
+            push(parts, fs[si])
+        push(parts, "]}")
+    push(parts, "]}\n")
+    return _join_code(parts)
+
 fn _ty_disp(cs: inout C, t: string) -> string:
     if _is_arr(t):
         return "[" + _ty_disp(&cs, _elem(t)) + "]"
@@ -1001,6 +1494,70 @@ fn _crep_text(cs: inout C) -> string:
             str(nm[f]) + " move, " + str(nb[f]) + " borrow, " + str(nr[f]) + " recycle, " +
             str(na[f]) + " append-inplace\n"
     return out
+
+fn _crep_json(cs: inout C) -> string:
+    seen := []string: bool
+    fns := []string
+    sites := []string: [string]
+    nc := []string: int
+    nm := []string: int
+    nb := []string: int
+    nr := []string: int
+    na := []string: int
+    tc := 0
+    tm := 0
+    tb := 0
+    tr := 0
+    ta := 0
+    for r in cs.crep:
+        if seen[r]:
+            continue
+        seen[r] = true
+        t := find(r, "\t")
+        f := r[0:t]
+        row := r[t + 1:len(r)]
+        if nc[f] + nm[f] + nb[f] + nr[f] + na[f] == 0:
+            push(fns, f)
+            sites[f] = []string
+        fp, ln, rest := _split_site_row(row)
+        sp := find(rest, " ")
+        kind := rest
+        ty := ""
+        if sp >= 0:
+            kind = rest[0:sp]
+            ty = rest[sp + 1:]
+        if kind == "copy":
+            nc[f] = nc[f] + 1
+            tc += 1
+        elif kind == "move":
+            nm[f] = nm[f] + 1
+            tm += 1
+        elif kind == "borrow":
+            nb[f] = nb[f] + 1
+            tb += 1
+        elif kind == "recycle":
+            nr[f] = nr[f] + 1
+            tr += 1
+        else:
+            na[f] = na[f] + 1
+            ta += 1
+        cur := sites[f]
+        push(cur, "{\"file\":" + _jstr(fp) + ",\"line\":" + str(ln) + ",\"kind\":" + _jstr(kind) + ",\"type\":" + _jstr(ty) + "}")
+        sites[f] = cur
+    parts := ["{\"report\":\"copy\",\"copy\":" + str(tc) + ",\"move\":" + str(tm) + ",\"borrow\":" + str(tb) + ",\"recycle\":" + str(tr) + ",\"append_inplace\":" + str(ta) + ",\"functions\":["]
+    for fi := 0; fi < len(fns); fi += 1:
+        f := fns[fi]
+        if fi > 0:
+            push(parts, ",")
+        push(parts, "{\"name\":" + _jstr(f) + ",\"copy\":" + str(nc[f]) + ",\"move\":" + str(nm[f]) + ",\"borrow\":" + str(nb[f]) + ",\"recycle\":" + str(nr[f]) + ",\"append_inplace\":" + str(na[f]) + ",\"sites\":[")
+        fs := sites[f]
+        for si := 0; si < len(fs); si += 1:
+            if si > 0:
+                push(parts, ",")
+            push(parts, fs[si])
+        push(parts, "]}")
+    push(parts, "]}\n")
+    return _join_code(parts)
 
 # A projection place `base[i].field` with a plain array name and a plain
 # index name. `$` cannot occur in an identifier, so a projection key never
@@ -1089,6 +1646,13 @@ fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
                 if k < len(cs.el_mg):
                     mg = cs.el_mg[k]
                 if lo + off >= 0 and off <= mg:
+                    return true
+    # 2b. Strided index facts: `A[i * S + off]` with 0 <= off <= sm.
+    if len(cs.el_sv) > 0:
+        ok_s, sv, sc, soff := _parse_strided(&cs, idx)
+        if ok_s and sc >= 2:
+            for k := len(cs.el_sv) - 1; k >= 0; k -= 1:
+                if cs.el_sv[k] == sv and cs.el_sa[k] == bn and cs.el_ss[k] == sc and soff >= 0 and soff <= cs.el_sm[k]:
                     return true
     # 3. Active loop-versioned fast path: index matches a preheader-checked affine guard.
     if cs.vfast_on:

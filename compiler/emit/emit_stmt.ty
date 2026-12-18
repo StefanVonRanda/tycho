@@ -777,14 +777,22 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 update := -1
                 if projected_if:
                     update = _projection_last_store(arms[i].body)
+                ifm := _fact_mark(&cs)
+                if i == 0 and len(arms[0].cond) == 1:
+                    ifm = _push_cond_facts(&cs, arms[0].cond[0], true, arms[0].body)
                 push(pieces, _block_projection(&cs, arms[i].body, ind + "    ", projected_if, update))
+                _fact_pop(&cs, ifm)
                 push(pieces, ind + "}")
             if len(e) > 0:
                 push(pieces, " else {\n")
                 update := -1
                 if projected_if:
                     update = _projection_last_store(e)
+                emk := _fact_mark(&cs)
+                if len(arms) == 1 and len(arms[0].cond) == 1:
+                    emk = _push_cond_facts(&cs, arms[0].cond[0], false, e)
                 push(pieces, _block_projection(&cs, e, ind + "    ", projected_if, update))
+                _fact_pop(&cs, emk)
                 push(pieces, ind + "}")
             push(pieces, "\n")
             return _join_code(pieces)
@@ -888,6 +896,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 push(cs.ela, ea3)
                 push(cs.el_lo, elo3)
                 push(cs.el_mg, emg3)
+            f3mk := _for3_elide_extra(&cs, ip, c, b)
             projected_loop := cs.ret_store and cs.ret_loop_inner >= 0
             # Sound preheader loop versioning for leaf For3 loops with runtime-bounded affine accesses.
             vp := _LoopVerPlan(false, "", "", "", []string, []string, []int, []int, []string, []int, []int, []string)
@@ -938,6 +947,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 bd_slow := _block(&cs, b, ind + "                ")
                 post_slow := _stmt(&cs, ip[1], ind + "            ")
                 _restore(&cs, bm_ver)
+                _fact_pop(&cs, f3mk)
                 if len(ea3) > 0:
                     pop(cs.elv)
                     pop(cs.ela)
@@ -1012,6 +1022,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 pop(cs.el_data_c)
                 if not _hassub(bd3, ed3_id):
                     ed3 = ""
+            _fact_pop(&cs, f3mk)
             if len(ea3) > 0:
                 pop(cs.elv)
                 pop(cs.ela)

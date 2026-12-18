@@ -225,10 +225,16 @@ extern fn iox_open_lines(path: string) -> ptr        # null if the path can't be
 extern fn iox_read_line(r: ptr, status: inout int) -> bytes # status 1=line, 0=EOF, bytes carry embedded NULs
 extern fn iox_close_lines(r: ptr)
 extern fn iox_file_open_read(path: string, status: inout int) -> ptr
+extern fn iox_file_open_write(path: string, rw: int, status: inout int) -> ptr
 extern fn iox_file_size(f: ptr) -> int
 extern fn iox_file_read_at(f: ptr, off: int, n: int, status: inout int) -> bytes
-extern fn iox_file_read_at_ptr(f: ptr, off: int, dst: ptr, n: int, status: inout int) -> int
+extern fn iox_file_read_at_ptr(f: ptr, off: int, dst: ptr, dst_off: int, n: int, status: inout int) -> int
 extern fn iox_file_read_at_u8(f: ptr, off: int, dst: inout [u8], dst_off: int, n: int, status: inout int) -> int
+extern fn iox_file_write(f: ptr, data: bytes, status: inout int) -> int
+extern fn iox_file_write_at(f: ptr, off: int, data: bytes, status: inout int) -> int
+extern fn iox_file_write_u8(f: ptr, xs: [u8], status: inout int) -> int
+extern fn iox_file_write_at_ptr(f: ptr, off: int, src: ptr, src_off: int, n: int, status: inout int) -> int
+extern fn iox_file_flush(f: ptr, status: inout int)
 extern fn iox_file_close(f: ptr)
 extern fn iox_mmap_open(path: string, status: inout int) -> ptr
 extern fn iox_mmap_size(m: ptr) -> int
@@ -688,7 +694,7 @@ fn read_line(r: LineReader) -> Option(string):
 fn close_lines(r: LineReader):
     iox_close_lines(r._p)
 
-# Persistent read-only file descriptor for repeated positional reads without per-call open/close.
+# Persistent file descriptor for repeated streaming/positional reads and writes.
 struct File:
     _p: ptr
 
@@ -697,6 +703,32 @@ fn open_read(path: string) -> Result(File, IoErr):
         return Err(BadPath)
     st := 0
     p := iox_file_open_read(path, &st)
+    if st == RF_OK and not is_null(p):
+        return Ok(File(p))
+    if st == RF_MISS:
+        return Err(NotFound)
+    if st == RF_DIR:
+        return Err(IsDir)
+    return Err(Failed)
+
+fn open_write(path: string) -> Result(File, IoErr):
+    if _has_nul(path):
+        return Err(BadPath)
+    st := 0
+    p := iox_file_open_write(path, 0, &st)
+    if st == RF_OK and not is_null(p):
+        return Ok(File(p))
+    if st == RF_MISS:
+        return Err(NotFound)
+    if st == RF_DIR:
+        return Err(IsDir)
+    return Err(Failed)
+
+fn open_rw(path: string) -> Result(File, IoErr):
+    if _has_nul(path):
+        return Err(BadPath)
+    st := 0
+    p := iox_file_open_write(path, 1, &st)
     if st == RF_OK and not is_null(p):
         return Ok(File(p))
     if st == RF_MISS:
@@ -715,9 +747,9 @@ fn file_read_at(f: File, off: int, n: int) -> Result(bytes, IoErr):
         return Ok(b)
     return Err(Failed)
 
-fn file_read_at_ptr(f: File, off: int, dst: ptr, n: int) -> Result(int, IoErr):
+fn file_read_at_ptr(f: File, off: int, dst: ptr, dst_off: int, n: int) -> Result(int, IoErr):
     st := 0
-    got := iox_file_read_at_ptr(f._p, off, dst, n, &st)
+    got := iox_file_read_at_ptr(f._p, off, dst, dst_off, n, &st)
     if st == RF_OK:
         return Ok(got)
     return Err(Failed)
@@ -727,6 +759,41 @@ fn file_read_at_into(f: File, off: int, dst: inout [u8], dst_off: int, n: int) -
     got := iox_file_read_at_u8(f._p, off, &dst, dst_off, n, &st)
     if st == RF_OK:
         return Ok(got)
+    return Err(Failed)
+
+fn file_write(f: File, data: bytes) -> Result(int, IoErr):
+    st := 0
+    sent := iox_file_write(f._p, data, &st)
+    if st == RF_OK:
+        return Ok(sent)
+    return Err(Failed)
+
+fn file_write_at(f: File, off: int, data: bytes) -> Result(int, IoErr):
+    st := 0
+    sent := iox_file_write_at(f._p, off, data, &st)
+    if st == RF_OK:
+        return Ok(sent)
+    return Err(Failed)
+
+fn file_write_u8(f: File, xs: [u8]) -> Result(int, IoErr):
+    st := 0
+    sent := iox_file_write_u8(f._p, xs, &st)
+    if st == RF_OK:
+        return Ok(sent)
+    return Err(Failed)
+
+fn file_write_at_ptr(f: File, off: int, src: ptr, src_off: int, n: int) -> Result(int, IoErr):
+    st := 0
+    sent := iox_file_write_at_ptr(f._p, off, src, src_off, n, &st)
+    if st == RF_OK:
+        return Ok(sent)
+    return Err(Failed)
+
+fn file_flush(f: File) -> Result(void, IoErr):
+    st := 0
+    iox_file_flush(f._p, &st)
+    if st == RF_OK:
+        return Ok()
     return Err(Failed)
 
 fn file_close(f: File):

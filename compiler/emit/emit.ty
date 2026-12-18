@@ -231,9 +231,24 @@ struct C:
     el_data_k: [string]                # hoisted local .data / tycho_str_data pointers in scope
     el_data_c: [string]
     pfs: [string]                      # packed inline fixed arrays "<N>|<elem>"
+    el_sv: [string]                    # strided index facts: sv * ss + c < len(sa), 0 <= c <= sm
+    el_sa: [string]
+    el_ss: [int]
+    el_sm: [int]
+    el_bn: [string]                    # symbolic count bounds: bn <= len(ba) / bs
+    el_bs: [int]
+    el_ba: [string]
+    has_core_debug: bool
+
+struct _FactMark:
+    m_min: int
+    m_r: int
+    m_v: int
+    m_s: int
+    m_b: int
 
 fn _new() -> C:
-    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string)
+    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string, []string, []string, []int, []int, []string, []int, []string, false)
 
 fn _bad(msg: string):
     die("tychoc: " + msg)

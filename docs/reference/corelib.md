@@ -869,11 +869,13 @@ expression-bodied; pass a named function where you need a multi-line body.
   without reading; a **directory is `Err(IsDir)`**), and `read_at(p, off, n) ->
   Result(bytes, io.IoErr)` (allocates only what the file holds past `off`, so a length off
   the wire cannot over-allocate; past EOF is `Ok` with zero bytes). For repeated positional
-  reads without per-call open/close overhead, `open_read(p) -> Result(File, io.IoErr)` opens
-  a persistent read-only handle with `file_size(f)`, `file_read_at(f, off, n) -> Result(bytes, io.IoErr)`,
+  reads and writes without per-call open/close overhead, `open_read(p)`, `open_write(p)` (create/truncate)
+  and `open_rw(p)` (read-write without truncate) return `Result(File, io.IoErr)` with `file_size(f)`,
+  `file_read_at(f, off, n) -> Result(bytes, io.IoErr)`,
   `file_read_at_into(f, off, &dst, dst_off, n) -> Result(int, io.IoErr)` (direct `pread` into an existing `[u8]` slice),
-  `file_read_at_ptr(f, off, dst, n) -> Result(int, io.IoErr)` (direct `pread` into an FFI buffer
-  pointer), and `file_close(f)`. Read-only memory-mapped files use `mmap_open(p) -> Result(Mmap, io.IoErr)`,
+  `file_read_at_ptr(f, off, dst, dst_off, n) -> Result(int, io.IoErr)` (direct `pread` into an FFI buffer
+  pointer at byte offset `dst_off`), `file_write(f, data)`, `file_write_at(f, off, data)`,
+  `file_write_u8(f, xs)`, `file_write_at_ptr(f, off, src, src_off, n)`, `file_flush(f)`, and `file_close(f)`. Read-only memory-mapped files use `mmap_open(p) -> Result(Mmap, io.IoErr)`,
   `mmap_size(m)`, `mmap_ptr(m)`, `mmap_read_at(m, off, n) -> Result(bytes, io.IoErr)` and `mmap_close(m)`. A procfs-style
   pseudo-file whose `st_size` is 0 but which yields bytes is the exception: use
   `read_bytes`; `size`/`read_at` see 0. The **writers that can

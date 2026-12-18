@@ -719,5 +719,26 @@ fn nul_checks(base: string):
             println(f"mmap size={msz} ptr={b2i(mp)} s={to_str(ms)}")
         Err(_):
             println("mmap=Err")
+    wf := base + "/stream_w.bin"
+    match io.open_write(wf):
+        Ok(fh):
+            w1 := result.unwrap_or(io.file_write(fh, to_bytes("XXXX4567")), 0)
+            w2 := result.unwrap_or(io.file_write_u8(fh, [to_u8(56), to_u8(57)]), 0)
+            w3 := result.unwrap_or(io.file_write_at(fh, 0, to_bytes("0123")), 0)
+            fl := io.file_flush(fh) is Ok
+            io.file_close(fh)
+            println(f"file_write w={w1},{w2},{w3} fl={b2i(fl)}")
+        Err(_):
+            println("file_write=Err")
+    match io.open_rw(wf):
+        Ok(fh):
+            w4 := result.unwrap_or(io.file_write_at(fh, 8, to_bytes("AB")), 0)
+            rsz := io.file_size(fh)
+            rall := result.unwrap_or(io.file_read_at(fh, 0, rsz), to_bytes(""))
+            io.file_close(fh)
+            println(f"file_rw w={w4} sz={rsz} s={to_str(rall)}")
+        Err(_):
+            println("file_rw=Err")
+    rm_tree(wf)
     rm_tree(ff)
 

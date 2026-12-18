@@ -68,6 +68,7 @@ fn _help() -> string:
         "                     <get|set>` or `path:line: elided monotone`, plus a count\n" +
         "  --copy-report      heap copy, move, borrow, recycle and append-inplace sites\n" +
         "                     per function, plus counts\n" +
+        "  --json             emit JSON for --bounds-report, --copy-report, --effect-census\n" +
         "  --symbols          a symbol index for the language server; no code generated\n" +
         "  --bundle           the whole import graph as one post-order source stream\n" +
         "  --version          print the version and exit\n" +
@@ -101,6 +102,7 @@ fn main():
     esec := ""
     dbg := false
     fast := false
+    json_out := false
     cache_dir := ""
     mode := "compile"
     eof := false
@@ -147,6 +149,8 @@ fn main():
             mode = "bounds"
         elif a == "--copy-report":
             mode = "copy"
+        elif a == "--json":
+            json_out = true
         elif a == "-o":
             i += 1
             if i >= len(av):
@@ -276,7 +280,7 @@ fn main():
         driver.type_census(src, av[0])
         return
     if mode == "effcensus":
-        driver.effect_census(src, av[0])
+        driver.effect_census(src, av[0], json_out)
         return
     if mode == "efflint":
         driver.effect_lint(src, av[0])
@@ -297,10 +301,10 @@ fn main():
         driver.print_deps(src, av[0])
         return
     if mode == "bounds":
-        driver.bounds_report(src, av[0], tgt, nat)
+        driver.bounds_report(src, av[0], tgt, nat, json_out)
         return
     if mode == "copy":
-        driver.copy_report(src, av[0], tgt, nat)
+        driver.copy_report(src, av[0], tgt, nat, json_out)
         return
     if not emit_c:
         # The default is a BINARY: emit the C beside it, run cc, remove the C.

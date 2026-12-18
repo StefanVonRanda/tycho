@@ -58,18 +58,28 @@ fn main():
     rb := buffer.copy_from_ptr(st, 32, 4)
 
     p := "/tmp/tycho_ptr_read_test.bin"
-    match io.write_text(p, "STREAM_OK"):
-        Ok: pass
+    match io.open_write(p):
+        Ok(wf):
+            match io.file_write(wf, to_bytes("STREAM_XX")):
+                Ok(_): pass
+                Err(_): pass
+            match io.file_write_at_ptr(wf, 7, st, 32, 2):
+                Ok(_): pass
+                Err(_): pass
+            match io.file_flush(wf):
+                Ok: pass
+                Err(_): pass
+            io.file_close(wf)
         Err(_): pass
     got_ptr := 0
     match io.open_read(p):
         Ok(fh):
-            match io.file_read_at_ptr(fh, 0, st, 9):
+            match io.file_read_at_ptr(fh, 0, st, 40, 9):
                 Ok(n): got_ptr = n
                 Err(_): pass
             io.file_close(fh)
         Err(_): pass
-    rb2 := buffer.copy_from_ptr(st, 0, got_ptr)
+    rb2 := buffer.copy_from_ptr(st, 40, got_ptr)
     c_staging_free(st)
     match io.remove(p):
         Ok(_): pass
@@ -81,7 +91,7 @@ TY
 for compiler in tychoc tychoc1; do
     ./$compiler "$tmp/main.ty" --shim "$tmp/shim.c" -o "$tmp/$compiler" >/dev/null
     got=$("$tmp/$compiler")
-    want="f32=3,8 u32=11,12 vec=4,6 ptr=12,8,4,GPU! io=9,STREAM_OK"
+    want="f32=3,8 u32=11,12 vec=4,6 ptr=12,8,4,GPU! io=9,STREAM_GP"
     [ "$got" = "$want" ] || { echo "extern-inout-slice: $compiler got '$got' want '$want'"; exit 1; }
 done
 echo "extern-inout-slice: ok (inout [T], core:buffer ptr transfer, io.file_read_at_ptr)"

@@ -536,6 +536,13 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     selrv := cs.elr_v
     selrlo := cs.elr_lo
     selrhi := cs.elr_hi
+    selsv := cs.el_sv
+    selsa := cs.el_sa
+    selss := cs.el_ss
+    selsm := cs.el_sm
+    selbn := cs.el_bn
+    selbs := cs.el_bs
+    selba := cs.el_ba
     svf := cs.vfast_on
     cs.elv = []string
     cs.ela = []string
@@ -544,6 +551,13 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.elr_v = []string
     cs.elr_lo = []int
     cs.elr_hi = []int
+    cs.el_sv = []string
+    cs.el_sa = []string
+    cs.el_ss = []int
+    cs.el_sm = []int
+    cs.el_bn = []string
+    cs.el_bs = []int
+    cs.el_ba = []string
     cs.vfast_on = false
     pm := len(cs.pk)
     cs.pname = nm
@@ -560,6 +574,13 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.elr_v = selrv
     cs.elr_lo = selrlo
     cs.elr_hi = selrhi
+    cs.el_sv = selsv
+    cs.el_sa = selsa
+    cs.el_ss = selss
+    cs.el_sm = selsm
+    cs.el_bn = selbn
+    cs.el_bs = selbs
+    cs.el_ba = selba
     cs.vfast_on = svf
     # Replace the greatest placeholders first. `_PT1` is a prefix of `_PT10`
     # and `_PE1` of `_PE10`; replacing in allocation order corrupts the latter
@@ -845,21 +866,29 @@ fn _nested_unit(u: ast.Unit, vs: [string: bool]) -> bool:
     return false
 
 fn program_in(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string, entry_section: string) -> string:
-    c, _ := _program_core(program, sigs, dbgf, false, false, entry_name, entry_section, false)
+    c, _ := _program_core(program, sigs, dbgf, false, false, false, entry_name, entry_section, false)
     return c
 
 fn program_split(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string, entry_section: string) -> SplitProg:
-    _, sp := _program_core(program, sigs, dbgf, false, false, entry_name, entry_section, true)
+    _, sp := _program_core(program, sigs, dbgf, false, false, false, entry_name, entry_section, true)
     return sp
 
 # `tychoc --bounds-report`: emit as usual, return the bounds report instead of C.
 fn bounds_report(program: types.Program, sigs: [types.FSig]) -> string:
-    c, _ := _program_core(program, sigs, "", true, false, "", "", false)
+    c, _ := _program_core(program, sigs, "", true, false, false, "", "", false)
+    return c
+
+fn bounds_report_json(program: types.Program, sigs: [types.FSig]) -> string:
+    c, _ := _program_core(program, sigs, "", true, false, true, "", "", false)
     return c
 
 # `tychoc --copy-report`: emit as usual, return the copy/move/recycle report.
 fn copy_report(program: types.Program, sigs: [types.FSig]) -> string:
-    c, _ := _program_core(program, sigs, "", false, true, "", "", false)
+    c, _ := _program_core(program, sigs, "", false, true, false, "", "", false)
+    return c
+
+fn copy_report_json(program: types.Program, sigs: [types.FSig]) -> string:
+    c, _ := _program_core(program, sigs, "", false, true, true, "", "", false)
     return c
 
 # --entry's parameter crosses the C ABI BY VALUE, so it must be a scalar or a
@@ -1020,7 +1049,7 @@ fn _pkg_unit_name(pfx: string) -> string:
         return "pkg"
     return out
 
-fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, crep: bool, entry_name: string, entry_section: string, split_mode: bool) -> (string, SplitProg):
+fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, crep: bool, json_out: bool, entry_name: string, entry_section: string, split_mode: bool) -> (string, SplitProg):
     empty_sp := SplitProg("", "", []string, []string)
     cs := _new()
     cs.xsg = sigs
@@ -1039,6 +1068,8 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
     # a function value whose ABI is C's.
     thin := true
     for file in program.files:
+        if file.prefix == "debug__" and types.from_corelib(program.root, file.dir):
+            cs.has_core_debug = true
         for f in file.unit.fns:
             if f.is_extern:
                 thin = false
@@ -1522,8 +1553,12 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         hfd = hfd + "    if (p == (void *)" + nm + ") return 1;\n"
     hfd = hfd + "    return 0;\n}\n"
     if brep:
+        if json_out:
+            return (_brep_json(&cs), empty_sp)
         return (_brep_text(&cs), empty_sp)
     if crep:
+        if json_out:
+            return (_crep_json(&cs), empty_sp)
         return (_crep_text(&cs), empty_sp)
     if cs.trecon and len(cs.trec) > 0:
         tout := ""

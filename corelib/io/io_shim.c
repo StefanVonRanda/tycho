@@ -940,7 +940,7 @@ tycho_int iox_sync(const char *path) {
 #endif
 }
 
-typedef struct { int fd; tycho_int size; } IoFile;
+typedef struct { int fd; int writable; tycho_int size; } IoFile;
 
 void *iox_file_open_read(const char *path, tycho_int *status) {
     *status = TY_RF_ERR;
@@ -958,15 +958,45 @@ void *iox_file_open_read(const char *path, tycho_int *status) {
     IoFile *f = malloc(sizeof *f);
     if (!f) { close(fd); return NULL; }
     f->fd = fd;
+    f->writable = 0;
     f->size = (tycho_int)st.st_size;
     *status = TY_RF_OK;
     return f;
 }
 
+void *iox_file_open_write(const char *path, tycho_int rw, tycho_int *status) {
+    *status = TY_RF_ERR;
+    errno = 0;
+    int flags = (rw ? O_RDWR : (O_WRONLY | O_TRUNC)) | O_CREAT | O_BINARY;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    int fd = open(path, flags, 0666);
+    if (fd < 0) { *status = ty_rf_errno(path); return NULL; }
+    struct stat st;
+    if (fstat(fd, &st) != 0) { *status = ty_rf_errno(path); close(fd); return NULL; }
+    if (S_ISDIR(st.st_mode)) { *status = TY_RF_DIR; close(fd); return NULL; }
+    IoFile *f = malloc(sizeof *f);
+    if (!f) { close(fd); return NULL; }
+    f->fd = fd;
+    f->writable = 1;
+    f->size = (tycho_int)st.st_size;
+    *status = TY_RF_OK;
+    return f;
+}
+
+static tycho_int iox_file_cur_size(IoFile *f) {
+    if (!f || f->fd < 0) return -1;
+    if (f->writable) {
+        struct stat st;
+        if (fstat(f->fd, &st) == 0) f->size = (tycho_int)st.st_size;
+    }
+    return f->size;
+}
+
 tycho_int iox_file_size(void *p) {
     if (!p) return -1;
-    IoFile *f = (IoFile *)p;
-    return f->fd >= 0 ? f->size : -1;
+    return iox_file_cur_size((IoFile *)p);
 }
 
 void iox_file_read_at(void *p, tycho_int off, tycho_int n, tycho_int *status,
@@ -977,8 +1007,9 @@ void iox_file_read_at(void *p, tycho_int off, tycho_int n, tycho_int *status,
     if (!p || off < 0 || n < 0) return;
     IoFile *f = (IoFile *)p;
     if (f->fd < 0) return;
-    if (off >= f->size || n == 0) { *status = TY_RF_OK; return; }
-    tycho_int avail = f->size - off;
+    tycho_int sz = iox_file_cur_size(f);
+    if (off >= sz || n == 0) { *status = TY_RF_OK; return; }
+    tycho_int avail = sz - off;
     tycho_int want = n < avail ? n : avail;
     unsigned char *buf = malloc((size_t)want);
     if (!buf) return;
@@ -998,15 +1029,17 @@ void iox_file_read_at(void *p, tycho_int off, tycho_int n, tycho_int *status,
     *status = TY_RF_OK;
 }
 
-tycho_int iox_file_read_at_ptr(void *p, tycho_int off, void *dst, tycho_int n, tycho_int *status) {
+tycho_int iox_file_read_at_ptr(void *p, tycho_int off, void *dst, tycho_int dst_off,
+                               tycho_int n, tycho_int *status) {
     *status = TY_RF_ERR;
-    if (!p || !dst || off < 0 || n < 0) return 0;
+    if (!p || !dst || off < 0 || dst_off < 0 || n < 0) return 0;
     IoFile *f = (IoFile *)p;
     if (f->fd < 0) return 0;
-    if (off >= f->size || n == 0) { *status = TY_RF_OK; return 0; }
-    tycho_int avail = f->size - off;
+    tycho_int sz = iox_file_cur_size(f);
+    if (off >= sz || n == 0) { *status = TY_RF_OK; return 0; }
+    tycho_int avail = sz - off;
     tycho_int want = n < avail ? n : avail;
-    unsigned char *out = (unsigned char *)dst;
+    unsigned char *out = (unsigned char *)dst + (size_t)dst_off;
     tycho_int got = 0;
     while (got < want) {
         ssize_t r = pread(f->fd, out + got, (size_t)(want - got), (off_t)(off + got));
@@ -1019,6 +1052,76 @@ tycho_int iox_file_read_at_ptr(void *p, tycho_int off, void *dst, tycho_int n, t
     }
     *status = TY_RF_OK;
     return got;
+}
+
+tycho_int iox_file_write(void *p, const unsigned char *data, tycho_int n, tycho_int *status) {
+    *status = TY_RF_ERR;
+    if (!p || n < 0) return 0;
+    IoFile *f = (IoFile *)p;
+    if (f->fd < 0 || !f->writable) return 0;
+    if (n == 0) { *status = TY_RF_OK; return 0; }
+    if (!data) return 0;
+    tycho_int sent = 0;
+    while (sent < n) {
+        ssize_t w = write(f->fd, data + sent, (size_t)(n - sent));
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return sent;
+        }
+        if (w == 0) return sent;
+        sent += (tycho_int)w;
+    }
+    *status = TY_RF_OK;
+    return sent;
+}
+
+tycho_int iox_file_write_at(void *p, tycho_int off, const unsigned char *data, tycho_int n,
+                            tycho_int *status) {
+    *status = TY_RF_ERR;
+    if (!p || off < 0 || n < 0) return 0;
+    IoFile *f = (IoFile *)p;
+    if (f->fd < 0 || !f->writable) return 0;
+    if (n == 0) { *status = TY_RF_OK; return 0; }
+    if (!data) return 0;
+    tycho_int sent = 0;
+    while (sent < n) {
+        ssize_t w = pwrite(f->fd, data + sent, (size_t)(n - sent), (off_t)(off + sent));
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return sent;
+        }
+        if (w == 0) return sent;
+        sent += (tycho_int)w;
+    }
+    if (off + sent > f->size) f->size = off + sent;
+    *status = TY_RF_OK;
+    return sent;
+}
+
+tycho_int iox_file_write_u8(void *p, const uint8_t *xs, tycho_int len, tycho_int *status) {
+    return iox_file_write(p, (const unsigned char *)xs, len, status);
+}
+
+tycho_int iox_file_write_at_ptr(void *p, tycho_int off, const void *src, tycho_int src_off,
+                                tycho_int n, tycho_int *status) {
+    *status = TY_RF_ERR;
+    if (!src || src_off < 0) return 0;
+    return iox_file_write_at(p, off, (const unsigned char *)src + (size_t)src_off, n, status);
+}
+
+void iox_file_flush(void *p, tycho_int *status) {
+    *status = TY_RF_ERR;
+    if (!p) return;
+    IoFile *f = (IoFile *)p;
+    if (f->fd < 0) return;
+#ifdef _WIN32
+    if (_commit(f->fd) != 0) return;
+#else
+    int r;
+    do { r = fsync(f->fd); } while (r != 0 && errno == EINTR);
+    if (r != 0) return;
+#endif
+    *status = TY_RF_OK;
 }
 
 void iox_file_close(void *p) {
@@ -1038,7 +1141,7 @@ tycho_int iox_file_read_at_u8(void *p, tycho_int off, uint8_t *dst, tycho_int ds
     if (dst_off > dst_len || n > dst_len - dst_off) return 0;
     if (n == 0) { *status = TY_RF_OK; return 0; }
     if (!dst) return 0;
-    return iox_file_read_at_ptr(p, off, dst + dst_off, n, status);
+    return iox_file_read_at_ptr(p, off, dst, dst_off, n, status);
 }
 
 typedef struct {

@@ -2045,3 +2045,16 @@ GPU/ABI structs (such as Vulkan/WebGPU descriptors and 4×4 `f32` matrices insid
 Container and optional-slot wrappers (`Slot($T)`, `Pool($T)`) could not define an in-place `subscript` projection without duplicating the declaration per concrete type, forcing workarounds like single-element boxes (`[VmState]`). Generic receivers are now supported on `subscript` declarations using the same type-parameter unification as generic functions, preserving value semantics with no reference types.
 
 > Pinned-by: test -f tests/subscript_generic.out
+
+### 287. Persistent `io.File` lacked write operations and `io.file_read_at_ptr` lacked a destination byte offset — **FIXED 2026-12-18**
+
+Streaming into sub-ranges of a mapped GPU staging ring buffer requires a byte offset on `io.file_read_at_ptr`, and streaming asset exporters writing multi-gigabyte binary worlds require persistent writable file descriptors without whole-file buffering. Added `dst_off` to `io.file_read_at_ptr` and added `io.open_write`, `io.open_rw`, `io.file_write`, `io.file_write_at`, `io.file_write_u8`, `io.file_write_at_ptr`, and `io.file_flush` on `io.File`.
+
+> Pinned-by: grep -q "^file_rw w=2 sz=10 s=01234567AB$" corelib/test/io.out
+> Pinned-by: sh tests/extern_inout_slice.sh
+
+### 288. Guarded/strided/`debug.assert` bounds elision, `--json` compiler reports, and sub-100ms `--cache` no-op rebuilds — **FIXED 2026-12-18**
+
+Extended `emit_elide.ty` to propagate dominating guard conditions (`if i >= 0 and i < len(xs):`), early-exit guards (`if i < 0 or i + 2 >= len(xs): return`), runtime-checked `debug.assert(...)` boundary invariants, and overflow-free strided/symbolic loop bounds (`i * S + K < len(A)`, `i < len(A) / S`, and `n <= len(A) / S` feeding `for i := 0; i < n:`). Added `--json` output for `--bounds-report`, `--copy-report`, and `--effect-census`, and optimized `tychoc --cache` with a content-hashed input manifest short-circuit, cached fast-linker detection (`mold`/`lld`), cached `pkg-config` flags, and no-op link skipping.
+
+> Pinned-by: sh tests/bounds_rattle.sh

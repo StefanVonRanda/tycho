@@ -488,33 +488,6 @@ fn _write_if_changed(path: string, text: string, h: string) -> bool:
         Err(_): die("tychoc: cannot write '" + hp + "'")
     return true
 
-fn _pkg_cflags(p: types.Program) -> [string]:
-    out := []string
-    seen := []string: bool
-    for f in p.files:
-        if f.dir in seen:
-            continue
-        seen[f.dir] = true
-        match io.read_text(f.dir + "/deps"):
-            Ok(txt):
-                win := false
-                dl := split(txt, "\n")
-                for di := 0; di < len(dl); di += 1:
-                    t := strings.trim(dl[di])
-                    if t == "_WIN32:":
-                        win = true
-                        continue
-                    if win or len(t) == 0 or t[0] == 35 or (t in seen):
-                        continue
-                    seen[t] = true
-                    r := os.run("pkg-config --cflags " + cc_safe(t, "deps pkg-config"))
-                    if r.code == 0:
-                        trimmed := strings.trim(r.out)
-                        if len(trimmed) > 0:
-                            push(out, trimmed)
-            Err(_): pass
-    return out
-
 fn _append_compile_env(argv: inout [string]):
     parts := split(getenv("TYCHO_CFLAGS"), " ")
     i := 0
@@ -541,6 +514,125 @@ struct _ObjJob:
     key: string
     cmd: string
 
+fn _fast_linker_flag(cc9: string, cache_dir: string, freest: bool) -> string:
+    if freest:
+        return ""
+    if strings.contains(getenv("TYCHO_CFLAGS"), "-fuse-ld="):
+        return ""
+    lf := cache_dir + "/linker_" + _fnv64_hex(cc9) + ".flag"
+    match io.read_text(lf):
+        Ok(s): return strings.trim(s)
+        Err(_): pass
+    chosen := ""
+    for cand in ["mold", "lld"]:
+        r := os.run(_shq(cc9) + " -fuse-ld=" + cand + " -Wl,--version >/dev/null 2>&1")
+        if r.code == 0:
+            chosen = "-fuse-ld=" + cand
+            break
+    match io.write_text(lf, chosen):
+        Ok: pass
+        Err(_): pass
+    return chosen
+
+fn _stat_sig(path: string) -> string:
+    match io.stat(path):
+        Ok(st): return str(st.mtime) + ":" + str(st.size)
+        Err(_): return ""
+
+fn _build_flags_key(src_path: string, base: string, argv0: string, cc9: string,
+                    xtra: [string], shim9: [string], nat: bool, dbg: bool, tgt: string,
+                    freest: bool, entry: string, esec: string, fast: bool,
+                    rt_src: string, rth_src: string) -> string:
+    s := src_path + "|" + base + "|" + _stat_sig(argv0) + "|" + cc9 + "|" +
+        str(nat) + "|" + str(dbg) + "|" + tgt + "|" + str(freest) + "|" +
+        entry + "|" + esec + "|" + str(fast) + "|" + rt_src + "|" + rth_src + "|" +
+        getenv("TYCHO_CFLAGS") + "|" + getenv("TYCHO_CORELIB") + "|" +
+        getenv("TYCHOC_NO_BOUNDS_ELISION") + "|" + getenv("TYCHOC_NO_INLINE_ENUM") + "|" +
+        getenv("TYCHOC_NO_STR_VIEW")
+    for x in xtra:
+        s = s + "|X:" + x
+    for sh in shim9:
+        s = s + "|S:" + sh
+    return _fnv64_hex(s)
+
+fn _manifest_up_to_date(mpath: string, fkey: string, base: string) -> bool:
+    if not io.exists(base):
+        return false
+    txt := ""
+    match io.read_text(mpath):
+        Ok(s): txt = s
+        Err(_): return false
+    lines := split(txt, "\n")
+    if len(lines) < 3 or lines[0] != fkey:
+        return false
+    bsig := _stat_sig(base)
+    if len(bsig) == 0 or lines[1] != bsig:
+        return false
+    for i := 2; i < len(lines); i += 1:
+        ln := lines[i]
+        if len(ln) == 0:
+            continue
+        sep := find(ln, "|")
+        if sep <= 0:
+            return false
+        want_h := ln[0:sep]
+        fp := ln[sep + 1:]
+        match io.read_text(fp):
+            Ok(ft):
+                if _fnv64_hex(ft) != want_h:
+                    return false
+            Err(_):
+                return false
+    return true
+
+fn _write_manifest(mpath: string, fkey: string, base: string,
+                   files: [string], hashes: [string]):
+    bsig := _stat_sig(base)
+    if len(bsig) == 0:
+        return
+    out := fkey + "\n" + bsig + "\n"
+    for i := 0; i < len(files); i += 1:
+        out = out + hashes[i] + "|" + files[i] + "\n"
+    match io.write_text(mpath, out):
+        Ok: pass
+        Err(_): pass
+
+fn _cached_pkg_config(cache_dir: string, flag: string, pkg: string) -> string:
+    cf := cache_dir + "/pkgcfg_" + _fnv64_hex(flag + "|" + pkg) + ".txt"
+    match io.read_text(cf):
+        Ok(s): return s
+        Err(_): pass
+    r := os.run("pkg-config " + flag + " " + cc_safe(pkg, "deps pkg-config"))
+    val := ""
+    if r.code == 0:
+        val = strings.trim(r.out)
+    match io.write_text(cf, val):
+        Ok: pass
+        Err(_): pass
+    return val
+
+fn _pkg_deps_list(p: types.Program) -> [string]:
+    out := []string
+    seen := []string: bool
+    for f in p.files:
+        if f.dir in seen:
+            continue
+        seen[f.dir] = true
+        match io.read_text(f.dir + "/deps"):
+            Ok(txt):
+                win := false
+                for ln in split(txt, "\n"):
+                    t := strings.trim(ln)
+                    if t == "_WIN32:":
+                        win = true
+                        continue
+                    if win or len(t) == 0 or t[0] == 35 or (t in seen):
+                        continue
+                    seen[t] = true
+                    push(out, t)
+            Err(_): pass
+    return out
+
 fn build_cached(src_path: string, runtime_path: string, base: string, argv0: string,
                 cc9: string, xtra: [string], shim9: [string], nat: bool, dbg: bool,
                 tgt: string, freest: bool, entry: string, esec: string, fast: bool, cache_dir: string):
@@ -550,14 +642,20 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         Ok(_): pass
         Err(io.Exists): pass
         Err(_): die("tychoc: cannot create cache directory '" + cache_dir + "'")
+    rt_src := _find_rt_path(runtime_path, argv0)
+    rth_src := _find_split_hdr(rt_src, argv0)
+    mpath := cache_dir + "/build.manifest"
+    fkey := _build_flags_key(src_path, base, argv0, cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, rt_src, rth_src)
+    if _manifest_up_to_date(mpath, fkey, base):
+        print("built " + base + "\n")
+        return
+
     p := types.Program([]types.File, "", "", "", "")
     sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
     sp := emit.program_split(p, sigs, dbgf, entry, esec)
-    rt_src := _find_rt_path(runtime_path, argv0)
-    rth_src := _find_split_hdr(rt_src, argv0)
     rt_txt := ""
     match io.read_text(rt_src):
         Ok(s): rt_txt = s
@@ -570,6 +668,12 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
     rth_h := _fnv64_hex(rth_txt)
     _write_if_changed(cache_dir + "/tycho_rt.c", rt_txt, rt_h)
     _write_if_changed(cache_dir + "/tycho_rt_split.h", rth_txt, rth_h)
+
+    man_files := [rt_src, rth_src]
+    man_hashes := [rt_h, rth_h]
+    for f in p.files:
+        push(man_files, f.path)
+        push(man_hashes, _fnv64_hex(f.src))
 
     opt := "-O2"
     if fast:
@@ -607,8 +711,11 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         if ik > 0:
             cc_base = cc_base + " "
         cc_base = cc_base + _shq(cargv[ik])
-    for cf2 in _pkg_cflags(p):
-        cc_base = cc_base + " " + cf2
+    pdeps := _pkg_deps_list(p)
+    for pd in pdeps:
+        cf2 := _cached_pkg_config(cache_dir, "--cflags", pd)
+        if len(cf2) > 0:
+            cc_base = cc_base + " " + cf2
 
     hdr_txt := "#ifndef TYCHO_SKIP_RT_HEADER\n#include \"tycho_rt_split.h\"\n#endif\n" + sp.hdr
     hdr_key := _fnv64_hex(rt_h + "|" + rth_h + "|" + hdr_txt + "|" + cc_base)
@@ -616,12 +723,14 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
 
     jobs := []_ObjJob
     objs := []string
+    okeys := []string
 
     sup_txt := "#include \"tycho_rt.c\"\n#define TYCHO_SPLIT_SUPPORT\n#include \"tycho_rt_split.h\"\n#define TYCHO_SKIP_RT_HEADER\n#include \"hdr.h\"\n" + sp.support
     sup_c := cache_dir + "/support.c"
     sup_o := cache_dir + "/support.o"
     sup_key := _fnv64_hex(hdr_key + "|" + sup_txt)
     push(objs, sup_o)
+    push(okeys, sup_key)
     sup_dirty := true
     match io.read_text(sup_o + ".hash"):
         Ok(old):
@@ -642,6 +751,7 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         ptxt := "#include \"hdr.h\"\n" + sp.pkg_bodies[pi]
         pkey := _fnv64_hex(hdr_key + "|" + ptxt)
         push(objs, po)
+        push(okeys, pkey)
         dirty := true
         match io.read_text(po + ".hash"):
             Ok(old):
@@ -662,11 +772,15 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         sh := all_shims[si]
         stxt := ""
         match io.read_text(sh):
-            Ok(s): stxt = s
+            Ok(s):
+                stxt = s
+                push(man_files, sh)
+                push(man_hashes, _fnv64_hex(s))
             Err(_): stxt = sh
         skey := _fnv64_hex(cc_base + "|" + sh + "|" + stxt)
         so := cache_dir + "/shim_" + str(si) + "_" + _fnv64_hex(sh) + ".o"
         push(objs, so)
+        push(okeys, skey)
         sdirty := true
         match io.read_text(so + ".hash"):
             Ok(old):
@@ -718,6 +832,9 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
                 exit(1)
 
     largv := [cc9]
+    fld := _fast_linker_flag(cc9, cache_dir, freest)
+    if len(fld) > 0:
+        push(largv, fld)
     if freest:
         push(largv, "-Wl,--gc-sections")
         push(largv, "-nostdlib")
@@ -743,12 +860,32 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         if ik > 0:
             lcmd = lcmd + " "
         lcmd = lcmd + _shq(largv[ik])
-    for fl2 in _pkgflags(p):
-        lcmd = lcmd + " " + fl2
-    lr := os.run(lcmd)
-    if lr.code != 0:
-        eprint("tychoc: C link failed\n")
-        exit(1)
+    for pd in pdeps:
+        fl2 := _cached_pkg_config(cache_dir, "--cflags --libs", pd)
+        if len(fl2) > 0:
+            lcmd = lcmd + " " + fl2
+
+    lkey_s := lcmd
+    for ok2 in okeys:
+        lkey_s = lkey_s + "|" + ok2
+    lkey := _fnv64_hex(lkey_s)
+    lh_path := cache_dir + "/link.hash"
+    need_link := true
+    if len(jobs) == 0 and io.exists(base):
+        match io.read_text(lh_path):
+            Ok(oldl):
+                if oldl == lkey + "|" + _stat_sig(base):
+                    need_link = false
+            Err(_): pass
+    if need_link:
+        lr := os.run(lcmd)
+        if lr.code != 0:
+            eprint("tychoc: C link failed\n")
+            exit(1)
+        match io.write_text(lh_path, lkey + "|" + _stat_sig(base)):
+            Ok: pass
+            Err(_): pass
+    _write_manifest(mpath, fkey, base, man_files, man_hashes)
     print("built " + base + "\n")
 
 # --- --bundle ------------------------------------------------------------------
@@ -828,17 +965,23 @@ fn compile(src_path: string, runtime_path: string, out_c: string, argv0: string,
 
 # --bounds-report: check and emit exactly as a build does, then print which
 # array index sites kept their bounds check and which the emitter elided.
-fn bounds_report(src_path: string, argv0: string, tgt: string, nat: bool):
+fn bounds_report(src_path: string, argv0: string, tgt: string, nat: bool, json_out: bool):
     p := types.Program([]types.File, "", "", "", "")
     sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
-    print(emit.bounds_report(p, sigs))
+    if json_out:
+        print(emit.bounds_report_json(p, sigs))
+    else:
+        print(emit.bounds_report(p, sigs))
 
 # --copy-report: check and emit as usual, then print heap copy, move, borrow,
 # recycle and in-place append decisions per function.
-fn copy_report(src_path: string, argv0: string, tgt: string, nat: bool):
+fn copy_report(src_path: string, argv0: string, tgt: string, nat: bool, json_out: bool):
     p := types.Program([]types.File, "", "", "", "")
     sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
-    print(emit.copy_report(p, sigs))
+    if json_out:
+        print(emit.copy_report_json(p, sigs))
+    else:
+        print(emit.copy_report(p, sigs))
 
 # --- --dump-tokens ----------------------------------------------------------
 # The lexer's own gate. One line per token so a disagreement names a position
@@ -1207,7 +1350,21 @@ fn _effect_sites(p: types.Program) -> [EffSite]:
             _eff_expr(sb.place, f.path, f.dir, &sites)
     return sites
 
-fn effect_census(src_path: string, argv0: string):
+fn _drv_jstr(s: string) -> string:
+    out := "\""
+    for i := 0; i < len(s); i += 1:
+        c := s[i]
+        if c == 34:
+            out = out + "\\\""
+        elif c == 92:
+            out = out + "\\\\"
+        elif c == 10:
+            out = out + "\\n"
+        else:
+            out = out + s[i:i + 1]
+    return out + "\""
+
+fn effect_census(src_path: string, argv0: string, json_out: bool):
     p := types.Program([]types.File, "", "", "", "")
     types.load_into(src_path, argv0, &p)
     rs := types.resolve(p)
@@ -1217,8 +1374,9 @@ fn effect_census(src_path: string, argv0: string):
             out = out + e + "\n"
         eprint(out)
         exit(1)
+    sites := _effect_sites(p)
     lines := []string
-    for s in _effect_sites(p):
+    for s in sites:
         push(lines, s.cap + " " + s.name + " " + s.file + ":" + str(s.line))
     lines = sort.asc(lines)
     counts := []string: int
@@ -1227,6 +1385,31 @@ fn effect_census(src_path: string, argv0: string):
         counts[cap] = counts.get(cap, 0) + 1
     caps := keys(counts)
     caps = sort.asc(caps)
+    if json_out:
+        outj := "{\"report\":\"effects\",\"counts\":{"
+        for ci := 0; ci < len(caps); ci += 1:
+            if ci > 0:
+                outj = outj + ","
+            outj = outj + _drv_jstr(caps[ci]) + ":" + str(counts[caps[ci]])
+        outj = outj + "},\"sites\":["
+        for si := 0; si < len(lines); si += 1:
+            if si > 0:
+                outj = outj + ","
+            cap, rest := strings.split_once(lines[si], " ")
+            nm, loc := strings.split_once(rest, " ")
+            sep := -1
+            for k := len(loc) - 1; k >= 0; k -= 1:
+                if loc[k] == 58:
+                    sep = k
+                    break
+            fp := loc
+            ln := 0
+            if sep >= 0:
+                fp = loc[0:sep]
+                ln = strings.parse_int_prefix(loc[sep + 1:])
+            outj = outj + "{\"cap\":" + _drv_jstr(cap) + ",\"name\":" + _drv_jstr(nm) + ",\"file\":" + _drv_jstr(fp) + ",\"line\":" + str(ln) + "}"
+        print(outj + "]}\n")
+        return
     out2 := ""
     for c in caps:
         out2 = out2 + c + " " + str(counts[c]) + "\n"
