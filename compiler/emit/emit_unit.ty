@@ -1600,12 +1600,13 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         sp_h, sp_s := _split_spd(spd)
         cb_h, cb_s := _split_lbd(cbd)
         lb_h, lb_s := _split_lbd(lbd)
+        ft_h, ft_s := _split_lbd(ftd)
         s_types := _join_code(struct_pieces)
-        hdr_s := htd + ied + ttd + ftd + atd + asb + msb_h + osb_h + "\n" + s_types + tsb + ed_h + "\n" +
+        hdr_s := htd + ied + ttd + ft_h + atd + asb + msb_h + osb_h + "\n" + s_types + tsb + ed_h + "\n" +
             _strip_static_lines(apr + sproto + eproto + tpr + mpr + hpr + vpr + pfpr + rpr) +
             cg_h + xpro + _strip_static_lines(protos) + _strip_static_lines(cpr + lpr) +
             "extern int tycho_fn_is_heap(void *p);\n" + ch_h + sp_h + cb_h + lb_h
-        sup_s := msb_s + ed_s + cg_s +
+        sup_s := msb_s + ed_s + cg_s + ft_s +
             _strip_static_lines(afb + vfb + pffb + sbody + ebody + tfb + hfb + mfb + ofb + rbd) + "\n" +
             _strip_static_lines(hfd) + ch_s + sp_s + cb_s + lb_s + entry
         bodies := []string
