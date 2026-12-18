@@ -1,8 +1,15 @@
 package emit
 
 import "core:io"
+import "core:strings"
 import "../ast"
 import "../types"
+
+struct SplitProg:
+    hdr: string
+    support: string
+    pkg_names: [string]
+    pkg_bodies: [string]
 
 # Declaration collection, dead-code elimination and function bodies, and the
 # unit (program entry). Moved verbatim out of emit.ty.
@@ -75,7 +82,23 @@ fn _collect2(cs: inout C, u: ast.Unit):
         for f in u.structs[i].fields:
             # _ty may instantiate a generic struct, which pushes onto cs.sds
             # and can move it -- so resolve first, then index cs.sds[si].
-            ft := _ty(&cs, f.ty)
+            ft := ""
+            if u.structs[i].packed:
+                match f.ty:
+                    ast.TFix(sz, elem):
+                        if len(elem) == 1:
+                            n := strings.parse_int_prefix(sz)
+                            if n <= 0:
+                                cp := _pfx(&cs) + sz
+                                if cp in cs.constv:
+                                    n = cs.constv[cp]
+                                elif sz in cs.constv:
+                                    n = cs.constv[sz]
+                            if n > 0:
+                                ft = _pf_of(&cs, n, _ty(&cs, elem[0]))
+                    _: pass
+            if len(ft) == 0:
+                ft = _ty(&cs, f.ty)
             fc := _capof(&cs, f.ty)
             push(cs.sds[si].fnames, f.name)
             push(cs.sds[si].ftypes, ft)
@@ -822,15 +845,22 @@ fn _nested_unit(u: ast.Unit, vs: [string: bool]) -> bool:
     return false
 
 fn program_in(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string, entry_section: string) -> string:
-    return _program(program, sigs, dbgf, false, false, entry_name, entry_section)
+    c, _ := _program_core(program, sigs, dbgf, false, false, entry_name, entry_section, false)
+    return c
+
+fn program_split(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string, entry_section: string) -> SplitProg:
+    _, sp := _program_core(program, sigs, dbgf, false, false, entry_name, entry_section, true)
+    return sp
 
 # `tychoc --bounds-report`: emit as usual, return the bounds report instead of C.
 fn bounds_report(program: types.Program, sigs: [types.FSig]) -> string:
-    return _program(program, sigs, "", true, false, "", "")
+    c, _ := _program_core(program, sigs, "", true, false, "", "", false)
+    return c
 
 # `tychoc --copy-report`: emit as usual, return the copy/move/recycle report.
 fn copy_report(program: types.Program, sigs: [types.FSig]) -> string:
-    return _program(program, sigs, "", false, true, "", "")
+    c, _ := _program_core(program, sigs, "", false, true, "", "", false)
+    return c
 
 # --entry's parameter crosses the C ABI BY VALUE, so it must be a scalar or a
 # struct of scalars. A pointer is opaque in Tycho: it could be passed to C but
@@ -878,7 +908,120 @@ fn _entry_body(cs: inout C, fi: int, args: string) -> (string, string):
         "' (an entry returns void, int or Result(void, string))")
     return ("", "")
 
-fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, crep: bool, entry_name: string, entry_section: string) -> string:
+fn _strip_static_lines(s: string) -> string:
+    parts := []string
+    for ln in split(s, "\n"):
+        if strings.starts_with(ln, "static inline TYCHO_UNUSED "):
+            push(parts, ln[27:] + "\n")
+        elif strings.starts_with(ln, "static TYCHO_UNUSED "):
+            push(parts, ln[20:] + "\n")
+        elif strings.starts_with(ln, "static inline "):
+            push(parts, ln[14:] + "\n")
+        elif strings.starts_with(ln, "static "):
+            push(parts, ln[7:] + "\n")
+        elif len(ln) > 0:
+            push(parts, ln + "\n")
+    return _join_code(parts)
+
+fn _split_msb(s: string) -> (string, string):
+    hp := []string
+    sp := []string
+    for ln in split(s, "\n"):
+        if len(ln) == 0:
+            continue
+        if strings.starts_with(ln, "static ") and strings.ends_with(ln, "_empty;"):
+            push(hp, "extern " + ln[7:] + "\n")
+            push(sp, ln[7:] + "\n")
+        else:
+            push(hp, ln + "\n")
+    return (_join_code(hp), _join_code(sp))
+
+fn _split_osb(s: string) -> string:
+    hp := []string
+    for ln in split(s, "\n"):
+        if len(ln) == 0:
+            continue
+        if strings.starts_with(ln, "static ") and strings.ends_with(ln, ");"):
+            push(hp, ln[7:] + "\n")
+        else:
+            push(hp, ln + "\n")
+    return _join_code(hp)
+
+fn _split_edefs(s: string) -> (string, string):
+    hp := []string
+    sp := []string
+    for ln in split(s, "\n"):
+        if len(ln) == 0:
+            continue
+        if strings.starts_with(ln, "static E_") and strings.contains(ln, " _sing_") and strings.contains(ln, " = "):
+            eq := find(ln, " = ")
+            push(hp, "extern " + ln[7:eq] + ";\n")
+            push(sp, ln[7:] + "\n")
+        else:
+            push(hp, ln + "\n")
+    return (_join_code(hp), _join_code(sp))
+
+fn _split_cglob(s: string) -> (string, string):
+    hp := []string
+    sp := []string
+    for ln in split(s, "\n"):
+        if len(ln) == 0:
+            continue
+        if strings.starts_with(ln, "static const ") and strings.contains(ln, " cv_") and strings.contains(ln, " = "):
+            eq := find(ln, " = ")
+            push(hp, "extern " + ln[7:eq] + ";\n")
+            push(sp, ln[7:] + "\n")
+        else:
+            push(sp, ln + "\n")
+    return (_join_code(hp), _join_code(sp))
+
+fn _split_chd(s: string) -> (string, string):
+    hp := []string
+    sp := []string
+    for ln in split(s, "\n"):
+        if len(ln) == 0:
+            continue
+        if strings.starts_with(ln, "static ") and strings.contains(ln, ") {"):
+            br := find(ln, ") {")
+            push(hp, "extern " + ln[7:br + 1] + ";\n")
+            push(sp, ln[7:] + "\n")
+        else:
+            push(sp, ln + "\n")
+    return (_join_code(hp), _join_code(sp))
+
+fn _split_spd(s: string) -> (string, string):
+    hp := []string
+    sp := []string
+    for ln in split(s, "\n"):
+        if len(ln) == 0:
+            continue
+        if strings.starts_with(ln, "typedef "):
+            push(hp, ln + "\n")
+        elif strings.starts_with(ln, "static ") and strings.contains(ln, ") {"):
+            br := find(ln, ") {")
+            push(hp, "extern " + ln[7:br + 1] + ";\n")
+            push(sp, ln[7:] + "\n")
+        else:
+            push(sp, ln + "\n")
+    return (_join_code(hp), _join_code(sp))
+
+fn _pkg_unit_name(pfx: string) -> string:
+    if len(pfx) == 0:
+        return "main"
+    out := ""
+    for i := 0; i < len(pfx); i += 1:
+        c := pfx[i]
+        ok := (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
+        if ok:
+            out = out + pfx[i:i + 1]
+    for len(out) > 0 and out[len(out) - 1] == 95:
+        out = out[0:len(out) - 1]
+    if len(out) == 0:
+        return "pkg"
+    return out
+
+fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, crep: bool, entry_name: string, entry_section: string, split_mode: bool) -> (string, SplitProg):
+    empty_sp := SplitProg("", "", []string, []string)
     cs := _new()
     cs.xsg = sigs
     for i := 0; i < len(sigs); i += 1:
@@ -978,8 +1121,13 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
 
     fns := ""
     protos := ""
+    pkg_names := []string
+    pkg_chunks := [][string]
+    pkg_idx := []string: int
+    gen_chunks := []string
     for i := 0; i < len(program.files); i += 1:
         cs.cf = i
+        unm := _pkg_unit_name(program.files[i].prefix)
         for f in program.files[i].unit.fns:
             if len(f.typarams) > 0:
                 continue
@@ -991,13 +1139,23 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
                 continue
             pc, bc := _fnbody(&cs, _fidx(&cs, f.name), f.body)
             protos = protos + pc
-            fns = fns + bc
+            if split_mode:
+                if not (unm in pkg_idx):
+                    pkg_idx[unm] = len(pkg_names)
+                    push(pkg_names, unm)
+                    push(pkg_chunks, []string)
+                push(pkg_chunks[pkg_idx[unm]], bc)
+            else:
+                fns = fns + bc
     # O5: one body per owned variant, sharing the original Fn's AST.
     for k := 0; k < len(cs.own_fd); k += 1:
         cs.cf = cs.own_cf[k]
         pc3, bc3 := _fnbody(&cs, cs.own_fd[k], cs.own_fns[k].body)
         protos = protos + pc3
-        fns = fns + bc3
+        if split_mode:
+            push(gen_chunks, bc3)
+        else:
+            fns = fns + bc3
     cs.cf = -1
     # Stage 2: every generic instance discovered while emitting -- and every one
     # discovered while emitting THOSE -- gets its own body. The registry only
@@ -1023,7 +1181,10 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
             pc2, bc2 = _fnbody(&cs, fj, cs.gf[gi].body)
         _unbind(&cs, mb)
         protos = protos + pc2
-        fns = fns + bc2
+        if split_mode:
+            push(gen_chunks, bc2)
+        else:
+            fns = fns + bc2
 
     # Order matters in C: opaque typedefs, then the array structs (which name
     # element types only through pointers), then struct bodies in dependency
@@ -1138,6 +1299,9 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
                 continue
             # So is an ARRAY: the shim gets the element pointer and the count,
             # never the array struct by value (`osx_exec(argv: [string])`).
+            if _is_arr(xpt) and xpio:
+                xps = xps + _ctyz(&cs, _elem(xpt)) + "*, tycho_int"
+                continue
             if _is_arr(xpt) and not xpio:
                 el := _elem(xpt)
                 if el == "string":
@@ -1183,7 +1347,14 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
         xpro = xpro + "extern " + xrt + cs.fds[xi].name +
             "(" + xps + ");\n"
     struct_pieces := []string
+    pf_emitted := []string: bool
     for i in _struct_order(&cs):
+        for j := 0; j < len(cs.sds[i].ftypes); j += 1:
+            ft := cs.sds[i].ftypes[j]
+            if _is_pf(ft) and not (ft in pf_emitted):
+                pf_emitted[ft] = true
+                push(struct_pieces, "typedef struct { " + _ctyz(&cs, _pfelem(&cs, ft)) + "v[" +
+                    str(_pfn(&cs, ft)) + "]; } __attribute__((packed)) " + _cty(&cs, ft) + ";\n")
         push(struct_pieces, "struct S_" + cs.sds[i].name + "_ {\n")
         for j := 0; j < len(cs.sds[i].fnames); j += 1:
             push(struct_pieces, "    " + _ctyz(&cs, cs.sds[i].ftypes[j]) + "f_" +
@@ -1236,6 +1407,7 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
     # stops a re-run writing anything twice, so this costs one extra sweep over
     # the registries and nothing else. Everything that can mark a name has run
     # by here, channels and closures included.
+    pfpr, pffb := _pf_defs(&cs)
     nu := -1
     for nu != len(cs.used):
         nu = len(cs.used)
@@ -1276,7 +1448,8 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
     # scalar by construction, so this registers nothing new and needs no fixpoint.
     vsb, vpr, vfb := _vec_defs(&cs)
     rpr, rbd := _recycle_defs(&cs)
-    htd := "\n/* ---- generated from Tycho source ---- */\n\n" + vsb
+    htd := "\n/* ---- generated from Tycho source ---- */\n" +
+        "#if defined(__clang__)\n#pragma clang diagnostic ignored \"-Wpass-failed\"\n#endif\n\n" + vsb
     for sd in cs.sds:
         htd = htd + "typedef struct S_" + sd.name + "_ S_" + sd.name + ";\n"
     for ed in cs.eds:
@@ -1289,7 +1462,7 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
             cglob = cglob + cs.cglob_d[ci]
     head = atd + asb + msb + osb + "\n" + head
     head = htd + ied + ttd + ftd + head + tsb + edefs + "\n" + apr + sproto + eproto +
-        tpr + mpr + hpr + vpr + rpr + "\n" + afb + vfb + sbody + ebody + tfb + hfb + mfb + ofb + rbd + "\n" + cglob
+        tpr + mpr + hpr + vpr + pfpr + rpr + "\n" + afb + vfb + pffb + sbody + ebody + tfb + hfb + mfb + ofb + rbd + "\n" + cglob
 
     # `fn main() -> Result(void, string)`: an Err reaching the entry point is
     # PRINTED and exits 1 -- the error type is the message (src/tychoc.c:10446).
@@ -1349,13 +1522,35 @@ fn _program(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool
         hfd = hfd + "    if (p == (void *)" + nm + ") return 1;\n"
     hfd = hfd + "    return 0;\n}\n"
     if brep:
-        return _brep_text(&cs)
+        return (_brep_text(&cs), empty_sp)
     if crep:
-        return _crep_text(&cs)
+        return (_crep_text(&cs), empty_sp)
     if cs.trecon and len(cs.trec) > 0:
         tout := ""
         for r in cs.trec:
             tout = tout + "E\t" + r + "\n"
         if not io.append(getenv("TYCHO_TYPEAGREE"), tout):
             eprintln("tychoc: cannot append to TYCHO_TYPEAGREE")
-    return head + xpro + protos + cpr + lpr + "\n" + hfd + chd + spd + cbd + lbd + fns + entry
+    if split_mode:
+        msb_h, msb_s := _split_msb(msb)
+        osb_h := _split_osb(osb)
+        ed_h, ed_s := _split_edefs(edefs)
+        cg_h, cg_s := _split_cglob(cglob)
+        ch_h, ch_s := _split_chd(chd)
+        sp_h, sp_s := _split_spd(spd)
+        s_types := _join_code(struct_pieces)
+        hdr_s := htd + ied + ttd + ftd + atd + asb + msb_h + osb_h + "\n" + s_types + tsb + ed_h + "\n" +
+            _strip_static_lines(apr + sproto + eproto + tpr + mpr + hpr + vpr + pfpr + rpr) +
+            cg_h + xpro + _strip_static_lines(protos) + _strip_static_lines(cpr + lpr) +
+            "extern int tycho_fn_is_heap(void *p);\n" + ch_h + sp_h
+        sup_s := msb_s + ed_s + cg_s +
+            _strip_static_lines(afb + vfb + pffb + sbody + ebody + tfb + hfb + mfb + ofb + rbd) + "\n" +
+            _strip_static_lines(hfd) + ch_s + sp_s + _strip_static_lines(cbd + lbd) + entry
+        bodies := []string
+        for pi9 := 0; pi9 < len(pkg_chunks); pi9 += 1:
+            push(bodies, _strip_static_lines(_join_code(pkg_chunks[pi9])))
+        if len(gen_chunks) > 0:
+            push(pkg_names, "gen")
+            push(bodies, _strip_static_lines(_join_code(gen_chunks)))
+        return ("", SplitProg(hdr_s, sup_s, pkg_names, bodies))
+    return (head + xpro + protos + cpr + lpr + "\n" + hfd + chd + spd + cbd + lbd + fns + entry, empty_sp)

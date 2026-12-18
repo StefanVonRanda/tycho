@@ -20,3 +20,5 @@ hypot=true
 degrees=true
 radians=true
 sinh0=true cosh0=true
+f32_basic=true
+f32_trig=true

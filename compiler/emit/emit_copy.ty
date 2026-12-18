@@ -171,6 +171,8 @@ fn _tostr(cs: inout C, code: string, t: string) -> string:
         return "tycho_str_from_c(" + cs.arena + ", \"<soa [" + _tname(_selem(&cs, t)) + "]>\")"
     if _is_vec(t):
         return _u(&cs, _vecf(&cs, t, "_str")) + "(" + cs.arena + ", " + code + ")"
+    if _is_pf(t):
+        return _u(&cs, _pff(&cs, t, "_str")) + "(" + cs.arena + ", " + code + ")"
     if _is_arr(t):
         e := _elem(t)
         if e == "int":
@@ -236,6 +238,8 @@ fn _eq(cs: inout C, a: string, b: string, t: string) -> string:
         return _spfx(&cs, t) + "_eq(" + a + ", " + b + ")"
     if _is_vec(t):
         return _u(&cs, _vecf(&cs, t, "_eq")) + "(" + a + ", " + b + ")"
+    if _is_pf(t):
+        return _u(&cs, _pff(&cs, t, "_eq")) + "(" + a + ", " + b + ")"
     if _is_arr(t):
         return _arrf(&cs, _elem(t), "_eq") + "(" + a + ", " + b + ")"
     return "(" + a + " == " + b + ")"

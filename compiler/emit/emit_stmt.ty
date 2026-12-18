@@ -56,6 +56,12 @@ fn _lvalue(cs: inout C, e: ast.Expr) -> (string, string):
                     return ("((" + rc + ").v[" + str(lk2) + "])", _velem(&cs, rt))
                 return ("(*" + _u(&cs, _vecf(&cs, rt, "_ptr")) + "(&(" + rc + "), " + ic + "))",
                     _velem(&cs, rt))
+            if _is_pf(rt):
+                lk2 := _pflane(&cs, rt, k[1])
+                if lk2 >= 0:
+                    return ("((" + rc + ").v[" + str(lk2) + "])", _pfelem(&cs, rt))
+                return ("((" + rc + ").v[" + _u(&cs, _pff(&cs, rt, "_idx")) + "(" + ic + ")])",
+                    _pfelem(&cs, rt))
             if not _is_arr(rt):
                 _bad("indexed assignment on a non-array")
             et := _elem(rt)
@@ -298,6 +304,10 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 sv := _fresh(&cs, "_fill")
                 c = "({ " + _ctyz(&cs, want) + sv + "; " + sv + ".v = (__typeof__(" + sv + ".v)){0} + (" +
                     _cty(&cs, _velem(&cs, want)) + ")(" + c + "); " + sv + "; })"
+            if len(want) > 0 and _is_arr(want) and _is_pf(t):
+                c = _pff(&cs, t, "_to_arr") + "(" + own5 + ", " + c + ")"
+            if len(want) > 0 and _is_pf(want) and _is_arr(t):
+                c = _pff(&cs, want, "_from_arr") + "(" + c + ")"
             if len(want) > 0:
                 t = want
             if uset and _heap(&cs, t):
@@ -682,6 +692,10 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             sav2 := cs.arena
             cs.arena = ow
             rc2, rt2 := _rhs3(&cs, rhs2, lt, ow, true)
+            if _is_pf(lt) and _is_arr(rt2):
+                rc2 = _pff(&cs, lt, "_from_arr") + "(" + rc2 + ")"
+            elif _is_arr(lt) and _is_pf(rt2):
+                rc2 = _pff(&cs, rt2, "_to_arr") + "(" + ow + ", " + rc2 + ")"
             if cs.ret_store:
                 cs.ret_placed = true
             cs.arena = sav2
@@ -1125,11 +1139,13 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                     "_get(&(" + fc + "), " + fi + ");\n" + bda + ind + "    }\n" + fna2 + closa + ind + "}\n"
                 _restore(&cs, m)
                 return outa
-            if not (_is_arr(ct) or _is_vec(ct)):
+            if not (_is_arr(ct) or _is_vec(ct) or _is_pf(ct)):
                 _bad("for-in over '" + ct + "' -- only arrays here, maps are Phase 8")
             et := ""
             if _is_vec(ct):
                 et = _velem(&cs, ct)
+            elif _is_pf(ct):
+                et = _pfelem(&cs, ct)
             else:
                 et = _elem(ct)
             fc := _fresh(&cs, "_fc")
@@ -1180,6 +1196,10 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 # a vector has its count in the TYPE and its lanes inline
                 fct = _ctyz(&cs, ct)
                 fbound = str(_vn(&cs, ct))
+                fslot = fc + ".v[" + fi + "]"
+            elif _is_pf(ct):
+                fct = _ctyz(&cs, ct)
+                fbound = str(_pfn(&cs, ct))
                 fslot = fc + ".v[" + fi + "]"
             out := ind + "{\n" + ind + "    " + fct + "" + fc +
                 " = " + cc2 + ";\n" + opena + foa +

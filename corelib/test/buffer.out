@@ -3,3 +3,4 @@ bytes=97,0,255,65
 string_len=5
 clear=0
 reserve=0
+pack_len=44 u16=52,18,18,52 i32=255 f32_hi=63

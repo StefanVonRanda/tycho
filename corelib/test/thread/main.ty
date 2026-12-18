@@ -13,6 +13,12 @@ fn run_worker() -> int:
 fn id_worker() -> int:
     return thread.id()
 
+fn sq_i(i: int) -> int:
+    return i * i
+
+fn dbl_i(x: int) -> int:
+    return x * 2 + 1
+
 fn main():
     println("id_nonzero=" + str(thread.id() != 0))
     println("yield=" + str(thread.yield_now()))
@@ -34,3 +40,15 @@ fn main():
     it := spawn id_worker()
     wid := wait(it)
     println("raw_thread=" + str(wid != thread.id()))
+
+    pr := thread.par_range(20, 4, sq_i)
+    ok_pr := len(pr) == 20
+    for i := 0; i < len(pr); i += 1:
+        if pr[i] != i * i:
+            ok_pr = false
+    pm := thread.par_map(pr, 4, dbl_i)
+    ok_pm := len(pm) == 20
+    for i := 0; i < len(pm); i += 1:
+        if pm[i] != i * i * 2 + 1:
+            ok_pm = false
+    println("par_range=" + str(ok_pr) + " par_map=" + str(ok_pm))

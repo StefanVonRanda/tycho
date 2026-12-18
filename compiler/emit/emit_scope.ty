@@ -665,7 +665,7 @@ fn _unroll_hint(cs: inout C, ind: string, b: [ast.Stmt]) -> string:
     # large expression loses a hint that would pay.
     nopc := len(cs.pcap) == 0
     gcc := not (nopc and _nested_loop_b(b))
-    clang := gcc and not _lone_push_b(b) and not (nopc and _branchy_b(b))
+    clang := gcc and not _lone_push_b(b) and not _exits_b(b) and not (nopc and _branchy_b(b))
     if clang:
         return ind + "    #if defined(__clang__)\n" +
             ind + "    #pragma clang loop unroll_count(4)\n" +

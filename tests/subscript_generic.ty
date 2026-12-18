@@ -1,0 +1,33 @@
+struct Pool($T):
+    items: [$T]
+
+subscript at(p: Pool($T), i: int) -> inout $T:
+    yield &p.items[i]
+
+struct Slot($T):
+    items: [$T]
+
+subscript get_slot(s: Slot($T)) -> inout $T:
+    yield &s.items[0]
+
+struct VmState:
+    steps: int
+    log: [int]
+
+fn step(st: inout VmState, v: int):
+    st.steps += 1
+    push(st.log, v)
+
+fn main():
+    pi := Pool([10, 20, 30])
+    pi.at(1) = 99
+    println("pi=" + str(pi.at(0)) + "," + str(pi.at(1)) + "," + str(pi.at(2)))
+
+    ps := Pool(["a", "b"])
+    ps.at(0) = ps.at(0) + "!"
+    println("ps=" + ps.at(0) + "," + ps.at(1))
+
+    sl := Slot([VmState(0, [1])])
+    step(&sl.get_slot(), 7)
+    step(&sl.get_slot(), 8)
+    println("slot steps=" + str(sl.get_slot().steps) + " len=" + str(len(sl.get_slot().log)) + " last=" + str(sl.get_slot().log[2]))

@@ -10,3 +10,4 @@ tls_isolated=true
 run=true
 run_isolated=true
 raw_thread=true
+par_range=true par_map=true

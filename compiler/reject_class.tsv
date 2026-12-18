@@ -602,7 +602,6 @@ tests/reject/struct_named_unknown_field.ty	SEMANTIC	7664	P has no field 'z'
 tests/reject/struct_typaram_max.ty	SYNTAX	5438	too many struct type parameters (max 16)
 tests/reject/struct_typaram_not_dollar.ty	SYNTAX	5437	a struct type parameter must be written `$Name`
 tests/reject/subscript_dangling.ty	SYNTAX	5134	a subscript must yield a place rooted in one of its parameters (else the projection would dangle)
-tests/reject/subscript_generic_recv.ty	SEMANTIC	5110	a subscript receiver may not be generic ('Pool($T)'): declare the subscript on a concrete instance
 tests/reject/subscript_no_yield.ty	SYNTAX	5121	a subscript body must be a single `yield &<place>`
 tests/reject/subscript_not_inout.ty	SYNTAX	5114	a subscript must yield an inout projection: `-> inout <type>`
 tests/reject/subscript_not_place.ty	SYNTAX	5125	a subscript must yield a place: `yield &<place>` (e.g. `yield &g.nodes[i]`)

@@ -390,6 +390,10 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
                     cs.projection = path4[1:]
             ac, at := _ex(&cs, args[i])
             cs.want = sw
+            if _is_pf(ft) and _is_arr(at):
+                ac = _pff(&cs, ft, "_from_arr") + "(" + ac + ")"
+            elif _is_arr(ft) and _is_pf(at):
+                ac = _pff(&cs, at, "_to_arr") + "(" + cs.arena + ", " + ac + ")"
             if _place(args[i]) and _heap(&cs, ft) and not _shares(&cs, args[i], ft, cs.arena) and
                     not _own_path_ok(&cs, args[i]) and not _shared_get_expr(&cs, args[i]) and
                     not _take_rebuild_field(&cs, args[i]):
@@ -497,6 +501,12 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
                         xl9 + ", " + xo9 + ", " + xol + "); "
                     packed_any = true
                     continue
+                if xtn and _is_arr(pt):
+                    xa := _fresh(&cs, "_xia")
+                    packed_pre = packed_pre + _ctyz(&cs, pt) + "*" + xa + " = " + _addr_of(&cs, args[i]) + "; "
+                    packed_any = true
+                    out2 = out2 + ", (" + _ctyz(&cs, _elem(pt)) + "*)" + xa + "->data, " + xa + "->len"
+                    continue
                 packed_place := ""
                 if args[i] is ast.Addr:
                     packed_place = _packed_field_byteptr(&cs, ast.kids(args[i])[0])
@@ -558,6 +568,10 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
                 ac = "tycho_str_cstr(" + cs.arena + ", " + ac + ")"
             if pt == "float" and at == "int":
                 ac = "(double)(" + ac + ")"
+            if _is_arr(pt) and _is_pf(at):
+                ac = _pff(&cs, at, "_to_arr") + "(" + cs.arena + ", " + ac + ")"
+            elif _is_pf(pt) and _is_arr(at):
+                ac = _pff(&cs, pt, "_from_arr") + "(" + ac + ")"
             if ixp >= 0:
                 ac = _hoist_arg(&cs, args[ixp], args[i], ac, &packed_pre)
                 packed_any = packed_any or len(packed_pre) > 0
@@ -1099,6 +1113,8 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
         if _is_vec(t):
             # a constant: the count is in the TYPE, so no field is read
             return ("((void)(" + c + "), (tycho_int)" + str(_vn(&cs, t)) + ")", "int")
+        if _is_pf(t):
+            return ("((void)(" + c + "), (tycho_int)" + str(_pfn(&cs, t)) + ")", "int")
         if _is_arr(t) or _is_map(t) or _is_soa(t):
             return ("((" + c + ").len)", "int")
         _bad("len() of unsupported type '" + t + "'")

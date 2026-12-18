@@ -264,6 +264,8 @@ fn _ta_canon(cs: inout C, t: string) -> string:
         return "map(" + _ta_canon(&cs, _mkey(&cs, t)) + "," + _ta_canon(&cs, _mval(&cs, t)) + ")"
     if strings.starts_with(t, "V~"):
         return "vec(" + str(_vn(&cs, t)) + "," + _ta_canon(&cs, _velem(&cs, t)) + ")"
+    if _is_pf(t):
+        return "[" + _ta_canon(&cs, _pfelem(&cs, t)) + "]"
     if strings.starts_with(t, "T~"):
         i := strings.parse_int_prefix(t[2:len(t)])
         if i >= 0 and i < len(cs.tks):
@@ -406,6 +408,12 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                     return ("(" + rc + ").v[" + str(lk) + "]", _velem(&cs, rt))
                 return (_u(&cs, _vecf(&cs, rt, "_get")) + "(" + rc + ", " + ic + ")",
                     _velem(&cs, rt))
+            if _is_pf(rt):
+                lk := _pflane(&cs, rt, k[1])
+                if lk >= 0:
+                    return ("(" + rc + ").v[" + str(lk) + "]", _pfelem(&cs, rt))
+                return (_u(&cs, _pff(&cs, rt, "_get")) + "(" + rc + ", " + ic + ")",
+                    _pfelem(&cs, rt))
             if not _is_arr(rt):
                 _bad("indexing a non-array")
             et := _elem(rt)
@@ -1308,11 +1316,30 @@ fn _static_scalar_expr(e: ast.Expr) -> bool:
 fn _static_scalar_type(t: string) -> bool:
     return t == "int" or _is_sized(t) or t == "float" or t == "char" or t == "bool"
 
+fn _pflit(cs: inout C, k: [ast.Expr], pt: string) -> (string, string):
+    n := _pfn(&cs, pt)
+    if len(k) != n:
+        _bad("a [" + str(n) + "] literal needs " + str(n) + " elements")
+    et := _pfelem(&cs, pt)
+    sw := cs.want
+    cs.want = et
+    v := _fresh(&cs, "_l")
+    out := "({ " + _ctyz(&cs, pt) + "" + v + "; "
+    for i := 0; i < len(k); i += 1:
+        ac, at2 := _ex(&cs, k[i])
+        if at2 != et and not _is_struct(et) and not _is_vec(et) and not _is_pf(et):
+            ac = "((" + _cty(&cs, et) + ")(" + ac + "))"
+        out = out + v + ".v[" + str(i) + "] = " + ac + "; "
+    cs.want = sw
+    return (out + v + "; })", pt)
+
 fn _arrlit(cs: inout C, k: [ast.Expr]) -> (string, string):
     if len(k) == 0:
         _bad("an empty array literal needs a type")
     if _is_vec(cs.want):
         return _veclit(&cs, k, cs.want)
+    if _is_pf(cs.want):
+        return _pflit(&cs, k, cs.want)
     v := _fresh(&cs, "_l")
     sw := cs.want
     # `a: [u32] = [1, 2]` -- the elements adapt to the ANNOTATED element type,
@@ -1460,6 +1487,24 @@ fn _arrrep(cs: inout C, k: [ast.Expr]) -> (string, string):
         ect := _cty(&cs, et)
         val_c := c0
         if et0 != et:
+            val_c = "((" + ect + ")(" + c0 + "))"
+        return ("({ " + ct + " " + v + "; " + ect + " " + rv + " = " + val_c +
+            "; for (tycho_int " + ri + " = 0; " + ri + " < " + cnts + sfx_l + "; " + ri + "++) " +
+            v + ".v[" + ri + "] = " + rv + "; " + v + "; })", sw)
+    if _is_pf(sw):
+        et := _pfelem(&cs, sw)
+        cs.want = et
+        c0, et0 := _ex(&cs, k[0])
+        cs.want = sw
+        ct := _cty(&cs, sw)
+        if _is_zero_init(k[0]):
+            return ("((" + ct + "){{0}})", sw)
+        v := _fresh(&cs, "_v")
+        rv := _fresh(&cs, "_rv")
+        ri := _fresh(&cs, "_ri")
+        ect := _cty(&cs, et)
+        val_c := c0
+        if et0 != et and not _is_struct(et) and not _is_vec(et) and not _is_pf(et):
             val_c = "((" + ect + ")(" + c0 + "))"
         return ("({ " + ct + " " + v + "; " + ect + " " + rv + " = " + val_c +
             "; for (tycho_int " + ri + " = 0; " + ri + " < " + cnts + sfx_l + "; " + ri + "++) " +

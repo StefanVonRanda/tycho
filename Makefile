@@ -291,6 +291,8 @@ test: tychoc
 	@sh tests/proc_signature_scale.sh
 	@sh tests/name_registry_scale.sh
 	@sh tests/place_store_order.sh
+	@sh tests/extern_inout_slice.sh
+	@sh tests/split_cache_build.sh
 
 build/prunner: tools/prunner/main.ty tychoc | build
 	@./tychoc tools/prunner/main.ty -o build/prunner

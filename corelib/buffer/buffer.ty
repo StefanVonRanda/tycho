@@ -35,3 +35,77 @@ fn as_string(b: Buffer) -> string:
 
 fn clear(b: inout Buffer):
     b.data = b.data[0:0]
+
+fn write_u16_le(b: inout Buffer, v: u16):
+    n := to_int(v)
+    push(b.data, to_u8(n & 255))
+    push(b.data, to_u8((n >> 8) & 255))
+
+fn write_u16_be(b: inout Buffer, v: u16):
+    n := to_int(v)
+    push(b.data, to_u8((n >> 8) & 255))
+    push(b.data, to_u8(n & 255))
+
+fn write_u32_le(b: inout Buffer, v: u32):
+    n := to_int(v)
+    push(b.data, to_u8(n & 255))
+    push(b.data, to_u8((n >> 8) & 255))
+    push(b.data, to_u8((n >> 16) & 255))
+    push(b.data, to_u8((n >> 24) & 255))
+
+fn write_u32_be(b: inout Buffer, v: u32):
+    n := to_int(v)
+    push(b.data, to_u8((n >> 24) & 255))
+    push(b.data, to_u8((n >> 16) & 255))
+    push(b.data, to_u8((n >> 8) & 255))
+    push(b.data, to_u8(n & 255))
+
+fn write_i32_le(b: inout Buffer, v: i32):
+    write_u32_le(&b, to_u32(to_int(v) & 0xFFFFFFFF))
+
+fn write_u64_le(b: inout Buffer, v: u64):
+    push(b.data, to_u8(to_int(v & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 8) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 16) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 24) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 32) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 40) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 48) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 56) & to_u64(255))))
+
+fn write_u64_be(b: inout Buffer, v: u64):
+    push(b.data, to_u8(to_int((v >> 56) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 48) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 40) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 32) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 24) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 16) & to_u64(255))))
+    push(b.data, to_u8(to_int((v >> 8) & to_u64(255))))
+    push(b.data, to_u8(to_int(v & to_u64(255))))
+
+fn write_f32_le(b: inout Buffer, v: f32):
+    write_u32_le(&b, f32_to_bits(v))
+
+fn write_f64_le(b: inout Buffer, v: float):
+    write_u64_le(&b, f64_to_bits(v))
+
+extern fn bufx_copy_bytes_to_ptr(dst: ptr, off: int, src: bytes) -> int
+extern fn bufx_copy_u8s_to_ptr(dst: ptr, off: int, src: [u8]) -> int
+extern fn bufx_copy_f32s_to_ptr(dst: ptr, off: int, src: [f32]) -> int
+extern fn bufx_copy_u32s_to_ptr(dst: ptr, off: int, src: [u32]) -> int
+extern fn bufx_copy_from_ptr(src: ptr, off: int, n: int) -> bytes
+
+fn copy_to_ptr(dst: ptr, dst_off: int, src: bytes) -> int:
+    return bufx_copy_bytes_to_ptr(dst, dst_off, src)
+
+fn copy_buf_to_ptr(dst: ptr, dst_off: int, b: Buffer) -> int:
+    return bufx_copy_u8s_to_ptr(dst, dst_off, b.data)
+
+fn copy_f32s_to_ptr(dst: ptr, dst_off: int, xs: [f32]) -> int:
+    return bufx_copy_f32s_to_ptr(dst, dst_off, xs)
+
+fn copy_u32s_to_ptr(dst: ptr, dst_off: int, xs: [u32]) -> int:
+    return bufx_copy_u32s_to_ptr(dst, dst_off, xs)
+
+fn copy_from_ptr(src: ptr, src_off: int, n: int) -> bytes:
+    return bufx_copy_from_ptr(src, src_off, n)

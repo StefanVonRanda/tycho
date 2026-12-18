@@ -295,3 +295,105 @@ fn mat4_look_at(eye: Vec3, center: Vec3, up: Vec3) -> Mat4:
     out.m[14] = dot3(f, eye)
     out.m[15] = 1.0
     return out
+
+# Column-major 4x4 f32 matrix as four 16-byte SIMD columns (64 bytes total).
+struct Mat4f:
+    c0: vector[4]f32
+    c1: vector[4]f32
+    c2: vector[4]f32
+    c3: vector[4]f32
+
+fn mat4f_identity() -> Mat4f:
+    return Mat4f(
+        [to_f32(1.0), to_f32(0.0), to_f32(0.0), to_f32(0.0)],
+        [to_f32(0.0), to_f32(1.0), to_f32(0.0), to_f32(0.0)],
+        [to_f32(0.0), to_f32(0.0), to_f32(1.0), to_f32(0.0)],
+        [to_f32(0.0), to_f32(0.0), to_f32(0.0), to_f32(1.0)])
+
+fn mat4f_transform(m: Mat4f, v: vector[4]f32) -> vector[4]f32:
+    return m.c0 * v.x + m.c1 * v.y + m.c2 * v.z + m.c3 * v.w
+
+fn mat4f_mul(a: Mat4f, b: Mat4f) -> Mat4f:
+    return Mat4f(
+        mat4f_transform(a, b.c0),
+        mat4f_transform(a, b.c1),
+        mat4f_transform(a, b.c2),
+        mat4f_transform(a, b.c3))
+
+fn mat4f_translate(x: f32, y: f32, z: f32) -> Mat4f:
+    m := mat4f_identity()
+    m.c3 = [x, y, z, to_f32(1.0)]
+    return m
+
+fn mat4f_scale(x: f32, y: f32, z: f32) -> Mat4f:
+    return Mat4f(
+        [x, to_f32(0.0), to_f32(0.0), to_f32(0.0)],
+        [to_f32(0.0), y, to_f32(0.0), to_f32(0.0)],
+        [to_f32(0.0), to_f32(0.0), z, to_f32(0.0)],
+        [to_f32(0.0), to_f32(0.0), to_f32(0.0), to_f32(1.0)])
+
+fn mat4f_rotate_x(rad: f32) -> Mat4f:
+    c := fmath.cos_f32(rad)
+    s := fmath.sin_f32(rad)
+    z := to_f32(0.0)
+    return Mat4f(
+        [to_f32(1.0), z, z, z],
+        [z, c, s, z],
+        [z, z - s, c, z],
+        [z, z, z, to_f32(1.0)])
+
+fn mat4f_rotate_y(rad: f32) -> Mat4f:
+    c := fmath.cos_f32(rad)
+    s := fmath.sin_f32(rad)
+    z := to_f32(0.0)
+    return Mat4f(
+        [c, z, z - s, z],
+        [z, to_f32(1.0), z, z],
+        [s, z, c, z],
+        [z, z, z, to_f32(1.0)])
+
+fn mat4f_rotate_z(rad: f32) -> Mat4f:
+    c := fmath.cos_f32(rad)
+    s := fmath.sin_f32(rad)
+    z := to_f32(0.0)
+    return Mat4f(
+        [c, s, z, z],
+        [z - s, c, z, z],
+        [z, z, to_f32(1.0), z],
+        [z, z, z, to_f32(1.0)])
+
+fn mat4f_transpose(m: Mat4f) -> Mat4f:
+    return Mat4f(
+        [m.c0.x, m.c1.x, m.c2.x, m.c3.x],
+        [m.c0.y, m.c1.y, m.c2.y, m.c3.y],
+        [m.c0.z, m.c1.z, m.c2.z, m.c3.z],
+        [m.c0.w, m.c1.w, m.c2.w, m.c3.w])
+
+# Right-handed perspective, depth range [0, 1] (Vulkan / Metal / WebGPU).
+fn mat4f_perspective_zo(fovy_rad: f32, aspect: f32, near: f32, far: f32) -> Mat4f:
+    f := to_f32(1.0 / fmath.tan(to_float(fovy_rad) / 2.0))
+    z := to_f32(0.0)
+    inv := to_f32(1.0) / (near - far)
+    return Mat4f(
+        [f / aspect, z, z, z],
+        [z, f, z, z],
+        [z, z, far * inv, to_f32(-1.0)],
+        [z, z, near * far * inv, z])
+
+fn mat4f_look_at(eye: vector[4]f32, center: vector[4]f32, up: vector[4]f32) -> Mat4f:
+    z := to_f32(0.0)
+    f := normalize(vec3f(to_float(center.x - eye.x), to_float(center.y - eye.y), to_float(center.z - eye.z)))
+    s := normalize(cross(f, vec3f(to_float(up.x), to_float(up.y), to_float(up.z))))
+    u := cross(s, f)
+    e3 := vec3f(to_float(eye.x), to_float(eye.y), to_float(eye.z))
+    return Mat4f(
+        [s.x, u.x, z - f.x, z],
+        [s.y, u.y, z - f.y, z],
+        [s.z, u.z, z - f.z, z],
+        [z - dot(s, e3), z - dot(u, e3), dot(f, e3), to_f32(1.0)])
+
+fn mat4f_to_f32s(m: Mat4f) -> [f32]:
+    return [m.c0.x, m.c0.y, m.c0.z, m.c0.w,
+            m.c1.x, m.c1.y, m.c1.z, m.c1.w,
+            m.c2.x, m.c2.y, m.c2.z, m.c2.w,
+            m.c3.x, m.c3.y, m.c3.z, m.c3.w]

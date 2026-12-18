@@ -21,6 +21,7 @@
 #include <unistd.h>              /* pread(2) + close(2) -- iox_read_at */
 #ifndef _WIN32
 #include <sys/file.h>             /* flock(2) -- process-lifetime database locks */
+#include <sys/mman.h>             /* mmap(2) -- read-only file mapping */
 #endif
 /* Every open(2) below MUST carry this. The MSVCRT open() defaults to TEXT
  * mode, which turns \n into \r\n on write and back on read -- on the byte
@@ -937,4 +938,214 @@ tycho_int iox_sync(const char *path) {
     if (close(fd) != 0) return ty_rf_errno(path);
     return TY_RF_OK;
 #endif
+}
+
+typedef struct { int fd; tycho_int size; } IoFile;
+
+void *iox_file_open_read(const char *path, tycho_int *status) {
+    *status = TY_RF_ERR;
+    errno = 0;
+    int flags = O_RDONLY | O_BINARY;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    int fd = open(path, flags);
+    if (fd < 0) { *status = ty_rf_errno(path); return NULL; }
+    struct stat st;
+    if (fstat(fd, &st) != 0) { *status = ty_rf_errno(path); close(fd); return NULL; }
+    if (S_ISDIR(st.st_mode)) { *status = TY_RF_DIR; close(fd); return NULL; }
+    if (!S_ISREG(st.st_mode)) { close(fd); return NULL; }
+    IoFile *f = malloc(sizeof *f);
+    if (!f) { close(fd); return NULL; }
+    f->fd = fd;
+    f->size = (tycho_int)st.st_size;
+    *status = TY_RF_OK;
+    return f;
+}
+
+tycho_int iox_file_size(void *p) {
+    if (!p) return -1;
+    IoFile *f = (IoFile *)p;
+    return f->fd >= 0 ? f->size : -1;
+}
+
+void iox_file_read_at(void *p, tycho_int off, tycho_int n, tycho_int *status,
+                      unsigned char **out, tycho_int *outlen) {
+    *out = NULL;
+    *outlen = 0;
+    *status = TY_RF_ERR;
+    if (!p || off < 0 || n < 0) return;
+    IoFile *f = (IoFile *)p;
+    if (f->fd < 0) return;
+    if (off >= f->size || n == 0) { *status = TY_RF_OK; return; }
+    tycho_int avail = f->size - off;
+    tycho_int want = n < avail ? n : avail;
+    unsigned char *buf = malloc((size_t)want);
+    if (!buf) return;
+    tycho_int got = 0;
+    while (got < want) {
+        ssize_t r = pread(f->fd, buf + got, (size_t)(want - got), (off_t)(off + got));
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            free(buf);
+            return;
+        }
+        if (r == 0) break;
+        got += (tycho_int)r;
+    }
+    *out = buf;
+    *outlen = got;
+    *status = TY_RF_OK;
+}
+
+tycho_int iox_file_read_at_ptr(void *p, tycho_int off, void *dst, tycho_int n, tycho_int *status) {
+    *status = TY_RF_ERR;
+    if (!p || !dst || off < 0 || n < 0) return 0;
+    IoFile *f = (IoFile *)p;
+    if (f->fd < 0) return 0;
+    if (off >= f->size || n == 0) { *status = TY_RF_OK; return 0; }
+    tycho_int avail = f->size - off;
+    tycho_int want = n < avail ? n : avail;
+    unsigned char *out = (unsigned char *)dst;
+    tycho_int got = 0;
+    while (got < want) {
+        ssize_t r = pread(f->fd, out + got, (size_t)(want - got), (off_t)(off + got));
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return got;
+        }
+        if (r == 0) break;
+        got += (tycho_int)r;
+    }
+    *status = TY_RF_OK;
+    return got;
+}
+
+void iox_file_close(void *p) {
+    if (!p) return;
+    IoFile *f = (IoFile *)p;
+    if (f->fd >= 0) {
+        close(f->fd);
+        f->fd = -1;
+    }
+    free(f);
+}
+
+tycho_int iox_file_read_at_u8(void *p, tycho_int off, uint8_t *dst, tycho_int dst_len,
+                              tycho_int dst_off, tycho_int n, tycho_int *status) {
+    *status = TY_RF_ERR;
+    if (!p || off < 0 || dst_off < 0 || n < 0) return 0;
+    if (dst_off > dst_len || n > dst_len - dst_off) return 0;
+    if (n == 0) { *status = TY_RF_OK; return 0; }
+    if (!dst) return 0;
+    return iox_file_read_at_ptr(p, off, dst + dst_off, n, status);
+}
+
+typedef struct {
+    unsigned char *data;
+    tycho_int size;
+#ifdef _WIN32
+    HANDLE fh;
+    HANDLE mh;
+#endif
+} IoMmap;
+
+void *iox_mmap_open(const char *path, tycho_int *status) {
+    *status = TY_RF_ERR;
+    errno = 0;
+#ifdef _WIN32
+    struct stat st;
+    if (stat(path, &st) != 0) { *status = ty_rf_errno(path); return NULL; }
+    if (S_ISDIR(st.st_mode)) { *status = TY_RF_DIR; return NULL; }
+    if (!S_ISREG(st.st_mode)) return NULL;
+    IoMmap *m = calloc(1, sizeof *m);
+    if (!m) return NULL;
+    m->fh = INVALID_HANDLE_VALUE;
+    m->mh = NULL;
+    m->size = (tycho_int)st.st_size;
+    if (m->size == 0) { *status = TY_RF_OK; return m; }
+    HANDLE fh = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (fh == INVALID_HANDLE_VALUE) { free(m); return NULL; }
+    HANDLE mh = CreateFileMappingA(fh, NULL, PAGE_READONLY, 0, 0, NULL);
+    if (!mh) { CloseHandle(fh); free(m); return NULL; }
+    void *view = MapViewOfFile(mh, FILE_MAP_READ, 0, 0, 0);
+    if (!view) { CloseHandle(mh); CloseHandle(fh); free(m); return NULL; }
+    m->fh = fh;
+    m->mh = mh;
+    m->data = (unsigned char *)view;
+    *status = TY_RF_OK;
+    return m;
+#else
+    int flags = O_RDONLY | O_BINARY;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    int fd = open(path, flags);
+    if (fd < 0) { *status = ty_rf_errno(path); return NULL; }
+    struct stat st;
+    if (fstat(fd, &st) != 0) { *status = ty_rf_errno(path); close(fd); return NULL; }
+    if (S_ISDIR(st.st_mode)) { *status = TY_RF_DIR; close(fd); return NULL; }
+    if (!S_ISREG(st.st_mode)) { close(fd); return NULL; }
+    IoMmap *m = calloc(1, sizeof *m);
+    if (!m) { close(fd); return NULL; }
+    m->size = (tycho_int)st.st_size;
+    if (m->size > 0) {
+        void *addr = mmap(NULL, (size_t)m->size, PROT_READ, MAP_PRIVATE, fd, 0);
+        close(fd);
+        if (addr == MAP_FAILED) { free(m); return NULL; }
+        m->data = (unsigned char *)addr;
+    } else {
+        close(fd);
+    }
+    *status = TY_RF_OK;
+    return m;
+#endif
+}
+
+tycho_int iox_mmap_size(void *p) {
+    if (!p) return -1;
+    IoMmap *m = (IoMmap *)p;
+    return m->size;
+}
+
+void *iox_mmap_ptr(void *p) {
+    if (!p) return NULL;
+    IoMmap *m = (IoMmap *)p;
+    return m->data;
+}
+
+void iox_mmap_read_at(void *p, tycho_int off, tycho_int n, tycho_int *status,
+                      unsigned char **out, tycho_int *outlen) {
+    *out = NULL;
+    *outlen = 0;
+    *status = TY_RF_ERR;
+    if (!p || off < 0 || n < 0) return;
+    IoMmap *m = (IoMmap *)p;
+    if (m->size < 0) return;
+    if (off >= m->size || n == 0) { *status = TY_RF_OK; return; }
+    tycho_int avail = m->size - off;
+    tycho_int want = n < avail ? n : avail;
+    unsigned char *buf = malloc((size_t)want);
+    if (!buf) return;
+    memcpy(buf, m->data + off, (size_t)want);
+    *out = buf;
+    *outlen = want;
+    *status = TY_RF_OK;
+}
+
+void iox_mmap_close(void *p) {
+    if (!p) return;
+    IoMmap *m = (IoMmap *)p;
+#ifdef _WIN32
+    if (m->data) { UnmapViewOfFile(m->data); m->data = NULL; }
+    if (m->mh) { CloseHandle(m->mh); m->mh = NULL; }
+    if (m->fh != INVALID_HANDLE_VALUE) { CloseHandle(m->fh); m->fh = INVALID_HANDLE_VALUE; }
+#else
+    if (m->data && m->size > 0) {
+        munmap(m->data, (size_t)m->size);
+        m->data = NULL;
+    }
+#endif
+    m->size = -1;
+    free(m);
 }

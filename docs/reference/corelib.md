@@ -47,7 +47,9 @@ expression-bodied; pass a named function where you need a multi-line body.
   `pi`, `e`, `abs(x)`, `round` (half away from zero), `trunc`, `lerp(a, b, t)`,
   `approx_eq(a, b, eps)`, `degrees`/`radians`,
   `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`,
-  `tanh`, `exp`, `log`, `log2`, `log10`, `hypot(a, b)`.
+  `tanh`, `exp`, `log`, `log2`, `log10`, `hypot(a, b)`, plus `f32` companions
+  `abs_f32`, `min_f32`, `max_f32`, `clamp_f32`, `lerp_f32`, `sqrt_f32`, `floor_f32`,
+  `ceil_f32`, `sin_f32`, `cos_f32`, `tan_f32`, `atan2_f32`.
 - **`gfx`** — an SDL3-backed window, 2D renderer and stream-audio shim
   (`deps: sdl3`). Handles `Window`, `Audio` and `TexSet`; types `Event`, `FRect`,
   `IRect`, `FVec`, `View`, `AssetSpec`, `Controls`, `Clock`, `Sprite`, `Anim`,
@@ -126,9 +128,12 @@ expression-bodied; pass a named function where you need a multi-line body.
   `read_while(pred)`, `read_ident`, `read_int` (optional sign; advances only on
   success), `read_line` (LF/CRLF) and `eof`.
 - **`buffer`** — a mutable binary buffer: `new`, `size`, `write` (string),
-  `write_byte`, `write_bytes`, `reserve_cap`, `as_bytes`, `as_string` and
-  `clear`. It stores bytes as bytes (`[u8]`): an append is one copy and
-  `as_bytes` is one copy.
+  `write_byte`, `write_bytes`, `write_u16_le`, `write_u16_be`, `write_u32_le`,
+  `write_u32_be`, `write_i32_le`, `write_u64_le`, `write_u64_be`, `write_f32_le`,
+  `write_f64_le`, `reserve_cap`, `as_bytes`, `as_string` and `clear`. It stores
+  bytes as bytes (`[u8]`): an append is one copy and `as_bytes` is one copy.
+  FFI `ptr` transfers (for GPU staging/readback buffers): `copy_to_ptr`,
+  `copy_buf_to_ptr`, `copy_f32s_to_ptr`, `copy_u32s_to_ptr`, `copy_from_ptr`.
 - **`glob`** — shell-style wildcard matching. `matches(pattern, s)` treats `*`
   and `?` as matching any byte including `/`; `matches_path` stops them at `/`
   but lets `**` cross it. Both support `[abc]`, `[a-z]` and `[!…]`/`[^…]`
@@ -226,6 +231,10 @@ expression-bodied; pass a named function where you need a multi-line body.
   `Mat4` is column-major (`m[column * 4 + row]`): `mat4_identity`, `mat4_mul`,
   `mat4_transform` (deprecated), `mat4_translate`, `mat4_scale`, `mat4_rotate_x`, `mat4_rotate_y`, `mat4_rotate_z`,
   `mat4_transpose`, `mat4_perspective` (OpenGL depth range) and `mat4_look_at`.
+  `Mat4f` is a 64-byte SIMD column-major `f32` matrix (`c0..c3: vector[4]f32`):
+  `mat4f_identity`, `mat4f_mul`, `mat4f_transform`, `mat4f_translate`, `mat4f_scale`,
+  `mat4f_rotate_x`, `mat4f_rotate_y`, `mat4f_rotate_z`, `mat4f_transpose`,
+  `mat4f_perspective_zo` (`[0, 1]` depth for Vulkan/Metal/WebGPU), `mat4f_look_at` and `mat4f_to_f32s`.
 - **`bits`** — fixed-width bit operations: `rotl32`/`rotr32`/`rotl64`/`rotr64`
   (negative counts rotate the other way), `popcount32`/`popcount64`,
   `clz32`/`clz64` and `ctz32`/`ctz64` (return 32/64 for zero),
@@ -739,7 +748,9 @@ expression-bodied; pass a named function where you need a multi-line body.
 - **`thread`** — the OS-thread facts and thread-local storage. `id()` (opaque
   current-thread id), `yield_now()`, and `cpus()` (`ncpu()`). Language
   `spawn`/`wait` creates one OS thread per task; `run(f) -> int` is the
-  synchronous joinable form. `local_set(key, value)` / `local_get(key)` use a
+  synchronous joinable form; `par_range(n, workers, f)` and `par_map(xs, workers, f)`
+  evaluate ranges or slices across OS threads in deterministic order using
+  copy-in/copy-out task arenas. `local_set(key, value)` / `local_get(key)` use a
   32-slot per-thread store (`TLS_KEYS`); unset slots read as 0 and values are
   freed when the thread exits.
 - **`prof`** — manual instrumentation plus deterministic sampling and trace
@@ -857,7 +868,13 @@ expression-bodied; pass a named function where you need a multi-line body.
   (whole seconds; a **directory is `Ok`**), `size(p) -> Result(int, io.IoErr)` (a length
   without reading; a **directory is `Err(IsDir)`**), and `read_at(p, off, n) ->
   Result(bytes, io.IoErr)` (allocates only what the file holds past `off`, so a length off
-  the wire cannot over-allocate; past EOF is `Ok` with zero bytes). A procfs-style
+  the wire cannot over-allocate; past EOF is `Ok` with zero bytes). For repeated positional
+  reads without per-call open/close overhead, `open_read(p) -> Result(File, io.IoErr)` opens
+  a persistent read-only handle with `file_size(f)`, `file_read_at(f, off, n) -> Result(bytes, io.IoErr)`,
+  `file_read_at_into(f, off, &dst, dst_off, n) -> Result(int, io.IoErr)` (direct `pread` into an existing `[u8]` slice),
+  `file_read_at_ptr(f, off, dst, n) -> Result(int, io.IoErr)` (direct `pread` into an FFI buffer
+  pointer), and `file_close(f)`. Read-only memory-mapped files use `mmap_open(p) -> Result(Mmap, io.IoErr)`,
+  `mmap_size(m)`, `mmap_ptr(m)`, `mmap_read_at(m, off, n) -> Result(bytes, io.IoErr)` and `mmap_close(m)`. A procfs-style
   pseudo-file whose `st_size` is 0 but which yields bytes is the exception: use
   `read_bytes`; `size`/`read_at` see 0. The **writers that can
   only succeed or fail** — `write_bytes(p, b)`, `write_at(p, off, b)`, `set_mtime(p, secs)`,

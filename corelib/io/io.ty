@@ -224,6 +224,17 @@ fn flush_stdout_checked() -> Result(void, IoErr):
 extern fn iox_open_lines(path: string) -> ptr        # null if the path can't be opened
 extern fn iox_read_line(r: ptr, status: inout int) -> bytes # status 1=line, 0=EOF, bytes carry embedded NULs
 extern fn iox_close_lines(r: ptr)
+extern fn iox_file_open_read(path: string, status: inout int) -> ptr
+extern fn iox_file_size(f: ptr) -> int
+extern fn iox_file_read_at(f: ptr, off: int, n: int, status: inout int) -> bytes
+extern fn iox_file_read_at_ptr(f: ptr, off: int, dst: ptr, n: int, status: inout int) -> int
+extern fn iox_file_read_at_u8(f: ptr, off: int, dst: inout [u8], dst_off: int, n: int, status: inout int) -> int
+extern fn iox_file_close(f: ptr)
+extern fn iox_mmap_open(path: string, status: inout int) -> ptr
+extern fn iox_mmap_size(m: ptr) -> int
+extern fn iox_mmap_ptr(m: ptr) -> ptr
+extern fn iox_mmap_read_at(m: ptr, off: int, n: int, status: inout int) -> bytes
+extern fn iox_mmap_close(m: ptr)
 # `status` is the read classification: 0 missing, 1 read, 2 directory, 3 other
 # error. It is an `inout int`, which lowers to a tycho_int* out-param ahead of the
 # two out-params the `bytes` return uses -- see the block comment on iox_read_file
@@ -676,6 +687,83 @@ fn read_line(r: LineReader) -> Option(string):
 # Close a reader opened with open_lines (frees the file handle + line buffer).
 fn close_lines(r: LineReader):
     iox_close_lines(r._p)
+
+# Persistent read-only file descriptor for repeated positional reads without per-call open/close.
+struct File:
+    _p: ptr
+
+fn open_read(path: string) -> Result(File, IoErr):
+    if _has_nul(path):
+        return Err(BadPath)
+    st := 0
+    p := iox_file_open_read(path, &st)
+    if st == RF_OK and not is_null(p):
+        return Ok(File(p))
+    if st == RF_MISS:
+        return Err(NotFound)
+    if st == RF_DIR:
+        return Err(IsDir)
+    return Err(Failed)
+
+fn file_size(f: File) -> int:
+    return iox_file_size(f._p)
+
+fn file_read_at(f: File, off: int, n: int) -> Result(bytes, IoErr):
+    st := 0
+    b := iox_file_read_at(f._p, off, n, &st)
+    if st == RF_OK:
+        return Ok(b)
+    return Err(Failed)
+
+fn file_read_at_ptr(f: File, off: int, dst: ptr, n: int) -> Result(int, IoErr):
+    st := 0
+    got := iox_file_read_at_ptr(f._p, off, dst, n, &st)
+    if st == RF_OK:
+        return Ok(got)
+    return Err(Failed)
+
+fn file_read_at_into(f: File, off: int, dst: inout [u8], dst_off: int, n: int) -> Result(int, IoErr):
+    st := 0
+    got := iox_file_read_at_u8(f._p, off, &dst, dst_off, n, &st)
+    if st == RF_OK:
+        return Ok(got)
+    return Err(Failed)
+
+fn file_close(f: File):
+    iox_file_close(f._p)
+
+# Read-only memory-mapped file handle.
+struct Mmap:
+    _p: ptr
+
+fn mmap_open(path: string) -> Result(Mmap, IoErr):
+    if _has_nul(path):
+        return Err(BadPath)
+    st := 0
+    p := iox_mmap_open(path, &st)
+    if st == RF_OK and not is_null(p):
+        return Ok(Mmap(p))
+    if st == RF_MISS:
+        return Err(NotFound)
+    if st == RF_DIR:
+        return Err(IsDir)
+    return Err(Failed)
+
+fn mmap_size(m: Mmap) -> int:
+    return iox_mmap_size(m._p)
+
+fn mmap_ptr(m: Mmap) -> ptr:
+    return iox_mmap_ptr(m._p)
+
+fn mmap_read_at(m: Mmap, off: int, n: int) -> Result(bytes, IoErr):
+    st := 0
+    b := iox_mmap_read_at(m._p, off, n, &st)
+    if st == RF_OK:
+        return Ok(b)
+    return Err(Failed)
+
+fn mmap_close(m: Mmap):
+    iox_mmap_close(m._p)
 
 # Bounded-memory streaming fold: reduce every line of `path` into `init` via
 # f(acc, line), one line at a time (peak memory O(longest line), not O(file)).

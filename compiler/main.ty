@@ -36,6 +36,8 @@ fn _help() -> string:
         "  --emit-c           stop at the C; to stdout unless -o names a file\n" +
         "  --emit-tir         print the typed IR of the script subset (compiler/tir)\n" +
         "  -g                 build with debug information\n" +
+        "  --fast             build at -O1 without LTO for faster iteration\n" +
+        "  --cache <dir>      incremental per-package build with cached .o files in <dir>\n" +
         "  --native           tune the build for this machine\n" +
         "  --target <level>   raise the baseline for this build: x86-64-v2, x86-64-v3,\n" +
         "                     x86-64-v4, or baseline (the default -- adds nothing)\n" +
@@ -98,6 +100,8 @@ fn main():
     entry := ""
     esec := ""
     dbg := false
+    fast := false
+    cache_dir := ""
     mode := "compile"
     eof := false
     i := 1
@@ -176,6 +180,13 @@ fn main():
                 die("tychoc: --entry-section: '" + esec + "' is not a section name (want [A-Za-z0-9._-]+)")
         elif a == "-g":
             dbg = true
+        elif a == "--fast":
+            fast = true
+        elif a == "--cache":
+            i += 1
+            if i >= len(av):
+                die("tychoc: --cache: missing directory argument")
+            cache_dir = av[i]
         elif a == "--version":
             print("tychoc " + VERSION() + "\n")
             return
@@ -296,7 +307,7 @@ fn main():
         base := out
         if len(base) == 0:
             base = _strip_ext(src)
-        driver.build(src, rt, base, av[0], cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec)
+        driver.build(src, rt, base, av[0], cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, cache_dir)
         return
     if len(out) == 0:
         driver.compile(src, rt, "", av[0], dbg, tgt, nat, entry, esec)      # to stdout

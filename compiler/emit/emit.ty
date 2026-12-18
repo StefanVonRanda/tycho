@@ -230,9 +230,10 @@ struct C:
     el_min_n: [int]
     el_data_k: [string]                # hoisted local .data / tycho_str_data pointers in scope
     el_data_c: [string]
+    pfs: [string]                      # packed inline fixed arrays "<N>|<elem>"
 
 fn _new() -> C:
-    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string)
+    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string)
 
 fn _bad(msg: string):
     die("tychoc: " + msg)
@@ -613,6 +614,40 @@ fn _vlane(cs: inout C, t: string, idx: ast.Expr) -> int:
         _: pass
     return -1
 
+# Inline fixed-size array field inside a `packed struct`: "PF~<index>" into cs.pfs.
+fn _is_pf(t: string) -> bool:
+    return strings.starts_with(t, "PF~")
+
+fn _pfkind(cs: inout C, key: string) -> int:
+    for i := 0; i < len(cs.pfs); i += 1:
+        if cs.pfs[i] == key:
+            return i
+    push(cs.pfs, key)
+    return len(cs.pfs) - 1
+
+fn _pf_of(cs: inout C, n: int, el: string) -> string:
+    return "PF~" + str(_pfkind(&cs, str(n) + "|" + el))
+
+fn _pfparts(cs: inout C, t: string) -> [string]:
+    return split(cs.pfs[strings.parse_int_prefix(t[3:])], "|")
+
+fn _pfn(cs: inout C, t: string) -> int:
+    return strings.parse_int_prefix(_pfparts(&cs, t)[0])
+
+fn _pfelem(cs: inout C, t: string) -> string:
+    return _pfparts(&cs, t)[1]
+
+fn _pff(cs: inout C, t: string, suf: string) -> string:
+    return "tycho_pf_P" + t[3:] + suf
+
+fn _pflane(cs: inout C, t: string, idx: ast.Expr) -> int:
+    match idx:
+        ast.IntLit(l, v):
+            if v >= 0 and v < _pfn(&cs, t):
+                return v
+        _: pass
+    return -1
+
 # src/tychoc.c@lane_index. tychoc rewrites `v.x` to `v[0]` in its resolver;
 # this AST is a value type, so the lowering happens at the two emit sites
 # instead. Both answer `false` for anything but a lane name on a vector or an
@@ -746,6 +781,8 @@ fn _hashable_d(cs: inout C, t: string, seen: [string: bool]) -> bool:
         return _hashable_d(&cs, _elem(t), seen)
     if _is_vec(t):
         return _hashable_d(&cs, _velem(&cs, t), seen)
+    if _is_pf(t):
+        return _hashable_d(&cs, _pfelem(&cs, t), seen)
     if _is_struct(t):
         i2 := _sidx(&cs, _tname(t))
         if i2 < 0:
@@ -815,6 +852,8 @@ fn _hash_det(cs: inout C, t: string, v: string) -> string:
         return "tycho_ik_hash_det((tycho_int)((" + v + ")->tag))"
     if _is_vec(t):
         return _u(&cs, _vecf(&cs, t, "_dhash")) + "(" + v + ")"
+    if _is_pf(t):
+        return _u(&cs, _pff(&cs, t, "_dhash")) + "(" + v + ")"
     if _is_struct(t):
         dsn := _u(&cs, "tycho_dhash_S_" + _tname(t))
         return dsn + "(" + v + ")"
@@ -844,6 +883,8 @@ fn _hash(cs: inout C, t: string, v: string) -> string:
         return "tycho_ik_hash((tycho_int)((" + v + ")->tag))"
     if _is_vec(t):
         return _u(&cs, _vecf(&cs, t, "_hash")) + "(" + v + ")"
+    if _is_pf(t):
+        return _u(&cs, _pff(&cs, t, "_hash")) + "(" + v + ")"
     if _is_struct(t):
         hsn := _u(&cs, "tycho_hash_S_" + _tname(t))
         return hsn + "(" + v + ")"

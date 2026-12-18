@@ -321,7 +321,10 @@ fn cc_has_lto_mismatch(cc9: string) -> bool:
 # none, so an FFI build could not name its library at all.
 fn build(src_path: string, runtime_path: string, base: string, argv0: string,
          cc9: string, xtra: [string], shim9: [string], nat: bool, dbg: bool,
-         tgt: string, freest: bool, entry: string, esec: string):
+         tgt: string, freest: bool, entry: string, esec: string, fast: bool, cache_dir: string):
+    if len(cache_dir) > 0:
+        build_cached(src_path, runtime_path, base, argv0, cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, cache_dir)
+        return
     _check_entry(entry)
     _check_esec(esec)
     c_path := base + ".c"
@@ -334,53 +337,12 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     if dbg:
         dbgf = p.files[0].path
     emit_to(p, sigs, runtime_path, argv0, c_path, dbgf, entry, esec)
-    # -O2 and -fno-semantic-interposition were measured here and neither pays:
-    # compiling compiler/main.ty is 1181.3e6 Ir at -O2 against 1051.3e6 at -O3,
-    # and -fno-semantic-interposition moves nothing (one static TU, nothing to
-    # interpose). `--param inline-unit-growth=150` DOES -- 1051.3e6 -> 864.2e6 Ir
-    # and a wall ratio vs ./tychoc of 1.134 -> 0.984 -- and is deliberately NOT
-    # taken: this line builds EVERY Tycho program, and bench/transient is 3-5%
-    # SLOWER under it at every growth value tested (+1.3% at 40, +4.3% at 60,
-    # +4.5% at 100), the regression scaling with the budget. `sh bench/run.sh`
-    # cannot see any of this -- it compiles with its own `cc -O2 -std=c11` line
-    # and never reads this one, so it is green for a flag change either way.
-    # TYCHO_CFLAGS appends to the cc line. It exists so the MAKEFILE can pick
-    # the compiler binary's own flags, exactly as it picks ./tychoc's -O2,
-    # without changing what every other Tycho program is built with.
-    # -ffp-contract=off, and it is a CORRECTNESS flag here, not a tuning one.
-    # Without it the C compiler may fuse `a*b + c` into a single FMA, which
-    # rounds ONCE instead of twice. That is a better answer for most arithmetic
-    # and a WRONG one for the algorithms that exist to recover rounding error:
-    # a Dekker two-product computes `ah*bh - p` precisely to capture what `a*b`
-    # lost, and an FMA makes that expression evaluate to something else. The
-    # whole trick silently stops working.
-    #
-    # It bites by ARCHITECTURE, which is the worst way to find out: ARM always
-    # has FMA so gcc contracts there, baseline x86-64 does not so it cannot.
-    # tools/tycho-sheet's dtoa.ty@_two_prod is a two-product, and on
-    # 2026-09-19 the first `make ci` on aarch64 Linux rendered 0.1+0.2 as
-    # 0.30000000000000006 where every x86-64 run had said ...04 -- a decimal
-    # that reads back but is not the nearest. Setting this flag turned that lane
-    # green, all 98411 generated floats included (FRICTION 112).
-    #
-    # A language whose goldens are byte-identical and whose benchmark table says
-    # "same checksum computed by every binary" cannot let the C compiler choose
-    # how many times to round. The cost is giving up FMA in hot float loops;
-    # the alternative is float results that depend on the host.
-    # -flto=auto is the user-program compile-speed flag. The emitted C is ONE
-    # translation unit that carries the whole runtime, and a program touches a
-    # fraction of it: plain -O3 optimizes every runtime function in the unit
-    # before the linker can drop any. LTO defers that work, drops unreachable
-    # functions, and partitions what remains across jobs. Measured on gcc
-    # 16.2.1: hello.ty 1.6s -> 0.5s, compiler/main.ty 26.6s -> 6.3s. It is not
-    # a cache -- every build still parses, optimizes and links from source.
-    # A -g build keeps the plain -O0 path: faithful stepping is worth more than
-    # compile speed there. Probe the spelling instead of assuming it: an
-    # unsupported -flto=auto must fall back, not redden every build.
     use_lto := false
-    if not dbg:
+    if not dbg and not fast:
         use_lto = cc_has_flto_auto(cc9)
     opt := "-O3"
+    if fast:
+        opt = "-O1"
     if dbg:
         opt = "-O0"
     argv := [cc9, opt, "-fwrapv", "-ffp-contract=off"]
@@ -473,6 +435,320 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     match io.remove(c_path):
         Ok(b): pass
         Err(e): pass
+    print("built " + base + "\n")
+
+fn _fnv64_hex(s: string) -> string:
+    h := (to_u64(0xCBF29CE4) << 32) | to_u64(0x84222325)
+    prime := to_u64(0x100000001B3)
+    for i := 0; i < len(s); i += 1:
+        h = (h ^ to_u64(s[i])) * prime
+    hx := "0123456789abcdef"
+    out := ""
+    sh := 60
+    for sh >= 0:
+        nib := to_int((h >> sh) & to_u64(15))
+        out = out + hx[nib:nib + 1]
+        sh -= 4
+    return out
+
+fn _find_rt_path(path: string, argv0: string) -> string:
+    for c in _runtime_candidates(path, argv0):
+        if io.exists(c):
+            return c
+    die("tychoc: cannot read runtime '" + path + "'")
+    return ""
+
+fn _find_split_hdr(rt_file: string, argv0: string) -> string:
+    d := types.exe_dir_of(argv0)
+    cands := [
+        strings.replace(rt_file, "tycho_rt.c", "tycho_rt_split.h"),
+        "runtime/tycho_rt_split.h",
+        d + "/runtime/tycho_rt_split.h",
+        d + "/../runtime/tycho_rt_split.h",
+        d + "/../share/tycho/runtime/tycho_rt_split.h"
+    ]
+    for c in cands:
+        if io.exists(c):
+            return c
+    die("tychoc: cannot read runtime/tycho_rt_split.h")
+    return ""
+
+fn _write_if_changed(path: string, text: string, h: string) -> bool:
+    hp := path + ".hash"
+    match io.read_text(hp):
+        Ok(old):
+            if old == h and io.exists(path):
+                return false
+        Err(_): pass
+    match io.write_text(path, text):
+        Ok: pass
+        Err(_): die("tychoc: cannot write '" + path + "'")
+    match io.write_text(hp, h):
+        Ok: pass
+        Err(_): die("tychoc: cannot write '" + hp + "'")
+    return true
+
+fn _pkg_cflags(p: types.Program) -> [string]:
+    out := []string
+    seen := []string: bool
+    for f in p.files:
+        if f.dir in seen:
+            continue
+        seen[f.dir] = true
+        match io.read_text(f.dir + "/deps"):
+            Ok(txt):
+                win := false
+                dl := split(txt, "\n")
+                for di := 0; di < len(dl); di += 1:
+                    t := strings.trim(dl[di])
+                    if t == "_WIN32:":
+                        win = true
+                        continue
+                    if win or len(t) == 0 or t[0] == 35 or (t in seen):
+                        continue
+                    seen[t] = true
+                    r := os.run("pkg-config --cflags " + cc_safe(t, "deps pkg-config"))
+                    if r.code == 0:
+                        trimmed := strings.trim(r.out)
+                        if len(trimmed) > 0:
+                            push(out, trimmed)
+            Err(_): pass
+    return out
+
+fn _append_compile_env(argv: inout [string]):
+    parts := split(getenv("TYCHO_CFLAGS"), " ")
+    i := 0
+    for i < len(parts):
+        f := parts[i]
+        i += 1
+        if len(f) == 0:
+            continue
+        if f == "-framework":
+            i += 1
+            continue
+        if strings.starts_with(f, "-Wl,") or strings.starts_with(f, "-L") or strings.starts_with(f, "-l"):
+            continue
+        push(argv, f)
+
+struct _ObjRes:
+    idx: int
+    code: int
+
+struct _ObjJob:
+    c_path: string
+    o_path: string
+    h_path: string
+    key: string
+    cmd: string
+
+fn build_cached(src_path: string, runtime_path: string, base: string, argv0: string,
+                cc9: string, xtra: [string], shim9: [string], nat: bool, dbg: bool,
+                tgt: string, freest: bool, entry: string, esec: string, fast: bool, cache_dir: string):
+    _check_entry(entry)
+    _check_esec(esec)
+    match io.make_dir(cache_dir):
+        Ok(_): pass
+        Err(io.Exists): pass
+        Err(_): die("tychoc: cannot create cache directory '" + cache_dir + "'")
+    p := types.Program([]types.File, "", "", "", "")
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    dbgf := ""
+    if dbg:
+        dbgf = p.files[0].path
+    sp := emit.program_split(p, sigs, dbgf, entry, esec)
+    rt_src := _find_rt_path(runtime_path, argv0)
+    rth_src := _find_split_hdr(rt_src, argv0)
+    rt_txt := ""
+    match io.read_text(rt_src):
+        Ok(s): rt_txt = s
+        Err(_): die("tychoc: cannot read runtime '" + rt_src + "'")
+    rth_txt := ""
+    match io.read_text(rth_src):
+        Ok(s): rth_txt = s
+        Err(_): die("tychoc: cannot read '" + rth_src + "'")
+    rt_h := _fnv64_hex(rt_txt)
+    rth_h := _fnv64_hex(rth_txt)
+    _write_if_changed(cache_dir + "/tycho_rt.c", rt_txt, rt_h)
+    _write_if_changed(cache_dir + "/tycho_rt_split.h", rth_txt, rth_h)
+
+    opt := "-O2"
+    if fast:
+        opt = "-O1"
+    if dbg:
+        opt = "-O0"
+    cargv := [cc9, opt, "-fwrapv", "-ffp-contract=off"]
+    if freest:
+        for f9 in ["-ffreestanding", "-fno-builtin", "-ffunction-sections", "-fdata-sections"]:
+            push(cargv, f9)
+    else:
+        push(cargv, "-pthread")
+    for w in ["incompatible-pointer-types", "int-conversion", "implicit-function-declaration"]:
+        push(cargv, "-Werror=" + w)
+    if nat:
+        push(cargv, "-march=native")
+    if len(tgt) > 0 and tgt != "baseline":
+        pr := os.run(cc9 + " -march=" + tgt + " -E -x c /dev/null -o /dev/null 2>/dev/null")
+        if pr.code != 0:
+            die("tychoc: --target: " + cc9 + " does not accept -march=" + tgt)
+        push(cargv, "-march=" + tgt)
+    if dbg:
+        push(cargv, "-g")
+        push(cargv, "-DTYCHO_DEBUG")
+    _append_compile_env(&cargv)
+    root := types.corelib_root(argv0)
+    if len(root) > 0:
+        push(cargv, "-I" + root)
+    push(cargv, "-I" + cache_dir)
+    for x9 in xtra:
+        if strings.starts_with(x9, "-I") or strings.starts_with(x9, "-D"):
+            push(cargv, x9)
+    cc_base := ""
+    for ik := 0; ik < len(cargv); ik += 1:
+        if ik > 0:
+            cc_base = cc_base + " "
+        cc_base = cc_base + _shq(cargv[ik])
+    for cf2 in _pkg_cflags(p):
+        cc_base = cc_base + " " + cf2
+
+    hdr_txt := "#ifndef TYCHO_SKIP_RT_HEADER\n#include \"tycho_rt_split.h\"\n#endif\n" + sp.hdr
+    hdr_key := _fnv64_hex(rt_h + "|" + rth_h + "|" + hdr_txt + "|" + cc_base)
+    _write_if_changed(cache_dir + "/hdr.h", hdr_txt, hdr_key)
+
+    jobs := []_ObjJob
+    objs := []string
+
+    sup_txt := "#include \"tycho_rt.c\"\n#define TYCHO_SPLIT_SUPPORT\n#include \"tycho_rt_split.h\"\n#define TYCHO_SKIP_RT_HEADER\n#include \"hdr.h\"\n" + sp.support
+    sup_c := cache_dir + "/support.c"
+    sup_o := cache_dir + "/support.o"
+    sup_key := _fnv64_hex(hdr_key + "|" + sup_txt)
+    push(objs, sup_o)
+    sup_dirty := true
+    match io.read_text(sup_o + ".hash"):
+        Ok(old):
+            if old == sup_key and io.exists(sup_o):
+                sup_dirty = false
+        Err(_): pass
+    if sup_dirty:
+        match io.write_text(sup_c, sup_txt):
+            Ok: pass
+            Err(_): die("tychoc: cannot write '" + sup_c + "'")
+        push(jobs, _ObjJob(sup_c, sup_o, sup_o + ".hash", sup_key,
+            cc_base + " -c " + _shq(sup_c) + " -o " + _shq(sup_o)))
+
+    for pi := 0; pi < len(sp.pkg_names); pi += 1:
+        unm := "pkg_" + str(pi) + "_" + sp.pkg_names[pi]
+        pc := cache_dir + "/" + unm + ".c"
+        po := cache_dir + "/" + unm + ".o"
+        ptxt := "#include \"hdr.h\"\n" + sp.pkg_bodies[pi]
+        pkey := _fnv64_hex(hdr_key + "|" + ptxt)
+        push(objs, po)
+        dirty := true
+        match io.read_text(po + ".hash"):
+            Ok(old):
+                if old == pkey and io.exists(po):
+                    dirty = false
+            Err(_): pass
+        if dirty:
+            match io.write_text(pc, ptxt):
+                Ok: pass
+                Err(_): die("tychoc: cannot write '" + pc + "'")
+            push(jobs, _ObjJob(pc, po, po + ".hash", pkey,
+                cc_base + " -c " + _shq(pc) + " -o " + _shq(po)))
+
+    all_shims := _shims(p)
+    for sh9 in shim9:
+        push(all_shims, sh9)
+    for si := 0; si < len(all_shims); si += 1:
+        sh := all_shims[si]
+        stxt := ""
+        match io.read_text(sh):
+            Ok(s): stxt = s
+            Err(_): stxt = sh
+        skey := _fnv64_hex(cc_base + "|" + sh + "|" + stxt)
+        so := cache_dir + "/shim_" + str(si) + "_" + _fnv64_hex(sh) + ".o"
+        push(objs, so)
+        sdirty := true
+        match io.read_text(so + ".hash"):
+            Ok(old):
+                if old == skey and io.exists(so):
+                    sdirty = false
+            Err(_): pass
+        if sdirty:
+            push(jobs, _ObjJob(sh, so, so + ".hash", skey,
+                cc_base + " -c " + _shq(sh) + " -o " + _shq(so)))
+
+    if len(jobs) > 0:
+        nj := len(jobs)
+        k := ncpu()
+        if k > nj:
+            k = nj
+        if k > 32:
+            k = 32
+        if k <= 1:
+            for ji := 0; ji < nj; ji += 1:
+                r := os.run(jobs[ji].cmd)
+                if r.code != 0:
+                    eprint("tychoc: C compilation failed (" + jobs[ji].c_path + ")\n")
+                    exit(1)
+                match io.write_text(jobs[ji].h_path, jobs[ji].key):
+                    Ok: pass
+                    Err(_): pass
+        else:
+            ch := channel(_ObjRes, nj)
+            parallel(k) for wi in 0..<k:
+                lo := nj * wi / k
+                hi := nj * (wi + 1) / k
+                for ji := lo; ji < hi; ji += 1:
+                    r := os.run(jobs[ji].cmd)
+                    send(ch, _ObjRes(ji, r.code))
+            failed := false
+            for ri := 0; ri < nj; ri += 1:
+                match recv(ch):
+                    Some(res):
+                        if res.code != 0:
+                            eprint("tychoc: C compilation failed (" + jobs[res.idx].c_path + ")\n")
+                            failed = true
+                        else:
+                            match io.write_text(jobs[res.idx].h_path, jobs[res.idx].key):
+                                Ok: pass
+                                Err(_): pass
+                    None:
+                        failed = true
+            if failed:
+                exit(1)
+
+    largv := [cc9]
+    if freest:
+        push(largv, "-Wl,--gc-sections")
+        push(largv, "-nostdlib")
+    else:
+        push(largv, "-pthread")
+    if dbg:
+        push(largv, "-g")
+    for f in split(getenv("TYCHO_CFLAGS"), " "):
+        if len(f) > 0:
+            push(largv, f)
+    push(largv, "-o")
+    push(largv, base)
+    for o in objs:
+        push(largv, o)
+    for l in _links(p):
+        push(largv, "-l" + cc_safe(l, "extern library"))
+    for x9 in xtra:
+        push(largv, x9)
+    if not freest:
+        push(largv, "-lm")
+    lcmd := ""
+    for ik := 0; ik < len(largv); ik += 1:
+        if ik > 0:
+            lcmd = lcmd + " "
+        lcmd = lcmd + _shq(largv[ik])
+    for fl2 in _pkgflags(p):
+        lcmd = lcmd + " " + fl2
+    lr := os.run(lcmd)
+    if lr.code != 0:
+        eprint("tychoc: C link failed\n")
+        exit(1)
     print("built " + base + "\n")
 
 # --- --bundle ------------------------------------------------------------------

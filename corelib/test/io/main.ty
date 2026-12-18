@@ -694,4 +694,30 @@ fn nul_checks(base: string):
         println("symlink_again=" + vwhy(io.symlink("t", sbase + "/l")))
         println("symlink_nodir=" + vwhy(io.symlink("t", sbase + "/absent/l")))
     rm_tree(sbase)
+    # persistent-FD streaming file handle
+    ff := base + "/stream.bin"
+    match io.write_text(ff, "0123456789abcdef"):
+        Ok: pass
+        Err(_): pass
+    match io.open_read(ff):
+        Ok(fh):
+            sz := io.file_size(fh)
+            a := result.unwrap_or(io.file_read_at(fh, 4, 6), to_bytes(""))
+            b := result.unwrap_or(io.file_read_at(fh, 12, 10), to_bytes(""))
+            buf := [to_u8(0); 8]
+            got_in := result.unwrap_or(io.file_read_at_into(fh, 2, &buf, 1, 4), 0)
+            io.file_close(fh)
+            println(f"file_stream size={sz} a={to_str(a)} b={to_str(b)} into={got_in},{to_int(buf[1])},{to_int(buf[4])}")
+        Err(_):
+            println("file_stream=Err")
+    match io.mmap_open(ff):
+        Ok(mm):
+            msz := io.mmap_size(mm)
+            mp := not is_null(io.mmap_ptr(mm))
+            ms := result.unwrap_or(io.mmap_read_at(mm, 10, 6), to_bytes(""))
+            io.mmap_close(mm)
+            println(f"mmap size={msz} ptr={b2i(mp)} s={to_str(ms)}")
+        Err(_):
+            println("mmap=Err")
+    rm_tree(ff)
 

@@ -348,3 +348,51 @@ fn lerp(a: float, b: float, t: float) -> float:
 
 fn approx_eq(a: float, b: float, eps: float) -> bool:
     return fabs(a - b) <= eps
+
+fn abs_f32(x: f32) -> f32:
+    return bits_to_f32(f32_to_bits(x) & to_u32(0x7FFFFFFF))
+
+fn min_f32(a: f32, b: f32) -> f32:
+    if a < b:
+        return a
+    return b
+
+fn max_f32(a: f32, b: f32) -> f32:
+    if a > b:
+        return a
+    return b
+
+fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32:
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32:
+    if t == to_f32(0.0):
+        return a
+    if t == to_f32(1.0):
+        return b
+    return a + (b - a) * t
+
+fn sqrt_f32(x: f32) -> f32:
+    return to_f32(sqrt(to_float(x)))
+
+fn floor_f32(x: f32) -> f32:
+    return to_f32(floor(to_float(x)))
+
+fn ceil_f32(x: f32) -> f32:
+    return to_f32(0.0 - floor(0.0 - to_float(x)))
+
+fn sin_f32(x: f32) -> f32:
+    return to_f32(sin(to_float(x)))
+
+fn cos_f32(x: f32) -> f32:
+    return to_f32(cos(to_float(x)))
+
+fn tan_f32(x: f32) -> f32:
+    return to_f32(tan(to_float(x)))
+
+fn atan2_f32(y: f32, x: f32) -> f32:
+    return to_f32(atan2(to_float(y), to_float(x)))

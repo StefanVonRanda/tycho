@@ -1995,3 +1995,53 @@ is unused, and `_discard` casts the heap form's statement expression to
 `void`.
 
 > Pinned-by: python3 scripts/type_agreement.py --gate
+
+### 279. Emitted Clang unroll hints spammed `-Wpass-failed=transform-warning` on early-exit loops — **FIXED 2026-12-18**
+
+`emit_scope.ty@_unroll_hint` emitted `#pragma clang loop unroll_count(4)` even on loops with early returns or `or_return`, causing Clang to emit repeated `loop not unrolled` warnings on user builds (including Urani's `vm/interp.ty` and `renderer.ty`). `_unroll_hint` now skips Clang unroll hints on loops where `_exits_b` is true, and the generated header disables `-Wpass-failed` under `__clang__` so advisory compiler hints stay quiet while GCC keeps `#pragma GCC unroll 4`.
+
+> Pinned-by: grep -q 'Wpass-failed' compiler/emit/emit_unit.ty
+
+### 280. `core:io` lacked a persistent read-only file descriptor and read-only `mmap` for streaming positional reads — **FIXED 2026-12-18**
+
+`io.read_at(path, off, n)` calls `open`/`fstat`/`malloc`/`pread`/`close` per call, making high-frequency virtual-mesh page streaming (50–1,000 reads/frame from a 34 GiB world file) impractical in Tycho. `core:io` now exposes `io.File` (`open_read`, `file_size`, `file_read_at`, `file_read_at_into`, `file_read_at_ptr`, `file_close`) and read-only `io.Mmap` (`mmap_open`, `mmap_size`, `mmap_ptr`, `mmap_read_at`, `mmap_close`) using the same opaque-handle model as `io.LineReader`, supporting reusable `[u8]` buffers, zero-copy FFI staging pointers, and zero-syscall mapped reads.
+
+> Pinned-by: grep -q "^file_stream size=16 a=456789 b=cdef into=4,50,53$" corelib/test/io.out
+> Pinned-by: grep -q "^mmap size=16 ptr=1 s=abcdef$" corelib/test/io.out
+
+### 281. Binary packing allocated per word and FFI `ptr` staging buffers had no corelib bulk copy — **FIXED 2026-12-18**
+
+Packing GPU/mesh binary streams with `endian.put_u32_le` allocated a fresh `bytes` per scalar, and uploading `[f32]`/`[u32]`/`Buffer`/`bytes` into mapped Vulkan/Metal `ptr` buffers required per-type C shims. `core:buffer` now appends fixed-width LE/BE integers and IEEE-754 floats in place (`write_u16_le`..`write_f64_le`) and provides null/bounds-checked FFI `ptr` transfers (`copy_to_ptr`, `copy_buf_to_ptr`, `copy_f32s_to_ptr`, `copy_u32s_to_ptr`, `copy_from_ptr`) without adding reference types to safe Tycho.
+
+> Pinned-by: grep -q "^pack_len=44 u16=52,18,18,52 i32=255 f32_hi=63$" corelib/test/buffer.out
+
+### 282. `core:fmath` and `core:linalg` lacked `f32` math and a 64-byte SIMD `Mat4f` — **FIXED 2026-12-18**
+
+Graphics and physics hot paths use 32-bit floats and 64-byte column-major matrices (`[0, 1]` clip depth), while `core:fmath` was `float`-only (`f64`) and `linalg.Mat4` stored `[16]float` (128 B). Added `f32` companions in `core:fmath` (`abs_f32`..`atan2_f32`) and SIMD `Mat4f` (four `vector[4]f32` columns) with `mat4f_mul`, `mat4f_transform`, `mat4f_perspective_zo`, `mat4f_look_at` and `mat4f_to_f32s` in `core:linalg`.
+
+> Pinned-by: grep -q "^mat4f_extra=true$" corelib/test/linalg.out
+
+### 283. No order-preserving parallel map, no `extern fn` `inout [T]` slice ABI, and bindgen skipped nested POD structs — **FIXED 2026-12-18**
+
+Added `thread.par_range` / `thread.par_map` (pure-Tycho chunked `parallel` + buffered channel, copy-in/copy-out task arenas preserving element order), added `extern fn` `inout [T]` for scalar/sized-scalar/POD arrays lowering to `(T *, tycho_int)` in place, and enabled nested known POD struct fields in `tycho-bindgen`.
+
+> Pinned-by: sh tests/extern_inout_slice.sh
+
+### 284. Large multi-package programs rebuilt a single 12 MB C unit on every edit — **FIXED 2026-12-18**
+
+Front-end + C emission for Urani (~30k LOC) takes ~1.1 s, while single-TU `-O3 -flto=auto` took 50–68 s per edit. Added `tychoc --cache <dir>` (and `--fast`), which splits emitted C into a shared header, one support/runtime unit, and one `.c` per Tycho package (plus cached `.o` files for shims), compiles only changed units in parallel by FNV-1a content hash, and links without touching `runtime/tycho_rt.c` or single-TU output (Urani cold ~16.5 s, warm ~1.4 s).
+
+> Pinned-by: sh tests/split_cache_build.sh
+
+### 285. `packed struct` rejected inline `[N]T` arrays and FFI POD structs rejected nested POD / `ptr` fields — **FIXED 2026-12-18**
+
+GPU/ABI structs (such as Vulkan/WebGPU descriptors and 4×4 `f32` matrices inside packed UBO records) require inline fixed-size `[N]T` fields without heap slice headers, nested POD structs, and opaque `ptr` fields. `packed struct` now supports inline `[N]T` fields (emitted as `__attribute__((packed))` fixed-size C arrays with bounds-checked indexing, `for-in`, `len()`, `size_of$`/`offset_of$`/`to_bytes`, and zero `-Waddress-of-packed-member` warnings), `_ffi_pod_struct` accepts nested POD structs and `ptr` fields, and `tycho-bindgen` adds opt-in `--ptr-fields`.
+
+> Pinned-by: test -f tests/packed_fixed_array.out
+> Pinned-by: grep -q -- '--ptr-fields' tools/tycho-bindgen/run.sh
+
+### 286. `subscript` refused generic receivers (`Slot($T)`, `Pool($T)`) — **FIXED 2026-12-18**
+
+Container and optional-slot wrappers (`Slot($T)`, `Pool($T)`) could not define an in-place `subscript` projection without duplicating the declaration per concrete type, forcing workarounds like single-element boxes (`[VmState]`). Generic receivers are now supported on `subscript` declarations using the same type-parameter unification as generic functions, preserving value semantics with no reference types.
+
+> Pinned-by: test -f tests/subscript_generic.out

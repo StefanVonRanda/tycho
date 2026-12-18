@@ -142,7 +142,18 @@ fn _lay_tys(cs: inout C, tys: [string], packed: bool, aln: int, fat: bool) -> (i
     ma := 1
     offs := []int
     for t in tys:
-        sz, a, _o := lay_of(&cs, t, fat)
+        sz := 0
+        a := 1
+        if packed and _head(t) == "fix":
+            as := _targs(t)
+            n := strings.parse_int_prefix(as[0])
+            es, _ea, _eo := lay_of(&cs, as[1], fat)
+            sz = n * es
+            a = 1
+        else:
+            sz2, a2, _o := lay_of(&cs, t, fat)
+            sz = sz2
+            a = a2
         off := cur
         if not packed:
             off = _up(cur, a)

@@ -255,6 +255,10 @@ fn _ffi_inout_ok(cs: inout C, t: string) -> bool:
         return true
     if _ffi_scalar(t) and t != "string":
         return true
+    if _head(t) == "arr":
+        el := _elem_of(&cs, t)
+        if el == "int" or el == "float" or _ffi_sized(el) or _ffi_pod_struct(&cs, el):
+            return true
     return _ffi_pod_struct(&cs, t)
 
 # A C callback is a function pointer, so only an ABI-stable shape may cross:
@@ -447,40 +451,6 @@ fn _field_aff(cs: inout C, dline: int, t: string):
         cs.line = keep
         _cperr(&cs, _aff_msg(k))
     cs.line = keep
-
-# Is this written type an instance of a DECLARED generic -- `Pool($T)` rather
-# than a bare name? src/tychoc.c:5151 refuses one as a subscript receiver.
-# The receiver AS WRITTEN -- src/tychoc.c:5151 names it in the refusal.
-fn _ty_inst_spell(t: ast.Ty) -> string:
-    match t:
-        ast.TParam(pn): return "$" + pn
-        ast.TPrim(pv): return pv
-        ast.TName(q2, n2, ta2):
-            out := q2
-            if len(q2) > 0:
-                out = out + "."
-            out = out + n2
-            if len(ta2) == 0:
-                return out
-            out = out + "("
-            for i := 0; i < len(ta2); i += 1:
-                if i > 0:
-                    out = out + ", "
-                out = out + _ty_inst_spell(ta2[i])
-            return out + ")"
-        _: return "?"
-    return "?"
-
-fn _ty_generic_inst(cs: inout C, t: ast.Ty) -> bool:
-    match t:
-        ast.TName(q, n, targs):
-            if len(targs) == 0:
-                return false
-            if q == "" and (n == "Option" or n == "Result" or n == "Channel"):
-                return false
-            return true
-        _: return false
-    return false
 
 # src/tychoc.c:9433-9447. An affine value may be BOUND only by the expression
 # that creates it: `spawn` for a task, a call for a handle (only an `extern fn`

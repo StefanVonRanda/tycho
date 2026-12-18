@@ -306,6 +306,11 @@ fn _tmang(cs: inout C, t: string) -> string:
         if len(ve) == 0:
             return ""
         return "vec" + str(_vn(&cs, t)) + "_" + ve
+    if _is_pf(t):
+        pe := _tmang(&cs, _pfelem(&cs, t))
+        if len(pe) == 0:
+            return ""
+        return "pf" + str(_pfn(&cs, t)) + "_" + pe
     if _is_map(t):
         k := _tmang(&cs, _mkey(&cs, t))
         v := _tmang(&cs, _mval(&cs, t))
@@ -714,6 +719,8 @@ fn _cty(cs: inout C, t: string) -> string:
         return "Soa" + _tname(t)
     if _is_vec(t):
         return "TychoVecV" + _tname(t)
+    if _is_pf(t):
+        return "TychoPF" + t[3:]
     if _is_arr(t):
         e := _elem(t)
         if e == "int":

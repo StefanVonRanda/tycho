@@ -186,6 +186,10 @@ struct C:
     subs: [string: bool]               # declared `subscript` names -- the only callable place
     subro: [string: int]               # ... the param its place is rooted in, *2, +1 if it crosses shared storage
     subrt: [string: string]            # ... and the type it yields
+    subdecl: [string: ast.SubscriptD]  # generic subscript declaration
+    subfile: [string: string]          # generic subscript declaring file
+    subpfx: [string: string]           # generic subscript declaring package prefix
+    subtps: [string: [string]]         # generic subscript type parameter names
     vars: [VBind]
     nvars: int
     errs: [string]
@@ -864,7 +868,7 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
             fl = "var"
         _aff_param_check(&cs, pm.name, t, fl)
         if fd.is_extern and pm.is_inout and not _ffi_inout_ok(&cs, t):
-            _cperr(&cs, "extern fn '" + fd.name + "': an `inout` (out) parameter '" + pm.name + "' must be int/char/float/bool/ptr, bytes (a mutable buffer), or a plain scalar-field struct — string/handle/map/array have no out-param ABI")
+            _cperr(&cs, "extern fn '" + fd.name + "': an `inout` (out) parameter '" + pm.name + "' must be int/char/float/bool/ptr, bytes (a mutable buffer), an array of scalar/POD, or a plain scalar-field struct — string/handle/map have no out-param ABI")
         if fd.is_extern and not pm.is_inout and not _ffi_param_ok(&cs, t):
             _cperr(&cs, "extern fn '" + fd.name + "': parameter '" + pm.name + "' must be int/char/float/bool/string/ptr/bytes, an array of int/float/string/a sized scalar/a POD struct, a POD struct, or a handle (no other composites across the C boundary)")
         push(pf, fl)
@@ -1055,6 +1059,10 @@ fn _packed_ok(cs: inout C, t: string) -> bool:
     # fixed run of them and lays out like N scalar fields (FRICTION 227).
     if len(t) > 4 and t[0:4] == "vec(":
         return true
+    if len(t) > 4 and t[0:4] == "fix(":
+        a := _targs(t)
+        if len(a) == 2:
+            return _packed_ok(&cs, a[1])
     return t == "int" or t == "bool" or t == "float" or t == "char" or
         t == "u8" or t == "u16" or t == "u32" or t == "u64" or
         t == "i8" or t == "i16" or t == "i32" or t == "i64" or t == "f32"
@@ -1104,18 +1112,24 @@ fn _tdecl(cs: inout C, t: string) -> int:
 # (a normal `S_Name *`). The field-width choice is the caller's, exactly as in
 # an extern signature: `i32` matches C int, `f32` matches C float.
 fn _ffi_pod_scalar(t: string) -> bool:
-    return _ffi_scalar(t) and t != "string" and t != "ptr"
+    return _ffi_scalar(t) and t != "string"
 
-fn _ffi_pod_struct(cs: inout C, t: string) -> bool:
+fn _ffi_pod_struct_d(cs: inout C, t: string, depth: int) -> bool:
+    if depth > 16:
+        return false
     i := _tdecl(&cs, _base(&cs, t))
     if i < 0 or cs.tds[i].kind != "struct":
         return false
     if cs.tds[i].packed or cs.tds[i].aln != 0:
         return false
     for ft in cs.tds[i].ftypes:
-        if not _ffi_pod_scalar(_base(&cs, ft)):
+        bt := _base(&cs, ft)
+        if not _ffi_pod_scalar(bt) and not _ffi_pod_struct_d(&cs, bt, depth + 1):
             return false
     return true
+
+fn _ffi_pod_struct(cs: inout C, t: string) -> bool:
+    return _ffi_pod_struct_d(&cs, t, 0)
 
 # src/tychoc.c:1794@IS_STRUCT and src/tychoc.c:1794@IS_STRUCT, IS_STRUCT(el). An SOA splits its element into one
 # array per FIELD, so an enum, a newtype, a handle or a scalar has nothing to
@@ -1624,7 +1638,7 @@ fn _ex2_inner(cs: inout C, e: ast.Expr, want0: string) -> string:
                                     for ai := 1; ai < len(k); ai += 1:
                                         push(ua0, k[ai])
                                     _walk_args(&cs, ua0)
-                                    return cs.subrt[fnm]
+                                    return _sub_ret(&cs, fnm, rt)
                                 if fnm == "get" and _head(rt) == "map" and (len(k) == 2 or len(k) == 3):
                                     # `st.counts.get(k, 0)` on a map-valued place
                                     mt := _targs(rt)
@@ -2914,7 +2928,7 @@ fn _call(cs: inout C, l: int, q: string, n: string, ts: [ast.Ty], args: [ast.Exp
             # A subscript projects a place: its value has the type it yields.
             if n in cs.subs and n in cs.subrt:
                 _walk_args(&cs, args)
-                return cs.subrt[n]
+                return _sub_ret(&cs, n, recv)
             # A fn-typed struct field is a callable value rather than UFCS: its
             # arguments check against its parameters and it yields its result.
             # (Both were `?`, so nothing after them was checked.)
@@ -4171,7 +4185,7 @@ fn _ro_spine(cs: inout C, e: ast.Expr) -> (string, string, bool):
                 code := cs.subro[n]
                 if code / 2 < len(full):
                     r, t, c := _ro_spine(&cs, full[code / 2])
-                    return (r, cs.subrt[n], c or code % 2 == 1)
+                    return (r, _sub_ret(&cs, n, t), c or code % 2 == 1)
             return ("", "?", false)
         _: return ("", "?", false)
     return ("", "?", false)
@@ -4698,19 +4712,29 @@ fn _fill_decls(cs: inout C, p: Program):
                 sb := f.unit.subscripts[d.idx]
                 cs.subs[sb.name] = true
                 cs.line = sb.line
-                if len(sb.params) > 0 and len(sb.params[0].ty) == 1 and _ty_generic_inst(&cs, sb.params[0].ty[0]):
-                    _cperr(&cs, "a subscript receiver may not be generic ('" + _ty_inst_spell(sb.params[0].ty[0]) + "'): declare the subscript on a concrete instance")
-                _typarams_of(&cs, []string)
-                cs.skip = false
+                stps := []string
+                for pm in sb.params:
+                    for tt in pm.ty:
+                        _sub_collect_tps(tt, &stps)
+                _sub_collect_tps(sb.ret, &stps)
+                _typarams_of(&cs, stps)
+                cs.skip = len(stps) > 0
+                if len(stps) > 0 and len(sb.params) > 0 and len(sb.params[0].ty) == 1:
+                    cs.subdecl[sb.name] = sb
+                    cs.subfile[sb.name] = cs.file
+                    cs.subpfx[sb.name] = cs.prefix
+                    cs.subtps[sb.name] = stps
                 rt2 := _enc(&cs, sb.ret)
                 mk2 := _vmark(&cs)
                 for pm in sb.params:
                     for tt in pm.ty:
                         _vpush(&cs, pm.name, _enc(&cs, tt), true)
-                kia := cs.in_arg
-                cs.in_arg = true       # the yielded place is written `&expr`
-                pt2 := _place_ty(&cs, sb.place)
-                cs.in_arg = kia
+                pt2 := "?"
+                if len(stps) == 0:
+                    kia := cs.in_arg
+                    cs.in_arg = true       # the yielded place is written `&expr`
+                    pt2 = _place_ty(&cs, sb.place)
+                    cs.in_arg = kia
                 sp := sb.place
                 if sp is ast.Addr:
                     sp = ast.kids(sp)[0]
@@ -4723,7 +4747,7 @@ fn _fill_decls(cs: inout C, p: Program):
                 cs.subrt[sb.name] = rt2
                 _vrestore(&cs, mk2)
                 cs.line = sb.line
-                if known(rt2) and known(pt2) and not compat(rt2, pt2):
+                if len(stps) == 0 and known(rt2) and known(pt2) and not compat(rt2, pt2):
                     _cperr(&cs, "subscript '" + sb.name + "' is declared `-> inout " + rt2 + "` but yields a place of type " + pt2)
                 cs.skip = true
             else:
@@ -4855,6 +4879,81 @@ fn _infinite_check(cs: inout C):
         if _fin_dfs(&cs, "@" + cs.tds[i].name, cs.tds[i].line, cs.tds[i].file, &col):
             return
 
+fn _sub_collect_tps(t: ast.Ty, out: inout [string]):
+    match t:
+        ast.TParam(n):
+            for x in out:
+                if x == n:
+                    return
+            push(out, n)
+        ast.TName(q, n, a):
+            for x in a:
+                _sub_collect_tps(x, &out)
+        ast.TArr(e):
+            for x in e:
+                _sub_collect_tps(x, &out)
+        ast.TFix(sz, e):
+            for x in e:
+                _sub_collect_tps(x, &out)
+        ast.TBnd(sz, e):
+            for x in e:
+                _sub_collect_tps(x, &out)
+        ast.TVec(sz, e):
+            for x in e:
+                _sub_collect_tps(x, &out)
+        ast.TSoa(e):
+            for x in e:
+                _sub_collect_tps(x, &out)
+        ast.TMap(e):
+            for x in e:
+                _sub_collect_tps(x, &out)
+        ast.TTup(e):
+            for x in e:
+                _sub_collect_tps(x, &out)
+        ast.TFn(hr, e):
+            for x in e:
+                _sub_collect_tps(x, &out)
+        _: pass
+
+fn _sub_ret(cs: inout C, n: string, recv: string) -> string:
+    if not (n in cs.subtps):
+        return cs.subrt[n]
+    sb := cs.subdecl[n]
+    b := []string: string
+    kp := cs.prefix
+    kt := cs.typarams
+    kb := cs.tbind
+    kf := cs.file
+    kl := cs.line
+    ks := cs.skip
+    cs.prefix = cs.subpfx[n]
+    cs.file = cs.subfile[n]
+    cs.line = sb.line
+    cs.skip = false
+    _typarams_of(&cs, cs.subtps[n])
+    _unify(&cs, sb.params[0].ty[0], _base(&cs, recv), &b)
+    cs.tbind = b
+    r := _enc(&cs, sb.ret)
+    if known(recv) and len(b) > 0:
+        mk := _vmark(&cs)
+        for pm in sb.params:
+            for tt in pm.ty:
+                _vpush(&cs, pm.name, _enc(&cs, tt), true)
+        kia := cs.in_arg
+        cs.in_arg = true
+        pt2 := _place_ty(&cs, sb.place)
+        cs.in_arg = kia
+        _vrestore(&cs, mk)
+        if known(r) and known(pt2) and not compat(r, pt2):
+            _cperr(&cs, "subscript '" + sb.name + "' is declared `-> inout " + r + "` but yields a place of type " + pt2)
+    cs.tbind = kb
+    cs.prefix = kp
+    cs.typarams = kt
+    cs.file = kf
+    cs.line = kl
+    cs.skip = ks
+    return r
+
 # --symbols wants the INFERRED type of every local, which only the checker
 # knows. Same walk as check(), with the recording switched on.
 fn check_syms(p: Program) -> C:
@@ -4873,7 +4972,7 @@ fn check_on(p: Program, syms: bool) -> C:
     return check_on2(p, syms, "")
 
 fn check_on2(p: Program, syms: bool, tgt: string) -> C:
-    cs := C([]string, -1, []string: bool, []string: bool, 0, []TDecl, []string: int, []FSig, []string: int, []string: string, []string: string, []string: string, []string: int, []string: ast.Expr, []string: bool, []string: string, []string: bool, []string: int, []string: string, []VBind, 0, []string, []string, []string: int, "", 0, "", "?", false, false, []ast.ImportD, []ast.ImportD, false, 0, 0, false, false, 0, []string: int, []string: bool, []string: bool, 0, 0, false, []string, []string, false, 0, false, "", []string: bool, []string: bool, []Pend, 0, "", []Tail, 0, 0, "", []string: bool, []int, 0, []int, 0, []string: bool, false, 0, []string: [string], false, []string, false, "?", "?", false)
+    cs := C([]string, -1, []string: bool, []string: bool, 0, []TDecl, []string: int, []FSig, []string: int, []string: string, []string: string, []string: string, []string: int, []string: ast.Expr, []string: bool, []string: string, []string: bool, []string: int, []string: string, []string: ast.SubscriptD, []string: string, []string: string, []string: [string], []VBind, 0, []string, []string, []string: int, "", 0, "", "?", false, false, []ast.ImportD, []ast.ImportD, false, 0, 0, false, false, 0, []string: int, []string: bool, []string: bool, 0, 0, false, []string, []string, false, 0, false, "", []string: bool, []string: bool, []Pend, 0, "", []Tail, 0, 0, "", []string: bool, []int, 0, []int, 0, []string: bool, false, 0, []string: [string], false, []string, false, "?", "?", false)
     cs.symon = syms
     cs.vtgt = tgt
     if not under_corelib(p.root, p.entry_dir):

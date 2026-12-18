@@ -41,3 +41,89 @@ fn _invoke(f: fn() -> int) -> int:
 fn run(f: fn() -> int) -> int:
     t := spawn _invoke(f)
     return wait(t)
+
+struct _ParChunk($T):
+    idx: int
+    items: [$T]
+
+# Evaluate `f(i)` for i in 0..<n across up to `workers` OS threads (0 = ncpu()),
+# preserving 0..<n output order with copy-in/copy-out task arenas.
+fn par_range(n: int, workers: int, f: fn(int) -> $T) -> [$T]:
+    out := []$T
+    if n <= 0:
+        return out
+    reserve(out, n)
+    k := workers
+    if k <= 0:
+        k = ncpu()
+    if k > n:
+        k = n
+    if k > 64:
+        k = 64
+    if k <= 1:
+        for i := 0; i < n; i += 1:
+            push(out, f(i))
+        return out
+    ch := channel(_ParChunk($T), k)
+    parallel(k) for c in 0..<k:
+        lo := n * c / k
+        hi := n * (c + 1) / k
+        part := []$T
+        reserve(part, hi - lo)
+        for i := lo; i < hi; i += 1:
+            push(part, f(i))
+        send(ch, _ParChunk(c, part))
+    chunks: [[$T]] = []
+    for c := 0; c < k; c += 1:
+        push(chunks, []$T)
+    for c := 0; c < k; c += 1:
+        match recv(ch):
+            Some(item):
+                chunks[item.idx] = item.items
+            None:
+                pass
+    for c := 0; c < k; c += 1:
+        for v in chunks[c]:
+            push(out, v)
+    return out
+
+# Map `f` over `xs` across up to `workers` OS threads (0 = ncpu()), preserving order.
+fn par_map(xs: [$A], workers: int, f: fn($A) -> $B) -> [$B]:
+    n := len(xs)
+    out := []$B
+    if n <= 0:
+        return out
+    reserve(out, n)
+    k := workers
+    if k <= 0:
+        k = ncpu()
+    if k > n:
+        k = n
+    if k > 64:
+        k = 64
+    if k <= 1:
+        for i := 0; i < n; i += 1:
+            push(out, f(xs[i]))
+        return out
+    ch := channel(_ParChunk($B), k)
+    parallel(k) for c in 0..<k:
+        lo := n * c / k
+        hi := n * (c + 1) / k
+        part := []$B
+        reserve(part, hi - lo)
+        for i := lo; i < hi; i += 1:
+            push(part, f(xs[i]))
+        send(ch, _ParChunk(c, part))
+    chunks: [[$B]] = []
+    for c := 0; c < k; c += 1:
+        push(chunks, []$B)
+    for c := 0; c < k; c += 1:
+        match recv(ch):
+            Some(item):
+                chunks[item.idx] = item.items
+            None:
+                pass
+    for c := 0; c < k; c += 1:
+        for v in chunks[c]:
+            push(out, v)
+    return out

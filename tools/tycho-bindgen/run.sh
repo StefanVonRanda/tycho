@@ -198,6 +198,12 @@ grep -qx 'extern fn wit_echo_int(v: i32) -> i32' "$T/plain.ty" \
 grep -q 'extern "' "$T/plain.ty" && bad "--no-lib named a library"
 [ "$(sed -n '1p' "$T/plain.ty")" = "package fx" ] || bad "--package did not lead with the package line"
 
+# [4d] --ptr-fields: opt-in opaque `ptr` fields in generated C POD structs.
+( cd "$T" && "$B" --lib fx --ptr-fields -I inc fx.h ) >"$T/ptrf.ty" 2>&1 \
+    || bad "--ptr-fields exited $?"
+grep -qx 'struct Bad:' "$T/ptrf.ty" || bad "--ptr-fields did not emit struct Bad"
+grep -qx '    p: ptr' "$T/ptrf.ty" || bad "--ptr-fields did not map int *p to ptr"
+
 if [ "$RECORD" = 1 ]; then
     [ "$fail" -eq 0 ] || { echo "FAIL: refusing to RECORD from a failed run"; exit 1; }
     cp "$T/a.ty" "$golden"

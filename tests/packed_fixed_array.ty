@@ -1,0 +1,26 @@
+packed struct Pt2:
+    x: f32
+    y: f32
+
+packed struct GpuHeader:
+    magic: u32
+    mat: [16]f32
+    pts: [3]Pt2
+
+fn main():
+    h := GpuHeader(to_u32(0x32555047), [to_f32(0.0); 16], [Pt2(to_f32(1.0), to_f32(2.0)), Pt2(to_f32(3.0), to_f32(4.0)), Pt2(to_f32(5.0), to_f32(6.0))])
+    h.mat[0] = to_f32(1.0)
+    h.mat[5] = to_f32(2.0)
+    h.mat[15] = to_f32(9.0)
+    i := 1
+    h.pts[i].y = to_f32(40.0)
+    bs := to_bytes(h)
+    h2 := from_bytes$(GpuHeader)(bs)
+    println("sz=" + str(size_of$(GpuHeader)) + " off_mat=" + str(offset_of$(GpuHeader, mat)) +
+        " off_pts=" + str(offset_of$(GpuHeader, pts)) + " blen=" + str(len(bs)))
+    println("rt=" + str(h == h2) + " m5=" + str(to_int(h2.mat[5])) + " m15=" + str(to_int(h2.mat[15])) +
+        " p1y=" + str(to_int(h2.pts[1].y)) + " lmat=" + str(len(h2.mat)))
+    s := 0
+    for p in h2.pts:
+        s += to_int(p.x)
+    println("sumx=" + str(s))
