@@ -144,17 +144,50 @@ fn atan(x: float) -> float:
 fn atan2(y: float, x: float) -> float:
     if _is_nan(x) or _is_nan(y):
         return 0.0 / 0.0
-    if x > 0.0:
+    pi := 3.141592653589793
+    pio2 := 1.5707963267948966
+    pio4 := 0.7853981633974483
+    xneg := (f64_to_bits(x) >> 63) != 0
+    yneg := (f64_to_bits(y) >> 63) != 0
+    ax := fabs(x)
+    ay := fabs(y)
+    if _is_inf(ax) and _is_inf(ay):
+        if xneg:
+            if yneg:
+                return 0.0 - 3.0 * pio4
+            return 3.0 * pio4
+        if yneg:
+            return 0.0 - pio4
+        return pio4
+    if _is_inf(ax):
+        if xneg:
+            if yneg:
+                return 0.0 - pi
+            return pi
+        if yneg:
+            return -0.0
+        return 0.0
+    if _is_inf(ay):
+        if yneg:
+            return 0.0 - pio2
+        return pio2
+    if y == 0.0:
+        if xneg:
+            if yneg:
+                return 0.0 - pi
+            return pi
+        if yneg:
+            return -0.0
+        return 0.0
+    if x == 0.0:
+        if yneg:
+            return 0.0 - pio2
+        return pio2
+    if not xneg:
         return atan(y / x)
-    if x < 0.0:
-        if y >= 0.0:
-            return atan(y / x) + 3.141592653589793
-        return atan(y / x) - 3.141592653589793
-    if y > 0.0:
-        return 1.5707963267948966
-    if y < 0.0:
-        return -1.5707963267948966
-    return 0.0
+    if yneg:
+        return atan(y / x) - pi
+    return atan(y / x) + pi
 
 fn asin(x: float) -> float:
     if _is_nan(x) or fabs(x) > 1.0:
