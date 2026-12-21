@@ -95,6 +95,7 @@ struct HBlock {
     size_t off;
     const char *owner;
     HBlock *all_prev, *all_next;
+    uintptr_t thr;
 };
 typedef struct { HBlock *head; size_t blocksz; FreeNode **bkt; FreeNode **lbkt; const char *name; } Arena;
 #ifdef _WIN32

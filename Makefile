@@ -258,6 +258,7 @@ test: tychoc
 	@sh tests/allocator_contract.sh
 	@sh tests/arena_stats_threads.sh
 	@sh tests/arena_stats_report.sh
+	@sh tests/cross_thread_pool_scale.sh
 	@python3 bench/allocator/directory.py
 	@sh tests/loop_temp_recycle.sh
 	@sh tests/recv_loop_scale.sh

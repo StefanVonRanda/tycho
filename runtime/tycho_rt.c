@@ -288,11 +288,22 @@ struct HBlock { _Alignas(8) HBlock *next; size_t cap; size_t off;
                 /* TYCHO_ARENA_STATS only (FRICTION 275): the arena that holds the
                  * block (NULL while pooled), and every OS block on one list, so a
                  * report can say who holds memory NOW, not only who peaked. */
-                const char *owner; HBlock *all_prev, *all_next; };
+                const char *owner; HBlock *all_prev, *all_next;
+                /* The allocating thread: a block freed on another thread must
+                 * not stay in that thread's pool (FRICTION 289). */
+                uintptr_t thr; };
 static HBlock *g_all_blocks = NULL;
 static pthread_mutex_t g_all_mu = PTHREAD_MUTEX_INITIALIZER;
 static volatile sig_atomic_t g_stats_req = 0;   /* SIGUSR1: report at the next block_get */
 /* block payload lives immediately after the header */
+
+static inline uintptr_t tycho_block_thread(void) {
+#ifdef _WIN32
+    return (uintptr_t)GetCurrentThreadId();
+#else
+    return (uintptr_t)pthread_self();
+#endif
+}
 
 /* Per-arena object free-list for liveness-driven recycling. When the compiler
  * proves a heap buffer is dead and uniquely owned (a reassigned loop-carried
@@ -912,6 +923,7 @@ static HBlock *block_get(size_t cap) {
     b->next = NULL;
     b->owner = NULL;
     b->all_prev = b->all_next = NULL;
+    b->thr = tycho_block_thread();
     {   /* always: a block from the OS is rare, and tycho_arena_owners needs every one */
         pthread_mutex_lock(&g_all_mu);
         b->all_next = g_all_blocks;
@@ -920,12 +932,6 @@ static HBlock *block_get(size_t cap) {
         pthread_mutex_unlock(&g_all_mu);
     }
     return b;
-}
-
-static void block_put(HBlock *b) {     /* a block back on the pool for reuse */
-    b->owner = NULL;
-    b->next = g_block_pool;
-    g_block_pool = b;
 }
 
 /* Off the holders list and back to the OS. Kept out of line: arena_free is on
@@ -937,6 +943,19 @@ __attribute__((noinline)) static void block_free_os(HBlock *b) {
     if (b->all_next) b->all_next->all_prev = b->all_prev;
     pthread_mutex_unlock(&g_all_mu);
     free(b);
+}
+
+static void block_put(HBlock *b) {     /* a block back on the pool for reuse */
+    b->owner = NULL;
+    /* A task/channel block allocated on a worker and freed by the waiter, or
+     * vice versa: pooling it here would hide it from every other thread's
+     * pool for the life of this one (FRICTION 289). */
+    if (b->thr != tycho_block_thread()) {
+        block_free_os(b);
+        return;
+    }
+    b->next = g_block_pool;
+    g_block_pool = b;
 }
 
 static void block_release_chain(HBlock *b) {     /* push a block chain onto the pool */
@@ -4468,6 +4487,7 @@ static TYCHO_UNUSED void *arena_alloc_zero(Arena *a, size_t n) {
         b->cap = rn;
         b->off = rn;
         b->owner = a->name ? a->name : "(unlabeled)";
+        b->thr = tycho_block_thread();
         {
             pthread_mutex_lock(&g_all_mu);
             b->all_next = g_all_blocks;

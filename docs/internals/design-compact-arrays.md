@@ -97,7 +97,7 @@ return a typed element pointer safely.
 leaves a header with capacity and length 0. Every accessor handles both.
 
 **Alignment and measured sizes.** The arena rounds every allocation to 8 bytes
-and states the 8-byte guarantee at `runtime/tycho_rt.c:1059`. The header is
+and states the 8-byte guarantee at `runtime/tycho_rt.c:1078`. The header is
 16 bytes on both targets, so element data is 8-aligned whenever the header is,
 which is always: 16 is a multiple of 8 and the allocator returns 8-aligned
 blocks. On ILP32 the header's own alignment is 4, but the *value* is 8-aligned.
@@ -347,7 +347,7 @@ it, and `len(NULL)` is 0.
 ## 7. Runtime and corelib ABI
 
 The three built-in array types are `TychoArrInt`, `TychoArrFloat` and
-`TychoArrStr` (`runtime/tycho_rt.c:2536`, `:2752`, `:2880`). About forty
+`TychoArrStr` (`runtime/tycho_rt.c:2555`, `:2771`, `:2899`). About forty
 functions take or return them. The changes:
 
 - **Typedefs** become `typedef TychoArrHdr *TychoArrX;`, with `TychoArrHdr`
@@ -365,7 +365,7 @@ functions take or return them. The changes:
 - **`_recycle`** returns early when `xs == NULL`; otherwise recycles the
   element buffers (for `TychoArrStr`), then the block with
   `16 + cap * sizeof(E)`. A non-`NULL` array with `cap == 0` frees nothing.
-- **`tycho_arr_int_from_c`** (`runtime/tycho_rt.c:2647`) builds a compact
+- **`tycho_arr_int_from_c`** (`runtime/tycho_rt.c:2666`) builds a compact
   array of `n` elements, copies the C buffer, and frees it; `NULL` p with
   `n == 0` yields `NULL`.
 - **`tycho_unpack_arr`** (`runtime/tycho_rt.c@tycho_unpack_arr`) currently
@@ -373,12 +373,12 @@ functions take or return them. The changes:
   returns the handle, so the `from_bytes` site (`emit_call.ty:275-276`) no
   longer writes `.data/.len/.cap` by hand.
 - **Hand-built descriptors.** `tycho_dir_build_finish`
-  (`runtime/tycho_rt.c:3098`) builds `{NULL, len, len}` over a packed block;
+  (`runtime/tycho_rt.c:3117`) builds `{NULL, len, len}` over a packed block;
   it must allocate a `16 + len * sizeof(char *)` buffer and copy the reversed
   index into `data(header)`. `tycho_list_dir`
-  (`runtime/tycho_rt.c:3119`) compares `r.len == r.cap`; it becomes
+  (`runtime/tycho_rt.c:3138`) compares `r.len == r.cap`; it becomes
   `len(r) == cap(r)` and grows through `_reserve`. `tycho_args`
-  (`runtime/tycho_rt.c:3152`) only needs the new `_with_cap`/`_push`.
+  (`runtime/tycho_rt.c:3171`) only needs the new `_with_cap`/`_push`.
 - **Derived producers** — `tycho_str_split`/`_split_at`, `tycho_map_*_keys`,
   `tycho_bytes_from_intarr`, `tycho_arr_int_append_bytes` — use the accessors
   and the new signatures; their element-level behaviour does not change.
@@ -463,7 +463,7 @@ gate.
 The regeneration sequence. The checked-in bootstrap carries its own old-ABI
 array body, and it copies `runtime/tycho_rt.c` from disk into what it emits
 (`compiler/driver/driver.ty:26-31`, generated at
-`bootstrap/tycho_compiler.c:90939`). It therefore cannot emit a stage 1
+`bootstrap/tycho_compiler.c:90959`). It therefore cannot emit a stage 1
 against the new runtime: the stage-1 compiler body would use the old field
 accesses and the new header type at once. The working sequence is:
 

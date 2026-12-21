@@ -83,7 +83,7 @@ def run(cmd):
     if not r.returncode:
         return r.returncode, ""
     # The last line of a red `make` lane is make's own banner (`make[1]: ***
-    # [Makefile:402: corelib] Error 1`), which names neither the test nor the
+    # [Makefile:403: corelib] Error 1`), which names neither the test nor the
     # cause; the `FAIL io` line above it is the report. Keep up to three of
     # those, and fall back to the last three non-empty lines for a lane that
     # reports in some other spelling.
@@ -152,7 +152,7 @@ def selfcheck():
     # The tail only ever shows up on a red lane, which is exactly when nobody
     # can afford to read make's banner instead of the failed test.
     leg("[11] a red lane reports FAIL, not make's banner",
-        run("echo 'FAIL io'; echo 'make[1]: *** [Makefile:402: corelib] Error 1'; exit 1")[1],
+        run("echo 'FAIL io'; echo 'make[1]: *** [Makefile:403: corelib] Error 1'; exit 1")[1],
         "FAIL io")
 
     print("friction selfcheck: %s" % ("ok" if ok else "FAILED"))

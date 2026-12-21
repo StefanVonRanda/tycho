@@ -2058,3 +2058,9 @@ Streaming into sub-ranges of a mapped GPU staging ring buffer requires a byte of
 Extended `emit_elide.ty` to propagate dominating guard conditions (`if i >= 0 and i < len(xs):`), early-exit guards (`if i < 0 or i + 2 >= len(xs): return`), runtime-checked `debug.assert(...)` boundary invariants, and overflow-free strided/symbolic loop bounds (`i * S + K < len(A)`, `i < len(A) / S`, and `n <= len(A) / S` feeding `for i := 0; i < n:`). Added `--json` output for `--bounds-report`, `--copy-report`, and `--effect-census`, and optimized `tychoc --cache` with a content-hashed input manifest short-circuit, cached fast-linker detection (`mold`/`lld`), cached `pkg-config` flags, and no-op link skipping.
 
 > Pinned-by: sh tests/bounds_rattle.sh
+
+### 289. Repeated `thread.par_map` / task cycles grew the joining thread's block pool without bound — **FIXED 2026-12-21** (found in Urani)
+
+Task roots and channel-cell arenas are allocated on worker threads and freed by `tycho_task_free`, `wait` or channel teardown on the joining thread. `block_put` pooled those blocks in the joining thread's `g_block_pool`, which fresh workers cannot see and the joining thread rarely reused, so every cycle grew it (Urani: `cpu.(pool)` 16.9 -> 60.8 MB over 7 relights). Each `HBlock` now records its allocating thread; `block_put` returns a block freed on another thread to the OS instead of pooling it, keeping same-thread pooling unchanged.
+
+> Pinned-by: sh tests/cross_thread_pool_scale.sh
