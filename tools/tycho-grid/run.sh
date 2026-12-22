@@ -75,7 +75,7 @@ timeout 10 "$T/grid" --rows 2 --cols 3 --mark 0,0 --mark 0,1 --mark 0,2 --mark 1
 [ $? -ne 0 ] || note "[4] a fifth mark past the bounded[4] capacity exited 0"
 grep -q 'at most 4 marks' "$T/full.txt" || { note "[4] the capacity refusal does not name the limit"; head -1 "$T/full.txt"; }
 
-# [5] the five subscript declaration rules, each a probe that must FAIL
+# [5] the four subscript declaration rules still enforced, each a probe that must FAIL
 probe() {   # probe <name> <decl-body> <text the refusal must contain>
     _n=$1; _b=$2; _w=$3
     _d="$T/s_$_n"; mkdir -p "$_d"
@@ -103,12 +103,26 @@ probe twice 'subscript e(g: Graph, i: int) -> inout int:
     yield &g.nodes[i + i]
 fn main():
     println("x")'                                     'used more than once'
-probe generic 'struct Pool($T):
+
+# [5g] a generic receiver is legal since FRICTION 286 was fixed; compile and run one.
+mkdir -p "$T/gen"
+cat > "$T/gen/main.ty" <<'GEN'
+struct Pool($T):
     items: [$T]
 subscript at(p: Pool($T), i: int) -> inout $T:
     yield &p.items[i]
 fn main():
-    println("x")'                                     'may not be generic'
+    p := Pool([10, 20])
+    p.at(1) = 5
+    println(str(p.at(0)) + " " + str(p.at(1)))
+GEN
+if $TYCHOC -o "$T/gen/p" "$T/gen/main.ty" > "$T/gen/build.log" 2>&1; then
+    out=$(timeout 10 "$T/gen/p" 2>&1)
+    [ "$out" = "10 5" ] || note "[5g] a generic subscript printed '$out', want '10 5'"
+else
+    note "[5g] a generic receiver subscript was refused"
+    head -2 "$T/gen/build.log"
+fi
 
 mkdir -p "$T/flat"
 cat > "$T/flat/main.ty" <<'FLAT'
@@ -152,4 +166,4 @@ timeout 10 "$T/grid" --rows 2 --cols 2 --marks 0,0 > "$T/unk.txt" 2>&1
 grep -q -- "--marks" "$T/unk.txt" || note "[7] the unknown-option message does not name the option"
 
 [ "$fail" = 0 ] || { echo "grid-check: FAILED"; exit 1; }
-echo "tycho-grid: green (run identical over 2 runs and equal to the golden; the subscript as a place and an rvalue against literals, with two independently-computed totals agreeing; the deprecation warning emitted with its text, NOT emitted for prose that merely mentions the marker, and emitted for a fn taken as a value; a fifth mark past bounded[4] exits non-zero naming the limit; all five subscript rules plus the flat 2-D once-per-parameter limit still refused; a bounded struct field still copies by value; an unknown option refused by name)"
+echo "tycho-grid: green (run identical over 2 runs and equal to the golden; the subscript as a place and an rvalue against literals, with two independently-computed totals agreeing; the deprecation warning emitted with its text, NOT emitted for prose that merely mentions the marker, and emitted for a fn taken as a value; a fifth mark past bounded[4] exits non-zero naming the limit; all four subscript declaration rules plus the flat 2-D once-per-parameter limit still refused; a generic receiver subscript compiles and runs; a bounded struct field still copies by value; an unknown option refused by name)"

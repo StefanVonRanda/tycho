@@ -62,12 +62,11 @@ subscript <name>(<recv>: T, <params>...) -> inout U:
   reads two fields of `g` and is refused, so 2-D indexing into a *flat* array is not
   expressible this way. Store the rows nested and yield `&g.rows[r][c]`, which mentions
   the receiver once.
-- **Concrete receiver.** The first parameter's type must be a concrete type:
-  `subscript at(p: Pool($T), …)` is rejected at the declaration, whether or not it is ever
-  called. The receiver selects the subscript by exact type, so a generic receiver could
-  never match the concrete type a call site presents. Declare it on the concrete
-  instance (`subscript at(p: Pool(int), i: int) -> inout int`), or expose a generic
-  **function** instead.
+- **Generic receiver.** A `subscript` on a generic struct (for example
+  `subscript at(p: Pool($T), i: int) -> inout $T`) is supported using the same type-parameter
+  unification as generic functions, so one declaration serves each concrete `Pool(...)`
+  instance. A concrete receiver (`subscript at(p: Pool(int), i: int)`) remains the simpler
+  choice when only one instantiation is needed.
 - **Value semantics is unchanged.** A projection is a place into a value you already own or
   borrow, and the usual mutability rules apply — exactly as if `g.nodes[i].w = …` were
   spelled out. A projection is never stored in a field and never sent to another task.

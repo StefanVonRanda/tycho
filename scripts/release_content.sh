@@ -268,12 +268,13 @@ check_mingw() {
     fi
 
     # The whole route: emit under wine with corelib beside the binary, link with
-    # the shims the packaged compiler itself named, and RUN the result.
+    # whatever shims the packaged compiler names (empty for a pure core:strings
+    # program), and RUN the result.
     rm -f "$T/win_t.c" "$T/win_t.exe"
     ( cd "$st" && env -u TYCHO_CORELIB $W ./tychoc.exe "$T/src/t.ty" --emit-c -o "$T/win_t" ) >/dev/null 2>&1
     shims="$(winshims "$st" ./tychoc.exe "$T/src/t.ty")"
     out=""
-    if [ -s "$T/win_t.c" ] && [ -n "$shims" ]; then
+    if [ -s "$T/win_t.c" ]; then
         # shellcheck disable=SC2086
         ( cd "$st" && "$MINGWCC" -O1 -fwrapv -static -pthread -o "$T/win_t.exe" "$T/win_t.c" $shims -lm ) 2>/dev/null
         out="$($W "$T/win_t.exe" 2>/dev/null | tr -d '\r' || true)"
@@ -299,7 +300,7 @@ check_mingw() {
     else
         shims="$(winshims "$T/src" "$st/tychoc.exe" t.ty)"
         # shellcheck disable=SC2086
-        [ -n "$shims" ] && "$MINGWCC" -O1 -fwrapv -static -pthread -o "$T/far_t.exe" "$T/far_t.c" $shims -lm 2>/dev/null
+        "$MINGWCC" -O1 -fwrapv -static -pthread -o "$T/far_t.exe" "$T/far_t.c" $shims -lm 2>/dev/null
         out="$($W "$T/far_t.exe" 2>/dev/null | tr -d '\r' || true)"
     fi
     [ "$out" = "RELEASE OK" ] && ok "mingw: tychoc.exe named by absolute path from a foreign cwd built and RAN the same program" \
@@ -318,7 +319,7 @@ check_mingw() {
     else
         shims="$(winshims "$st" ./tychoc.exe "$wsrc")"
         # shellcheck disable=SC2086
-        [ -n "$shims" ] && "$MINGWCC" -O1 -fwrapv -static -pthread -o "$T/bsrc.exe" "$T/bsrc.c" $shims -lm 2>/dev/null
+        "$MINGWCC" -O1 -fwrapv -static -pthread -o "$T/bsrc.exe" "$T/bsrc.c" $shims -lm 2>/dev/null
         out="$($W "$T/bsrc.exe" 2>/dev/null | tr -d '\r' || true)"
     fi
     [ "$out" = "RELEASE OK" ] && ok "mingw: a BACKSLASH source path (Windows-spelled, drive and all) built and RAN the same program" \
