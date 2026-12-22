@@ -13,8 +13,10 @@ def instrument(src):
     helper = '''
 static size_t prof_owned, prof_blocks, prof_peak_owned, prof_peak_blocks;
 static size_t prof_peak_slack, prof_capacity_at_slack, prof_live_at_slack;
+static _Atomic long long prof_live;   /* exact logical live, before runtime batching */
 static void prof_sample(void) {
-    size_t live = atomic_load(&st_live);
+    long long lv = atomic_load(&prof_live);
+    size_t live = lv > 0 ? (size_t)lv : 0;
     if (live > prof_owned) { fputs("allocator-profile: inconsistent counters\\n", stderr); abort(); }
     if (prof_owned > prof_peak_owned) prof_peak_owned = prof_owned;
     if (prof_blocks > prof_peak_blocks) prof_peak_blocks = prof_blocks;
@@ -25,11 +27,13 @@ static void prof_sample(void) {
     }
 }
 '''
-    src = once(src, 'static void st_bump_live(size_t n) {',
-               helper + '\nstatic void st_bump_live(size_t n) {')
+    src = once(src, 'static void st_pub_live(long long d) {',
+               helper + '\nstatic void st_pub_live(long long d) {')
     src = once(src,
-               'st_peak_up(&st_peak_live, atomic_fetch_add_explicit(&st_live, n, memory_order_relaxed) + n);',
-               'st_peak_up(&st_peak_live, atomic_fetch_add_explicit(&st_live, n, memory_order_relaxed) + n);\n    prof_sample();')
+               'if (d) st_peak_up(&st_peak_live, atomic_fetch_add_explicit(&st_live, d, memory_order_relaxed) + d);',
+               'if (d) st_peak_up(&st_peak_live, atomic_fetch_add_explicit(&st_live, d, memory_order_relaxed) + d);\n    prof_sample();')
+    src = once(src, 'static void st_live_add(long long d) {\n    st_tl.dlive += d;',
+               'static void st_live_add(long long d) {\n    atomic_fetch_add_explicit(&prof_live, d, memory_order_relaxed);\n    st_tl.dlive += d;')
     start = src.index('static HBlock *block_get(size_t cap) {')
     end = src.index('\nstatic void block_release_chain', start)
     body = src[start:end]
@@ -38,14 +42,20 @@ static void prof_sample(void) {
     body = body.replace('return b;', 'prof_owned += b->cap; prof_blocks++; return b;')
     src = src[:start] + body + src[end:]
     src = once(src,
-               'while (b) { HBlock *nx = b->next; b->next = g_block_pool; g_block_pool = b; b = nx; }',
-               'while (b) { HBlock *nx = b->next; prof_owned -= b->cap; prof_blocks--; b->next = g_block_pool; g_block_pool = b; b = nx; }')
+               'static void block_put(HBlock *b) {     /* a block back on the pool for reuse */\n    b->owner = NULL;',
+               'static void block_put(HBlock *b) {     /* a block back on the pool for reuse */\n    prof_owned -= b->cap; prof_blocks--;\n    b->owner = NULL;')
+    src = once(src,
+               '        if (b->cap > blocksz) block_free_os(b);',
+               '        if (b->cap > blocksz) { prof_owned -= b->cap; prof_blocks--; block_free_os(b); }')
+    src = once(src,
+               '        HBlock *b = (HBlock *)calloc(1, sizeof(HBlock) + rn);',
+               '        prof_owned += rn; prof_blocks++;\n        HBlock *b = (HBlock *)calloc(1, sizeof(HBlock) + rn);')
     src = once(src,
                'b->off = 0;                     /* keep & reuse the head block */',
                'b->off = 0;                     /* keep & reuse the head block */\n    prof_sample();')
     src = once(src,
-               '    block_release_chain(a->head);\n    a->head = NULL;',
-               '    block_release_chain(a->head);\n    a->head = NULL;\n    prof_sample();')
+               '    block_release_chain_os(a->head, a->blocksz);\n    a->head = NULL;',
+               '    block_release_chain_os(a->head, a->blocksz);\n    a->head = NULL;\n    prof_sample();')
     src = once(src, 'static void stats_dump(void) {',
                'static void stats_dump(void) {\n    prof_dump();')
     printer = '''
@@ -74,6 +84,8 @@ static void *peak_stack[32];
 static int peak_depth;
 static void peak_capture(const Arena *a) {
     if (prof_owned <= peak_cap) return;
+    st_tl_flush();
+    prof_sample();
     peak_cap = prof_owned;
     peak_bump = atomic_load(&st_live);
     peak_os = atomic_load(&st_os_bytes);

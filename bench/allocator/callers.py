@@ -115,9 +115,9 @@ cal = profile(rt) + '''
 int main(void) {
     Arena a = arena_new(256);
     memset(arena_alloc(&a, 24), 1, 24);
-    if (prof_owned != 256 || prof_peak_slack != 232 || atomic_load(&st_live) != 24) abort();
+    if (prof_owned != 256 || prof_peak_slack != 232 || atomic_load(&prof_live) != 24) abort();
     arena_reset(&a);
-    if (prof_owned != 256 || prof_peak_slack != 256 || atomic_load(&st_live) != 0) abort();
+    if (prof_owned != 256 || prof_peak_slack != 256 || atomic_load(&prof_live) != 0) abort();
     arena_free(&a);
     if (prof_owned || prof_blocks) abort();
     tycho_pool_flush(); return 0;
@@ -161,12 +161,12 @@ for app, source in apps:
         impl = code[a:b].replace('tycho_list_dir(', 'caller_list_impl(', 1)
         wrapper = '''
 TychoArrStr tycho_list_dir(Arena *a, const char *path) {
-    size_t before_cap = prof_owned, before_bump = atomic_load(&st_live);
+    size_t before_cap = prof_owned, before_bump = (size_t)atomic_load(&prof_live);
     TychoArrStr r = caller_list_impl(a, path);
     size_t bytes = 0;
     for (tycho_int i = 0; i < r.len; i++) bytes += (size_t)tycho_str_len(r.data[i]);
     fprintf(stderr, "directory: %lld %zu %zu %zu\\n", (long long)r.len, bytes,
-        prof_owned - before_cap, (size_t)atomic_load(&st_live) - before_bump);
+        prof_owned - before_cap, (size_t)atomic_load(&prof_live) - before_bump);
     return r;
 }
 '''

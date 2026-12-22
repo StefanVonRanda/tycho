@@ -152,9 +152,14 @@ What an ordinary assignment pays in time and space:
 
 Recycling bounds arena growth when a long-lived value is replaced repeatedly,
 but it never refunds the O(size) copy of rebuilding a whole value on every
-operation — mutate in place (`arr[k] = v`, `arrays.truncate`) on hot paths. Run
+operation — mutate in place (`arr[k] = v`, `arrays.truncate`) on hot paths. A
+value stored in a long-lived binding or container is owned by that scope's
+arena, so per-frame temporaries copied into it (byte conversions, newly built
+strings) accumulate until the scope exits; hoist constants, keep fixed data in
+inline `[N]T`/POD fields, or reuse a scratch buffer instead. Run
 `tychoc --copy-report file.ty` ([debugging.md](debugging.md)) to see which
-sites copy, move, borrow, recycle, or append in place.
+sites copy, move, borrow, recycle, or append in place, and see
+[performance.md](performance.md) for the per-frame guidance.
 
 ## Verification
 

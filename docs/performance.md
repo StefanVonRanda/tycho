@@ -86,6 +86,58 @@ default 64 KiB block:
 knob: across 8–256 KiB, peak live is identical, slack moves by ≤4%, and wall
 time is flat, so the 64 KiB default stands.
 
+## Per-frame temporaries in a long-lived arena
+
+Every allocation belongs to the arena of the scope it is created in, or to the
+destination binding's arena when a value is returned, written through `inout`
+or stored in a field/container. Statement temporaries are freed at statement
+end, but a temporary that lands in a long-lived binding, struct field or array
+stays in that long-lived arena until the enclosing scope exits. A per-frame
+`bytes` conversion or freshly built string can therefore accumulate for the
+whole session even though only the latest frame is read.
+
+For example, converting a fixed 4-float group with `from_bytes$` over a fresh
+112-byte zero-filled buffer on every visible group of every frame allocated two
+112-byte buffers per group per frame on cache-miss frames — a per-frame cost
+that grew the session arena instead of reclaiming. Avoid it:
+
+- **Hoist constants.** Build constant strings, bytes and tables once outside
+  the loop/frame and reuse them.
+- **Keep fixed data inline.** Prefer scalar fields, fixed `[N]T`/`vector[N]T`
+  fields and `packed struct` values, and mutate them in place through `inout`
+  instead of serializing to bytes and parsing back every frame. A fixed array
+  or plain POD struct is copied by value with no heap buffer.
+- **Reuse a scratch buffer.** Keep one `[u8]`/`buffer.Buffer` and overwrite or
+  `arrays.fill`/`clear` it, or scope the per-frame work in an inner function so
+  its arena resets or frees on return.
+- **Measure the retention.** `TYCHO_ARENA_STATS=full` reports `live now`, `OS
+  reserved` and per-function rows; `prof.arena_held()` reports current blocks
+  by owning function (`(pool)` for free blocks); and `tychoc --copy-report`
+  marks `copy`/`move`/`borrow`/`recycle`/`append-inplace` sites.
+
+```tycho
+package main
+
+packed struct Group:
+    pos: [4]f32
+    frames: int
+
+fn advance(g: inout Group, dt: f32):
+    for i := 0; i < 4; i += 1:
+        g.pos[i] = g.pos[i] + dt
+
+fn main():
+    g := Group([0.0, 0.0, 0.0, 1.0], 0)
+    for i := 0; i < 3; i += 1:
+        advance(&g, to_f32(1.0))
+        g.frames += 1
+    println(str(g.pos[0]) + " " + str(g.frames))
+```
+
+```output
+3.0 3
+```
+
 ## Speed
 
 Against idiomatic per-node C/Rust allocation, Tycho wins the allocation-heavy

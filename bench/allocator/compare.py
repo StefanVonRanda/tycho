@@ -34,8 +34,8 @@ def run(cmd, label, env=ENV, expected=0, diagnostic=None):
 
 
 def packed(src):
-    src = once(src, 'size_t cap; size_t off; };',
-               'size_t cap; size_t off; struct PackSlab *backing; };')
+    src = once(src, 'uintptr_t thr; };',
+               'uintptr_t thr; struct PackSlab *backing; };')
     backend = Path('bench/allocator/packed.c').read_text()
     backend += '''
 static void pack_dump(void) {
@@ -49,8 +49,11 @@ static void pack_dump(void) {
     start = src.index('    uint64_t t_os = g_arena_stats ? st_now_ns() : 0;', src.index('static HBlock *block_get'))
     end = src.index('    b->off = 0;', start)
     src = src[:start] + '    HBlock *b = pack_block_new(cap);\n' + src[end:]
-    src = once(src, '    while (g_block_pool) { HBlock *b = g_block_pool; g_block_pool = b->next; free(b); }',
-               '    pack_cursor_drop();\n    while (g_block_pool) { HBlock *b = g_block_pool; g_block_pool = b->next; pack_block_free(b); }')
+    src = once(src,
+               'static void tycho_pool_flush(void) {   /* a task\'s thread is ending */\n    st_tl_flush();\n',
+               'static void tycho_pool_flush(void) {   /* a task\'s thread is ending */\n    st_tl_flush();\n    pack_cursor_drop();\n')
+    src = once(src, '    pthread_mutex_unlock(&g_all_mu);\n    free(b);\n}',
+               '    pthread_mutex_unlock(&g_all_mu);\n    pack_block_free(b);\n}')
     src = once(src, 'static void stats_dump(void) {',
                'static void pack_dump(void);\nstatic void stats_dump(void) {\n    pack_dump();')
     # This counter now includes views carved from already-reserved backing,
@@ -150,9 +153,9 @@ calibration = instrument(candidate) + '''
 int main(void) {
     Arena a = arena_new(256);
     memset(arena_alloc(&a, 24), 1, 24);
-    if (prof_owned != 256 || prof_peak_slack != 232 || atomic_load(&st_live) != 24) abort();
+    if (prof_owned != 256 || prof_peak_slack != 232 || atomic_load(&prof_live) != 24) abort();
     arena_reset(&a);
-    if (prof_owned != 256 || prof_peak_slack != 256 || atomic_load(&st_live) != 0) abort();
+    if (prof_owned != 256 || prof_peak_slack != 256 || atomic_load(&prof_live) != 0) abort();
     arena_free(&a);
     if (prof_owned != 0 || prof_blocks != 0) abort();
     tycho_pool_flush();

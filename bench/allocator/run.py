@@ -49,9 +49,9 @@ calibration = instrument(Path('runtime/tycho_rt.c').read_text()) + '''
 int main(void) {
     Arena a = arena_new(256);
     memset(arena_alloc(&a, 24), 1, 24);
-    if (prof_owned != 256 || prof_peak_slack != 232 || atomic_load(&st_live) != 24) abort();
+    if (prof_owned != 256 || prof_peak_slack != 232 || atomic_load(&prof_live) != 24) abort();
     arena_reset(&a);
-    if (prof_owned != 256 || prof_peak_slack != 256 || atomic_load(&st_live) != 0) abort();
+    if (prof_owned != 256 || prof_peak_slack != 256 || atomic_load(&prof_live) != 0) abort();
     arena_free(&a);
     if (prof_owned != 0 || prof_blocks != 0) abort();
     tycho_pool_flush();

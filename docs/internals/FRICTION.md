@@ -2064,3 +2064,18 @@ Extended `emit_elide.ty` to propagate dominating guard conditions (`if i >= 0 an
 Task roots and channel-cell arenas are allocated on worker threads and freed by `tycho_task_free`, `wait` or channel teardown on the joining thread. `block_put` pooled those blocks in the joining thread's `g_block_pool`, which fresh workers cannot see and the joining thread rarely reused, so every cycle grew it (Urani: `cpu.(pool)` 16.9 -> 60.8 MB over 7 relights). Each `HBlock` now records its allocating thread; `block_put` returns a block freed on another thread to the OS instead of pooling it, keeping same-thread pooling unchanged.
 
 > Pinned-by: sh tests/cross_thread_pool_scale.sh
+
+### 290. Repeated `+` in a loop built a long string quadratically and slowed warm load — **DOCUMENTED 2026-12-22** (found in Urani)
+
+Building a long cache key by repeated `+` in a loop caused a 15.6 s warm-load regression; an incremental CRC avoided the repeated concatenation. The in-place `s = s + x` append is only inferred for a uniquely owned accumulator, and general `+`/shared accumulators copy the whole prefix each time. `core:buffer.Buffer` is the documented long-string builder (`reserve_cap`, `write`/`write_byte`, `as_string`; `docs/reference/strings.md` "Building long strings"), with `core:buffer` as the parity entry; no duplicate `strings` builder was added. A large-build case is pinned in `corelib/test/buffer`.
+
+> Pinned-by: grep -q "^## Building long strings$" docs/reference/strings.md
+> Pinned-by: grep -q "^build_len=3000 head=abcde tail=hijkl$" corelib/test/buffer.out
+> Pinned-by: grep -q "build_len=" corelib/test/buffer/main.ty
+
+### 291. Per-frame `bytes` conversions leaked temporaries into the long-lived session arena — **DOCUMENTED 2026-12-22** (found in Urani)
+
+`from_bytes$(...)(w_zero_bytes(112))` allocated 112 B × 2 per visible group per frame on cache-miss frames; because the conversion temporaries landed in the session arena, they accumulated until exit. Fixed in Urani by returning a POD struct from fixed `[4]` fields and removing the per-frame bytes. Tycho's guidance now lives in `docs/performance.md` "Per-frame temporaries in a long-lived arena" (hoist constants, inline fixed arrays/POD fields, reuse scratch buffers, measure with `TYCHO_ARENA_STATS`/`prof.arena_held()`/`--copy-report`), with a fixed-array example and a memory-model note.
+
+> Pinned-by: grep -q "^## Per-frame temporaries in a long-lived arena$" docs/performance.md
+> Pinned-by: grep -q "advance(&g, to_f32(1.0))" docs/performance.md

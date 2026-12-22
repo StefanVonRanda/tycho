@@ -52,7 +52,7 @@ Status values:
 | `slice` | non-goal | `[T]` is the slice; no separate heap-slice type | none |
 | `sort` | covered | `sort` with generic ordering | none |
 | `strconv` | covered | decimal/base 2..36 parse and format, fixed float, widths via `fmt`, `format_g17`, builtin `str` | none |
-| `strings` | covered | case, trim, split, fields, find, replace, pad, reverse, escapes, parsing | add a builder if measured concatenation cost demands it |
+| `strings` | covered | case, trim, split, fields, find, replace, pad, reverse, escapes, parsing; long-string building is `core:buffer.Buffer` (`docs/reference/strings.md`) | none |
 | `sync` | covered | C11 atomics (int/bool/pointer), `Mutex`, `RwLock`, `Cond`, `Semaphore`, `WaitGroup`, `Once`, `Barrier`, recursive mutex; channels are language builtins | ticket mutex (not a capability gap) |
 | `sys` | non-goal | libc and shims are the portability boundary | none |
 | `terminal` | covered | ANSI escapes, tty/size, raw mode, byte read, key decoding, `cursor_query`/`cursor_position` with DSR parsing, and non-console Windows tty fallbacks | none |

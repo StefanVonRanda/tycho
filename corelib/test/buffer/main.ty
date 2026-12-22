@@ -26,3 +26,13 @@ fn main():
     pk := buffer.as_bytes(b)
     println("pack_len=" + str(len(pk)) + " u16=" + str(pk[0]) + "," + str(pk[1]) + "," + str(pk[2]) + "," + str(pk[3]) +
         " i32=" + str(pk[12]) + " f32_hi=" + str(pk[35]))
+    # Long-string builder: one reserved buffer, repeated writes, one as_string.
+    big := buffer.new()
+    buffer.reserve_cap(&big, 3 * 1024)
+    for i := 0; i < 3; i += 1:
+        j := 0
+        for j < 1000:
+            buffer.write_byte(&big, 97 + (j % 26))
+            j += 1
+    built := buffer.as_string(big)
+    println("build_len=" + str(len(built)) + " head=" + built[0:5] + " tail=" + built[2995:3000])

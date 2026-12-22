@@ -132,6 +132,8 @@ expression-bodied; pass a named function where you need a multi-line body.
   `write_u32_be`, `write_i32_le`, `write_u64_le`, `write_u64_be`, `write_f32_le`,
   `write_f64_le`, `reserve_cap`, `as_bytes`, `as_string` and `clear`. It stores
   bytes as bytes (`[u8]`): an append is one copy and `as_bytes` is one copy.
+  It is also the byte/string builder for long concatenations (reserve once,
+  `write`/`write_byte`, then `as_string`; see [`strings.md`](strings.md#building-long-strings)).
   FFI `ptr` transfers (for GPU staging/readback buffers): `copy_to_ptr`,
   `copy_buf_to_ptr`, `copy_f32s_to_ptr`, `copy_u32s_to_ptr`, `copy_from_ptr`.
 - **`glob`** — shell-style wildcard matching. `matches(pattern, s)` treats `*`

@@ -35,6 +35,7 @@ static void *transfer_worker(void *arg) {
     contents(q, 48, 'w');
     arena_free(&scratch);
     tycho_pool_flush();
+    free(st_tl.lbl); st_tl.lbl = NULL;   /* raw pthread: runtime task teardown owns this table */
     return NULL;
 }
 static void *return_worker(void *arg) {
@@ -45,6 +46,7 @@ static void *return_worker(void *arg) {
     require(scratch.head->backing == t->result.head->backing, "returned result did not share backing");
     arena_free(&scratch);
     tycho_pool_flush();
+    free(st_tl.lbl); st_tl.lbl = NULL;   /* raw pthread: runtime task teardown owns this table */
     return NULL;
 }
 static void thread_transfer(void) {

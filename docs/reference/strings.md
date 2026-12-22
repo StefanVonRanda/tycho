@@ -101,6 +101,42 @@ fn main():
     println(f"{who} x{n}")          # world x3
 ```
 
+## Building long strings
+
+`s = s + x` on a uniquely owned local accumulator is lowered to an in-place
+append: amortized O(len(`x`)), growing geometrically and recycling the old
+buffer. That inference is narrow, though: a general `+` expression, an
+accumulator kept alive elsewhere, or a builder stored through another binding
+copies the whole accumulated string on every step. A loop that appends N
+pieces that way costs O(N²) copied bytes and leaves the discarded intermediates
+in the enclosing arena until it exits.
+
+For a long or hot builder, keep the bytes in `core:buffer.Buffer`, reserve the
+expected final size once with `reserve_cap`, append each piece with `write` or
+`write_byte`, and convert once at the end with `as_string`. `clear` keeps the
+capacity for the next rebuild; `arrays.join(xs, sep)` is the shortcut when you
+already have the pieces as `[string]`.
+
+```tycho
+package main
+import "core:buffer"
+
+fn main():
+    b := buffer.new()
+    buffer.reserve_cap(&b, 64)
+    buffer.write(&b, "cache:")
+    for i := 0; i < 3; i = i + 1:
+        buffer.write_byte(&b, 47)          # '/'
+        buffer.write(&b, "key-")
+        buffer.write(&b, str(i))
+    key := buffer.as_string(b)
+    println(key + " len=" + str(len(key)))
+```
+
+```output
+cache:/key-0/key-1/key-2 len=24
+```
+
 ## Where the rest lives
 
 | You want | Look in |
@@ -108,6 +144,7 @@ fn main():
 | case, trim, split, find, replace, padding, parsing | [`core:strings`](corelib.md) |
 | character counts, decoding, validation, encoding | [`core:utf8`](corelib.md) |
 | the byte-level type with no text semantics at all | [`bytes`](types.md) |
+| building a long string from many pieces | `core:buffer` (`Buffer`) — see above |
 | `len`, `chr`, `char_at`, `find` and the other builtins | [Builtins](builtins.md) |
 
 The rule that ties them together: **the language gives you bytes, and `core:utf8`
