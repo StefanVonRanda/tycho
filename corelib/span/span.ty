@@ -1,0 +1,141 @@
+# core:span -- checked spans and slices with explicit invariants.
+#
+# A Span is a window into bytes; a Slice($T) is a window into an array.
+# The invariant is:
+#   0 <= at  and  0 <= n  and  at <= len(buf)  and  n <= len(buf) - at
+# Every constructor validates it without adding at + n, so an overflow-sized
+# request is refused instead of wrapping. Every accessor re-checks the bounds
+# before touching the buffer and returns Option, never a sentinel and never an
+# unchecked index. Window operations (sub/slice/take/advance) return a new
+# checked window; a failed operation leaves the caller's value untouched.
+package span
+
+# ---- checked byte span ----
+
+struct Span:
+    b: bytes
+    at: int
+    n: int
+
+# Exposed-invariant check: never computes start + n, so huge inputs cannot wrap.
+fn _ok_len(total: int, start: int, n: int) -> bool:
+    if start < 0 or n < 0 or start > total or n > total - start:
+        return false
+    return true
+
+fn _span_ok(s: Span) -> bool:
+    return _ok_len(len(s.b), s.at, s.n)
+
+# The full span over b (including the empty buffer).
+fn from_bytes(b: bytes) -> Span:
+    return Span(b, 0, len(b))
+
+# The n bytes at b[start:start+n], or None if the window is out of bounds.
+fn new(b: bytes, start: int, n: int) -> Option(Span):
+    if not _ok_len(len(b), start, n):
+        return None
+    return Some(Span(b, start, n))
+
+fn span_len(s: Span) -> int:
+    return s.n
+
+fn is_empty(s: Span) -> bool:
+    return s.n == 0
+
+# Byte at relative offset i in 0..len-1, else None.
+fn get(s: Span, i: int) -> Option(int):
+    if not _span_ok(s) or i < 0 or i >= s.n:
+        return None
+    return Some(s.b[s.at + i])
+
+# First byte of the span, else None when empty.
+fn byte(s: Span) -> Option(int):
+    if not _span_ok(s) or s.n <= 0:
+        return None
+    return Some(s.b[s.at])
+
+# Relative sub-span starting at `start` for `n` bytes.
+fn sub(s: Span, start: int, n: int) -> Option(Span):
+    if not _span_ok(s) or not _ok_len(s.n, start, n):
+        return None
+    return Some(Span(s.b, s.at + start, n))
+
+# Relative half-open window [start, stop).
+fn slice(s: Span, start: int, stop: int) -> Option(Span):
+    if not _span_ok(s) or start < 0 or stop < start or stop > s.n:
+        return None
+    return Some(Span(s.b, s.at + start, stop - start))
+
+# The first n bytes as a span (no cursor mutation).
+fn take(s: Span, n: int) -> Option(Span):
+    return sub(s, 0, n)
+
+# A span with the first n bytes consumed; None when n is outside 0..len.
+fn advance(s: Span, n: int) -> Option(Span):
+    if not _span_ok(s) or n < 0 or n > s.n:
+        return None
+    return Some(Span(s.b, s.at + n, s.n - n))
+
+# Checked copy of the span's bytes; an invalid forged Span yields empty bytes.
+fn bytes_of(s: Span) -> bytes:
+    if not _span_ok(s):
+        return to_bytes("")
+    return s.b[s.at:s.at + s.n]
+
+# ---- checked generic slice ----
+
+struct Slice($T):
+    xs: [$T]
+    at: int
+    n: int
+
+fn _slice_ok(s: Slice($T)) -> bool:
+    return _ok_len(len(s.xs), s.at, s.n)
+
+fn from_array(xs: [$T]) -> Slice($T):
+    return Slice(xs, 0, len(xs))
+
+# The n elements at xs[start:start+n], or None when out of bounds.
+fn new_slice(xs: [$T], start: int, n: int) -> Option(Slice($T)):
+    if not _ok_len(len(xs), start, n):
+        return None
+    return Some(Slice(xs, start, n))
+
+fn slice_len(s: Slice($T)) -> int:
+    return s.n
+
+fn slice_empty(s: Slice($T)) -> bool:
+    return s.n == 0
+
+# Element at relative offset i in 0..len-1, else None.
+fn slice_at(s: Slice($T), i: int) -> Option($T):
+    if not _slice_ok(s) or i < 0 or i >= s.n:
+        return None
+    return Some(s.xs[s.at + i])
+
+fn slice_sub(s: Slice($T), start: int, n: int) -> Option(Slice($T)):
+    if not _slice_ok(s) or not _ok_len(s.n, start, n):
+        return None
+    return Some(Slice(s.xs, s.at + start, n))
+
+fn slice_range(s: Slice($T), start: int, stop: int) -> Option(Slice($T)):
+    if not _slice_ok(s) or start < 0 or stop < start or stop > s.n:
+        return None
+    return Some(Slice(s.xs, s.at + start, stop - start))
+
+fn slice_take(s: Slice($T), n: int) -> Option(Slice($T)):
+    return slice_sub(s, 0, n)
+
+fn slice_advance(s: Slice($T), n: int) -> Option(Slice($T)):
+    if not _slice_ok(s) or n < 0 or n > s.n:
+        return None
+    return Some(Slice(s.xs, s.at + n, s.n - n))
+
+# Fresh array with the slice's elements; a forged Slice yields an empty array.
+fn slice_to_array(s: Slice($T)) -> [$T]:
+    out := []$T
+    if not _slice_ok(s):
+        return out
+    for i := 0; i < s.n; i += 1:
+        push(out, s.xs[s.at + i])
+    return out

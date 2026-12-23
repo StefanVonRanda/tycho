@@ -179,7 +179,24 @@ expression-bodied; pass a named function where you need a multi-line body.
   `words(c, n)` (`n` f32 words) return `Option` — `Some` only when the
   remaining bytes prove the read, and a failed read never advances;
   `cur_remaining`, `cur_pos` and `cur_eof` report position. This is a string
-  buffer, not an fd-buffering layer.
+  buffer, not an fd-buffering layer. `cursor_span(c)` returns the remaining
+  bytes as a `core:span.Span` (`None` if the cursor is forged out of range),
+  and `take_span(&c, n)` returns the taken bytes as a span, advancing only on
+  success; the existing `Cursor` signatures and results are unchanged.
+- **`span`** — checked windows over bytes and arrays with explicit invariants.
+  `Span` holds bytes plus `at`/`n` with `0 <= at`, `0 <= n`, `at <= len(b)` and
+  `n <= len(b) - at` (validated without `at + n`, so overflow-sized requests
+  refuse instead of wrapping). Constructors: `from_bytes(b)` (full span) and
+  `new(b, start, n)` (`Option`, validated window). Queries: `span_len`,
+  `is_empty`, `get(s, i)` (byte at relative `i`, or `None`), `byte(s)` (first
+  byte, or `None`). Window operations all return `Option`: `sub(s, start, n)`,
+  `slice(s, start, stop)` (half-open), `take(s, n)`, `advance(s, n)`; `bytes_of(s)`
+  returns the checked bytes copy. Every accessor re-validates the invariant
+  before indexing, so checked APIs return `None` rather than trapping.
+  `Slice(T)` is the generic array companion: `from_array`, `new_slice`,
+  `slice_len`, `slice_empty`, `slice_at`, `slice_sub`, `slice_range`,
+  `slice_take`, `slice_advance`, `slice_to_array`. Both types are value
+  semantics (a window result is an independent value).
 - **`filepath`** — the host's lexical paths, for paths that come from or go to
   the OS: Windows rules on Windows, `core:path`'s elsewhere. `is_abs`, `volume`,
   `split_volume`, `clean`, `join`, `base`, `dir`, `ext` and `stem`. Their
@@ -646,7 +663,10 @@ expression-bodied; pass a named function where you need a multi-line body.
   `put_i64` and `get_i64` (zigzag signed), and `get_i64_range`, the bounded
   companion: the zigzag value must lie in `lo..hi` (a count is `0..cap`).
   `get_*` fails with `Truncated` or `Overflow` (`get_i64_range` also when the
-  value lies outside `lo..hi`), never a partial value.
+  value lies outside `lo..hi`), never a partial value. The `core:span` adapters
+  `get_u64_span`, `get_i64_span` and `get_i64_range_span` take a `Span` with
+  identical decoding and error rules; the existing byte/offset functions stay
+  the first reference users and their signatures/results are unchanged.
 - **`pem`** — RFC 7468-style PEM blocks. `Block{label, data}`; `encode(label,
   data)` wraps Base64 at 64 columns, and `decode(s)` returns the first block and
   ignores text outside its markers. `PemErr` separates `NoBlock`,

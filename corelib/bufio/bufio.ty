@@ -1,5 +1,7 @@
 package bufio
 
+import "core:span"
+
 struct Reader:
     s: string
     pos: int
@@ -127,6 +129,26 @@ fn byte(c: inout Cursor) -> Option(int):
     v := c.b[c.at]
     c.at += 1
     return Some(v)
+
+# The cursor's remaining bytes as a checked span; None if the cursor was
+# forged outside its buffer. Existing Cursor callers are unchanged: Cursor
+# remains the first reference checked reader and this bridges it to core:span.
+fn cursor_span(c: Cursor) -> Option(span.Span):
+    if c.at < 0 or c.at > len(c.b):
+        return None
+    return span.new(c.b, c.at, len(c.b) - c.at)
+
+# take(n) as a checked span: returns the taken bytes as a span and advances
+# only when the whole read proves against the remaining length.
+fn take_span(c: inout Cursor, n: int) -> Option(span.Span):
+    if c.at < 0 or c.at > len(c.b) or n < 0 or n > len(c.b) - c.at:
+        return None
+    match span.new(c.b, c.at, n):
+        Some(s):
+            c.at = c.at + n
+            return Some(s)
+        None:
+            return None
 
 # n little-endian u32 words as f32s, only when 4n bytes remain.
 fn words(c: inout Cursor, n: int) -> Option([f32]):

@@ -1,0 +1,27 @@
+empty=0/true[] byte=none get=none take0=0/true[] adv0=0/true[] sub0=0/true[] slice0=0/true[]
+full=5/false[hello] byte=104 get0=104 get4=111 get-1=none get5=none
+new=3/false[ell] 0/true[] 0/true[] 5/false[hello]
+new-bad=none none none none none
+sub-base=4/false[ello] sub=2/false[ll] slice=2/false[ll] take=2/false[el] adv=2/false[lo]
+edge=0/true[] 0/true[] 0/true[] 4/false[ello] 0/true[]
+bad-sub=none none none none none none none none none none
+bytes=ello empty-bytes=0 full-bytes=hello
+forged=9/false[] get=none byte=none sub=none take=none adv=none
+slice=4/false[10,20,30,40] at0=10 at3=40 at-1=none at4=none
+snew=2/false[20,30] 0/true[] none none none
+ssub=1/false[30] srange=2/false[30,40] stake=2/false[20,30] sadv=1/false[40]
+sbad=none none none none
+forged-slice=4/false[] at=none
+fuzz-bytes checked=789 spans=165 gets=825 bad=0
+fuzz-slices checked=199 spans=56 bad=0
+cursor-span=6/false[abcdef]
+take-span=2/false[ab] pos=2
+take-span-big=none pos=2
+cursor-rest=4/false[cdef]
+take-span-zero=0/true[] pos=2
+varint-span=624485/3 native=624485/3
+varint-empty=Truncated
+varint-off=624485/3
+varint-trunc-bad=0 overflow=Overflow
+varint-i=-123456/3 native=-123456/3
+varint-i-range=-123456/3 Overflow

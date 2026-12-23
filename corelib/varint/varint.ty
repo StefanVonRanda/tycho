@@ -1,5 +1,7 @@
 package varint
 
+import "core:span"
+
 enum VarintErr:
     Truncated
     Overflow
@@ -61,6 +63,49 @@ fn get_i64(b: bytes, at: int) -> Result((int, int), VarintErr):
 # the range is Overflow, never a partial value.
 fn get_i64_range(b: bytes, at: int, lo: int, hi: int) -> Result((int, int), VarintErr):
     match get_i64(b, at):
+        Ok(pair):
+            if pair.0 < lo or pair.0 > hi:
+                return Err(Overflow)
+            return Ok(pair)
+        Err(e):
+            return Err(e)
+
+# The checked-span adapters: same decoding rules as get_u64/get_i64/
+# get_i64_range, moving the cursor through safe span accessors. The existing
+# byte/offset functions remain the first reference users; callers that already
+# hold a core:span.Span avoid re-checking offsets themselves.
+fn get_u64_span(s: span.Span) -> Result((u64, int), VarintErr):
+    v := to_u64(0)
+    shift := 0
+    n := span.span_len(s)
+    for i := 0; i < n; i += 1:
+        if i >= 10:
+            return Err(Overflow)
+        match span.get(s, i):
+            Some(x):
+                if i == 9 and x > 1:
+                    return Err(Overflow)
+                v = v | (to_u64(x & 127) << shift)
+                if (x & 128) == 0:
+                    return Ok((v, i + 1))
+                shift += 7
+            None:
+                return Err(Truncated)
+    return Err(Truncated)
+
+fn get_i64_span(s: span.Span) -> Result((int, int), VarintErr):
+    match get_u64_span(s):
+        Ok(pair):
+            u := pair.0
+            n := to_int(u >> 1)
+            if (u & 1) != 0:
+                n = -n - 1
+            return Ok((n, pair.1))
+        Err(e):
+            return Err(e)
+
+fn get_i64_range_span(s: span.Span, lo: int, hi: int) -> Result((int, int), VarintErr):
+    match get_i64_span(s):
         Ok(pair):
             if pair.0 < lo or pair.0 > hi:
                 return Err(Overflow)

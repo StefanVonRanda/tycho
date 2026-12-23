@@ -5,7 +5,7 @@ Tycho's value semantics and implicit arenas. Not line-for-line, not
 API-for-API. Odin's `vendor/` tree is a separate ecosystem and out of scope.
 
 Reference: Odin `dev-2026-11a` (`core` is 40 packages, 1,433 files, ~609k
-lines). The Tycho corelib is 93 packages, ~27.0k lines, about 1,464 locked
+lines). The Tycho corelib is 96 packages, ~27.0k lines, about 1,464 locked
 public functions (`surface.lock`).
 
 Every row is **covered** or an explicit **non-goal**; there are no open partials.

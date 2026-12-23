@@ -1,0 +1,265 @@
+package main
+
+import "core:span"
+import "core:bufio"
+import "core:varint"
+
+fn ob(o: Option(int)) -> string:
+    match o:
+        Some(v): return str(v)
+        None: return "none"
+
+fn show_span(s: span.Span) -> string:
+    return str(span.span_len(s)) + "/" + str(span.is_empty(s)) + "[" + to_str(span.bytes_of(s)) + "]"
+
+fn osp(o: Option(span.Span)) -> string:
+    match o:
+        Some(s): return show_span(s)
+        None: return "none"
+
+fn ospv(o: Option(span.Span)) -> span.Span:
+    match o:
+        Some(s): return s
+        None: return span.from_bytes(to_bytes(""))
+
+fn show_slice(s: span.Slice(int)) -> string:
+    vs := span.slice_to_array(s)
+    out := str(span.slice_len(s)) + "/" + str(span.slice_empty(s)) + "["
+    for i := 0; i < len(vs); i += 1:
+        if i > 0:
+            out = out + ","
+        out = out + str(vs[i])
+    return out + "]"
+
+fn osl(o: Option(span.Slice(int))) -> string:
+    match o:
+        Some(s): return show_slice(s)
+        None: return "none"
+
+fn oslv(o: Option(span.Slice(int))) -> span.Slice(int):
+    match o:
+        Some(s): return s
+        None: return span.from_array([]int)
+    return span.from_array([]int)
+
+fn sub_str(bb: bytes, start: int, cnt: int) -> string:
+    out := ""
+    for j := 0; j < cnt; j += 1:
+        out = out + chr(bb[start + j])
+    return out
+
+fn show_u(r: Result((u64, int), varint.VarintErr)) -> string:
+    match r:
+        Ok(pair): return str(pair.0) + "/" + str(pair.1)
+        Err(varint.Truncated): return "Truncated"
+        Err(varint.Overflow): return "Overflow"
+
+fn show_i(r: Result((int, int), varint.VarintErr)) -> string:
+    match r:
+        Ok(pair): return str(pair.0) + "/" + str(pair.1)
+        Err(varint.Truncated): return "Truncated"
+        Err(varint.Overflow): return "Overflow"
+
+fn main():
+    # ---- fixed Spans: empty, full, byte/get ----
+    b0 := to_bytes("")
+    emp := span.from_bytes(b0)
+    hb := to_bytes("hello")
+    h := span.from_bytes(hb)
+    println("empty=" + show_span(emp) + " byte=" + ob(span.byte(emp)) + " get=" + ob(span.get(emp, 0)) +
+            " take0=" + osp(span.take(emp, 0)) + " adv0=" + osp(span.advance(emp, 0)) +
+            " sub0=" + osp(span.sub(emp, 0, 0)) + " slice0=" + osp(span.slice(emp, 0, 0)))
+    println("full=" + show_span(h) + " byte=" + ob(span.byte(h)) + " get0=" + ob(span.get(h, 0)) +
+            " get4=" + ob(span.get(h, 4)) + " get-1=" + ob(span.get(h, -1)) + " get5=" + ob(span.get(h, 5)))
+
+    # ---- new: valid and invalid windows, including overflow-sized lengths ----
+    println("new=" + osp(span.new(hb, 1, 3)) + " " + osp(span.new(hb, 0, 0)) + " " +
+            osp(span.new(hb, 5, 0)) + " " + osp(span.new(hb, 0, 5)))
+    println("new-bad=" + osp(span.new(hb, -1, 1)) + " " + osp(span.new(hb, 0, -1)) + " " +
+            osp(span.new(hb, 6, 0)) + " " + osp(span.new(hb, 4, 2)) + " " +
+            osp(span.new(hb, 1, 9223372036854775807)))
+
+    # ---- window operations on a sub-span ----
+    s := ospv(span.new(hb, 1, 4))
+    println("sub-base=" + show_span(s) + " sub=" + osp(span.sub(s, 1, 2)) + " slice=" + osp(span.slice(s, 1, 3)) +
+            " take=" + osp(span.take(s, 2)) + " adv=" + osp(span.advance(s, 2)))
+    println("edge=" + osp(span.sub(s, 0, 0)) + " " + osp(span.sub(s, 4, 0)) + " " +
+            osp(span.slice(s, 4, 4)) + " " + osp(span.slice(s, 0, 4)) + " " + osp(span.advance(s, 4)))
+    println("bad-sub=" + osp(span.sub(s, 3, 2)) + " " + osp(span.sub(s, -1, 1)) + " " +
+            osp(span.sub(s, 0, 5)) + " " + osp(span.take(s, -1)) + " " + osp(span.take(s, 5)) + " " +
+            osp(span.advance(s, -1)) + " " + osp(span.advance(s, 5)) + " " +
+            osp(span.slice(s, 2, 1)) + " " + osp(span.slice(s, 0, 5)) + " " + osp(span.slice(s, -1, 2)))
+    println("bytes=" + to_str(span.bytes_of(s)) + " empty-bytes=" + str(len(span.bytes_of(span.from_bytes(b0)))) +
+            " full-bytes=" + to_str(span.bytes_of(h)))
+
+    # ---- forged Span is refused by accessors instead of trapping ----
+    forged := span.Span(hb, 4, 9)
+    println("forged=" + show_span(forged) + " get=" + ob(span.get(forged, 0)) +
+            " byte=" + ob(span.byte(forged)) + " sub=" + osp(span.sub(forged, 0, 1)) +
+            " take=" + osp(span.take(forged, 1)) + " adv=" + osp(span.advance(forged, 1)))
+
+    # ---- generic Slice(int): full, valid/invalid construction, safe access ----
+    arr := [10, 20, 30, 40]
+    sl := span.from_array(arr)
+    println("slice=" + show_slice(sl) + " at0=" + ob(span.slice_at(sl, 0)) + " at3=" + ob(span.slice_at(sl, 3)) +
+            " at-1=" + ob(span.slice_at(sl, -1)) + " at4=" + ob(span.slice_at(sl, 4)))
+    println("snew=" + osl(span.new_slice(arr, 1, 2)) + " " + osl(span.new_slice(arr, 4, 0)) +
+            " " + osl(span.new_slice(arr, -1, 1)) + " " + osl(span.new_slice(arr, 3, 2)) +
+            " " + osl(span.new_slice(arr, 0, 5)))
+    ss := oslv(span.new_slice(arr, 1, 3))
+    println("ssub=" + osl(span.slice_sub(ss, 1, 1)) + " srange=" + osl(span.slice_range(ss, 1, 3)) +
+            " stake=" + osl(span.slice_take(ss, 2)) + " sadv=" + osl(span.slice_advance(ss, 2)))
+    println("sbad=" + osl(span.slice_sub(ss, 2, 2)) + " " + osl(span.slice_range(ss, 2, 1)) +
+            " " + osl(span.slice_take(ss, -1)) + " " + osl(span.slice_advance(ss, 4)))
+    forged_s := span.Slice(arr, 3, 4)
+    println("forged-slice=" + show_slice(forged_s) + " at=" + ob(span.slice_at(forged_s, 0)))
+
+    # ---- parity/fuzz of checked constructors and accessors vs direct bounds ----
+    base := "abcdefgh"
+    bad := 0
+    checked := 0
+    spans := 0
+    getchk := 0
+    for n := 0; n <= 8; n += 1:
+        bb := to_bytes(substr(base, 0, n))
+        for start := -2; start <= n + 2; start += 1:
+            for cnt := -2; cnt <= n + 2; cnt += 1:
+                checked += 1
+                valid := start >= 0 and cnt >= 0 and start <= n and cnt <= n - start
+                r := span.new(bb, start, cnt)
+                if (r is Some) != valid:
+                    bad += 1
+                    continue
+                match r:
+                    Some(sp):
+                        spans += 1
+                        if span.span_len(sp) != cnt or span.is_empty(sp) != (cnt == 0):
+                            bad += 1
+                        if to_str(span.bytes_of(sp)) != sub_str(bb, start, cnt):
+                            bad += 1
+                        for gi := -1; gi <= cnt + 1; gi += 1:
+                            getchk += 1
+                            g := span.get(sp, gi)
+                            if gi >= 0 and gi < cnt:
+                                match g:
+                                    Some(v):
+                                        if v != bb[start + gi]:
+                                            bad += 1
+                                    None:
+                                        bad += 1
+                            elif g is Some:
+                                bad += 1
+                        match span.byte(sp):
+                            Some(v):
+                                if cnt == 0 or v != bb[start]:
+                                    bad += 1
+                            None:
+                                if cnt > 0:
+                                    bad += 1
+                        # window ops on the valid span
+                        for a := -1; a <= cnt + 1; a += 1:
+                            for m := -1; m <= cnt + 1; m += 1:
+                                su := span.sub(sp, a, m)
+                                want_sub := a >= 0 and m >= 0 and a <= cnt and m <= cnt - a
+                                if (su is Some) != want_sub:
+                                    bad += 1
+                                else:
+                                    match su:
+                                        Some(x):
+                                            if to_str(span.bytes_of(x)) != sub_str(bb, start + a, m):
+                                                bad += 1
+                                        None:
+                                            pass
+                                ad := span.advance(sp, a)
+                                want_adv := a >= 0 and a <= cnt
+                                if (ad is Some) != want_adv:
+                                    bad += 1
+                                else:
+                                    match ad:
+                                        Some(x):
+                                            if to_str(span.bytes_of(x)) != sub_str(bb, start + a, cnt - a):
+                                                bad += 1
+                                        None:
+                                            pass
+                            slc := span.slice(sp, a, a + 1)
+                            want_slc := a >= 0 and a + 1 <= cnt
+                            if (slc is Some) != want_slc:
+                                bad += 1
+                    None:
+                        pass
+    println("fuzz-bytes checked=" + str(checked) + " spans=" + str(spans) + " gets=" + str(getchk) + " bad=" + str(bad))
+
+    # generic slice parity over the same window grid (smaller stride)
+    ig := 0
+    ilen := 0
+    for n := 0; n <= 5; n += 1:
+        ax := []int
+        for i := 0; i < n; i += 1:
+            push(ax, i * 7 + 1)
+        for start := -1; start <= n + 1; start += 1:
+            for cnt := -1; cnt <= n + 1; cnt += 1:
+                ig += 1
+                valid := start >= 0 and cnt >= 0 and start <= n and cnt <= n - start
+                r := span.new_slice(ax, start, cnt)
+                if (r is Some) != valid:
+                    bad += 1
+                    continue
+                match r:
+                    Some(sp):
+                        ilen += 1
+                        vs := span.slice_to_array(sp)
+                        if len(vs) != cnt:
+                            bad += 1
+                        for i := 0; i < cnt; i += 1:
+                            match span.slice_at(sp, i):
+                                Some(v):
+                                    if v != ax[start + i]:
+                                        bad += 1
+                                None:
+                                    bad += 1
+                        if span.slice_at(sp, cnt) is Some or span.slice_at(sp, -1) is Some:
+                            bad += 1
+                    None:
+                        pass
+    println("fuzz-slices checked=" + str(ig) + " spans=" + str(ilen) + " bad=" + str(bad))
+
+    # ---- first-user adapters: bufio.Cursor and varint ----
+    c := bufio.new_cursor(to_bytes("abcdef"))
+    println("cursor-span=" + osp(bufio.cursor_span(c)))
+    match bufio.take_span(&c, 2):
+        Some(t): println("take-span=" + show_span(t) + " pos=" + str(bufio.cur_pos(c)))
+        None: println("take-span=none")
+    match bufio.take_span(&c, 99):
+        Some(t): println("take-span-big=" + show_span(t))
+        None: println("take-span-big=none pos=" + str(bufio.cur_pos(c)))
+    println("cursor-rest=" + osp(bufio.cursor_span(c)))
+    match bufio.take_span(&c, 0):
+        Some(t): println("take-span-zero=" + show_span(t) + " pos=" + str(bufio.cur_pos(c)))
+        None: println("take-span-zero=none")
+
+    enc := varint.put_u64(to_u64(624485))
+    esp := span.from_bytes(enc)
+    println("varint-span=" + show_u(varint.get_u64_span(esp)) +
+            " native=" + show_u(varint.get_u64(enc, 0)))
+    println("varint-empty=" + show_u(varint.get_u64_span(span.from_bytes(to_bytes("")))))
+    off := span.new(to_bytes([170]) + enc, 1, len(enc))
+    match off:
+        Some(os2): println("varint-off=" + show_u(varint.get_u64_span(os2)))
+        None: println("varint-off=none")
+    trunc_bad := 0
+    for k := 0; k < len(enc); k += 1:
+        pfx := span.new(enc, 0, k)
+        match pfx:
+            Some(ps):
+                if show_u(varint.get_u64_span(ps)) != "Truncated":
+                    trunc_bad += 1
+            None:
+                trunc_bad += 1
+    over := to_bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 2])
+    println("varint-trunc-bad=" + str(trunc_bad) + " overflow=" +
+            show_u(varint.get_u64_span(span.from_bytes(over))))
+    ienc := varint.put_i64(-123456)
+    isp := span.from_bytes(ienc)
+    println("varint-i=" + show_i(varint.get_i64_span(isp)) + " native=" + show_i(varint.get_i64(ienc, 0)))
+    println("varint-i-range=" + show_i(varint.get_i64_range_span(isp, -123456, -123456)) +
+            " " + show_i(varint.get_i64_range_span(isp, 0, 10)))
