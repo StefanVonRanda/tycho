@@ -143,6 +143,41 @@ fn main():
     println("base parse=" + prbase("ff", 16) + "," + prbase("-FF", 16) + "," + prbase("101", 2) + "," + prbase("2", 2) + "," + prbase("", 10) + "," + prbase("8000000000000000", 16))
     println("float fmt=[" + strings.format_float(3.14159, 2) + "][" + strings.format_float(-0.5, 1) + "][" + strings.format_float(1.0, 0) + "][" + strings.format_float(1234.5, 2) + "]")
 
+    mism := 0
+    pfx := 0
+    for k := 0; k < 600; k += 1:
+        ln := k % 27
+        xs := []int
+        for j := 0; j < ln; j += 1:
+            h := (k * 131 + j * 37 + 17) % 100
+            if h < 68:
+                push(xs, 48 + ((k * 7 + j * 13) % 10))
+            elif h < 76:
+                push(xs, 48)
+            elif h == 76:
+                push(xs, 45)
+            elif h == 77:
+                push(xs, 43)
+            elif h == 78:
+                push(xs, 0)
+            elif h == 79:
+                push(xs, 32)
+            else:
+                push(xs, 97 + (h % 26))
+        s := to_str(to_bytes(xs))
+        if pint(s) != rf_pint(s) or pu64(s) != rf_pu64(s):
+            mism += 1
+        if strings.parse_int_prefix(s) != rf_prefix(s):
+            pfx += 1
+    edges := pint("") + "|" + pint("-") + "|" + pint("-9223372036854775808") + "|" + pint("9223372036854775807") + "|" + pint("9223372036854775808")
+    edges = edges + "|" + pint("00000000000000000009223372036854775807") + "|" + pint("99999999999999999999x") + "|" + pint("9223372036854775807x") + "|" + pint(to_str(to_bytes([49, 0, 50])))
+    uedges := pu64("18446744073709551615") + "|" + pu64("18446744073709551616") + "|" + pu64("000000000000000000018446744073709551615") + "|" + pu64("+1")
+    pedges := str(strings.parse_int_prefix("-9223372036854775808")) + "|" + str(strings.parse_int_prefix("9223372036854775808")) + "|" + str(strings.parse_int_prefix("0000000000000000000123stop")) + "|" + str(strings.parse_int_prefix(to_str(to_bytes([45, 49, 0, 50]))))
+    println("ifuzz_mismatch=" + str(mism) + "," + str(pfx))
+    println("iedges=" + edges)
+    println("uedges=" + uedges)
+    println("pedges=" + pedges)
+
 # ---- slice helpers: render the Result as one word, never a clamped value ----
 fn sb(b: bytes, a: int, z: int) -> string:
     match strings.slice_bytes(b, a, z):
@@ -210,3 +245,84 @@ fn jn(xs: [string]) -> string:    # local join with '|' so pieces are visible
             r = r + "|"
         r = r + xs[i]
     return r
+
+fn ierr(e: strings.IntErr) -> int:
+    match e:
+        strings.EmptyInput: return 0
+        strings.Garbage: return 1
+        strings.OutOfRange: return 2
+
+fn pint(s: string) -> string:
+    match strings.parse_int(s):
+        Ok(v): return "o" + str(v)
+        Err(e): return "e" + str(ierr(e))
+
+fn pu64(s: string) -> string:
+    match strings.parse_u64(s):
+        Ok(v): return "u" + str(to_int(v & to_u64(0xFFFFFFFF))) + ":" + str(to_int(v >> 32))
+        Err(e): return "e" + str(ierr(e))
+
+fn rf_pint(s: string) -> string:
+    if len(s) == 0:
+        return "e0"
+    neg := false
+    i := 0
+    if s[0] == 45:
+        neg = true
+        i = 1
+        if i >= len(s):
+            return "e1"
+    min64 := (0 - 9223372036854775807) - 1
+    v := 0
+    for i < len(s):
+        c := s[i]
+        if c < 48 or c > 57:
+            return "e1"
+        d := c - 48
+        if v < (min64 + d) / 10:
+            return "e2"
+        v = v * 10 - d
+        i += 1
+    if neg:
+        return "o" + str(v)
+    if v == min64:
+        return "e2"
+    return "o" + str(0 - v)
+
+fn rf_pu64(s: string) -> string:
+    if len(s) == 0:
+        return "e0"
+    v: u64 = 0
+    ten := to_u64(10)
+    max := to_u64(-1)
+    for i := 0; i < len(s); i += 1:
+        c := s[i]
+        if c < 48 or c > 57:
+            return "e1"
+        d := to_u64(c - 48)
+        if v > (max - d) / ten:
+            return "e2"
+        v = v * ten + d
+    return "u" + str(to_int(v & to_u64(0xFFFFFFFF))) + ":" + str(to_int(v >> 32))
+
+fn rf_prefix(s: string) -> int:
+    if len(s) == 0:
+        return 0
+    neg := false
+    i := 0
+    if s[0] == 45:
+        neg = true
+        i = 1
+    min64 := (0 - 9223372036854775807) - 1
+    v := 0
+    for i < len(s) and s[i] >= 48 and s[i] <= 57:
+        d := s[i] - 48
+        if v < (min64 + d) / 10:
+            return 0
+        v = v * 10 - d
+        i += 1
+    if neg:
+        return v
+    if v == min64:
+        return 0
+    return 0 - v

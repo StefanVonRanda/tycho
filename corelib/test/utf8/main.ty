@@ -27,3 +27,54 @@ fn main():
     print("[" + utf8.encode(-1) + "][" + utf8.encode(0xD800) + "]\n")
     # len counts codepoints; -1 on invalid
     print(str(utf8.count("aé中😀")) + " " + str(utf8.count(b([0x80]))) + "\n")
+    mism := 0
+    valid1 := 0
+    for a := 0; a < 256; a += 1:
+        s := mkb([a])
+        rc := ref_count(s)
+        if utf8.valid(s) != (rc >= 0) or utf8.count(s) != rc:
+            mism += 1
+        if rc >= 0:
+            valid1 += 1
+    for a := 0; a < 256; a += 1:
+        for c := 0; c < 256; c += 1:
+            s := mkb([a, c])
+            rc := ref_count(s)
+            if utf8.valid(s) != (rc >= 0) or utf8.count(s) != rc:
+                mism += 1
+    x := 123456789
+    for k := 0; k < 6000; k += 1:
+        ln := k % 17
+        xs := []int
+        for j := 0; j < ln; j += 1:
+            x = (x * 1103515245 + 12345) % 2147483648
+            v := (x / 65536) % 256
+            if k % 7 == 0 and j % 4 == 3 and v < 192:
+                v = 128 + (v % 64)
+            push(xs, v)
+        s := mkb(xs)
+        rc := ref_count(s)
+        if utf8.valid(s) != (rc >= 0) or utf8.count(s) != rc:
+            mism += 1
+    z := b([0, 65, 0, 197, 144, 0])
+    edges := utf8.valid(z) and utf8.count(z) == 5
+    edges = edges and utf8.valid(b([244, 143, 191, 191])) and not utf8.valid(b([244, 144, 128, 128]))
+    edges = edges and not utf8.valid(b([224, 159, 191])) and not utf8.valid(b([237, 160, 128]))
+    edges = edges and utf8.valid(b([237, 159, 191])) and not utf8.valid(b([240, 143, 191, 191]))
+    edges = edges and not utf8.valid(b([192, 175])) and not utf8.valid(b([245, 128, 128, 128]))
+    println("scan_valid1=" + str(valid1) + " scan_fuzz_mismatch=" + str(mism))
+    println("scan_edges=" + str(edges))
+
+fn ref_count(s: string) -> int:
+    n := 0
+    at := 0
+    for at < len(s):
+        cp, w := utf8.decode(s, at)
+        if cp < 0:
+            return -1
+        n += 1
+        at += w
+    return n
+
+fn mkb(xs: [int]) -> string:
+    return to_str(to_bytes(xs))

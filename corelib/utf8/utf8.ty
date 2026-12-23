@@ -18,15 +18,62 @@
 # scope (validation + iteration is the core).
 package utf8
 
+fn _scan(s: string) -> int:
+    n := len(s)
+    at := 0
+    count := 0
+    for at < n:
+        b0 := s[at]
+        if b0 < 128:
+            at += 1
+            count += 1
+            continue
+        if b0 < 194:
+            return -1
+        if b0 < 224:
+            if at + 1 >= n:
+                return -1
+            b1 := s[at + 1]
+            if b1 < 128 or b1 >= 192:
+                return -1
+            at += 2
+            count += 1
+            continue
+        if b0 < 240:
+            if at + 2 >= n:
+                return -1
+            b1 := s[at + 1]
+            b2 := s[at + 2]
+            if b1 < 128 or b1 >= 192 or b2 < 128 or b2 >= 192:
+                return -1
+            if b0 == 224 and b1 < 160:
+                return -1
+            if b0 == 237 and b1 >= 160:
+                return -1
+            at += 3
+            count += 1
+            continue
+        if b0 < 245:
+            if at + 3 >= n:
+                return -1
+            b1 := s[at + 1]
+            b2 := s[at + 2]
+            b3 := s[at + 3]
+            if b1 < 128 or b1 >= 192 or b2 < 128 or b2 >= 192 or b3 < 128 or b3 >= 192:
+                return -1
+            if b0 == 240 and b1 < 144:
+                return -1
+            if b0 == 244 and b1 >= 144:
+                return -1
+            at += 4
+            count += 1
+            continue
+        return -1
+    return count
+
 # Is every byte sequence in `s` a well-formed UTF-8 encoding?
 fn valid(s: string) -> bool:
-    at := 0
-    for at < len(s):
-        cp, w := decode(s, at)
-        if cp < 0:
-            return false
-        at = at + w
-    return true
+    return _scan(s) >= 0
 
 # Decode the codepoint starting at byte offset `at`. Returns (codepoint,
 # width-in-bytes), or (-1, 0) when `at` is out of range or the sequence is
@@ -104,12 +151,4 @@ fn encode(cp: int) -> string:
 # Number of codepoints in `s`; -1 if `s` is not valid UTF-8. Named `count`, not
 # `len`: a package-level `len` would shadow the builtin inside this package.
 fn count(s: string) -> int:
-    n := 0
-    at := 0
-    for at < len(s):
-        cp, w := decode(s, at)
-        if cp < 0:
-            return -1
-        n = n + 1
-        at = at + w
-    return n
+    return _scan(s)

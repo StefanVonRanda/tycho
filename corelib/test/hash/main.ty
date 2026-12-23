@@ -68,3 +68,62 @@ fn main():
     println("fnv64_empty=" + str(hash.fnv1a_64("") == ((to_u64(0xCBF29CE4) << 32) | to_u64(0x84222325))))
     println("fnv64_a=" + str(hash.fnv1a_64("a") == ((to_u64(0xAF63DC4C) << 32) | to_u64(0x8601EC8C))))
     println("fnv64_foobar=" + str(hash.fnv1a_64("foobar") == ((to_u64(0x85944171) << 32) | to_u64(0xF73967E8))))
+
+    mism := 0
+    for k := 0; k < 400; k += 1:
+        s := fgen(k + 1, k % 71)
+        if hash.crc16_ccitt(s) != ref_crc16(s):
+            mism += 1
+        if hash.crc64_ecma(s) != ref_crc64(s):
+            mism += 1
+        if hash.adler32(s) != ref_adler(s):
+            mism += 1
+    lens := [0, 1, 2, 3, 7, 8, 15, 16, 31, 32, 255, 256, 5551, 5552, 5553, 11104]
+    for j := 0; j < len(lens); j += 1:
+        s := fgen(j + 101, lens[j])
+        if hash.crc16_ccitt(s) != ref_crc16(s) or hash.crc64_ecma(s) != ref_crc64(s) or hash.adler32(s) != ref_adler(s):
+            mism += 1
+    z := to_str(to_bytes([0, 255, 0, 128, 0]))
+    edges := hash.crc16_ccitt("") == 65535 and hash.crc64_ecma("") == to_u64(0) and hash.adler32("") == 1
+    edges = edges and hash.crc16_ccitt(z) == ref_crc16(z) and hash.crc64_ecma(z) == ref_crc64(z) and hash.adler32(z) == ref_adler(z)
+    println("hashfuzz_mismatch=" + str(mism))
+    println("hashedges=" + str(edges))
+
+fn fgen(seed: int, n: int) -> string:
+    xs := []int
+    x := seed * 7919 + 13
+    for i := 0; i < n; i += 1:
+        x = (x * 1103515245 + 12345) % 2147483648
+        push(xs, (x / 65536) % 256)
+    return to_str(to_bytes(xs))
+
+fn ref_crc16(s: string) -> int:
+    crc := 65535
+    for i := 0; i < len(s); i += 1:
+        crc = crc ^ (s[i] << 8)
+        for k := 0; k < 8; k += 1:
+            if (crc & 32768) != 0:
+                crc = ((crc << 1) ^ 4129) & 65535
+            else:
+                crc = (crc << 1) & 65535
+    return crc
+
+fn ref_crc64(s: string) -> u64:
+    crc := to_u64(0)
+    poly := (to_u64(0x42F0E1EB) << 32) | to_u64(0xA9EA3693)
+    for i := 0; i < len(s); i += 1:
+        crc = crc ^ (to_u64(s[i]) << 56)
+        for k := 0; k < 8; k += 1:
+            if (crc & (to_u64(1) << 63)) != 0:
+                crc = (crc << 1) ^ poly
+            else:
+                crc = crc << 1
+    return crc
+
+fn ref_adler(s: string) -> int:
+    a := 1
+    b := 0
+    for i := 0; i < len(s); i += 1:
+        a = (a + s[i]) % 65521
+        b = (b + a) % 65521
+    return (b << 16) | a

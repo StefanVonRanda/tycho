@@ -75,3 +75,7 @@ padNone=[x] 1
 base fmt=ff,FF,-FF,101,0
 base parse=ok:255,ok:-255,ok:5,Garbage,Empty,OutOfRange
 float fmt=[3.14][-0.5][1][1234.50]
+ifuzz_mismatch=0,0
+iedges=e0|e1|o-9223372036854775808|o9223372036854775807|e2|o9223372036854775807|e2|e1|e1
+uedges=u4294967295:4294967295|e2|u4294967295:4294967295|e1
+pedges=-9223372036854775808|0|123|-1

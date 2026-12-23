@@ -3,3 +3,5 @@ false false false false false
 20013 3 97 1 -1 0
 é 中 😀 [][]
 4 -1
+scan_valid1=128 scan_fuzz_mismatch=0
+scan_edges=true

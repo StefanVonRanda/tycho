@@ -36,3 +36,5 @@ murmur3a=true
 fnv64_empty=true
 fnv64_a=true
 fnv64_foobar=true
+hashfuzz_mismatch=0
+hashedges=true
