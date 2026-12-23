@@ -88,9 +88,59 @@ static ssize_t ty_pwrite(int fd, const void *buf, size_t n, long long off) {
 #endif
 #include "../tycho.h"
 
-typedef struct { FILE *f; char *buf; size_t cap; } IoLines;
+#define TY_RF_MISS 0
+#define TY_RF_OK   1
+#define TY_RF_DIR  2
+#define TY_RF_ERR  3
+#define TY_FS_EXISTS 4
+
+/* tycho_rt.c's env-gated memfs (TYCHO_MEMFS=1); the runtime is linked into
+ * every emitted binary, beside this shim. get: 1 hit (*out is a malloc'd
+ * copy the caller frees), 0 miss, -1 out of memory. */
+extern int tycho_memfs_enabled(void);
+extern int tycho_memfs_get(const char *path, unsigned char **out, tycho_int *len);
+extern int tycho_memfs_put(const char *path, const unsigned char *data, tycho_int len);
+extern int tycho_memfs_read_file(const char *path, unsigned char **out, tycho_int *outlen);
+extern int tycho_memfs_write_file(const char *path, const unsigned char *data, tycho_int datalen);
+extern int tycho_memfs_write_at(const char *path, tycho_int off, const unsigned char *data, tycho_int datalen);
+extern int tycho_memfs_append(const char *path, const unsigned char *data, tycho_int datalen);
+extern int tycho_memfs_read_at(const char *path, tycho_int off, tycho_int n, unsigned char **out, tycho_int *outlen);
+extern int tycho_memfs_stat_kind(const char *path);
+extern int tycho_memfs_dir_probe(const char *path);
+extern int tycho_memfs_stat_mtime(const char *path, tycho_int *mtime);
+extern int tycho_memfs_set_mtime(const char *path, tycho_int mtime);
+extern int tycho_memfs_stat_size(const char *path, tycho_int *size);
+extern int tycho_memfs_stat_info(const char *path, tycho_int follow, tycho_int *kind,
+                                 tycho_int *size, tycho_int *mtime, tycho_int *inode, tycho_int *device);
+extern int tycho_memfs_same_file(const char *a, const char *b, tycho_int *same);
+extern int tycho_memfs_make_dir(const char *path);
+extern int tycho_memfs_remove(const char *path);
+extern int tycho_memfs_rename(const char *src, const char *dst);
+extern int tycho_memfs_copy_file(const char *src, const char *dst);
+extern int tycho_memfs_symlink(const char *target, const char *linkp);
+extern int tycho_memfs_read_link(const char *path, unsigned char **out, tycho_int *outlen);
+extern int tycho_memfs_sync(const char *path);
+extern int tycho_memfs_lock(const char *path);
+
+
+typedef struct {
+    FILE *f;
+    char *buf;
+    size_t cap;
+    unsigned char *mem;
+    tycho_int mem_len;
+    tycho_int mem_pos;
+} IoLines;
 
 void *iox_open_lines(const char *path) {
+    if (tycho_memfs_enabled()) {
+        unsigned char *mem = NULL; tycho_int mem_len = 0;
+        if (tycho_memfs_read_file(path, &mem, &mem_len) != TY_RF_OK) return NULL;
+        IoLines *r = calloc(1, sizeof *r);
+        if (!r) { free(mem); return NULL; }
+        r->mem = mem; r->mem_len = mem_len; r->mem_pos = 0;
+        return r;
+    }
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;                             /* fail closed: cannot open */
     struct stat st;
@@ -98,9 +148,9 @@ void *iox_open_lines(const char *path) {
         fclose(f);
         return NULL;
     }
-    IoLines *r = malloc(sizeof *r);
+    IoLines *r = calloc(1, sizeof *r);
     if (!r) { fclose(f); return NULL; }
-    r->f = f; r->buf = NULL; r->cap = 0;
+    r->f = f;
     return r;
 }
 
@@ -112,10 +162,31 @@ void iox_read_line(void *p, tycho_int *status, const unsigned char **out, tycho_
     *status = 0; *out = NULL; *outlen = 0;
     if (!p) return;
     IoLines *r = p;
-    ssize_t n = getline(&r->buf, &r->cap, r->f);
-    if (n < 0) return;                               /* EOF or read error */
-    while (n > 0 && (r->buf[n - 1] == '\n' || r->buf[n - 1] == '\r'))
-        r->buf[--n] = '\0';
+    ssize_t n;
+    if (!r->f) {
+        if (r->mem_pos >= r->mem_len) return;
+        tycho_int start = r->mem_pos, end = start;
+        while (end < r->mem_len && r->mem[end] != '\n') end++;
+        r->mem_pos = end < r->mem_len ? end + 1 : end;
+        while (end > start && (r->mem[end - 1] == '\n' || r->mem[end - 1] == '\r')) end--;
+        n = (ssize_t)(end - start);
+        if (n > 0) {
+            char *nb = realloc(r->buf, (size_t)n + 1);
+            if (!nb) { *status = -1; return; }
+            r->buf = nb; r->cap = (size_t)n + 1;
+            memcpy(r->buf, r->mem + start, (size_t)n);
+            r->buf[n] = '\0';
+        } else if (!r->buf) {
+            r->buf = calloc(1, 1);
+            if (!r->buf) { *status = -1; return; }
+            r->cap = 1;
+        } else r->buf[0] = '\0';
+    } else {
+        n = getline(&r->buf, &r->cap, r->f);
+        if (n < 0) return;                               /* EOF or read error */
+        while (n > 0 && (r->buf[n - 1] == '\n' || r->buf[n - 1] == '\r'))
+            r->buf[--n] = '\0';
+    }
     unsigned char *copy = malloc(n > 0 ? (size_t)n : 1);
     if (!copy) { *status = -1; return; }
     if (n > 0) memcpy(copy, r->buf, (size_t)n);
@@ -127,22 +198,12 @@ void iox_close_lines(void *p) {
     IoLines *r = p;
     if (r->f) fclose(r->f);                          /* fclose exactly once */
     free(r->buf);
+    free(r->mem);
     free(r);
 }
 
-#define TY_RF_MISS 0
-#define TY_RF_OK   1
-#define TY_RF_DIR  2
-#define TY_RF_ERR  3
-#define TY_FS_EXISTS 4
 static tycho_int ty_rf_errno(const char *path);
 
-/* tycho_rt.c's env-gated memfs (TYCHO_MEMFS=1); the runtime is linked into
- * every emitted binary, beside this shim. get: 1 hit (*out is a malloc'd
- * copy the caller frees), 0 miss, -1 out of memory. */
-extern int tycho_memfs_enabled(void);
-extern int tycho_memfs_get(const char *path, unsigned char **out, tycho_int *len);
-extern int tycho_memfs_put(const char *path, const unsigned char *data, tycho_int len);
 
 /* core:io's database lock is intentionally process-lifetime: tycho-db opens
  * exactly one store per process, and the kernel releases the lock on exit. */
@@ -160,6 +221,12 @@ tycho_int iox_lock_exclusive(const char *path) {
     char *saved = malloc(n + 1);
     if (!saved) return TY_RF_ERR;
     memcpy(saved, path, n + 1);
+    if (tycho_memfs_enabled()) {
+        tycho_int st = tycho_memfs_lock(path);
+        if (st != TY_RF_OK) { free(saved); return st; }
+        ty_io_lock_path = saved;
+        return TY_RF_OK;
+    }
 #ifdef _WIN32
     HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE,
                            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
@@ -218,6 +285,10 @@ void iox_read_link(const char *path, tycho_int *status,
     *out = NULL;
     *outlen = 0;
     *status = TY_RF_ERR;
+    if (tycho_memfs_enabled()) {
+        *status = tycho_memfs_read_link(path, out, outlen);
+        return;
+    }
 #ifndef _WIN32
     struct stat st;
     errno = 0;
@@ -296,8 +367,7 @@ void iox_read_file(const char *path, tycho_int *status,
     *outlen = 0;
     *status = TY_RF_ERR;
     if (tycho_memfs_enabled()) {
-        int g = tycho_memfs_get(path, out, outlen);
-        *status = g == 1 ? TY_RF_OK : (g == 0 ? TY_RF_MISS : TY_RF_ERR);
+        *status = tycho_memfs_read_file(path, out, outlen);
         return;
     }
     errno = 0;
@@ -343,6 +413,10 @@ void iox_read_at(const char *path, tycho_int off, tycho_int n, tycho_int *status
     *outlen = 0;
     *status = TY_RF_ERR;
     if (off < 0 || n < 0) return;                    /* fail closed, before open(2) */
+    if (tycho_memfs_enabled()) {
+        *status = tycho_memfs_read_at(path, off, n, out, outlen);
+        return;
+    }
     errno = 0;
     int fd = open(path, O_RDONLY | O_BINARY);
     if (fd < 0) { *status = ty_rf_errno(path); return; }
@@ -377,6 +451,7 @@ void iox_read_at(const char *path, tycho_int off, tycho_int n, tycho_int *status
 }
 
 tycho_int iox_stat_kind(const char *path) {
+    if (tycho_memfs_enabled()) return tycho_memfs_stat_kind(path);
     struct stat st;
     errno = 0;
     if (stat(path, &st) != 0) return ty_rf_errno(path);   /* ENOENT/ENOTDIR -> MISS */
@@ -401,6 +476,7 @@ tycho_int iox_stat_kind(const char *path) {
 tycho_int iox_dir_probe(const char *path) {
     tycho_int k = iox_stat_kind(path);
     if (k != TY_RF_DIR) return k;
+    if (tycho_memfs_enabled()) return k;
     errno = 0;
     DIR *d = opendir(path);
     if (!d) return TY_RF_ERR;
@@ -441,8 +517,9 @@ tycho_int iox_dir_probe(const char *path) {
  * whole seconds, and a second out-param nothing can consume is precision spent
  * on no one. A caller that needs nanoseconds adds a second `inout` here. */
 tycho_int iox_stat_mtime(const char *path, tycho_int *mtime) {
-    struct stat st;
     *mtime = 0;
+    if (tycho_memfs_enabled()) return tycho_memfs_stat_mtime(path, mtime);
+    struct stat st;
     errno = 0;
     if (stat(path, &st) != 0) return ty_rf_errno(path);   /* ENOENT/ENOTDIR -> MISS */
     *mtime = (tycho_int)st.st_mtime;
@@ -472,6 +549,7 @@ tycho_int iox_stat_mtime(const char *path, tycho_int *mtime) {
  * directory has a modification time, it is the one iox_stat_mtime handed out, and
  * an extractor restoring a tree must be able to give it back. */
 tycho_int iox_set_mtime(const char *path, tycho_int mtime) {
+    if (tycho_memfs_enabled()) return tycho_memfs_set_mtime(path, mtime);
     errno = 0;
 #ifdef _WIN32
     struct stat st;
@@ -503,8 +581,9 @@ tycho_int iox_set_mtime(const char *path, tycho_int mtime) {
 }
 
 tycho_int iox_stat_size(const char *path, tycho_int *size) {
-    struct stat st;
     *size = 0;
+    if (tycho_memfs_enabled()) return tycho_memfs_stat_size(path, size);
+    struct stat st;
     errno = 0;
     if (stat(path, &st) != 0) return ty_rf_errno(path);   /* ENOENT/ENOTDIR -> MISS */
     if (S_ISDIR(st.st_mode)) return TY_RF_DIR;
@@ -560,9 +639,11 @@ static tycho_int ty_win_attrs_handle(const char *path, HANDLE *out);
 tycho_int iox_stat_info(const char *path, tycho_int follow,
                         tycho_int *kind, tycho_int *size, tycho_int *mtime,
                         tycho_int *inode, tycho_int *device) {
-    struct stat st;
     *kind = TY_KIND_FILE;
     *size = 0; *mtime = 0; *inode = 0; *device = 0;
+    if (tycho_memfs_enabled())
+        return tycho_memfs_stat_info(path, follow, kind, size, mtime, inode, device);
+    struct stat st;
     errno = 0;
 #ifdef _WIN32
     if (stat(path, &st) != 0) return ty_rf_errno(path);
@@ -630,6 +711,7 @@ static tycho_int ty_win_attrs_handle(const char *path, HANDLE *out) {
  * true for two names of one inode and false for two independent copies. */
 tycho_int iox_same_file(const char *a, const char *b, tycho_int *same) {
     *same = 0;
+    if (tycho_memfs_enabled()) return tycho_memfs_same_file(a, b, same);
 #ifdef _WIN32
     HANDLE ha = INVALID_HANDLE_VALUE, hb = INVALID_HANDLE_VALUE;
     tycho_int sa = ty_win_attrs_handle(a, &ha);
@@ -662,6 +744,7 @@ tycho_int iox_same_file(const char *a, const char *b, tycho_int *same) {
 #define TY_FS_EXISTS 4
 
 tycho_int iox_make_dir(const char *path) {
+    if (tycho_memfs_enabled()) return tycho_memfs_make_dir(path);
     errno = 0;
     if (mkdir(path, 0777) == 0) return TY_RF_OK;
     if (errno == EEXIST)                                  /* who is in the way? */
@@ -670,6 +753,7 @@ tycho_int iox_make_dir(const char *path) {
 }
 
 tycho_int iox_remove(const char *path) {
+    if (tycho_memfs_enabled()) return tycho_memfs_remove(path);
     errno = 0;
 #ifdef _WIN32
     /* Windows remove() is unlink()-only: a directory needs _rmdir. stat once
@@ -708,6 +792,10 @@ void iox_write_at(const char *path, tycho_int off,
                   const unsigned char *data, tycho_int datalen, tycho_int *status) {
     *status = TY_RF_ERR;
     if (off < 0 || datalen < 0) return;            /* fail closed, before open(2) */
+    if (tycho_memfs_enabled()) {
+        *status = tycho_memfs_write_at(path, off, data, datalen);
+        return;
+    }
     errno = 0;
     int fd = open(path, O_RDWR | O_CREAT | O_BINARY, 0644);   /* create if absent, like write_bytes */
     if (fd < 0) { *status = ty_rf_errno(path); return; }
@@ -725,7 +813,7 @@ void iox_write_bytes(const char *path, const unsigned char *data,
                      tycho_int datalen, tycho_int *status) {
     *status = TY_RF_ERR;
     if (tycho_memfs_enabled()) {
-        *status = tycho_memfs_put(path, data, datalen) ? TY_RF_OK : TY_RF_ERR;
+        *status = tycho_memfs_write_file(path, data, datalen);
         return;
     }
     errno = 0;
@@ -746,6 +834,10 @@ void iox_write_bytes(const char *path, const unsigned char *data,
 /* A symbolic link at linkp naming target (a file or a directory). */
 void iox_symlink(const char *target, const char *linkp, tycho_int *status) {
     *status = TY_RF_ERR;
+    if (tycho_memfs_enabled()) {
+        *status = tycho_memfs_symlink(target, linkp);
+        return;
+    }
     errno = 0;
 #ifdef _WIN32
     DWORD a = GetFileAttributesA(target);
@@ -762,6 +854,10 @@ void iox_symlink(const char *target, const char *linkp, tycho_int *status) {
 
 void iox_rename(const char *src, const char *dst, tycho_int *status) {
     *status = TY_RF_ERR;
+    if (tycho_memfs_enabled()) {
+        *status = tycho_memfs_rename(src, dst);
+        return;
+    }
     errno = 0;
 #ifdef _WIN32
     /* ReplaceFile preserves the replaced file's security descriptor (including
@@ -814,6 +910,10 @@ void iox_rename(const char *src, const char *dst, tycho_int *status) {
  * destination truncated by a candidate that was never there. */
 void iox_copy_file(const char *src, const char *dst, tycho_int *status) {
     *status = TY_RF_ERR;
+    if (tycho_memfs_enabled()) {
+        *status = tycho_memfs_copy_file(src, dst);
+        return;
+    }
     errno = 0;
     FILE *in = fopen(src, "rb");
     if (!in) { *status = ty_rf_errno(src); return; }       /* dst untouched */
@@ -850,6 +950,10 @@ void iox_append_str(const char *path, const char *data, tycho_int n,
                     tycho_int *status) {
     *status = TY_RF_ERR;
     if (n < 0) return;                                     /* fail closed */
+    if (tycho_memfs_enabled()) {
+        *status = tycho_memfs_append(path, (const unsigned char *)data, n);
+        return;
+    }
     errno = 0;
     FILE *f = fopen(path, "ab");
     if (!f) { *status = ty_rf_errno(path); return; }
@@ -896,6 +1000,7 @@ void iox_append_str(const char *path, const char *data, tycho_int n,
  * is never a silent TY_RF_OK: claiming a flush that did not happen would rebuild
  * the false durability claim this call exists to remove, one layer lower. */
 tycho_int iox_sync(const char *path) {
+    if (tycho_memfs_enabled()) return tycho_memfs_sync(path);
     errno = 0;
 #ifdef _WIN32
     /* No Windows API flushes a DIRECTORY ENTRY: FlushFileBuffers (which _commit
@@ -940,10 +1045,40 @@ tycho_int iox_sync(const char *path) {
 #endif
 }
 
-typedef struct { int fd; int writable; tycho_int size; } IoFile;
+typedef struct {
+    int fd;
+    int writable;
+    tycho_int size;
+    int memfs;
+    char *path;
+    tycho_int pos;
+} IoFile;
+
+static char *iox_memfs_path_copy(const char *path) {
+    size_t n = strlen(path) + 1;
+    char *r = malloc(n);
+    if (r) memcpy(r, path, n);
+    return r;
+}
 
 void *iox_file_open_read(const char *path, tycho_int *status) {
     *status = TY_RF_ERR;
+    if (tycho_memfs_enabled()) {
+        tycho_int k = tycho_memfs_stat_kind(path);
+        if (k == TY_RF_DIR) { *status = TY_RF_DIR; return NULL; }
+        if (k != TY_RF_OK) { *status = k; return NULL; }
+        tycho_int sz = 0;
+        if (tycho_memfs_stat_size(path, &sz) != TY_RF_OK) { *status = TY_RF_ERR; return NULL; }
+        IoFile *f = calloc(1, sizeof *f);
+        if (!f) return NULL;
+        f->fd = -1;
+        f->memfs = 1;
+        f->size = sz;
+        f->path = iox_memfs_path_copy(path);
+        if (!f->path) { free(f); return NULL; }
+        *status = TY_RF_OK;
+        return f;
+    }
     errno = 0;
     int flags = O_RDONLY | O_BINARY;
 #ifdef O_CLOEXEC
@@ -955,7 +1090,7 @@ void *iox_file_open_read(const char *path, tycho_int *status) {
     if (fstat(fd, &st) != 0) { *status = ty_rf_errno(path); close(fd); return NULL; }
     if (S_ISDIR(st.st_mode)) { *status = TY_RF_DIR; close(fd); return NULL; }
     if (!S_ISREG(st.st_mode)) { close(fd); return NULL; }
-    IoFile *f = malloc(sizeof *f);
+    IoFile *f = calloc(1, sizeof *f);
     if (!f) { close(fd); return NULL; }
     f->fd = fd;
     f->writable = 0;
@@ -966,6 +1101,23 @@ void *iox_file_open_read(const char *path, tycho_int *status) {
 
 void *iox_file_open_write(const char *path, tycho_int rw, tycho_int *status) {
     *status = TY_RF_ERR;
+    if (tycho_memfs_enabled()) {
+        tycho_int st = rw ? tycho_memfs_lock(path) : tycho_memfs_write_file(path, NULL, 0);
+        if (st == TY_RF_DIR) { *status = TY_RF_DIR; return NULL; }
+        if (st != TY_RF_OK) { *status = st; return NULL; }
+        tycho_int sz = 0;
+        if (tycho_memfs_stat_size(path, &sz) != TY_RF_OK) { *status = TY_RF_ERR; return NULL; }
+        IoFile *f = calloc(1, sizeof *f);
+        if (!f) return NULL;
+        f->fd = -1;
+        f->writable = 1;
+        f->memfs = 1;
+        f->size = sz;
+        f->path = iox_memfs_path_copy(path);
+        if (!f->path) { free(f); return NULL; }
+        *status = TY_RF_OK;
+        return f;
+    }
     errno = 0;
     int flags = (rw ? O_RDWR : (O_WRONLY | O_TRUNC)) | O_CREAT | O_BINARY;
 #ifdef O_CLOEXEC
@@ -976,7 +1128,7 @@ void *iox_file_open_write(const char *path, tycho_int rw, tycho_int *status) {
     struct stat st;
     if (fstat(fd, &st) != 0) { *status = ty_rf_errno(path); close(fd); return NULL; }
     if (S_ISDIR(st.st_mode)) { *status = TY_RF_DIR; close(fd); return NULL; }
-    IoFile *f = malloc(sizeof *f);
+    IoFile *f = calloc(1, sizeof *f);
     if (!f) { close(fd); return NULL; }
     f->fd = fd;
     f->writable = 1;
@@ -986,7 +1138,13 @@ void *iox_file_open_write(const char *path, tycho_int rw, tycho_int *status) {
 }
 
 static tycho_int iox_file_cur_size(IoFile *f) {
-    if (!f || f->fd < 0) return -1;
+    if (!f) return -1;
+    if (f->memfs) {
+        tycho_int sz = 0;
+        if (tycho_memfs_stat_size(f->path, &sz) == TY_RF_OK) f->size = sz;
+        return f->size;
+    }
+    if (f->fd < 0) return -1;
     if (f->writable) {
         struct stat st;
         if (fstat(f->fd, &st) == 0) f->size = (tycho_int)st.st_size;
@@ -1006,6 +1164,10 @@ void iox_file_read_at(void *p, tycho_int off, tycho_int n, tycho_int *status,
     *status = TY_RF_ERR;
     if (!p || off < 0 || n < 0) return;
     IoFile *f = (IoFile *)p;
+    if (f->memfs) {
+        *status = tycho_memfs_read_at(f->path, off, n, out, outlen);
+        return;
+    }
     if (f->fd < 0) return;
     tycho_int sz = iox_file_cur_size(f);
     if (off >= sz || n == 0) { *status = TY_RF_OK; return; }
@@ -1034,6 +1196,15 @@ tycho_int iox_file_read_at_ptr(void *p, tycho_int off, void *dst, tycho_int dst_
     *status = TY_RF_ERR;
     if (!p || !dst || off < 0 || dst_off < 0 || n < 0) return 0;
     IoFile *f = (IoFile *)p;
+    if (f->memfs) {
+        unsigned char *buf = NULL; tycho_int got = 0;
+        int st = tycho_memfs_read_at(f->path, off, n, &buf, &got);
+        *status = st;
+        if (st != TY_RF_OK) return 0;
+        if (got > 0) memcpy((unsigned char *)dst + (size_t)dst_off, buf, (size_t)got);
+        free(buf);
+        return got;
+    }
     if (f->fd < 0) return 0;
     tycho_int sz = iox_file_cur_size(f);
     if (off >= sz || n == 0) { *status = TY_RF_OK; return 0; }
@@ -1058,6 +1229,17 @@ tycho_int iox_file_write(void *p, const unsigned char *data, tycho_int n, tycho_
     *status = TY_RF_ERR;
     if (!p || n < 0) return 0;
     IoFile *f = (IoFile *)p;
+    if (f->memfs) {
+        if (!f->writable) return 0;
+        if (n == 0) { *status = TY_RF_OK; return 0; }
+        if (!data) return 0;
+        int st = tycho_memfs_write_at(f->path, f->pos, data, n);
+        if (st != TY_RF_OK) { *status = st; return 0; }
+        f->pos += n;
+        if (f->pos > f->size) f->size = f->pos;
+        *status = TY_RF_OK;
+        return n;
+    }
     if (f->fd < 0 || !f->writable) return 0;
     if (n == 0) { *status = TY_RF_OK; return 0; }
     if (!data) return 0;
@@ -1080,6 +1262,16 @@ tycho_int iox_file_write_at(void *p, tycho_int off, const unsigned char *data, t
     *status = TY_RF_ERR;
     if (!p || off < 0 || n < 0) return 0;
     IoFile *f = (IoFile *)p;
+    if (f->memfs) {
+        if (!f->writable) return 0;
+        if (n == 0) { *status = TY_RF_OK; return 0; }
+        if (!data) return 0;
+        int st = tycho_memfs_write_at(f->path, off, data, n);
+        if (st != TY_RF_OK) { *status = st; return 0; }
+        if (off + n > f->size) f->size = off + n;
+        *status = TY_RF_OK;
+        return n;
+    }
     if (f->fd < 0 || !f->writable) return 0;
     if (n == 0) { *status = TY_RF_OK; return 0; }
     if (!data) return 0;
@@ -1113,6 +1305,10 @@ void iox_file_flush(void *p, tycho_int *status) {
     *status = TY_RF_ERR;
     if (!p) return;
     IoFile *f = (IoFile *)p;
+    if (f->memfs) {
+        *status = tycho_memfs_sync(f->path) == TY_RF_OK ? TY_RF_OK : TY_RF_ERR;
+        return;
+    }
     if (f->fd < 0) return;
 #ifdef _WIN32
     if (_commit(f->fd) != 0) return;
@@ -1131,6 +1327,7 @@ void iox_file_close(void *p) {
         close(f->fd);
         f->fd = -1;
     }
+    free(f->path);
     free(f);
 }
 
@@ -1147,6 +1344,7 @@ tycho_int iox_file_read_at_u8(void *p, tycho_int off, uint8_t *dst, tycho_int ds
 typedef struct {
     unsigned char *data;
     tycho_int size;
+    int owns_heap;
 #ifdef _WIN32
     HANDLE fh;
     HANDLE mh;
@@ -1155,6 +1353,21 @@ typedef struct {
 
 void *iox_mmap_open(const char *path, tycho_int *status) {
     *status = TY_RF_ERR;
+    if (tycho_memfs_enabled()) {
+        unsigned char *buf = NULL; tycho_int n = 0;
+        int st = tycho_memfs_read_file(path, &buf, &n);
+        if (st == TY_RF_MISS) { *status = TY_RF_MISS; return NULL; }
+        if (st == TY_RF_DIR) { *status = TY_RF_DIR; return NULL; }
+        if (st != TY_RF_OK) return NULL;
+        IoMmap *m = calloc(1, sizeof *m);
+        if (!m) { free(buf); return NULL; }
+        m->owns_heap = 1;
+        m->size = n;
+        if (n > 0) m->data = buf;
+        else free(buf);
+        *status = TY_RF_OK;
+        return m;
+    }
     errno = 0;
 #ifdef _WIN32
     struct stat st;
@@ -1239,6 +1452,13 @@ void iox_mmap_read_at(void *p, tycho_int off, tycho_int n, tycho_int *status,
 void iox_mmap_close(void *p) {
     if (!p) return;
     IoMmap *m = (IoMmap *)p;
+    if (m->owns_heap) {
+        free(m->data);
+        m->data = NULL;
+        m->size = -1;
+        free(m);
+        return;
+    }
 #ifdef _WIN32
     if (m->data) { UnmapViewOfFile(m->data); m->data = NULL; }
     if (m->mh) { CloseHandle(m->mh); m->mh = NULL; }

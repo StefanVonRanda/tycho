@@ -768,11 +768,11 @@ fi
 
 # Runtime memfs substitution (blood step 3b): TYCHO_MEMFS=1 swaps the C
 # runtime's whole-file read/write -- the read_file/write_file builtins AND
-# core:io's shim path -- to one in-memory table, proved by the cross-layer
+# core:io's shim path -- to the in-memory filesystem, proved by the cross-layer
 # roundtrips below on a single path. The env-unset twin in its own fresh cwd
 # proves the gate: same writes, a real file on disk, clock unfixed. Native
-# lane, no ASan (the 3a precedent). NOT covered under the gate: append,
-# stat/list, remove, make_dir, read_at and the rest still hit the real fs.
+# lane, no ASan (the 3a precedent). Full core:io coverage lives in
+# tests/memfs_full.sh (dirs, list, stat, rename, remove, handles, mmap, threads).
 MF="$TMP/memfs"; rm -rf "$MF"; mkdir -p "$MF/stub-cwd" "$MF/twin-cwd"
 cat > "$MF/fixture.ty" <<'EOF'
 package main
