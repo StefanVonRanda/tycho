@@ -2124,9 +2124,20 @@ tycho_int tycho_str_find(const char *s, const char *sub) {
     const char *sd = tycho_str_data(s), *pd = tycho_str_data(sub);
     tycho_int ls = tycho_str_len(s), lsub = tycho_str_len(sub);
     if (lsub == 0) return 0;
-    for (tycho_int i = 0; i + lsub <= ls; i++)
-        if (memcmp(sd + i, pd, (size_t)lsub) == 0) return i;
-    return -1;
+    if (lsub > ls) return -1;
+    unsigned char first = (unsigned char)pd[0];
+    if (lsub == 1) {
+        const char *p = (const char *)memchr(sd, first, (size_t)ls);
+        return p ? (tycho_int)(p - sd) : -1;
+    }
+    tycho_int last = ls - lsub, i = 0;
+    for (;;) {
+        const char *p = (const char *)memchr(sd + i, first, (size_t)(last - i + 1));
+        if (!p) return -1;
+        tycho_int at = (tycho_int)(p - sd);
+        if (memcmp(sd + at + 1, pd + 1, (size_t)(lsub - 1)) == 0) return at;
+        i = at + 1;
+    }
 }
 
 char *tycho_input(Arena *a) {
@@ -2640,7 +2651,7 @@ void tycho_unpack(void *out, const int *w, int nw, tycho_int size,
         tycho_die(m);
     }
     tycho_pk_check(w, nw, size);
-    memcpy(out, b, (size_t)size);
+    memcpy(out, tycho_str_data(b), (size_t)size);
     if (!tycho_pk_is_le()) tycho_pk_swap((unsigned char *)out, w, nw);
 }
 
@@ -2679,7 +2690,7 @@ void *tycho_unpack_arr(Arena *a, const char *b, const int *w, int nw, tycho_int 
     void *r = 0;
     if (nb > 0) {
         r = arena_alloc(a, (size_t)nb);
-        memcpy(r, b, (size_t)nb);
+        memcpy(r, tycho_str_data(b), (size_t)nb);
         if (!tycho_pk_is_le()) {
             for (tycho_int i = 0; i < n; i++)
                 tycho_pk_swap((unsigned char *)r + i * size, w, nw);

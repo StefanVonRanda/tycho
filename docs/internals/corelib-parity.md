@@ -5,7 +5,7 @@ Tycho's value semantics and implicit arenas. Not line-for-line, not
 API-for-API. Odin's `vendor/` tree is a separate ecosystem and out of scope.
 
 Reference: Odin `dev-2026-11a` (`core` is 40 packages, 1,433 files, ~609k
-lines). The Tycho corelib is 89 packages, ~26.5k lines, about 1,300 locked
+lines). The Tycho corelib is 91 packages, ~26.7k lines, about 1,300 locked
 public functions (`surface.lock`).
 
 Every row is **covered** or an explicit **non-goal**; there are no open partials.
@@ -48,7 +48,7 @@ Status values:
 | `reflect` | non-goal | compile-time `typeof`, generics, `size_of$`; no runtime type metadata | keep runtime reflection out unless metadata is added deliberately |
 | `relative` | non-goal | no references by decision | none |
 | `rexcode` | non-goal | Odin's RISC-V toolchain, not a library capability | none |
-| `simd` | non-goal | language `vector[N]T` arithmetic is the SIMD surface; architecture intrinsics are codegen, not a library package | none |
+| `simd` | covered | portable byte scanning: `find_byte`/`count_byte`/`equals_bytes`/`find_seq` and `bytes` wrappers (`find_byte_bytes`, `count_byte_bytes`, `equals_raw`, `find_seq_bytes`), SWAR word scan with scalar tail, no FFI or arch intrinsics | none |
 | `slice` | non-goal | `[T]` is the slice; no separate heap-slice type | none |
 | `sort` | covered | `sort` with generic ordering | none |
 | `strconv` | covered | decimal/base 2..36 parse and format, fixed float, widths via `fmt`, `format_g17`, builtin `str` | none |

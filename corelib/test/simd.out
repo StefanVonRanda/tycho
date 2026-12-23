@@ -1,0 +1,26 @@
+ok optional start
+ok empty find
+ok empty count
+ok empty equals
+ok empty seq
+ok needle range
+ok nul interior
+ok non-ascii
+ok from clamp
+ok bytes wrappers
+ok tail match
+ok chunk edge -9
+ok chunk edge -8
+ok chunk edge -7
+ok chunk edge -1
+ok chunk edge 0
+ok chunk edge 1
+ok chunk edge 7
+ok chunk edge 8
+ok chunk edge 9
+ok swar patterns
+ok repeated prefix seq
+ok builtin find edges
+ok long match end
+ok builtin find long
+prop checks=1879 mismatches=0

@@ -1,0 +1,228 @@
+package main
+import "core:simd"
+import "core:strings"
+
+fn check(name: string, ok: bool):
+    if ok:
+        println("ok " + name)
+    else:
+        println("FAIL " + name)
+
+fn ref_find_byte(data: string, needle: int, from: int) -> int:
+    if needle < 0 or needle > 255:
+        return -1
+    n := len(data)
+    if from < 0:
+        from = 0
+    if from >= n:
+        return -1
+    for i := from; i < n; i += 1:
+        if data[i] == needle:
+            return i
+    return -1
+
+fn ref_count_byte(data: string, needle: int, from: int) -> int:
+    if needle < 0 or needle > 255:
+        return 0
+    n := len(data)
+    if from < 0:
+        from = 0
+    if from >= n:
+        return 0
+    c := 0
+    for i := from; i < n; i += 1:
+        if data[i] == needle:
+            c += 1
+    return c
+
+fn ref_equals(a: string, b: string) -> bool:
+    if len(a) != len(b):
+        return false
+    for i := 0; i < len(a); i += 1:
+        if a[i] != b[i]:
+            return false
+    return true
+
+fn ref_find_seq(data: string, needle: string, from: int) -> int:
+    n := len(data)
+    m := len(needle)
+    if from < 0:
+        from = 0
+    if m == 0:
+        if from > n:
+            return -1
+        return from
+    if from >= n or m > n - from:
+        return -1
+    i := from
+    for i + m <= n:
+        ok := true
+        j := 0
+        for j < m and ok:
+            if data[i + j] != needle[j]:
+                ok = false
+            else:
+                j += 1
+        if ok:
+            return i
+        i += 1
+    return -1
+
+fn gen(seed: int, n: int) -> string:
+    xs := []int
+    x := seed
+    for i := 0; i < n; i += 1:
+        x = (x * 1103515245 + 12345) % 2147483648
+        push(xs, (x / 65536) % 256)
+    return to_str(to_bytes(xs))
+
+fn mk(cs: [int]) -> string:
+    return to_str(to_bytes(cs))
+
+fn main():
+    mism := 0
+    checks := 0
+
+    z := mk([65, 0, 66, 0, 67])
+    check("optional start", simd.find_byte(z, 66) == 2 and simd.count_byte(z, 0) == 2 and
+          simd.find_seq(z, mk([66, 0])) == 2 and simd.find_seq(z, "") == 0 and
+          simd.find_byte_bytes(to_bytes(z), 67) == 4 and simd.count_byte_bytes(to_bytes(z), 0) == 2 and
+          simd.find_seq_bytes(to_bytes(z), to_bytes(mk([66, 0]))) == 2)
+    check("empty find", simd.find_byte("", 65, 0) == -1 and simd.find_byte("", 0, 0) == -1)
+    check("empty count", simd.count_byte("", 0, 0) == 0)
+    check("empty equals", simd.equals_bytes("", "") and not simd.equals_bytes("", "a"))
+    check("empty seq", simd.find_seq("", "", 0) == 0 and simd.find_seq("", "", 5) == -1 and
+          simd.find_seq("", "a", 0) == -1 and simd.find_seq("abc", "", 1) == 1 and
+          simd.find_seq("abc", "", 4) == -1 and simd.find_seq("abc", "", -2) == 0)
+    check("needle range", simd.find_byte(z, -1, 0) == -1 and simd.find_byte(z, 256, 0) == -1 and
+          simd.count_byte(z, -1, 0) == 0 and simd.count_byte(z, 256, 0) == 0)
+    check("nul interior", simd.find_byte(z, 0, 0) == 1 and simd.count_byte(z, 0, 0) == 2 and
+          simd.find_byte(z, 0, 2) == 3 and simd.find_byte(z, 67, 0) == 4 and
+          simd.find_seq(z, mk([66, 0]), 0) == 2 and simd.find_seq(z, mk([0, 67]), 0) == 3 and
+          simd.find_seq(z, mk([65, 0, 66]), 1) == -1 and
+          not simd.equals_bytes(z, mk([65, 0, 66, 0, 68])) and
+          simd.equals_bytes(z, mk([65, 0, 66, 0, 67])))
+    hi := mk([255, 128, 127, 0, 200, 255])
+    check("non-ascii", simd.find_byte(hi, 255, 0) == 0 and simd.find_byte(hi, 255, 1) == 5 and
+          simd.find_byte(hi, 128, 0) == 1 and simd.count_byte(hi, 255, 0) == 2 and
+          simd.find_seq(hi, mk([127, 0, 200]), 0) == 2 and
+          simd.find_seq(hi, mk([0, 200, 255]), 0) == 3)
+    check("from clamp", simd.find_byte(hi, 255, -5) == 0 and simd.find_byte(hi, 255, 6) == -1 and
+          simd.count_byte(hi, 255, -5) == 2 and simd.count_byte(hi, 255, 6) == 0 and
+          simd.find_seq(hi, mk([255]), 2) == 5 and simd.find_seq(hi, mk([255]), -3) == 0)
+
+    bz := to_bytes(z)
+    check("bytes wrappers", simd.find_byte_bytes(bz, 0, 2) == 3 and
+          simd.count_byte_bytes(bz, 0, 0) == 2 and
+          simd.equals_raw(bz, to_bytes(mk([65, 0, 66, 0, 67]))) and
+          not simd.equals_raw(bz, to_bytes(mk([65, 0, 66, 0, 68]))) and
+          simd.find_seq_bytes(bz, to_bytes(mk([66, 0])), 0) == 2)
+
+    # Every short length, including the <8 tail and 8/9 boundaries.
+    for n := 0; n <= 40; n += 1:
+        s := gen(1000 + n, n)
+        for needle in [0, 1, 65, 128, 255]:
+            for fr in [-1, 0, n / 2, n - 1, n]:
+                checks += 1
+                if simd.find_byte(s, needle, fr) != ref_find_byte(s, needle, fr):
+                    mism += 1
+                if simd.count_byte(s, needle, fr) != ref_count_byte(s, needle, fr):
+                    mism += 1
+    test := strings.repeat("x", 40) + "q" + strings.repeat("y", 40)
+    check("tail match", simd.find_byte(test, 113, 0) == 40 and simd.count_byte(test, 120, 0) == 40)
+
+    # Chunk boundary (4096) and property parity over pseudo-random strings.
+    for delta in [-9, -8, -7, -1, 0, 1, 7, 8, 9]:
+        s := strings.repeat("a", 4096 + delta)
+        s = s + "z"
+        check("chunk edge " + str(delta), simd.find_byte(s, 122, 0) == len(s) - 1 and
+              simd.find_byte(s, 121, 0) == -1 and
+              simd.count_byte(s, 97, 0) == len(s) - 1 and
+              simd.find_seq(s, "az", 0) == len(s) - 2)
+    for ci := 0; ci < 9; ci += 1:
+        n := [0, 1, 7, 8, 17, 255, 4095, 4096, 4097][ci]
+        s := gen(77 + ci, n)
+        for needle in [0, 1, 65, 128, 255]:
+            for fr in [-2, 0, 1, n / 3, n - 2, n - 1, n, n + 2]:
+                checks += 1
+                if simd.find_byte(s, needle, fr) != ref_find_byte(s, needle, fr):
+                    mism += 1
+                if simd.count_byte(s, needle, fr) != ref_count_byte(s, needle, fr):
+                    mism += 1
+        checks += 1
+        if simd.equals_bytes(s, s) != ref_equals(s, s) or simd.equals_bytes(s, s + "x") != ref_equals(s, s + "x"):
+            mism += 1
+        checks += 1
+        if simd.equals_bytes(s, gen(77 + ci, n)) != true:
+            mism += 1
+
+    mixed := mk([0, 1, 0, 2, 1, 0, 128, 127, 255, 254, 0, 0, 255, 128, 1, 0, 0, 1, 1, 0, 127, 128, 0, 255, 1, 1, 1, 1, 0, 0, 2, 3])
+    before := mism
+    for nd in [0, 1, 2, 3, 127, 128, 254, 255]:
+        for fr in [0, 1, 8, 16, 24, 31, 32]:
+            checks += 1
+            if simd.find_byte(mixed, nd, fr) != ref_find_byte(mixed, nd, fr):
+                mism += 1
+            if simd.count_byte(mixed, nd, fr) != ref_count_byte(mixed, nd, fr):
+                mism += 1
+    check("swar patterns", mism == before and
+          simd.find_seq(mixed, mk([0, 255, 1]), 0) == ref_find_seq(mixed, mk([0, 255, 1]), 0) and
+          simd.find_seq(mixed, mk([1, 1, 1]), 0) == ref_find_seq(mixed, mk([1, 1, 1]), 0))
+
+    # Property parity for find_seq, including repeated prefixes and needles
+    # longer than the data.
+    refs := [93, 94, 95, 96, 97, 98, 99]
+    for seed in refs:
+        s := gen(seed, 600 + seed)
+        need := []string
+        push(need, "")
+        push(need, "a")
+        push(need, "aa")
+        push(need, substr(s, 0, 3))
+        push(need, substr(s, len(s) - 3, len(s)))
+        push(need, substr(s, len(s) / 2, len(s) / 2 + 5))
+        push(need, s + "tail")
+        push(need, "abcabcabd")
+        for nd in need:
+            for fr in [-1, 0, 1, len(s) / 2, len(s) - 1, len(s), len(s) + 1]:
+                checks += 1
+                if simd.find_seq(s, nd, fr) != ref_find_seq(s, nd, fr):
+                    mism += 1
+    rep := strings.repeat("abc", 300) + "abd"
+    check("repeated prefix seq", simd.find_seq(rep, "abd", 0) == len(rep) - 3 and
+          simd.find_seq(rep, "abcabd", 0) == len(rep) - 6 and
+          simd.find_seq(rep, "abcabcabd", 0) == len(rep) - 9 and
+          simd.find_seq(rep, "abca", 1) == 3)
+    check("builtin find edges", find("hello", "ll") == 2 and find("hello", "") == 0 and
+          find("hello", "z") == -1 and find("", "") == 0 and find("", "x") == -1 and
+          find(z, mk([66, 0])) == 2 and find(z, mk([0, 67])) == 3 and
+          find(rep, "abcabcabd") == len(rep) - 9 and find(rep, "zz") == -1)
+    for ci := 0; ci < 4; ci += 1:
+        s := gen(310 + ci, 900 + ci * 700)
+        probe := []string
+        push(probe, "")
+        push(probe, "a")
+        push(probe, substr(s, 0, 2))
+        push(probe, substr(s, len(s) - 2, len(s)))
+        push(probe, substr(s, len(s) / 2, len(s) / 2 + 3))
+        push(probe, s)
+        push(probe, s + "x")
+        for nd in probe:
+            checks += 1
+            if find(s, nd) != ref_find_seq(s, nd, 0):
+                mism += 1
+
+    long := strings.repeat("ab", 50000)
+    big := long + "Z"
+    check("long match end", simd.find_byte(big, 90, 0) == 100000 and
+          simd.find_byte(big, 81, 0) == -1 and
+          simd.count_byte(big, 97, 0) == 50000 and
+          simd.count_byte(big, 90, 0) == 1 and
+          simd.find_seq(big, "bZ", 0) == 99999 and
+          simd.find_seq(big, "Z", 0) == 100000 and
+          simd.find_seq(long, "Z", 0) == -1 and
+          simd.equals_bytes(long, strings.repeat("ab", 50000)) and
+          not simd.equals_bytes(long, strings.repeat("ab", 49999) + "ac"))
+    check("builtin find long", find(big, "bZ") == 99999 and find(big, "Z") == 100000 and
+          find(long, "Z") == -1 and find(strings.repeat("a", 5000) + "b", "ab") == 4999)
+    println("prop checks=" + str(checks) + " mismatches=" + str(mism))
