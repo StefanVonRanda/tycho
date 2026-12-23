@@ -28,7 +28,7 @@ fn _collect1(cs: inout C, u: ast.Unit):
             push(cs.gs, ast.StructD(p + sd.name, sd.typarams, sd.fields, sd.line, sd.packed, sd.aln))
             push(cs.gsf, cs.cf)
         else:
-            push(cs.sds, SD(p + sd.name, [], [], [], sd.packed, sd.aln))
+            push(cs.sds, SD(p + sd.name, [], [], [], [], sd.packed, sd.aln))
     for ed in u.enums:
         if len(ed.typarams) > 0:
             push(cs.ge, ast.EnumD(p + ed.name, ed.typarams, ed.variants, ed.line))
@@ -100,9 +100,11 @@ fn _collect2(cs: inout C, u: ast.Unit):
             if len(ft) == 0:
                 ft = _ty(&cs, f.ty)
             fc := _capof(&cs, f.ty)
+            fln := _fixlen_of(&cs, f.ty)
             push(cs.sds[si].fnames, f.name)
             push(cs.sds[si].ftypes, ft)
             push(cs.sds[si].fcaps, fc)
+            push(cs.sds[si].flens, fln)
     for i := 0; i < len(u.enums); i += 1:
         if len(u.enums[i].typarams) > 0:
             continue

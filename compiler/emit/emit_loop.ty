@@ -465,7 +465,7 @@ fn _while_bounds(cs: inout C, ctr: ast.Stmt, w: ast.Stmt) -> (string, string, in
                     _: pass
             if len(arr) == 0 or len(b) < 2:
                 return ("", "", 0)
-            if _uns_b(b[0:len(b) - 1], iv, arr):
+            if _uns_bkey(b[0:len(b) - 1], iv, arr):
                 return ("", "", 0)
             return (iv, arr, mg)
         _: return ("", "", 0)

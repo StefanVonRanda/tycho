@@ -33,6 +33,7 @@ struct SD:
     fnames: [string]
     ftypes: [string]
     fcaps: [int]                       # a `bounded[N]T` field's N, else 0
+    flens: [int]                       # a fixed `[N]T` field's N, else 0
     packed: bool                       # `packed struct`: emitted with the C attribute
     aln: int                           # `align(N) struct`: 0 = unstated, else the N
 
@@ -252,6 +253,8 @@ struct C:
     el_bn: [string]                    # symbolic count bounds: bn <= len(ba) / bs
     el_bs: [int]
     el_ba: [string]
+    el_nz: [string]                    # scalar int vars proven != 0 in scope
+    el_nm1: [string]                   # scalar int vars proven != -1 in scope
     has_core_debug: bool
 
 struct _FactMark:
@@ -260,9 +263,11 @@ struct _FactMark:
     m_v: int
     m_s: int
     m_b: int
+    m_nz: int
+    m_nm1: int
 
 fn _new() -> C:
-    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, false, []ClintSite, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string, []string, []string, []int, []int, []string, []int, []string, false)
+    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, false, []ClintSite, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string, []string, []string, []int, []int, []string, []int, []string, []string, []string, false)
 
 fn _bad(msg: string):
     die("tychoc: " + msg)
@@ -483,6 +488,21 @@ fn _cap_of_target(cs: inout C, e: ast.Expr) -> int:
             return 0
         ast.Name(l, n):
             return _vcap(&cs, n)
+        _: return 0
+    return 0
+
+fn _fixlen_of(cs: inout C, t: ast.Ty) -> int:
+    match t:
+        ast.TFix(sz, e):
+            if len(sz) > 0:
+                if sz[0] >= 48 and sz[0] <= 57:
+                    return _dec2(sz)
+                cp := _pfx(&cs) + sz
+                if cp in cs.constv:
+                    return cs.constv[cp]
+                if sz in cs.constv:
+                    return cs.constv[sz]
+            return 0
         _: return 0
     return 0
 

@@ -399,7 +399,7 @@ fn _inst_struct(cs: inout C, n: string, targs: [string]) -> string:
     push(cs.iname, mang)
     push(cs.iarg, _tjoin(targs))
     push(cs.pendk, -1)
-    push(cs.sds, SD(mang, [], [], [], cs.gs[gi].packed, cs.gs[gi].aln))
+    push(cs.sds, SD(mang, [], [], [], [], cs.gs[gi].packed, cs.gs[gi].aln))
     si := len(cs.sds) - 1
     m := _bind(&cs, cs.gs[gi].typarams, targs)
     save := cs.cf
@@ -407,9 +407,11 @@ fn _inst_struct(cs: inout C, n: string, targs: [string]) -> string:
     for f in cs.gs[gi].fields:
         ft := _ty(&cs, f.ty)               # may instantiate, moving cs.sds -- see _collect2
         fc := _capof(&cs, f.ty)
+        fln := _fixlen_of(&cs, f.ty)
         push(cs.sds[si].fnames, f.name)
         push(cs.sds[si].ftypes, ft)
         push(cs.sds[si].fcaps, fc)
+        push(cs.sds[si].flens, fln)
     cs.cf = save
     _unbind(&cs, m)
     return "S~" + mang

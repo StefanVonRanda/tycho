@@ -141,55 +141,335 @@ fn _uns_b(b: [ast.Stmt], iv: string, arr: string) -> bool:
             return true
     return false
 
-fn _fp_pre(c: string, path: string) -> bool:
-    if len(c) == 0:
-        return false
-    return c == path or strings.starts_with(path, c + ".")
+# --- generalized bounds path keys -------------------------------------------
+# A bounds path names a place as `root` followed by `.field` and `[index]`
+# segments. The root is a plain identifier; the syntax therefore never collides
+# with a plain array name. Index keys only carry pure names/constants/arithmetic
+# (canonical spelling), so path equality is syntactic and stable.
 
-fn _fp_chain(e: ast.Expr) -> string:
+fn _bid(s: string, i: int) -> bool:
+    c := s[i]
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c >= 128
+
+fn _bidx_key(e: ast.Expr, wild: bool) -> string:
+    match e:
+        ast.Name(l, n): return n
+        ast.IntLit(l, v):
+            if v >= 0:
+                return str(v)
+            return "(" + str(v) + ")"
+        ast.Binop(l, op, k):
+            if len(k) == 2 and (op == "+" or op == "-" or op == "*" or op == "/"):
+                a := _bidx_key(k[0], wild)
+                b := _bidx_key(k[1], wild)
+                if len(a) > 0 and len(b) > 0:
+                    return "(" + a + op + b + ")"
+        ast.Unop(l, op, k):
+            if len(k) == 1 and (op == "-" or op == "~"):
+                a := _bidx_key(k[0], wild)
+                if len(a) > 0:
+                    return "(" + op + a + ")"
+        _: pass
+    if wild:
+        return "?"
+    return ""
+
+# Syntactic place chain for invalidation; unrenderable indices become `?`.
+fn _expr_bkey(e: ast.Expr) -> string:
     match e:
         ast.Name(l, n): return n
         ast.Field(l, k, f):
             if len(k) == 1:
-                r := _fp_chain(k[0])
-                if len(r) > 0:
-                    return r + "." + f
+                b := _expr_bkey(k[0])
+                if len(b) > 0:
+                    return b + "." + f
+        ast.Index(l, k):
+            if len(k) == 2:
+                b := _expr_bkey(k[0])
+                if len(b) > 0:
+                    return b + "[" + _bidx_key(k[1], true) + "]"
         _: pass
     return ""
 
-fn _fldchain(cs: inout C, e: ast.Expr) -> (string, string):
+# Type-checked bounds place: strict index spelling and struct/array typing.
+fn _bpath(cs: inout C, e: ast.Expr) -> (string, string):
     match e:
         ast.Name(l, n):
             t := _vtype(&cs, n)
-            if len(t) == 0:
-                return ("", "")
-            return (n, t)
+            if len(t) > 0:
+                return (n, t)
+            if _cidx(&cs, n) >= 0:
+                return (n, "")
         ast.Field(l, k, f):
             if len(k) != 1:
                 return ("", "")
-            rp, rt := _fldchain(&cs, k[0])
-            if len(rp) == 0 or not _is_struct(rt):
+            bk, bt := _bpath(&cs, k[0])
+            if len(bk) == 0 or not _is_struct(bt):
                 return ("", "")
-            si := _sidx(&cs, _tname(rt))
+            si := _sidx(&cs, _tname(bt))
             if si < 0 or si >= len(cs.sds):
                 return ("", "")
             for i := 0; i < len(cs.sds[si].fnames); i += 1:
                 if cs.sds[si].fnames[i] == f and i < len(cs.sds[si].ftypes):
-                    return (rp + "." + f, cs.sds[si].ftypes[i])
+                    return (bk + "." + f, cs.sds[si].ftypes[i])
+        ast.Index(l, k):
+            if len(k) != 2:
+                return ("", "")
+            bk, bt := _bpath(&cs, k[0])
+            if len(bk) == 0 or not (_is_arr(bt) or bt == "string" or bt == "bytes"):
+                return ("", "")
+            ik := _bidx_key(k[1], false)
+            if len(ik) == 0:
+                return ("", "")
+            if bt == "string" or bt == "bytes":
+                return (bk + "[" + ik + "]", "int")
+            return (bk + "[" + ik + "]", _elem(bt))
         _: pass
     return ("", "")
 
-fn _fpath_key(cs: inout C, e: ast.Expr) -> string:
+fn _len_key_of(cs: inout C, e: ast.Expr) -> string:
     match e:
-        ast.Field(l, k, f):
-            p, t := _fldchain(&cs, e)
-            if len(p) == 0:
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and len(ts) == 0 and n == "len" and len(args) == 1:
+                k, t := _bpath(&cs, args[0])
+                if len(k) > 0 and (_is_arr(t) or t == "string" or t == "bytes"):
+                    return k
+        _: pass
+    return ""
+
+fn _bkey_root(key: string) -> string:
+    i := 0
+    for i < len(key) and key[i] != 46 and key[i] != 91:
+        i += 1
+    return key[0:i]
+
+fn _bkey_plain(key: string) -> bool:
+    return not (strings.contains(key, ".") or strings.contains(key, "["))
+
+fn _bkey_type(cs: inout C, key: string) -> string:
+    n := len(key)
+    if n == 0:
+        return ""
+    root := _bkey_root(key)
+    t := _vtype(&cs, root)
+    if len(t) == 0:
+        return ""
+    i := len(root)
+    for i < n:
+        c := key[i]
+        if c == 46:
+            j := i + 1
+            for j < n and key[j] != 46 and key[j] != 91:
+                j += 1
+            if j == i + 1:
+                return ""
+            f := key[i + 1:j]
+            if not _is_struct(t):
+                return ""
+            si := _sidx(&cs, _tname(t))
+            if si < 0 or si >= len(cs.sds):
+                return ""
+            found := false
+            for k := 0; k < len(cs.sds[si].fnames); k += 1:
+                if cs.sds[si].fnames[k] == f and k < len(cs.sds[si].ftypes):
+                    t = cs.sds[si].ftypes[k]
+                    found = true
+                    break
+            if not found:
+                return ""
+            i = j
+        elif c == 91:
+            j := i + 1
+            for j < n and key[j] != 93:
+                j += 1
+            if j >= n:
                 return ""
             if not (_is_arr(t) or t == "string" or t == "bytes"):
                 return ""
-            return "$f." + p
-        _: pass
-    return ""
+            if t == "string" or t == "bytes":
+                t = "int"
+            else:
+                t = _elem(t)
+            i = j + 1
+        else:
+            return ""
+    return t
+
+fn _bkey_fixed_len(cs: inout C, key: string) -> int:
+    n := len(key)
+    if n == 0:
+        return 0
+    root := _bkey_root(key)
+    t := _vtype(&cs, root)
+    if len(t) == 0:
+        return 0
+    fl := 0
+    i := len(root)
+    for i < n:
+        c := key[i]
+        if c == 46:
+            j := i + 1
+            for j < n and key[j] != 46 and key[j] != 91:
+                j += 1
+            if j == i + 1 or not _is_struct(t):
+                return 0
+            f := key[i + 1:j]
+            si := _sidx(&cs, _tname(t))
+            if si < 0 or si >= len(cs.sds):
+                return 0
+            fi := -1
+            for k := 0; k < len(cs.sds[si].fnames); k += 1:
+                if cs.sds[si].fnames[k] == f:
+                    fi = k
+                    break
+            if fi < 0 or fi >= len(cs.sds[si].ftypes):
+                return 0
+            t = cs.sds[si].ftypes[fi]
+            fl = 0
+            if fi < len(cs.sds[si].flens):
+                fl = cs.sds[si].flens[fi]
+            i = j
+        elif c == 91:
+            j := i + 1
+            for j < n and key[j] != 93:
+                j += 1
+            if j >= n or not (_is_arr(t) or t == "string" or t == "bytes"):
+                return 0
+            if t == "string" or t == "bytes":
+                t = "int"
+            else:
+                t = _elem(t)
+            fl = 0
+            i = j + 1
+        else:
+            return 0
+    return fl
+
+fn _barr_key(cs: inout C, key: string) -> bool:
+    if len(key) == 0:
+        return false
+    t := _bkey_type(&cs, key)
+    if _is_arr(t) or t == "string" or t == "bytes":
+        return true
+    if _bkey_plain(key):
+        ci := _cidx(&cs, key)
+        if ci >= 0 and ci < len(cs.clen) and cs.clen[ci] > 0:
+            return true
+    return false
+
+fn _bkey_segs(key: string) -> [string]:
+    out := []string
+    n := len(key)
+    i := 0
+    for i < n and key[i] != 46 and key[i] != 91:
+        i += 1
+    if i == 0:
+        return out
+    push(out, key[0:i])
+    for i < n:
+        c := key[i]
+        if c == 46:
+            j := i + 1
+            for j < n and key[j] != 46 and key[j] != 91:
+                j += 1
+            if j == i + 1:
+                return []string
+            push(out, key[i:j])
+            i = j
+        elif c == 91:
+            j := i + 1
+            for j < n and key[j] != 93:
+                j += 1
+            if j >= n:
+                return []string
+            push(out, key[i:j + 1])
+            i = j + 1
+        else:
+            return []string
+    return out
+
+fn _key_const(root: string) -> (bool, int):
+    n := len(root)
+    if n == 0:
+        return (false, 0)
+    neg := false
+    i := 0
+    if root[0] == 45:
+        neg = true
+        i = 1
+    if i >= n:
+        return (false, 0)
+    v := 0
+    for j := i; j < n; j += 1:
+        c := root[j]
+        if c < 48 or c > 57:
+            return (false, 0)
+        v = v * 10 + (c - 48)
+        if v > 100000000:
+            return (false, 0)
+    if neg:
+        return (true, 0 - v)
+    return (true, v)
+
+fn _btouch(tkey: string, pkey: string) -> bool:
+    ts := _bkey_segs(tkey)
+    ps := _bkey_segs(pkey)
+    if len(ts) == 0 or len(ps) == 0 or ts[0] != ps[0]:
+        return false
+    i := 1
+    for i < len(ts) and i < len(ps):
+        a := ts[i]
+        b := ps[i]
+        if a == b:
+            i += 1
+            continue
+        if a[0] == 46 and b[0] == 46:
+            return false
+        if a[0] == 91 and b[0] == 91:
+            ka := a[1:len(a) - 1]
+            kb := b[1:len(b) - 1]
+            ok1, v1 := _key_const(ka)
+            ok2, v2 := _key_const(kb)
+            if ok1 and ok2 and v1 != v2:
+                return false
+            i += 1
+            continue
+        return true
+    if i == len(ts) and i == len(ps):
+        return true
+    if i == len(ts):
+        return true
+    if i == len(ps):
+        return false
+    return true
+
+fn _bkey_has_var(key: string, nm: string) -> bool:
+    n := len(key)
+    root := _bkey_root(key)
+    if root == nm:
+        return true
+    i := len(root)
+    for i < n:
+        c := key[i]
+        if c == 46:
+            i += 1
+            for i < n and key[i] != 46 and key[i] != 91:
+                i += 1
+        elif c == 91:
+            i += 1
+            for i < n and key[i] != 93:
+                if _bid(key, i):
+                    j := i
+                    for j < n and _bid(key, j):
+                        j += 1
+                    if key[i:j] == nm:
+                        return true
+                    i = j
+                else:
+                    i += 1
+        else:
+            i += 1
+    return false
 
 fn _uns_pes(es: [ast.Expr], path: string) -> bool:
     for i := 0; i < len(es); i += 1:
@@ -197,53 +477,55 @@ fn _uns_pes(es: [ast.Expr], path: string) -> bool:
             return true
     return false
 
+# Walk only the index expressions of a valid place chain, never treating an
+# element/field projection below `path` itself as a mention of `path`.
+fn _uns_pidx(e: ast.Expr, path: string) -> bool:
+    match e:
+        ast.Name(l, n): return false
+        ast.Field(l, k, f):
+            if len(k) == 1:
+                return _uns_pidx(k[0], path)
+        ast.Index(l, k):
+            if len(k) == 2:
+                if _uns_pe(k[1], path):
+                    return true
+                return _uns_pidx(k[0], path)
+        _: pass
+    return _uns_pe(e, path)
+
+# Could evaluating `e` mutate/escape/mention the array whose bounds fact is
+# `path`? Mentions of `path` or any ancestor invalidate; an element projection
+# below `path` is read/write safe unless its index escapes. `len(path)` is pure.
 fn _uns_pe(e: ast.Expr, path: string) -> bool:
     match e:
-        ast.Name(l, n): return _fp_pre(n, path)
+        ast.Name(l, n): return _btouch(n, path)
         ast.Field(l, k, f):
-            if len(k) != 1:
-                return true
-            c := _fp_chain(e)
-            if len(c) > 0:
-                return _fp_pre(c, path)
-            return _uns_pe(k[0], path)
-        ast.Index(l, k):
-            if len(k) != 2:
-                return true
-            b := _fp_chain(k[0])
-            if len(b) > 0 and b == path:
-                return _uns_pe(k[1], path)
-            if len(b) > 0 and _fp_pre(b, path):
-                return true
-            return _uns_pe(k[0], path) or _uns_pe(k[1], path)
-        ast.Call(l, q, n, ts, k):
-            if len(q) == 0 and n == "len" and len(ts) == 0 and len(k) == 1:
-                c := _fp_chain(k[0])
-                if len(c) > 0 and _fp_pre(c, path):
-                    return false
-                return _uns_pe(k[0], path)
-            if _fp_pre(q, path):
-                return true
-            return _uns_pes(k, path)
-        ast.CallVal(l, k): return true
-        ast.Slice(l, a, b, k):
-            if len(k) < 1:
-                return true
-            c := _fp_chain(k[0])
-            if len(c) > 0 and _fp_pre(c, path):
-                return true
-            if _uns_pe(k[0], path):
-                return true
-            for i := 1; i < len(k); i += 1:
-                if _uns_pe(k[i], path):
+            tk := _expr_bkey(e)
+            if len(tk) > 0:
+                if _btouch(tk, path):
                     return true
-            return false
-        ast.Addr(l, k):
-            if len(k) != 1:
+                return _uns_pidx(e, path)
+            return _uns_pes(k, path)
+        ast.Index(l, k):
+            tk := _expr_bkey(e)
+            if len(tk) > 0:
+                if _btouch(tk, path):
+                    return true
+                return _uns_pidx(e, path)
+            return _uns_pes(k, path)
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and len(ts) == 0 and n == "len" and len(args) == 1:
+                if not _has_impure_call_e(args[0]):
+                    return false
                 return true
-            return _uns_pe(k[0], path)
+            if len(q) > 0 and _btouch(q, path):
+                return true
+            return _uns_pes(args, path)
+        ast.CallVal(l, k): return true
         ast.Lambda(l, ps, r, b): return true
         ast.SpawnE(l, k): return true
+        ast.Addr(l, k): return _uns_pes(k, path)
+        ast.Slice(l, a, b, k): return _uns_pes(k, path)
         _: pass
     for c in ast.kids(e):
         if _uns_pe(c, path):
@@ -252,7 +534,7 @@ fn _uns_pe(e: ast.Expr, path: string) -> bool:
 
 fn _uns_pns(ns: [string], iv: string, path: string) -> bool:
     for i := 0; i < len(ns); i += 1:
-        if ns[i] == iv or _fp_pre(ns[i], path):
+        if ns[i] == iv or _bkey_has_var(path, ns[i]):
             return true
     return false
 
@@ -271,20 +553,23 @@ fn _uns_ps(s: ast.Stmt, iv: string, path: string) -> bool:
     match s:
         ast.ExprStmt(l, k): return _uns_pes(k, path)
         ast.Decl(l, n, t, r, v):
-            return n == iv or _fp_pre(n, path) or _uns_pes(r, path) or _uns_pb(v, iv, path)
+            if n == iv or _bkey_has_var(path, n):
+                return true
+            return _uns_pes(r, path) or _uns_pb(v, iv, path)
         ast.MDecl(l, d, ns, r):
             return _uns_pns(ns, iv, path) or _uns_pes(r, path)
         ast.Assign(l, n, r):
-            return n == iv or _fp_pre(n, path) or _uns_pes(r, path)
+            if n == iv or _bkey_has_var(path, n):
+                return true
+            return _uns_pes(r, path)
         ast.PlaceSet(l, k):
             if len(k) != 2:
                 return true
-            c := _fp_chain(k[0])
-            if len(c) > 0 and _fp_pre(c, path):
-                return true
             return _uns_pe(k[0], path) or _uns_pe(k[1], path)
         ast.ConstS(l, n, k):
-            return n == iv or _fp_pre(n, path) or _uns_pes(k, path)
+            if n == iv or _bkey_has_var(path, n):
+                return true
+            return _uns_pes(k, path)
         ast.ReturnS(l, k): return _uns_pes(k, path)
         ast.IfS(l, arms, e):
             for arm in arms:
@@ -296,9 +581,13 @@ fn _uns_ps(s: ast.Stmt, iv: string, path: string) -> bool:
         ast.For3(l, ip, c, b):
             return _uns_pb(ip, iv, path) or _uns_pes(c, path) or _uns_pb(b, iv, path)
         ast.ForIn(l, n, c, b, zpf):
-            return n == iv or _fp_pre(n, path) or _uns_pes(c, path) or _uns_pb(b, iv, path)
+            if n == iv or _bkey_has_var(path, n):
+                return true
+            return _uns_pes(c, path) or _uns_pb(b, iv, path)
         ast.ForRange(l, n, c, b):
-            return n == iv or _fp_pre(n, path) or _uns_pes(c, path) or _uns_pb(b, iv, path)
+            if n == iv or _bkey_has_var(path, n):
+                return true
+            return _uns_pes(c, path) or _uns_pb(b, iv, path)
         ast.ParallelS(l, w, b):
             return _uns_pes(w, path) or _uns_pb(b, iv, path)
         ast.MatchS(l, c, a):
@@ -315,6 +604,108 @@ fn _uns_pb(b: [ast.Stmt], iv: string, path: string) -> bool:
         if _uns_ps(b[i], iv, path):
             return true
     return false
+
+fn _uns_bkey(b: [ast.Stmt], iv: string, key: string) -> bool:
+    if _bkey_plain(key):
+        return _uns_b(b, iv, key)
+    return _uns_pb(b, iv, key)
+
+fn _var_list_mut(es: [ast.Expr], nm: string) -> bool:
+    for i := 0; i < len(es); i += 1:
+        if _var_expr_mut(es[i], nm):
+            return true
+    return false
+
+fn _var_names_mut(ns: [string], nm: string) -> bool:
+    for i := 0; i < len(ns); i += 1:
+        if ns[i] == nm:
+            return true
+    return false
+
+fn _var_expr_mut(e: ast.Expr, nm: string) -> bool:
+    match e:
+        ast.Addr(l, k):
+            if len(k) == 1:
+                match k[0]:
+                    ast.Name(l2, n2):
+                        if n2 == nm:
+                            return true
+                    _: pass
+        ast.Lambda(l, ps, r, b): return true
+        ast.CallVal(l, k): return true
+        ast.SpawnE(l, k): return true
+        _: pass
+    for c in ast.kids(e):
+        if _var_expr_mut(c, nm):
+            return true
+    return false
+
+fn _var_pat_mut(ar: [ast.Arm], nm: string) -> bool:
+    for i := 0; i < len(ar); i += 1:
+        if _var_names_mut(ar[i].binds, nm) or _var_names_mut(ar[i].subbinds, nm):
+            return true
+        for j := 0; j < len(ar[i].pats); j += 1:
+            if ar[i].pats[j].loname == nm or ar[i].pats[j].hiname == nm:
+                return true
+        if _var_list_mut(ar[i].ch, nm) or _var_body_mut(ar[i].body, nm):
+            return true
+    return false
+
+fn _var_body_mut(b: [ast.Stmt], nm: string) -> bool:
+    for i := 0; i < len(b); i += 1:
+        if _var_stmt_mut(b[i], nm):
+            return true
+    return false
+
+fn _var_stmt_mut(s: ast.Stmt, nm: string) -> bool:
+    match s:
+        ast.ExprStmt(l, k): return _var_list_mut(k, nm)
+        ast.Decl(l, n, t, r, v):
+            if n == nm:
+                return true
+            return _var_list_mut(r, nm) or _var_body_mut(v, nm)
+        ast.MDecl(l, d, ns, r):
+            return _var_names_mut(ns, nm) or _var_list_mut(r, nm)
+        ast.Assign(l, n, r):
+            if n == nm:
+                return true
+            return _var_list_mut(r, nm)
+        ast.PlaceSet(l, k): return _var_list_mut(k, nm)
+        ast.ConstS(l, n, k):
+            if n == nm:
+                return true
+            return _var_list_mut(k, nm)
+        ast.ReturnS(l, k): return _var_list_mut(k, nm)
+        ast.IfS(l, arms, e):
+            for arm in arms:
+                if _var_list_mut(arm.cond, nm) or _var_body_mut(arm.body, nm):
+                    return true
+            return _var_body_mut(e, nm)
+        ast.WhileS(l, c, b):
+            return _var_list_mut(c, nm) or _var_body_mut(b, nm)
+        ast.For3(l, ip, c, b):
+            return _var_body_mut(ip, nm) or _var_list_mut(c, nm) or _var_body_mut(b, nm)
+        ast.ForIn(l, n, c, b, zpf):
+            if n == nm:
+                return true
+            return _var_list_mut(c, nm) or _var_body_mut(b, nm)
+        ast.ForRange(l, n, c, b):
+            if n == nm:
+                return true
+            return _var_list_mut(c, nm) or _var_body_mut(b, nm)
+        ast.ParallelS(l, w, b):
+            return _var_list_mut(w, nm) or _var_body_mut(b, nm)
+        ast.MatchS(l, c, a):
+            return _var_list_mut(c, nm) or _var_pat_mut(a, nm)
+        ast.SelectS(l, a):
+            return _var_pat_mut(a, nm)
+        ast.DeleteS(l, k):
+            return _var_list_mut(k, nm)
+        _: return false
+    return false
+
+fn _uns_var_scope(scope: [ast.Stmt], nm: string) -> bool:
+    return _var_body_mut(scope, nm)
 
 fn _for3_step_ok(post: ast.Stmt, iv: string) -> int:
     match post:
@@ -340,22 +731,7 @@ fn _for3_step_ok(post: ast.Stmt, iv: string) -> int:
     return 0
 
 fn _len_arg_key(cs: inout C, e: ast.Expr) -> string:
-    match e:
-        ast.Call(l3, q, fnm, ts, args):
-            if len(q) > 0 or fnm != "len" or len(ts) > 0 or len(args) != 1:
-                return ""
-            match args[0]:
-                ast.Name(l4, an): return an
-                ast.Field(l4, kf, f4):
-                    arr := _path_key(args[0])
-                    if len(arr) > 0 and _fuse_idx(&cs, arr) >= 0:
-                        return arr
-                    arr = _fpath_key(&cs, args[0])
-                    if len(arr) > 0:
-                        return arr
-                _: pass
-        _: pass
-    return ""
+    return _len_key_of(&cs, e)
 
 # Generalized monotone loop elision: `for i := lo; i < len(A) [- K]; i += step:`
 # with lo >= 0, K >= 0, 1 <= step <= 65536.
@@ -430,12 +806,9 @@ fn _for3_elide4(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (s
         _: return no
     if _for3_step_ok(ip[1], iv) <= 0:
         return no
-    if arr == iv:
+    if _bkey_has_var(arr, iv):
         return no
-    if strings.starts_with(arr, "$f."):
-        if _uns_pb(b, iv, arr[3:len(arr)]):
-            return no
-    elif _uns_b(b, iv, arr):
+    if _uns_bkey(b, iv, arr):
         return no
     return (iv, arr, lo, margin)
 
@@ -562,6 +935,10 @@ fn _expr_range(cs: inout C, e: ast.Expr) -> (bool, int, int):
             vt := _vtype(&cs, n)
             if vt == "u8":
                 return (true, 0, 255)
+            if vt == "u16":
+                return (true, 0, 65535)
+            if vt == "u32":
+                return (true, 0, 4294967295)
             cv := _const_int_val(&cs, n)
             if cv >= 0:
                 return (true, cv, cv)
@@ -570,7 +947,15 @@ fn _expr_range(cs: inout C, e: ast.Expr) -> (bool, int, int):
             if len(q) == 0 and len(ts) == 0 and len(args) == 1:
                 if n == "to_u8":
                     return (true, 0, 255)
-                if n == "to_int" or n == "to_u16" or n == "to_u32" or n == "to_u64":
+                if n == "to_u16" or n == "to_u32":
+                    lim := 65535
+                    if n == "to_u32":
+                        lim = 4294967295
+                    ok, lo, hi := _expr_range(&cs, args[0])
+                    if ok and lo >= 0 and hi <= lim:
+                        return (true, lo, hi)
+                    return (true, 0, lim)
+                if n == "to_int" or n == "to_u64":
                     ok, lo, hi := _expr_range(&cs, args[0])
                     if ok and lo >= 0:
                         return (true, lo, hi)
@@ -651,18 +1036,9 @@ fn _always_exits_b(bs: [ast.Stmt]) -> bool:
         _: pass
     return false
 
-fn _len_name_of(e: ast.Expr) -> string:
-    match e:
-        ast.Call(l, q, n, ts, args):
-            if len(q) == 0 and len(ts) == 0 and n == "len" and len(args) == 1:
-                match args[0]:
-                    ast.Name(l2, an): return an
-                    _: pass
-        _: pass
-    return ""
-
 fn _fact_mark(cs: inout C) -> _FactMark:
-    return _FactMark(len(cs.el_min_a), len(cs.elr_v), len(cs.elv), len(cs.el_sv), len(cs.el_bn))
+    return _FactMark(len(cs.el_min_a), len(cs.elr_v), len(cs.elv), len(cs.el_sv),
+                     len(cs.el_bn), len(cs.el_nz), len(cs.el_nm1))
 
 fn _fact_pop(cs: inout C, mk: _FactMark):
     for len(cs.el_min_a) > mk.m_min:
@@ -686,6 +1062,10 @@ fn _fact_pop(cs: inout C, mk: _FactMark):
         pop(cs.el_bn)
         pop(cs.el_bs)
         pop(cs.el_ba)
+    for len(cs.el_nz) > mk.m_nz:
+        pop(cs.el_nz)
+    for len(cs.el_nm1) > mk.m_nm1:
+        pop(cs.el_nm1)
 
 fn _is_assert_stmt(cs: inout C, s: ast.Stmt) -> (bool, ast.Expr):
     if not cs.has_core_debug:
@@ -726,6 +1106,67 @@ fn _var_bounded_for_mul(cs: inout C, n: string, arr: string, hi_map: [string: in
     for k := len(cs.el_bn) - 1; k >= 0; k -= 1:
         if cs.el_bn[k] == n and cs.el_ba[k] == arr:
             return true
+    return false
+
+fn _const_int_any(cs: inout C, e: ast.Expr) -> (bool, int):
+    match e:
+        ast.IntLit(l, v):
+            return (true, v)
+        ast.Unop(l, op, k):
+            if op == "-" and len(k) == 1:
+                ok, v := _const_int_any(&cs, k[0])
+                if ok:
+                    return (true, 0 - v)
+        ast.Name(l, n):
+            cv := _const_int_val(&cs, n)
+            if cv >= 0:
+                return (true, cv)
+        _: pass
+    return (false, 0)
+
+fn _var_positive(cs: inout C, n: string) -> bool:
+    for k := len(cs.elr_v) - 1; k >= 0; k -= 1:
+        if cs.elr_v[k] == n and cs.elr_lo[k] >= 1:
+            return true
+    for k := len(cs.elv) - 1; k >= 0; k -= 1:
+        if cs.elv[k] == n and k < len(cs.el_lo) and cs.el_lo[k] >= 1:
+            return true
+    return false
+
+fn _var_nonzero(cs: inout C, n: string) -> bool:
+    if _var_positive(&cs, n):
+        return true
+    for k := len(cs.el_nz) - 1; k >= 0; k -= 1:
+        if cs.el_nz[k] == n:
+            return true
+    return false
+
+fn _var_not_m1(cs: inout C, n: string) -> bool:
+    if _var_positive(&cs, n):
+        return true
+    for k := len(cs.el_nm1) - 1; k >= 0; k -= 1:
+        if cs.el_nm1[k] == n:
+            return true
+    return false
+
+fn _div_direct_ok(cs: inout C, e: ast.Expr, signed: bool) -> bool:
+    ok, cv := _const_int_any(&cs, e)
+    if ok:
+        if cv == 0:
+            return false
+        if signed and cv == -1:
+            return false
+        return true
+    match e:
+        ast.Name(l, n):
+            if _vtype(&cs, n) != "int":
+                return false
+            if _var_positive(&cs, n):
+                return true
+            if signed:
+                return _var_nonzero(&cs, n) and _var_not_m1(&cs, n)
+            return _var_nonzero(&cs, n)
+        _: pass
     return false
 
 fn _parse_mul_var(cs: inout C, e: ast.Expr) -> (bool, string, int):
@@ -769,13 +1210,13 @@ fn _parse_strided(cs: inout C, e: ast.Expr) -> (bool, string, int, int):
     return (false, "", 0, 0)
 
 fn _parse_len_minus(cs: inout C, e: ast.Expr) -> (string, int):
-    ln := _len_name_of(e)
+    ln := _len_key_of(&cs, e)
     if len(ln) > 0:
         return (ln, 0)
     match e:
         ast.Binop(l, op, k):
             if op == "-" and len(k) == 2:
-                ln0 := _len_name_of(k[0])
+                ln0 := _len_key_of(&cs, k[0])
                 c1 := _nonneg_const(&cs, k[1])
                 if len(ln0) > 0 and c1 >= 0 and c1 <= 1000000:
                     return (ln0, c1)
@@ -786,7 +1227,7 @@ fn _parse_len_div(cs: inout C, e: ast.Expr) -> (string, int):
     match e:
         ast.Binop(l, op, k):
             if op == "/" and len(k) == 2:
-                ln0 := _len_name_of(k[0])
+                ln0 := _len_key_of(&cs, k[0])
                 c1 := _nonneg_const(&cs, k[1])
                 if len(ln0) > 0 and c1 >= 2 and c1 <= 64:
                     return (ln0, c1)
@@ -829,8 +1270,7 @@ fn _collect_atoms(e: ast.Expr, pos: bool, out_e: inout [ast.Expr], out_p: inout 
     push(out_p, pos)
 
 fn _arr_ok(cs: inout C, nm: string) -> bool:
-    avt := _vtype(&cs, nm)
-    return _is_arr(avt) or avt == "string" or avt == "bytes"
+    return _barr_key(&cs, nm)
 
 fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -> _FactMark:
     mk := _fact_mark(&cs)
@@ -842,6 +1282,8 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
     lo_map := []string: int
     hi_map := []string: int
     has_one := []string: bool
+    nz_map := []string: bool
+    nm1_map := []string: bool
     for ai := 0; ai < len(atoms); ai += 1:
         match atoms[ai]:
             ast.Binop(l, op0, k):
@@ -863,7 +1305,7 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                     else:
                         op = "<="
                 # Pass 1a: minlen facts (`K <= len(A)` / `K < len(A)` / `len(A) == K`).
-                ln_r := _len_name_of(rhs)
+                ln_r := _len_key_of(&cs, rhs)
                 c_l := _nonneg_const(&cs, lhs)
                 if len(ln_r) > 0 and c_l >= 0:
                     ml := 0
@@ -873,15 +1315,34 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                         ml = c_l + 1
                     elif op == "==":
                         ml = c_l
-                    if ml > 0 and _arr_ok(&cs, ln_r) and not _uns_b(scope, "", ln_r):
+                    if ml > 0 and _arr_ok(&cs, ln_r) and not _uns_bkey(scope, "", ln_r):
                         push(cs.el_min_a, ln_r)
                         push(cs.el_min_n, ml)
-                ln_l := _len_name_of(lhs)
+                ln_l := _len_key_of(&cs, lhs)
                 c_r := _nonneg_const(&cs, rhs)
-                if len(ln_l) > 0 and c_r >= 0 and op == "==" and c_r > 0 and _arr_ok(&cs, ln_l) and not _uns_b(scope, "", ln_l):
+                if len(ln_l) > 0 and c_r >= 0 and op == "==" and c_r > 0 and _arr_ok(&cs, ln_l) and not _uns_bkey(scope, "", ln_l):
                     push(cs.el_min_a, ln_l)
                     push(cs.el_min_n, c_r)
                 # Pass 1b: scalar lower/upper constant bounds on `int` locals/params.
+                if op == "!=":
+                    match lhs:
+                        ast.Name(lnz, nnz):
+                            if _vtype(&cs, nnz) == "int":
+                                okv, cvz := _const_int_any(&cs, rhs)
+                                if okv and cvz == 0:
+                                    nz_map[nnz] = true
+                                elif okv and cvz == -1:
+                                    nm1_map[nnz] = true
+                        _: pass
+                    match rhs:
+                        ast.Name(lnz2, nnz2):
+                            if _vtype(&cs, nnz2) == "int":
+                                okv, cvz := _const_int_any(&cs, lhs)
+                                if okv and cvz == 0:
+                                    nz_map[nnz2] = true
+                                elif okv and cvz == -1:
+                                    nm1_map[nnz2] = true
+                        _: pass
                 match rhs:
                     ast.Name(lr, nr):
                         if _vtype(&cs, nr) == "int":
@@ -916,16 +1377,25 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                             if op == "==" and cv >= 0 and (not (nl in lo_map) or cv > lo_map[nl]):
                                 lo_map[nl] = cv
                             if (op == "<" or op == "<="):
-                                ln2 := _len_name_of(rhs)
+                                ln2 := _len_key_of(&cs, rhs)
                                 if len(ln2) > 0:
                                     has_one[nl + "|" + ln2] = true
                     _: pass
             _: pass
     for vn in keys(lo_map):
-        if vn in hi_map and lo_map[vn] >= 0 and lo_map[vn] <= hi_map[vn] and not _uns_b(scope, vn, "$"):
+        hv := 2147483647
+        if vn in hi_map:
+            hv = hi_map[vn]
+        if lo_map[vn] >= 0 and lo_map[vn] <= hv and not _uns_var_scope(scope, vn):
             push(cs.elr_v, vn)
             push(cs.elr_lo, lo_map[vn])
-            push(cs.elr_hi, hi_map[vn])
+            push(cs.elr_hi, hv)
+    for vn in keys(nz_map):
+        if not _uns_var_scope(scope, vn):
+            push(cs.el_nz, vn)
+    for vn in keys(nm1_map):
+        if not _uns_var_scope(scope, vn):
+            push(cs.el_nm1, vn)
     # Pass 2: array-relative dynamic, strided, and symbolic-count bounds.
     for ai := 0; ai < len(atoms); ai += 1:
         match atoms[ai]:
@@ -954,7 +1424,7 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                 if len(da) > 0 and _arr_ok(&cs, da):
                     match lhs:
                         ast.Name(lv, nv):
-                            if _vtype(&cs, nv) == "int" and not _uns_b(scope, nv, da):
+                            if _vtype(&cs, nv) == "int" and not _uns_bkey(scope, nv, da):
                                 push(cs.el_bn, nv)
                                 push(cs.el_bs, ds)
                                 push(cs.el_ba, da)
@@ -970,7 +1440,7 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                 if len(arr) == 0 or not _arr_ok(&cs, arr):
                     continue
                 ok_s, sv, sc, soff := _parse_strided(&cs, lhs)
-                if not ok_s or _uns_b(scope, sv, arr):
+                if not ok_s or _uns_bkey(scope, sv, arr):
                     continue
                 mg := soff + rsub
                 if op == "<=":
@@ -1031,7 +1501,7 @@ fn _for3_elide_extra(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) 
             if op == "<" and len(da) > 0 and _arr_ok(&cs, da):
                 match k[0]:
                     ast.Name(l0, n0):
-                        if n0 == iv and not _uns_b(b, iv, da):
+                        if n0 == iv and not _uns_bkey(b, iv, da):
                             push(cs.el_sv, iv)
                             push(cs.el_sa, da)
                             push(cs.el_ss, ds)
@@ -1042,7 +1512,7 @@ fn _for3_elide_extra(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) 
             arr, rsub := _parse_len_minus(&cs, k[1])
             if len(arr) > 0 and _arr_ok(&cs, arr):
                 ok_s, sv, sc, soff := _parse_strided(&cs, k[0])
-                if ok_s and sv == iv and sc >= 2 and not _uns_b(b, iv, arr):
+                if ok_s and sv == iv and sc >= 2 and not _uns_bkey(b, iv, arr):
                     mg := soff + rsub
                     if op == "<=":
                         mg = mg - 1
@@ -1076,7 +1546,7 @@ fn _for3_elide_extra(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) 
                                     if cs.el_bn[bi] == bnm:
                                         ta := cs.el_ba[bi]
                                         ts := cs.el_bs[bi]
-                                        if not _uns_b(b, iv, ta) and not _uns_b(b, bnm, ta):
+                                        if not _uns_bkey(b, iv, ta) and not _uns_bkey(b, bnm, ta):
                                             if ts == 1:
                                                 push(cs.elv, iv)
                                                 push(cs.ela, ta)
@@ -1789,20 +2259,21 @@ fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
         ok_r, rlo, rhi := _expr_range(&cs, idx)
         if ok_r and rlo >= 0 and rhi < cl:
             return true
-    # 1b. Dominated length guard (`if len(arr) < K: return`) with proven static index range.
-    match base:
-        ast.Name(l_ml, nm_ml):
-            ml := _minlen_of(&cs, nm_ml)
-            if ml > 0:
-                ok_r, rlo, rhi := _expr_range(&cs, idx)
-                if ok_r and rlo >= 0 and rhi < ml:
-                    return true
-        _: pass
-    bn := _path_key(base)
-    if len(bn) == 0:
-        bn = _fpath_key(&cs, base)
+    bn, _ := _bpath(&cs, base)
     if len(bn) == 0:
         return false
+    # 1b. Dominated length guard (`if len(arr) < K: return`) with proven static index range.
+    ml := _minlen_of(&cs, bn)
+    if ml > 0:
+        ok_r, rlo, rhi := _expr_range(&cs, idx)
+        if ok_r and rlo >= 0 and rhi < ml:
+            return true
+    # 1c. Fixed array field (`[N]T`): its length is the static N.
+    fl := _bkey_fixed_len(&cs, bn)
+    if fl > 0:
+        ok_r, rlo, rhi := _expr_range(&cs, idx)
+        if ok_r and rlo >= 0 and rhi < fl:
+            return true
     # 0. Index temp hoisted by _hoist_legs whose original expression was already proven in range.
     match idx:
         ast.Name(lh, nh):
