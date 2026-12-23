@@ -65,13 +65,14 @@ fn _lvalue(cs: inout C, e: ast.Expr) -> (string, string):
             if not _is_arr(rt):
                 _bad("indexed assignment on a non-array")
             et := _elem(rt)
-            if _in_range(&cs, k[0], k[1]):   # monotone loop index: project without the check
-                _bnote(&cs, l, "elided monotone")
+            ok_rng, rng_src := _rng_proof(&cs, k[0], k[1])
+            if ok_rng:   # monotone loop index: project without the check
+                _bounds_note(&cs, l, "elided monotone", _bounds_cat(&cs, k[0], rng_src), "proved", rng_src)
                 vd := _vdata_of(&cs, k[0])
                 if len(vd) > 0:
                     return ("(" + vd + "[" + ic + "])", et)
                 return ("((" + rc + ").data[" + ic + "])", et)
-            _bnote(&cs, l, "kept set")
+            _bounds_note(&cs, l, "kept set", _bounds_cat(&cs, k[0], "none"), "kept", "runtime-check")
             return ("(*" + _arrf(&cs, et, "_ptr") + "(&(" + rc + "), " + ic + "))", et)
         ast.Call(l, q, n, tas, args):
             # A subscript call IS a place: `g.edge(1).weight = 99` writes
@@ -651,7 +652,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                         vc6, _vt6 := _rhs3(&cs, k[1], elt6, scratch6, true)
                         cs.arena = sav6
                         sp6 := _fresh(&cs, "_ps")
-                        _bnote(&cs, ast.line_of(k5[1]), "kept set")
+                        _bounds_note(&cs, ast.line_of(k5[1]), "kept set", _bounds_cat(&cs, k5[0], "none"), "kept", "runtime-check")
                         for len(cs.hoist_ok) > hm_ok:
                             pop(cs.hoist_ok)
                         return pre + ind + _cty(&cs, elt6) + " " + sp6 + " = " + vc6 + ";\n" +
@@ -906,6 +907,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 push(cs.ela, ea3)
                 push(cs.el_lo, elo3)
                 push(cs.el_mg, emg3)
+                push(cs.elv_g, false)
             f3mk := _for3_elide_extra(&cs, ip, c, b)
             projected_loop := cs.ret_store and cs.ret_loop_inner >= 0
             # Sound preheader loop versioning for leaf For3 loops with runtime-bounded affine accesses.
@@ -963,6 +965,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                     pop(cs.ela)
                     pop(cs.el_lo)
                     pop(cs.el_mg)
+                    pop(cs.elv_g)
                 if len(erv) > 0:
                     pop(cs.elr_v)
                     pop(cs.elr_lo)
@@ -1038,6 +1041,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 pop(cs.ela)
                 pop(cs.el_lo)
                 pop(cs.el_mg)
+                pop(cs.elv_g)
             if len(erv) > 0:
                 pop(cs.elr_v)
                 pop(cs.elr_lo)

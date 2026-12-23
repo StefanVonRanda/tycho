@@ -417,8 +417,9 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
             if not _is_arr(rt):
                 _bad("indexing a non-array")
             et := _elem(rt)
-            if _in_range(&cs, k[0], k[1]):   # monotone loop index: skip the bounds check
-                _bnote(&cs, l, "elided monotone")
+            ok_rng, rng_src := _rng_proof(&cs, k[0], k[1])
+            if ok_rng:   # monotone loop index: skip the bounds check
+                _bounds_note(&cs, l, "elided monotone", _bounds_cat(&cs, k[0], rng_src), "proved", rng_src)
                 vd := _vdata_of(&cs, k[0])
                 if len(vd) > 0:
                     return (vd + "[" + ic + "]", et)
@@ -430,7 +431,7 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                     if fi >= 0:
                         return (cs.fuid[fi] + "[" + ic + "]", et)
                 return ("(" + rc + ").data[" + ic + "]", et)
-            _bnote(&cs, l, "kept get")
+            _bounds_note(&cs, l, "kept get", _bounds_cat(&cs, k[0], "none"), "kept", "runtime-check")
             return (_arrf(&cs, et, "_get") + "(" + rc + ", " + ic + ")", et)
         ast.Slice(l, hl, hh, k):
             # src/tychoc.c:14975-15040 -- the block id is taken BEFORE the subject
@@ -479,6 +480,7 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                 # pointers alias the SOURCE buffers, so `sl[0].x = -1` would
                 # write through to q[1].x. ./tychoc wraps the same way.
                 _cnote(&cs, "copy", rt)
+                _pnote(&cs, l, "slice", "kept", "runtime-check", "soa slice bounds check")
                 return (_spfx(&cs, rt) + "_copy(" + cs.arena + ", ({ " + _ctyz(&cs, rt) + "" + ss + " = " + rc + "; tycho_int " +
                     sl + " = " + lo + ", " + sh + " = " + hi + "; if (" + sl + " < 0 || " +
                     sh + " > " + ss + ".len || " + sl + " > " + sh + ") { fprintf(stderr, " +
@@ -487,6 +489,7 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                     offs + sh + " - " + sl + ", 0 }; }))", rt)
             if not _is_arr(rt):
                 _bad("slicing '" + rt + "'")
+            _pnote(&cs, l, "slice", "kept", "runtime-check", "array slice bounds check")
             sv := "_sv" + sid9
             act := _cty(&cs, rt)
             if len(hi) == 0:
@@ -514,7 +517,7 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                 return ("(" + op + c + ")", t)
             _bad("unsupported unary '" + op + "'")
         ast.Binop(l, op, k):
-            return _binop(&cs, op, k[0], k[1])
+            return _binop(&cs, l, op, k[0], k[1])
         ast.Call(l, q, n, tas, args):
             if len(q) == 0 and (n == "_json_intern" or n == "_str_intern") and len(args) == 1:
                 ic, _it := _ex(&cs, args[0])
@@ -1762,7 +1765,7 @@ fn _flat_int_add(cs: inout C, ea: ast.Expr, eb: ast.Expr) -> (string, string):
         return ("", "")
     return ("(" + ls + " + " + es + ")", "int")
 
-fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, string):
+fn _binop(cs: inout C, lnum: int, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, string):
     if op == "+":
         # Gate before calling: _flat_int_add opens a child arena and re-emits
         # both operands, and this runs for every `+` in the program while almost
@@ -1863,6 +1866,11 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
                     f = "tycho_udiv"
                     if op == "%":
                         f = "tycho_umod"
+                dcat := "div"
+                if op == "%":
+                    dcat = "mod"
+                _pnote(&cs, lnum, dcat, "kept", "runtime-helper", f + " (vector lane)")
+                _pnote(&cs, lnum, "nonzero", "kept", "runtime-helper", "lanewise helper checks zero")
                 lane = f + "(" + wl2 + ", " + wr2 + ")"
                 if _is_sized(vet):
                     lane = "(" + _cty(&cs, vet) + ")(" + lane + ")"
@@ -1910,6 +1918,12 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
                 lhs = va
                 rhs = vb + ".data[" + vi + "]"
             rt2 := "[" + et + "]"
+            if (op == "/" or op == "%") and (et == "int" or _is_sint(et) or _is_uint(et)):
+                dcat := "div"
+                if op == "%":
+                    dcat = "mod"
+                _pnote(&cs, lnum, dcat, "kept", "runtime-helper", "elementwise helper")
+                _pnote(&cs, lnum, "nonzero", "kept", "runtime-helper", "elementwise helper checks zero")
             return ("({ " + hd +
                 "   " + ct + " " + vr + "; " + vr + ".len = " + ln + "; " + vr + ".cap = " + ln + ";\n" +
                 "   " + vr + ".data = " + vr + ".len ? (" + ce + " *)arena_alloc(" + cs.arena +
@@ -1941,20 +1955,41 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
                     a[len(pre):len(a) - 1] + ", " + b + ")", at)
         return ("tycho_str_concat(" + cs.arena + ", " + a + ", " + b + ")", at)
     if (op == "/" or op == "%") and at == "int" and bt == "int":
+        dcat := "div"
+        if op == "%":
+            dcat = "mod"
+        nz_ok, nz_src := _div_nz(&cs, eb)
+        if nz_ok:
+            _pnote(&cs, lnum, "nonzero", "proved", nz_src, "denominator proven nonzero")
+        else:
+            _pnote(&cs, lnum, "nonzero", "kept", "runtime-helper", dcat + " helper checks zero")
         dl := _nonneg_const(&cs, eb)
         if dl > 0:
+            _pnote(&cs, lnum, dcat, "proved", "const-divisor", "direct C " + op)
             return ("((" + a + ") " + op + " " + str(dl) + "LL)", "int")
         if _div_direct_ok(&cs, eb, true):
+            _pnote(&cs, lnum, dcat, "proved", _div_proof_src(&cs, eb, true), "direct C " + op)
             return ("((" + a + ") " + op + " (" + b + "))", "int")
         if op == "/":
+            _pnote(&cs, lnum, dcat, "kept", "runtime-helper", "tycho_idiv")
             return ("tycho_idiv(" + a + ", " + b + ")", "int")
+        _pnote(&cs, lnum, dcat, "kept", "runtime-helper", "tycho_imod")
         return ("tycho_imod(" + a + ", " + b + ")", "int")
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%":
         rt := _num2(at, bt)
         a, b = _widen(a, at, b, bt)
         if (op == "/" or op == "%") and (_is_sint(rt) or _is_uint(rt)):
+            dcat := "div"
+            if op == "%":
+                dcat = "mod"
+            nz_ok, nz_src := _div_nz(&cs, eb)
+            if nz_ok:
+                _pnote(&cs, lnum, "nonzero", "proved", nz_src, "denominator proven nonzero")
+            else:
+                _pnote(&cs, lnum, "nonzero", "kept", "runtime-helper", dcat + " helper checks zero")
             dl := _nonneg_const(&cs, eb)
             if dl > 0:
+                _pnote(&cs, lnum, dcat, "proved", "const-divisor", "direct C " + op)
                 return ("(" + _cty(&cs, rt) + ")((" + a + ") " + op + " (" + _cty(&cs, rt) + ")" + str(dl) + "LL)", rt)
             f := "tycho_idiv"
             if op == "%":
@@ -1963,6 +1998,7 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
                 f = "tycho_udiv"
                 if op == "%":
                     f = "tycho_umod"
+            _pnote(&cs, lnum, dcat, "kept", "runtime-helper", f)
             return ("(" + _cty(&cs, rt) + ")(" + f + "(" + a + ", " + b + "))", rt)
         if rt == "char":
             # char is one byte, so its arithmetic stays 0..255 -- src/tychoc.c:14474
@@ -1980,10 +2016,13 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
         sh_lit := _nonneg_const(&cs, eb)
         if sh_lit >= 0:
             if st == "u32" and sh_lit < 32:
+                _pnote(&cs, lnum, "shift", "proved", "const-count", "direct C " + op)
                 return ("((unsigned int)((" + a + ") " + op + " " + str(sh_lit) + "))", st)
             if st == "u64" and sh_lit < 64:
+                _pnote(&cs, lnum, "shift", "proved", "const-count", "direct C " + op)
                 return ("((unsigned long long)((" + a + ") " + op + " " + str(sh_lit) + "))", st)
             if st == "int" and sh_lit < 64:
+                _pnote(&cs, lnum, "shift", "proved", "const-count", "direct C " + op)
                 if op == "<<":
                     return ("((tycho_int)((uint64_t)(" + a + ") << " + str(sh_lit) + "))", "int")
                 return ("((" + a + ") >> " + str(sh_lit) + ")", "int")
@@ -1991,10 +2030,13 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
             ok_sh, sh_lo, sh_hi := _expr_range(&cs, eb)
             if ok_sh and sh_lo >= 0:
                 if st == "u32" and sh_hi < 32:
+                    _pnote(&cs, lnum, "shift", "proved", "range-guard", "direct C " + op)
                     return ("((unsigned int)((" + a + ") " + op + " (" + b + ")))", st)
                 if st == "u64" and sh_hi < 64:
+                    _pnote(&cs, lnum, "shift", "proved", "range-guard", "direct C " + op)
                     return ("((unsigned long long)((" + a + ") " + op + " (" + b + ")))", st)
                 if st == "int" and sh_hi < 64:
+                    _pnote(&cs, lnum, "shift", "proved", "range-guard", "direct C " + op)
                     if op == "<<":
                         return ("((tycho_int)((uint64_t)(" + a + ") << (" + b + ")))", "int")
                     return ("((" + a + ") >> (" + b + "))", "int")
@@ -2009,14 +2051,18 @@ fn _binop(cs: inout C, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, strin
             f = "tycho_shl_" + st
             if op == ">>":
                 f = "tycho_shr_" + st
+            _pnote(&cs, lnum, "shift", "kept", "runtime-helper", f)
             return (f + "(" + a + ", " + count + ")", st)
         if _is_sized(st):
             sg := "0"
             if _is_sint(st):
                 sg = "1"
             if op == "<<":
+                _pnote(&cs, lnum, "shift", "kept", "runtime-helper", "tycho_shln")
                 return ("(" + _cty(&cs, st) + ")(tycho_shln(" + a + ", " + count + ", " + str(_width(st)) + "))", st)
+            _pnote(&cs, lnum, "shift", "kept", "runtime-helper", "tycho_shrn")
             return ("(" + _cty(&cs, st) + ")(tycho_shrn(" + a + ", " + count + ", " + str(_width(st)) + ", " + sg + "))", st)
+        _pnote(&cs, lnum, "shift", "kept", "runtime-helper", f)
         return (f + "(" + a + ", " + count + ")", "int")
     if op == "&" or op == "|" or op == "^":
         bt2 := "int"

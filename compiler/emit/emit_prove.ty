@@ -1,0 +1,237 @@
+package emit
+
+import "core:strings"
+
+# --prove: a deterministic view over proof obligations the emitter discharged
+# or kept. It reuses the emission-time recording sites and never changes
+# lowering or generated C.
+
+struct PrvSite:
+    func: string
+    file: string
+    line: int
+    cat: string
+    verdict: string
+    source: string
+    detail: string
+
+struct PrvAgg:
+    key: string
+    proved: int
+    kept: int
+
+fn _pnote(cs: inout C, l: int, cat: string, verdict: string, src: string, detail: string):
+    if not cs.prv_on:
+        return
+    path := "?"
+    if cs.cf >= 0 and cs.cf < len(cs.fpath):
+        path = cs.fpath[cs.cf]
+    push(cs.prv, cs.pname + "\t" + path + "\t" + str(l) + "\t" + cat + "\t" +
+        verdict + "\t" + src + "\t" + detail)
+
+fn _prv_dirs() -> [string]:
+    return ["bounds", "field-path", "safe-load", "slice", "div", "mod", "shift", "nonzero"]
+
+fn _prv_less(a: PrvSite, b: PrvSite) -> bool:
+    if a.func != b.func:
+        return a.func < b.func
+    if a.file != b.file:
+        return a.file < b.file
+    if a.line != b.line:
+        return a.line < b.line
+    if a.cat != b.cat:
+        return a.cat < b.cat
+    if a.verdict != b.verdict:
+        return a.verdict < b.verdict
+    if a.source != b.source:
+        return a.source < b.source
+    return a.detail < b.detail
+
+fn _prv_sites(cs: inout C) -> [PrvSite]:
+    seen := []string: bool
+    sites := []PrvSite
+    for r in cs.prv:
+        if r in seen:
+            continue
+        seen[r] = true
+        p := split(r, "\t")
+        if len(p) < 7:
+            continue
+        push(sites, PrvSite(p[0], p[1], strings.parse_int_prefix(p[2]), p[3], p[4], p[5], p[6]))
+    for i := 1; i < len(sites); i += 1:
+        cur := sites[i]
+        j := i - 1
+        for j >= 0 and _prv_less(cur, sites[j]):
+            sites[j + 1] = sites[j]
+            j -= 1
+        sites[j + 1] = cur
+    return sites
+
+fn _prv_cat_i(names: [string], c: string) -> int:
+    for i := 0; i < len(names); i += 1:
+        if names[i] == c:
+            return i
+    return -1
+
+fn _prv_agg_add(ag: inout [PrvAgg], key: string, verdict: string):
+    for i := 0; i < len(ag); i += 1:
+        if ag[i].key == key:
+            if verdict == "proved":
+                ag[i].proved = ag[i].proved + 1
+            else:
+                ag[i].kept = ag[i].kept + 1
+            return
+    ip := 0
+    ik := 0
+    if verdict == "proved":
+        ip = 1
+    else:
+        ik = 1
+    push(ag, PrvAgg(key, ip, ik))
+
+fn _prv_sort_agg(ag: [PrvAgg]) -> [PrvAgg]:
+    out := ag
+    for i := 1; i < len(out); i += 1:
+        cur := out[i]
+        j := i - 1
+        for j >= 0 and cur.key < out[j].key:
+            out[j + 1] = out[j]
+            j -= 1
+        out[j + 1] = cur
+    return out
+
+fn _prv_counts(sites: [PrvSite]) -> ([int], [int], [PrvAgg], [PrvAgg]):
+    dirs := _prv_dirs()
+    cp := [0, 0, 0, 0, 0, 0, 0, 0]
+    ck := [0, 0, 0, 0, 0, 0, 0, 0]
+    sagg := []PrvAgg
+    dagg := []PrvAgg
+    for s in sites:
+        ci := _prv_cat_i(dirs, s.cat)
+        if ci >= 0:
+            if s.verdict == "proved":
+                cp[ci] = cp[ci] + 1
+            else:
+                ck[ci] = ck[ci] + 1
+        if s.verdict == "proved":
+            _prv_agg_add(&sagg, s.cat + "\t" + s.source, "proved")
+            _prv_agg_add(&dagg, s.cat + "\t" + s.detail, "proved")
+        else:
+            _prv_agg_add(&sagg, s.cat + "\t" + s.source, "kept")
+            _prv_agg_add(&dagg, s.cat + "\t" + s.detail, "kept")
+    return (cp, ck, _prv_sort_agg(sagg), _prv_sort_agg(dagg))
+
+fn _prv_text(cs: inout C) -> string:
+    sites := _prv_sites(&cs)
+    dirs := _prv_dirs()
+    cp, ck, sagg, _dagg := _prv_counts(sites)
+    npr := 0
+    nk := 0
+    for i := 0; i < len(dirs); i += 1:
+        npr += cp[i]
+        nk += ck[i]
+    out := "prove: " + str(npr + nk) + " obligations (" + str(npr) + " proved, " + str(nk) + " kept) [tycho-prove/v1]\n"
+    for i := 0; i < len(dirs); i += 1:
+        if cp[i] + ck[i] > 0:
+            out = out + "category " + dirs[i] + ": " + str(cp[i]) + " proved, " + str(ck[i]) + " kept\n"
+    for a in sagg:
+        parts := split(a.key, "\t")
+        if len(parts) >= 2:
+            out = out + "source " + parts[0] + "/" + parts[1] + ": " + str(a.proved) + " proved, " + str(a.kept) + " kept\n"
+    i := 0
+    for i < len(sites):
+        f := sites[i].func
+        j := i
+        fp := 0
+        fk := 0
+        for j < len(sites) and sites[j].func == f:
+            if sites[j].verdict == "proved":
+                fp += 1
+            else:
+                fk += 1
+            j += 1
+        out = out + "fn " + f + ":\n"
+        for k := i; k < j; k += 1:
+            s := sites[k]
+            out = out + "  " + s.file + ":" + str(s.line) + ": " + s.cat + " " + s.verdict +
+                " (" + s.source + "): " + s.detail + "\n"
+        out = out + "  " + f + ": " + str(fp) + " proved, " + str(fk) + " kept\n"
+        i = j
+    return out
+
+fn _prv_json(cs: inout C) -> string:
+    sites := _prv_sites(&cs)
+    dirs := _prv_dirs()
+    cp, ck, sagg, _dagg := _prv_counts(sites)
+    npr := 0
+    nk := 0
+    for i := 0; i < len(dirs); i += 1:
+        npr += cp[i]
+        nk += ck[i]
+    parts := []string
+    push(parts, "{\"schema\":\"tycho-prove/v1\",\"totals\":{\"proved\":" + str(npr) +
+        ",\"kept\":" + str(nk) + ",\"obligations\":" + str(npr + nk) + "},\"categories\":{")
+    for i := 0; i < len(dirs); i += 1:
+        if i > 0:
+            push(parts, ",")
+        push(parts, _jstr(dirs[i]) + ":{\"proved\":" + str(cp[i]) + ",\"kept\":" + str(ck[i]) + "}")
+    push(parts, "},\"sources\":[")
+    for i := 0; i < len(sagg); i += 1:
+        if i > 0:
+            push(parts, ",")
+        ap := split(sagg[i].key, "\t")
+        cat := ""
+        src := ""
+        if len(ap) >= 1:
+            cat = ap[0]
+        if len(ap) >= 2:
+            src = ap[1]
+        push(parts, "{\"category\":" + _jstr(cat) + ",\"source\":" + _jstr(src) +
+            ",\"proved\":" + str(sagg[i].proved) + ",\"kept\":" + str(sagg[i].kept) + "}")
+    push(parts, "],\"functions\":[")
+    i := 0
+    firstf := true
+    for i < len(sites):
+        f := sites[i].func
+        j := i
+        for j < len(sites) and sites[j].func == f:
+            j += 1
+        fcp := [0, 0, 0, 0, 0, 0, 0, 0]
+        fck := [0, 0, 0, 0, 0, 0, 0, 0]
+        fp := 0
+        fk := 0
+        for k := i; k < j; k += 1:
+            s := sites[k]
+            ci := _prv_cat_i(dirs, s.cat)
+            if ci >= 0:
+                if s.verdict == "proved":
+                    fcp[ci] = fcp[ci] + 1
+                    fp += 1
+                else:
+                    fck[ci] = fck[ci] + 1
+                    fk += 1
+        if not firstf:
+            push(parts, ",")
+        firstf = false
+        push(parts, "{\"name\":" + _jstr(f) + ",\"proved\":" + str(fp) + ",\"kept\":" + str(fk) +
+            ",\"categories\":{")
+        firstc := true
+        for c := 0; c < len(dirs); c += 1:
+            if fcp[c] + fck[c] == 0:
+                continue
+            if not firstc:
+                push(parts, ",")
+            firstc = false
+            push(parts, _jstr(dirs[c]) + ":{\"proved\":" + str(fcp[c]) + ",\"kept\":" + str(fck[c]) + "}")
+        push(parts, "},\"sites\":[")
+        for k := i; k < j; k += 1:
+            if k > i:
+                push(parts, ",")
+            s := sites[k]
+            push(parts, "{\"file\":" + _jstr(s.file) + ",\"line\":" + str(s.line) +
+                ",\"category\":" + _jstr(s.cat) + ",\"verdict\":" + _jstr(s.verdict) +
+                ",\"source\":" + _jstr(s.source) + ",\"detail\":" + _jstr(s.detail) + "}")
+        push(parts, "]}")
+        i = j
+    push(parts, "]}\n")
+    return _join_code(parts)

@@ -1053,11 +1053,13 @@ fn _fact_pop(cs: inout C, mk: _FactMark):
         pop(cs.ela)
         pop(cs.el_lo)
         pop(cs.el_mg)
+        pop(cs.elv_g)
     for len(cs.el_sv) > mk.m_s:
         pop(cs.el_sv)
         pop(cs.el_sa)
         pop(cs.el_ss)
         pop(cs.el_sm)
+        pop(cs.el_svg)
     for len(cs.el_bn) > mk.m_b:
         pop(cs.el_bn)
         pop(cs.el_bs)
@@ -1148,6 +1150,42 @@ fn _var_not_m1(cs: inout C, n: string) -> bool:
         if cs.el_nm1[k] == n:
             return true
     return false
+
+# --prove: the denominator's nonzero guard fact, independent of the signed
+# overflow check. A guard proving d != 0 discharges the nonzero obligation even
+# when the division still needs a runtime helper for LONG_MIN / -1.
+fn _div_nz(cs: inout C, e: ast.Expr) -> (bool, string):
+    ok, cv := _const_int_any(&cs, e)
+    if ok:
+        if cv != 0:
+            return (true, "const-divisor")
+        return (false, "runtime-helper")
+    match e:
+        ast.Name(l, n):
+            if _vtype(&cs, n) != "int":
+                return (false, "runtime-helper")
+            if _var_positive(&cs, n):
+                return (true, "guard-range")
+            if _var_nonzero(&cs, n):
+                return (true, "guard-nonzero")
+        _: pass
+    return (false, "runtime-helper")
+
+fn _div_proof_src(cs: inout C, e: ast.Expr, signed: bool) -> string:
+    ok, cv := _const_int_any(&cs, e)
+    if ok:
+        if cv == 0 or (signed and cv == -1):
+            return "runtime-helper"
+        return "const-divisor"
+    match e:
+        ast.Name(l, n):
+            if _vtype(&cs, n) == "int":
+                if _var_positive(&cs, n):
+                    return "guard-range"
+                if _var_nonzero(&cs, n) and _var_not_m1(&cs, n):
+                    return "guard-nonzero"
+        _: pass
+    return "runtime-helper"
 
 fn _div_direct_ok(cs: inout C, e: ast.Expr, signed: bool) -> bool:
     ok, cv := _const_int_any(&cs, e)
@@ -1433,6 +1471,7 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                                     push(cs.el_sa, da)
                                     push(cs.el_ss, ds)
                                     push(cs.el_sm, ds - 1)
+                                    push(cs.el_svg, true)
                         _: pass
                     continue
                 # Cases A/B/C: `v * S + off < len(A) - K` (or `<=`).
@@ -1455,6 +1494,7 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                         push(cs.ela, arr)
                         push(cs.el_lo, 0)
                         push(cs.el_mg, mg)
+                        push(cs.elv_g, true)
                 else:
                     if not _var_bounded_for_mul(&cs, sv, arr, hi_map, has_one):
                         continue
@@ -1467,6 +1507,7 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                         push(cs.el_sa, arr)
                         push(cs.el_ss, sc)
                         push(cs.el_sm, mg)
+                        push(cs.el_svg, true)
             _: pass
     return mk
 
@@ -1506,6 +1547,7 @@ fn _for3_elide_extra(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) 
                             push(cs.el_sa, da)
                             push(cs.el_ss, ds)
                             push(cs.el_sm, ds - 1)
+                            push(cs.el_svg, false)
                             return mk
                     _: pass
             # Form 2: `i * S + K < len(A) [- R]` (overflow-free: starts at lo >= 0, small step).
@@ -1521,6 +1563,7 @@ fn _for3_elide_extra(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) 
                         push(cs.el_sa, arr)
                         push(cs.el_ss, sc)
                         push(cs.el_sm, mg)
+                        push(cs.el_svg, false)
                         return mk
             # Form 3: `i < n` (or `i < n - K`) where `n <= len(A) / S` is in scope.
             if op == "<":
@@ -1552,11 +1595,13 @@ fn _for3_elide_extra(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) 
                                                 push(cs.ela, ta)
                                                 push(cs.el_lo, lo)
                                                 push(cs.el_mg, bsub)
+                                                push(cs.elv_g, false)
                                             else:
                                                 push(cs.el_sv, iv)
                                                 push(cs.el_sa, ta)
                                                 push(cs.el_ss, ts)
                                                 push(cs.el_sm, (bsub + 1) * ts - 1)
+                                                push(cs.el_svg, false)
                     _: pass
         _: pass
     return mk
@@ -1977,13 +2022,26 @@ fn _for3_elide(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (st
 # src/tychoc.c@index_in_range -- is `base[idx]` a loop index proven in range?
 # --bounds-report: one record per array index site, tagged with the function
 # being emitted. A body emitted twice records twice; _brep_text dedupes.
-fn _bnote(cs: inout C, l: int, what: string):
-    if not cs.brep_on:
-        return
-    path := "?"
-    if cs.cf >= 0 and cs.cf < len(cs.fpath):
-        path = cs.fpath[cs.cf]
-    push(cs.brep, cs.pname + "\t" + path + ":" + str(l) + ": " + what)
+# --prove records the same sites with their category, proof source and verdict.
+fn _bounds_note(cs: inout C, l: int, what: string, cat: string, verdict: string, src: string):
+    if cs.brep_on:
+        path := "?"
+        if cs.cf >= 0 and cs.cf < len(cs.fpath):
+            path = cs.fpath[cs.cf]
+        push(cs.brep, cs.pname + "\t" + path + ":" + str(l) + ": " + what)
+    _pnote(&cs, l, cat, verdict, src, what)
+
+# Bounds sites whose base is a field or nested path belong to the field-path
+# category; a plain name proved by a fixed-width guard is a safe-load; the rest
+# are plain bounds/index obligations. Every array index site lands in exactly
+# one of these three categories, so their sum equals --bounds-report.
+fn _bounds_cat(cs: inout C, base: ast.Expr, src: string) -> string:
+    bn, _bt := _bpath(&cs, base)
+    if strings.contains(bn, ".") or strings.contains(bn, "["):
+        return "field-path"
+    if src == "safe-load":
+        return "safe-load"
+    return "bounds"
 
 # Grouped per function in first-seen order, each followed by its summary.
 fn _brep_text(cs: inout C) -> string:
@@ -2251,36 +2309,43 @@ fn _path_key(e: ast.Expr) -> string:
     return "$" + r + "[" + i + "]." + f
 
 fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
+    ok, _src := _rng_proof(&cs, base, idx)
+    return ok
+
+# Same decision as _in_range, also naming the proof source for --prove.
+# Sources: const-array, dominated-len, fixed-array, hoisted, monotone-loop,
+# guard-branch, safe-load, strided-loop, guard-strided, versioned-loop.
+fn _rng_proof(cs: inout C, base: ast.Expr, idx: ast.Expr) -> (bool, string):
     if not _elision_on():
-        return false
+        return (false, "none")
     # 1. Compile-time constant-length array (`const NAME: [N]T`) with proven static index range.
     cl := _const_arr_len(&cs, base)
     if cl > 0:
         ok_r, rlo, rhi := _expr_range(&cs, idx)
         if ok_r and rlo >= 0 and rhi < cl:
-            return true
+            return (true, "const-array")
     bn, _ := _bpath(&cs, base)
     if len(bn) == 0:
-        return false
+        return (false, "none")
     # 1b. Dominated length guard (`if len(arr) < K: return`) with proven static index range.
     ml := _minlen_of(&cs, bn)
     if ml > 0:
         ok_r, rlo, rhi := _expr_range(&cs, idx)
         if ok_r and rlo >= 0 and rhi < ml:
-            return true
+            return (true, "dominated-len")
     # 1c. Fixed array field (`[N]T`): its length is the static N.
     fl := _bkey_fixed_len(&cs, bn)
     if fl > 0:
         ok_r, rlo, rhi := _expr_range(&cs, idx)
         if ok_r and rlo >= 0 and rhi < fl:
-            return true
+            return (true, "fixed-array")
     # 0. Index temp hoisted by _hoist_legs whose original expression was already proven in range.
     match idx:
         ast.Name(lh, nh):
             hk := nh + "|" + bn
             for hi := len(cs.hoist_ok) - 1; hi >= 0; hi -= 1:
                 if cs.hoist_ok[hi] == hk:
-                    return true
+                    return (true, "hoisted")
         _: pass
     # 2. Monotone loop index: `A[i]`, `A[i + d]` (d <= margin), `A[i - d]` (d <= lo).
     ix := ""
@@ -2311,14 +2376,20 @@ fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
                 if k < len(cs.el_mg):
                     mg = cs.el_mg[k]
                 if lo + off >= 0 and off <= mg:
-                    return true
+                    if k < len(cs.elv_g) and cs.elv_g[k]:
+                        if mg > 0:
+                            return (true, "safe-load")
+                        return (true, "guard-branch")
+                    return (true, "monotone-loop")
     # 2b. Strided index facts: `A[i * S + off]` with 0 <= off <= sm.
     if len(cs.el_sv) > 0:
         ok_s, sv, sc, soff := _parse_strided(&cs, idx)
         if ok_s and sc >= 2:
             for k := len(cs.el_sv) - 1; k >= 0; k -= 1:
                 if cs.el_sv[k] == sv and cs.el_sa[k] == bn and cs.el_ss[k] == sc and soff >= 0 and soff <= cs.el_sm[k]:
-                    return true
+                    if k < len(cs.el_svg) and cs.el_svg[k]:
+                        return (true, "guard-strided")
+                    return (true, "strided-loop")
     # 3. Active loop-versioned fast path: index matches a preheader-checked affine guard.
     if cs.vfast_on:
         match base:
@@ -2328,15 +2399,15 @@ fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
                     ky := arr + "|" + bv + "|" + str(sc)
                     for i := 0; i < len(cs.vfast_keys); i += 1:
                         if cs.vfast_keys[i] == ky and aoff >= cs.vfast_min[i] and aoff <= cs.vfast_max[i]:
-                            return true
+                            return (true, "versioned-loop")
                 ok_r, rlo, rhi := _expr_range(&cs, idx)
                 if ok_r and rlo >= 0 and rhi >= rlo:
                     ky := arr + "||0"
                     for i := 0; i < len(cs.vfast_keys); i += 1:
                         if cs.vfast_keys[i] == ky and rlo >= cs.vfast_min[i] and rhi <= cs.vfast_max[i]:
-                            return true
+                            return (true, "versioned-loop")
             _: pass
-    return false
+    return (false, "none")
 
 fn _creads_l(es: [ast.Expr], nm: string) -> int:
     c := 0

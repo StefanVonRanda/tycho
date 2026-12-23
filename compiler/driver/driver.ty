@@ -1064,6 +1064,16 @@ fn bounds_report(src_path: string, argv0: string, tgt: string, nat: bool, json_o
     else:
         print(emit.bounds_report(p, sigs))
 
+# --prove: check and emit as usual, then print proof-obligation outcomes
+# (bounds/index, field-path, safe-load, slice, div, mod, shift, nonzero).
+fn prove_report(src_path: string, argv0: string, tgt: string, nat: bool, json_out: bool):
+    p := types.Program([]types.File, "", "", "", "")
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    if json_out:
+        print(emit.prove_report_json(p, sigs))
+    else:
+        print(emit.prove_report(p, sigs))
+
 # --copy-report: check and emit as usual, then print heap copy, move, borrow,
 # recycle and in-place append decisions per function.
 fn copy_report(src_path: string, argv0: string, tgt: string, nat: bool, json_out: bool):

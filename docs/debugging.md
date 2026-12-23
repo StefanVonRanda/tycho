@@ -168,6 +168,82 @@ that the refused loads still trap. `core:simd`'s `U8x16`/`U8x32` loads use this
 pattern where array indexing is emitted; a `bytes` slice clamps rather than
 trapping, so `load16`/`load32` return `None` explicitly outside the bound.
 
+## What the prover discharged: `--prove`
+
+`tychoc --prove file.ty` runs the same check and emit pass as a build, then
+prints the proof-obligation outcomes instead of C. `--prove --json` emits schema
+`tycho-prove/v1`. It changes no lowering and writes no artifact; the default
+build/emit path is byte-for-byte unchanged. `--prove` cannot be combined with
+another inspection mode.
+
+The text report starts with totals and a category/source breakdown, followed by
+sites grouped per function in sorted function/file/line order:
+
+```text
+prove: 18 obligations (10 proved, 8 kept) [tycho-prove/v1]
+category bounds: 1 proved, 1 kept
+category field-path: 1 proved, 0 kept
+category safe-load: 1 proved, 0 kept
+category slice: 0 proved, 1 kept
+category div: 1 proved, 2 kept
+category mod: 1 proved, 1 kept
+category shift: 2 proved, 1 kept
+category nonzero: 3 proved, 2 kept
+source div/guard-range: 1 proved, 0 kept
+...
+fn div_pos:
+  tests/prove/main.ty:31: div proved (guard-range): direct C /
+  tests/prove/main.ty:31: nonzero proved (guard-range): denominator proven nonzero
+  div_pos: 2 proved, 0 kept
+```
+
+Categories:
+
+- **`bounds`**, **`field-path`**, **`safe-load`**: array index bounds checks
+  (plain name, structured field/nested path, fixed-width guarded load). Proved
+  means the runtime check was elided. These three partition every site
+  `--bounds-report` reports, so per-function `(proved, kept)` equals
+  `--bounds-report`'s `(elided, kept)`.
+- **`slice`**: array/`soa` slice bounds checks. Every slice currently keeps its
+  runtime guard, so these are reported `kept` with source `runtime-check`.
+  String/bytes slices clamp instead of trapping and are not guard obligations.
+- **`div`**, **`mod`**: integer `/` and `%` operations. `proved` means direct C
+  lowering; `kept` means the runtime helper (`tycho_idiv`/`tycho_imod`/unsigned
+  variants) still checks zero and `LONG_MIN / -1`.
+- **`shift`**: `<<` / `>>` operations. `proved` means direct C shift with a
+  compile-time count (`const-count`) or a range-guarded count (`range-guard`);
+  `kept` means the runtime shift helper remains.
+- **`nonzero`**: the divisor's `!= 0` obligation, reported separately from the
+  signed-overflow guard so a guard that proves `d != 0` but not `d != -1`
+  (`div_only_nz`) shows `nonzero proved`, `div kept`.
+
+Proof sources name the fact that discharged a site: `monotone-loop`,
+`strided-loop`, `versioned-loop`, `guard-branch`, `guard-strided`, `safe-load`,
+`const-array`, `dominated-len`, `fixed-array`, `hoisted`, `guard-range`,
+`guard-nonzero`, `const-divisor`, `const-count`, `range-guard`,
+`runtime-check`, `runtime-helper`. The JSON schema is:
+
+```json
+{"schema":"tycho-prove/v1",
+ "totals":{"proved":10,"kept":8,"obligations":18},
+ "categories":{"bounds":{"proved":1,"kept":1}, ...},
+ "sources":[{"category":"div","source":"guard-range","proved":1,"kept":0}, ...],
+ "functions":[{"name":"div_pos","proved":2,"kept":0,
+               "categories":{"div":{"proved":1,"kept":0}, "nonzero":{"proved":1,"kept":0}},
+               "sites":[{"file":"...","line":31,"category":"div",
+                         "verdict":"proved","source":"guard-range",
+                         "detail":"direct C /"}]}]}
+```
+
+`TYCHOC_NO_BOUNDS_ELISION=1` turns every bounds/field-path/safe-load `proved`
+site into `kept`; `--prove` and `--bounds-report` stay in agreement.
+`tests/prove_report.sh` pins the fixture counts, JSON schema and determinism,
+text summary, bounds-report parity, bad-flag/mode-combination refusals, and
+unchanged emitted C/runtime output. Limits: this is a report over the
+emitter's existing proof sites, not an SMT solver; strings, maps, `soa`,
+vectors, negation wrap and array element-wise/lane arithmetic are not yet
+tracked as individual scalar obligations, and slice guards have no elision yet.
+
 ## Where copies, moves and recycles happen: `--copy-report`
 
 `tychoc --copy-report file.ty` emits the program and prints every heap-value

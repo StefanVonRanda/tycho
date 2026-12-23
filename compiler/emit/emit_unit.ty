@@ -541,6 +541,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.pbody = body
     cs.fnbase = len(cs.vnames)
     sel := cs.elv
+    selg := cs.elv_g
     sea := cs.ela
     sello := cs.el_lo
     selmg := cs.el_mg
@@ -548,6 +549,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     selrlo := cs.elr_lo
     selrhi := cs.elr_hi
     selsv := cs.el_sv
+    selsvg := cs.el_svg
     selsa := cs.el_sa
     selss := cs.el_ss
     selsm := cs.el_sm
@@ -556,6 +558,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     selba := cs.el_ba
     svf := cs.vfast_on
     cs.elv = []string
+    cs.elv_g = []bool
     cs.ela = []string
     cs.el_lo = []int
     cs.el_mg = []int
@@ -563,6 +566,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.elr_lo = []int
     cs.elr_hi = []int
     cs.el_sv = []string
+    cs.el_svg = []bool
     cs.el_sa = []string
     cs.el_ss = []int
     cs.el_sm = []int
@@ -579,6 +583,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.pbody = spb
     cs.fnbase = sfb
     cs.elv = sel
+    cs.elv_g = selg
     cs.ela = sea
     cs.el_lo = sello
     cs.el_mg = selmg
@@ -586,6 +591,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.elr_lo = selrlo
     cs.elr_hi = selrhi
     cs.el_sv = selsv
+    cs.el_svg = selsvg
     cs.el_sa = selsa
     cs.el_ss = selss
     cs.el_sm = selsm
@@ -877,38 +883,47 @@ fn _nested_unit(u: ast.Unit, vs: [string: bool]) -> bool:
     return false
 
 fn program_in(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string, entry_section: string) -> string:
-    c, _ := _program_core(program, sigs, dbgf, false, false, false, false, entry_name, entry_section, false)
+    c, _ := _program_core(program, sigs, dbgf, false, false, false, false, entry_name, entry_section, false, false)
     return c
 
 fn program_split(program: types.Program, sigs: [types.FSig], dbgf: string, entry_name: string, entry_section: string) -> SplitProg:
-    _, sp := _program_core(program, sigs, dbgf, false, false, false, false, entry_name, entry_section, true)
+    _, sp := _program_core(program, sigs, dbgf, false, false, false, false, entry_name, entry_section, true, false)
     return sp
 
 # `tychoc --bounds-report`: emit as usual, return the bounds report instead of C.
 fn bounds_report(program: types.Program, sigs: [types.FSig]) -> string:
-    c, _ := _program_core(program, sigs, "", true, false, false, false, "", "", false)
+    c, _ := _program_core(program, sigs, "", true, false, false, false, "", "", false, false)
     return c
 
 fn bounds_report_json(program: types.Program, sigs: [types.FSig]) -> string:
-    c, _ := _program_core(program, sigs, "", true, false, false, true, "", "", false)
+    c, _ := _program_core(program, sigs, "", true, false, false, true, "", "", false, false)
     return c
 
 # `tychoc --copy-report`: emit as usual, return the copy/move/recycle report.
 fn copy_report(program: types.Program, sigs: [types.FSig]) -> string:
-    c, _ := _program_core(program, sigs, "", false, true, false, false, "", "", false)
+    c, _ := _program_core(program, sigs, "", false, true, false, false, "", "", false, false)
     return c
 
 fn copy_report_json(program: types.Program, sigs: [types.FSig]) -> string:
-    c, _ := _program_core(program, sigs, "", false, true, false, true, "", "", false)
+    c, _ := _program_core(program, sigs, "", false, true, false, true, "", "", false, false)
+    return c
+
+# `tychoc --prove`: emit as usual, return the proof-obligation report instead of C.
+fn prove_report(program: types.Program, sigs: [types.FSig]) -> string:
+    c, _ := _program_core(program, sigs, "", false, false, false, false, "", "", false, true)
+    return c
+
+fn prove_report_json(program: types.Program, sigs: [types.FSig]) -> string:
+    c, _ := _program_core(program, sigs, "", false, false, false, true, "", "", false, true)
     return c
 
 # `tychoc --copy-lint`: same site capture, emitted as diagnostics instead.
 fn copy_lint(program: types.Program, sigs: [types.FSig]) -> string:
-    c, _ := _program_core(program, sigs, "", false, false, true, false, "", "", false)
+    c, _ := _program_core(program, sigs, "", false, false, true, false, "", "", false, false)
     return c
 
 fn copy_lint_json(program: types.Program, sigs: [types.FSig]) -> string:
-    c, _ := _program_core(program, sigs, "", false, false, true, true, "", "", false)
+    c, _ := _program_core(program, sigs, "", false, false, true, true, "", "", false, false)
     return c
 
 # --entry's parameter crosses the C ABI BY VALUE, so it must be a scalar or a
@@ -1111,7 +1126,7 @@ fn _pkg_unit_name(pfx: string) -> string:
         return "pkg"
     return out
 
-fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, crep: bool, clint: bool, json_out: bool, entry_name: string, entry_section: string, split_mode: bool) -> (string, SplitProg):
+fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep: bool, crep: bool, clint: bool, json_out: bool, entry_name: string, entry_section: string, split_mode: bool, prv: bool) -> (string, SplitProg):
     empty_sp := SplitProg("", "", []string, []string)
     cs := _new()
     cs.xsg = sigs
@@ -1122,6 +1137,7 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
     cs.brep_on = brep
     cs.crep_on = crep
     cs.clint_on = clint
+    cs.prv_on = prv
     # A function value carries a 24-byte descriptor (call + two inline capture
     # slots) because it MAY be a closure. A program with no lambda and no extern
     # cannot create one: every value is a top-level function, which already has
@@ -1627,6 +1643,10 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         if json_out:
             return (_clint_json(&cs), empty_sp)
         return (_clint_text(&cs), empty_sp)
+    if prv:
+        if json_out:
+            return (_prv_json(&cs), empty_sp)
+        return (_prv_text(&cs), empty_sp)
     if cs.trecon and len(cs.trec) > 0:
         tout := ""
         for r in cs.trec:
