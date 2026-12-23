@@ -429,6 +429,21 @@ expression-bodied; pass a named function where you need a multi-line body.
   `replay_bytes(token, f)` / `replay_int(token, f)` decode and rerun the
   property. Inputs, pulls, generated lengths, cases and shrink calls are
   bounded, missing tape bytes read as zero, and bad ranges fail closed.
+- **`verify`** — a small bounded finite-state model checker (no clock, I/O or
+  randomness). A `Model(states, starts, edges)` names state ids `0..states-1`
+  (`states == 0` is the empty model), a `[int]` list of start states and
+  `[Edge(from, action, to)]` transitions with integer action labels. `validate(model)`
+  returns `Result(void, VerifyErr)` (`BadStates`, `TooManyEdges`, `BadStart`,
+  `BadEdge`, `DuplicateEdge`, `BadForbidden`, `BadDepth`, `DepthExceeded`).
+  `check(model, invariant)` and `check_forbidden(model, forbidden)` breadth-first
+  search the reachable graph in model edge order with the default `MAX_DEPTH`
+  (4096; `MAX_STATES` 65536, `MAX_EDGES` 262144) and return `Result(Report,
+  VerifyErr)`; `check_bounded` / `check_forbidden_bounded` take an explicit
+  depth cap. A `Report` carries `verdict` (`Proved` or `Counterexample`),
+  `visited`, `explored`, and on failure the shortest trace `states` and
+  `actions` (`len(states) - 1` actions). Starts are checked in order (a
+  violating start gives a length-zero trace), equal-length ties pick the first
+  model edge order, and cycles terminate because each state is visited once.
 - **`time`** — wraps the `clock()` (monotonic ns) and `now()` (UNIX seconds) builtins.
   Stopwatch (value-semantic, no inout — a reading is just an int): `sw := time.start()`,
   then `time.elapsed_ns(sw)` / `elapsed_us` / `elapsed_ms`. Duration conversions

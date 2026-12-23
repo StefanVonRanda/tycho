@@ -1,0 +1,229 @@
+package main
+
+import "core:verify"
+
+struct Stats:
+    ok: int
+    fail: int
+
+fn _chk(s: inout Stats, name: string, cond: bool):
+    if cond:
+        s.ok += 1
+        println("ok   " + name)
+    else:
+        s.fail += 1
+        println("FAIL " + name)
+
+fn _all_good(s: int) -> bool:
+    return true
+
+fn _not_four(s: int) -> bool:
+    return s != 4
+
+fn _not_zero(s: int) -> bool:
+    return s != 0
+
+fn _not_six(s: int) -> bool:
+    return s != 6
+
+fn _is_proved(r: Result(verify.Report, verify.VerifyErr)) -> bool:
+    match r:
+        Ok(rep): return rep.verdict == verify.Proved
+        Err(_): return false
+    return false
+
+fn _is_err(r: Result(verify.Report, verify.VerifyErr), want: verify.VerifyErr) -> bool:
+    match r:
+        Ok(_): return false
+        Err(e): return e == want
+    return false
+
+fn _trace_is(r: Result(verify.Report, verify.VerifyErr), want_s: [int], want_a: [int]) -> bool:
+    match r:
+        Ok(rep):
+            return rep.verdict == verify.Counterexample and rep.states == want_s and
+                   rep.actions == want_a
+        Err(_): return false
+    return false
+
+fn _validate_ok(r: Result(void, verify.VerifyErr)) -> bool:
+    match r:
+        Ok: return true
+        Err(_): return false
+    return false
+
+fn _validate_err(r: Result(void, verify.VerifyErr), want: verify.VerifyErr) -> bool:
+    match r:
+        Ok: return false
+        Err(e): return e == want
+    return false
+
+fn _same_report(a: Result(verify.Report, verify.VerifyErr), b: Result(verify.Report, verify.VerifyErr)) -> bool:
+    match a:
+        Ok(x):
+            match b:
+                Ok(y):
+                    return x.verdict == y.verdict and x.states == y.states and x.actions == y.actions and
+                           x.visited == y.visited and x.explored == y.explored
+                Err(_): return false
+        Err(e):
+            match b:
+                Ok(_): return false
+                Err(f): return e == f
+    return false
+
+fn _edge(from: int, action: int, to: int) -> verify.Edge:
+    return verify.Edge(from, action, to)
+
+fn main():
+    st := Stats(0, 0)
+
+    # --- proved: whole reachable graph, including a cycle back to the start
+    g := verify.Model(4, [0], [_edge(0, 10, 1), _edge(0, 20, 2), _edge(1, 11, 3), _edge(2, 21, 3), _edge(3, 30, 0)])
+    rp := verify.check(g, _all_good)
+    visited_ok := false
+    explored_ok := false
+    match rp:
+        Ok(rep):
+            visited_ok = rep.visited == 4
+            explored_ok = rep.explored == 5 and len(rep.states) == 0 and len(rep.actions) == 0
+        Err(_): pass
+    _chk(&st, "reachable invariant on a cyclic graph is proved", _is_proved(rp) and visited_ok and explored_ok)
+    _chk(&st, "empty trace and exact visited/explored counts on proved model",
+         _is_proved(rp) and visited_ok and explored_ok)
+
+    # --- unreachable bad state is proved both by predicate and forbidden set
+    u := verify.Model(5, [0], [_edge(0, 1, 1), _edge(1, 2, 0), _edge(1, 3, 1)])
+    _chk(&st, "unreachable bad state proved by predicate", _is_proved(verify.check(u, _not_four)))
+    _chk(&st, "unreachable bad state proved by forbidden set",
+         _is_proved(verify.check_forbidden(u, [4])))
+    _chk(&st, "empty forbidden set proves trivially", _is_proved(verify.check_forbidden(u, []int)))
+
+    # --- shortest counterexample among unequal paths, exact states/actions
+    m := verify.Model(7, [0], [
+        _edge(0, 1, 1), _edge(1, 10, 6),
+        _edge(0, 2, 2), _edge(2, 20, 3), _edge(3, 30, 6)
+    ])
+    rs := verify.check(m, _not_six)
+    match rs:
+        Ok(rep):
+            println("shortest states=" + str(rep.states) + " actions=" + str(rep.actions))
+        Err(_): pass
+    _chk(&st, "shortest counterexample path is [0,1,6] with actions [1,10]",
+         _trace_is(rs, [0, 1, 6], [1, 10]))
+
+    # --- deterministic choice among equal-length shortest paths (edge order)
+    t := verify.Model(7, [0], [
+        _edge(0, 1, 1), _edge(1, 5, 6),
+        _edge(0, 2, 2), _edge(2, 6, 6)
+    ])
+    rt := verify.check_forbidden(t, [6])
+    match rt:
+        Ok(rep):
+            println("tie states=" + str(rep.states) + " actions=" + str(rep.actions))
+        Err(_): pass
+    _chk(&st, "tie among shortest paths picks first edge order [0,1,6] actions [1,5]",
+         _trace_is(rt, [0, 1, 6], [1, 5]))
+
+    # --- cycles handled: self-loop and back edge, both proved and failing
+    cyc := verify.Model(3, [0], [_edge(0, 7, 1), _edge(1, 8, 0), _edge(1, 9, 1)])
+    _chk(&st, "self-loop and back edge terminate and prove", _is_proved(verify.check(cyc, _all_good)))
+    cyc_bad := verify.Model(3, [0], [_edge(0, 7, 1), _edge(1, 8, 0), _edge(1, 9, 2)])
+    rcb := verify.check_forbidden(cyc_bad, [2])
+    match rcb:
+        Ok(rep):
+            println("cycle states=" + str(rep.states) + " actions=" + str(rep.actions))
+        Err(_): pass
+    _chk(&st, "cycle to a bad state gives shortest [0,1,2] actions [7,9]",
+         _trace_is(rcb, [0, 1, 2], [7, 9]))
+
+    # --- start violation: length-zero trace, starts checked in order
+    sv := verify.Model(3, [0, 2], [_edge(0, 1, 1)])
+    rsv := verify.check_forbidden(sv, [2])
+    match rsv:
+        Ok(rep):
+            println("start states=" + str(rep.states) + " actions=" + str(rep.actions))
+        Err(_): pass
+    _chk(&st, "forbidden start yields length-zero counterexample [2] actions []",
+         _trace_is(rsv, [2], []))
+    _chk(&st, "predicate violation on start yields [0] actions []",
+         _trace_is(verify.check(g, _not_zero), [0], []))
+    sv2 := verify.Model(3, [2, 0], [_edge(0, 1, 1)])
+    _chk(&st, "earlier forbidden start wins over later starts",
+         _trace_is(verify.check_forbidden(sv2, [0, 2]), [2], []))
+
+    # --- depth cap and budget/limit refusal
+    chain := verify.Model(5, [0], [_edge(0, 1, 1), _edge(1, 2, 2), _edge(2, 3, 3), _edge(3, 4, 4)])
+    cy := verify.check_bounded(chain, _not_four, 4)
+    _chk(&st, "bad state at the depth cap is found: [0,1,2,3,4] actions [1,2,3,4]",
+         _trace_is(cy, [0, 1, 2, 3, 4], [1, 2, 3, 4]))
+    _chk(&st, "bad state beyond the depth cap is refused, not proved",
+         _is_err(verify.check_bounded(chain, _not_four, 2), verify.DepthExceeded))
+    _chk(&st, "depth 0 checks starts only: violation found, edge refused",
+         _trace_is(verify.check_bounded(sv, _not_zero, 0), [0], []) and
+         _is_err(verify.check_bounded(sv, _all_good, 0), verify.DepthExceeded))
+    _chk(&st, "negative and over-MAX_DEPTH caps are refused",
+         _is_err(verify.check_bounded(chain, _all_good, -1), verify.BadDepth) and
+         _is_err(verify.check_bounded(chain, _all_good, verify.MAX_DEPTH + 1), verify.BadDepth))
+    long_edges := []verify.Edge
+    long_states := verify.MAX_DEPTH + 2
+    for i in 0..<long_states - 1:
+        push(long_edges, verify.Edge(i, i + 1, i + 1))
+    long_m := verify.Model(long_states, [0], long_edges)
+    _chk(&st, "default MAX_DEPTH refuses a longer chain",
+         _is_err(verify.check(long_m, _all_good), verify.DepthExceeded))
+
+    # --- invalid models and edges
+    _chk(&st, "negative and too-large state counts are refused",
+         _is_err(verify.check(verify.Model(-1, [], []), _all_good), verify.BadStates) and
+         _is_err(verify.check(verify.Model(verify.MAX_STATES + 1, [0], []), _all_good), verify.BadStates))
+    _chk(&st, "out-of-range starts are refused",
+         _is_err(verify.check(verify.Model(3, [-1], []), _all_good), verify.BadStart) and
+         _is_err(verify.check(verify.Model(3, [3], []), _all_good), verify.BadStart) and
+         _is_err(verify.check(verify.Model(0, [0], []), _all_good), verify.BadStart))
+    _chk(&st, "out-of-range edge endpoints are refused",
+         _is_err(verify.check(verify.Model(3, [0], [_edge(-1, 0, 1)]), _all_good), verify.BadEdge) and
+         _is_err(verify.check(verify.Model(3, [0], [_edge(0, 0, 3)]), _all_good), verify.BadEdge) and
+         _is_err(verify.check(verify.Model(3, [0], [_edge(3, 0, 1)]), _all_good), verify.BadEdge))
+    dup := verify.Model(2, [0], [_edge(0, 5, 1), _edge(0, 5, 1)])
+    par := verify.Model(2, [0], [_edge(0, 5, 1), _edge(0, 6, 1)])
+    _chk(&st, "exact duplicate edge is refused; parallel distinct actions are valid",
+         _is_err(verify.check(dup, _all_good), verify.DuplicateEdge) and
+         _validate_err(verify.validate(dup), verify.DuplicateEdge) and
+         _validate_ok(verify.validate(par)) and _is_proved(verify.check(par, _all_good)))
+    _chk(&st, "out-of-range forbidden state is refused",
+         _is_err(verify.check_forbidden(verify.Model(3, [0], []), [3]), verify.BadForbidden) and
+         _is_err(verify.check_forbidden(verify.Model(3, [0], []), [-1]), verify.BadForbidden))
+    _chk(&st, "validate accepts valid models and refuses bad ones",
+         _validate_ok(verify.validate(g)) and
+         _validate_err(verify.validate(verify.Model(-5, [], [])), verify.BadStates))
+    many := []verify.Edge
+    for i in 0..<verify.MAX_EDGES + 1:
+        push(many, verify.Edge(0, 0, 0))
+    _chk(&st, "more than MAX_EDGES edges is refused before duplicate checking",
+         _is_err(verify.check(verify.Model(1, [0], many), _all_good), verify.TooManyEdges))
+
+    # --- empty model and no-start model
+    empty := verify.Model(0, [], [])
+    re := verify.check(empty, _all_good)
+    empty_ok := false
+    match re:
+        Ok(rep):
+            empty_ok = rep.verdict == verify.Proved and rep.visited == 0 and rep.explored == 0
+        Err(_): pass
+    _chk(&st, "empty model validates and is proved with zero visited",
+         _validate_ok(verify.validate(empty)) and empty_ok)
+    ns := verify.Model(4, [], [_edge(0, 1, 1)])
+    _chk(&st, "states with no starts are proved with zero visited",
+         _is_proved(verify.check_forbidden(ns, [3])))
+
+    # --- determinism and predicate/forbidden agreement
+    _chk(&st, "repeated checks produce identical reports",
+         _same_report(verify.check(m, _not_six), verify.check(m, _not_six)) and
+         _same_report(verify.check_forbidden(m, [6]), verify.check_forbidden(m, [6])))
+    _chk(&st, "forbidden set and predicate agree on path and counts",
+         _same_report(verify.check(m, _not_six), verify.check_forbidden(m, [6])))
+
+    println("verify: " + str(st.ok) + " ok, " + str(st.fail) + " failed")
+    if st.fail != 0:
+        exit(1)

@@ -1,0 +1,33 @@
+ok   reachable invariant on a cyclic graph is proved
+ok   empty trace and exact visited/explored counts on proved model
+ok   unreachable bad state proved by predicate
+ok   unreachable bad state proved by forbidden set
+ok   empty forbidden set proves trivially
+shortest states=[0, 1, 6] actions=[1, 10]
+ok   shortest counterexample path is [0,1,6] with actions [1,10]
+tie states=[0, 1, 6] actions=[1, 5]
+ok   tie among shortest paths picks first edge order [0,1,6] actions [1,5]
+ok   self-loop and back edge terminate and prove
+cycle states=[0, 1, 2] actions=[7, 9]
+ok   cycle to a bad state gives shortest [0,1,2] actions [7,9]
+start states=[2] actions=[]
+ok   forbidden start yields length-zero counterexample [2] actions []
+ok   predicate violation on start yields [0] actions []
+ok   earlier forbidden start wins over later starts
+ok   bad state at the depth cap is found: [0,1,2,3,4] actions [1,2,3,4]
+ok   bad state beyond the depth cap is refused, not proved
+ok   depth 0 checks starts only: violation found, edge refused
+ok   negative and over-MAX_DEPTH caps are refused
+ok   default MAX_DEPTH refuses a longer chain
+ok   negative and too-large state counts are refused
+ok   out-of-range starts are refused
+ok   out-of-range edge endpoints are refused
+ok   exact duplicate edge is refused; parallel distinct actions are valid
+ok   out-of-range forbidden state is refused
+ok   validate accepts valid models and refuses bad ones
+ok   more than MAX_EDGES edges is refused before duplicate checking
+ok   empty model validates and is proved with zero visited
+ok   states with no starts are proved with zero visited
+ok   repeated checks produce identical reports
+ok   forbidden set and predicate agree on path and counts
+verify: 28 ok, 0 failed

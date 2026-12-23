@@ -1,0 +1,176 @@
+package verify
+
+# A small bounded finite-state model checker: explicit states (0..states-1),
+# transition edges with integer action labels, and one or more start states.
+# Breadth-first search from the starts explores the reachable graph in model
+# edge order and returns either `Proved` (no reachable state violates the
+# invariant) or the shortest counterexample state/action trace. There is no
+# clock, randomness or I/O; a fixed model gives the same report every time.
+# Reachability, depth and model sizes are bounded, and invalid models fail
+# with `VerifyErr`.
+
+const MAX_STATES = 65536
+const MAX_EDGES = 262144
+const MAX_DEPTH = 4096
+
+struct Edge:
+    from: int
+    action: int
+    to: int
+
+struct Model:
+    states: int          # state ids are 0..states-1; 0 is the empty model
+    starts: [int]        # initial states checked in this order
+    edges: [Edge]        # outgoing edges are explored in this order
+
+enum Verdict:
+    Proved
+    Counterexample
+
+struct Report:
+    verdict: Verdict
+    states: [int]        # counterexample states, start .. violation (empty if proved)
+    actions: [int]       # counterexample actions, len(states) - 1 (empty if proved)
+    visited: int         # reachable states visited
+    explored: int        # transitions considered
+
+enum VerifyErr:
+    BadStates
+    TooManyEdges
+    BadStart
+    BadEdge
+    DuplicateEdge
+    BadForbidden
+    BadDepth
+    DepthExceeded
+
+struct _Guard:
+    pred: fn(int) -> bool
+    mask: [bool]
+    by_mask: bool
+
+fn _always_good(s: int) -> bool:
+    return true
+
+fn _is_bad(g: _Guard, s: int) -> bool:
+    if g.by_mask:
+        return g.mask[s]
+    return not g.pred(s)
+
+fn _trace(bad: int, parent: [int], via: [int], visited: int, explored: int) -> Report:
+    rev_s := []int
+    rev_a := []int
+    cur := bad
+    for cur >= 0:
+        push(rev_s, cur)
+        if parent[cur] >= 0:
+            push(rev_a, via[cur])
+        cur = parent[cur]
+    out_s := []int
+    i := len(rev_s) - 1
+    for i >= 0:
+        push(out_s, rev_s[i])
+        i -= 1
+    out_a := []int
+    i = len(rev_a) - 1
+    for i >= 0:
+        push(out_a, rev_a[i])
+        i -= 1
+    return Report(Counterexample, out_s, out_a, visited, explored)
+
+# Validate model shapes and edges; exact duplicate edges are refused so an
+# edge's position in the model is never ambiguous.
+fn validate(m: Model) -> Result(void, VerifyErr):
+    if m.states < 0 or m.states > MAX_STATES:
+        return Err(BadStates)
+    if len(m.edges) > MAX_EDGES:
+        return Err(TooManyEdges)
+    for s in m.starts:
+        if s < 0 or s >= m.states:
+            return Err(BadStart)
+    for e in m.edges:
+        if e.from < 0 or e.from >= m.states or e.to < 0 or e.to >= m.states:
+            return Err(BadEdge)
+    seen := [](int, int, int): bool
+    for e in m.edges:
+        k := (e.from, e.action, e.to)
+        if k in seen:
+            return Err(DuplicateEdge)
+        seen[k] = true
+    return Ok()
+
+fn _run(m: Model, g: _Guard, max_depth: int) -> Result(Report, VerifyErr):
+    if max_depth < 0 or max_depth > MAX_DEPTH:
+        return Err(BadDepth)
+    match validate(m):
+        Ok: pass
+        Err(e): return Err(e)
+    n := m.states
+    seen := []bool
+    parent := []int
+    via := []int
+    depth := []int
+    for i in 0..<n:
+        push(seen, false)
+        push(parent, -1)
+        push(via, -1)
+        push(depth, 0)
+    adj := [][int]
+    for i in 0..<n:
+        push(adj, []int)
+    for i in 0..<len(m.edges):
+        push(adj[m.edges[i].from], i)
+    q := []int
+    for s in m.starts:
+        if seen[s]:
+            continue
+        seen[s] = true
+        push(q, s)
+        if _is_bad(g, s):
+            return Ok(_trace(s, parent, via, len(q), 0))
+    head := 0
+    explored := 0
+    for head < len(q):
+        cur := q[head]
+        head += 1
+        d := depth[cur]
+        for ei in adj[cur]:
+            e := m.edges[ei]
+            explored += 1
+            if seen[e.to]:
+                continue
+            if d + 1 > max_depth:
+                return Err(DepthExceeded)
+            seen[e.to] = true
+            parent[e.to] = cur
+            via[e.to] = e.action
+            depth[e.to] = d + 1
+            push(q, e.to)
+            if _is_bad(g, e.to):
+                return Ok(_trace(e.to, parent, via, len(q), explored))
+    return Ok(Report(Proved, []int, []int, len(q), explored))
+
+# Check that `invariant` holds on every state reachable from the starts.
+fn check(m: Model, invariant: fn(int) -> bool) -> Result(Report, VerifyErr):
+    return check_bounded(m, invariant, MAX_DEPTH)
+
+# As `check`, with an explicit search-depth cap (0 checks starts only).
+fn check_bounded(m: Model, invariant: fn(int) -> bool, max_depth: int) -> Result(Report, VerifyErr):
+    return _run(m, _Guard(invariant, []bool, false), max_depth)
+
+# Check that no state in `forbidden` is reachable from the starts.
+fn check_forbidden(m: Model, forbidden: [int]) -> Result(Report, VerifyErr):
+    return check_forbidden_bounded(m, forbidden, MAX_DEPTH)
+
+# As `check_forbidden`, with an explicit search-depth cap.
+fn check_forbidden_bounded(m: Model, forbidden: [int], max_depth: int) -> Result(Report, VerifyErr):
+    if m.states < 0 or m.states > MAX_STATES:
+        return Err(BadStates)
+    mask := []bool
+    for i in 0..<m.states:
+        push(mask, false)
+    for s in forbidden:
+        if s < 0 or s >= m.states:
+            return Err(BadForbidden)
+        mask[s] = true
+    return _run(m, _Guard(_always_good, mask, true), max_depth)
