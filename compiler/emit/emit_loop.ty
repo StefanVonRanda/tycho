@@ -174,7 +174,7 @@ fn _projection_last_store(b: [ast.Stmt]) -> int:
 
 fn _projection_counted(cs: inout C, s: ast.Stmt, root: string, fields: [string], scope: [ast.Stmt], builder: int) -> (int, string, string):
     match s:
-        ast.For3(l, ip, c, b):
+        ast.For3(l, ip, c, b, _):
             if len(ip) != 2 or len(c) != 1:
                 return (-1, "", "")
             iv := ""
@@ -233,7 +233,7 @@ fn _projection_span(cs: inout C, body: [ast.Stmt], start: int, root: string, fie
     loop := false
     for i := start + 1; i < len(body) - 1; i += 1:
         match body[i]:
-            ast.For3(l, ip, c, b):
+            ast.For3(l, ip, c, b, _):
                 inner, iv, bound := _projection_counted(&cs, body[i], root, fields, body, start)
                 if update >= 0 or inner < 0:
                     return -2
@@ -395,7 +395,7 @@ fn _while_presize(cs: inout C, arr: ast.Stmt, ctr: ast.Stmt, w: ast.Stmt) -> str
             if len(iv) == 0 or not _counter_init(ctr, iv):
                 return ""
             match w:
-                ast.WhileS(l3, c, b):
+                ast.WhileS(l3, c, b, _):
                     if _pushn_b(b, n) == 0 or not _last_inc(b, iv):
                         return ""
                     lim := _while_limit(&cs, c, iv)
@@ -443,7 +443,7 @@ fn _while_bounds(cs: inout C, ctr: ast.Stmt, w: ast.Stmt) -> (string, string, in
     if len(iv) == 0 or not _counter_init(ctr, iv):
         return ("", "", 0)
     match w:
-        ast.WhileS(l2, c, b):
+        ast.WhileS(l2, c, b, _):
             if _last_inc_step(b, iv) <= 0:
                 return ("", "", 0)
             arr := ""
@@ -486,13 +486,13 @@ fn _proof_direct(prev: ast.Stmt, loop: ast.Stmt, ctr: ast.Stmt) -> bool:
     if not _direct_push_b(_loop_body(loop), nm):
         return false
     match loop:
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, _):
             match ctr:
                 ast.Decl(l2, iv, a2, r2, v2):
                     return _stable_counter(b, iv, true)
                 _: return false
             return false
-        ast.For3(l, ip, c, b):
+        ast.For3(l, ip, c, b, _):
             if len(ip) == 0:
                 return false
             match ip[0]:
@@ -505,8 +505,8 @@ fn _proof_direct(prev: ast.Stmt, loop: ast.Stmt, ctr: ast.Stmt) -> bool:
 
 fn _loop_body(s: ast.Stmt) -> [ast.Stmt]:
     match s:
-        ast.WhileS(l, c, b): return b
-        ast.For3(l, ip, c, b): return b
+        ast.WhileS(l, c, b, _): return b
+        ast.For3(l, ip, c, b, _): return b
         _: return []
     return []
 
@@ -533,7 +533,7 @@ fn _presize_pair(cs: inout C, prev: ast.Stmt, s: ast.Stmt) -> string:
                         return ""
                 _: return ""
             match s:
-                ast.For3(l3, ip, c, b):
+                ast.For3(l3, ip, c, b, _):
                     z_ok, z_arr, _ := _for3_zero_push(&cs, ip, c, b)
                     if z_ok and z_arr == n:
                         return ""
@@ -636,13 +636,13 @@ fn _sv_ok_b(cs: inout C, b: [ast.Stmt], name: string) -> bool:
                         return false
                 if not _sv_ok_b(&cs, e, name):
                     return false
-            ast.WhileS(l, c, b2):
+            ast.WhileS(l, c, b2, _):
                 if not _sv_ok_l(&cs, c, name) or not _sv_ok_b(&cs, b2, name):
                     return false
-            ast.For3(l, ip, c, b2):
+            ast.For3(l, ip, c, b2, _):
                 if not _sv_ok_b(&cs, ip, name) or not _sv_ok_l(&cs, c, name) or not _sv_ok_b(&cs, b2, name):
                     return false
-            ast.ForIn(l, n, c, b2, zpf):
+            ast.ForIn(l, n, c, b2, zpf, _):
                 if zpf or n == name or not _sv_ok_l(&cs, c, name) or not _sv_ok_b(&cs, b2, name):
                     return false
             _:
@@ -810,19 +810,19 @@ fn _read_ok_b(b: [ast.Stmt], name: string) -> bool:
                         return false
                 if not _read_ok_b(e, name):
                     return false
-            ast.WhileS(l, c, b):
+            ast.WhileS(l, c, b, _):
                 for x in c:
                     if not _read_ok_e(x, name):
                         return false
                 if not _read_ok_b(b, name):
                     return false
-            ast.For3(l, ip, c, b):
+            ast.For3(l, ip, c, b, _):
                 if not _read_ok_b(ip, name) or not _read_ok_b(b, name):
                     return false
                 for x in c:
                     if not _read_ok_e(x, name):
                         return false
-            ast.ForIn(l, n, c, b, zpf):
+            ast.ForIn(l, n, c, b, zpf, _):
                 if n == name or not _read_ok_b(b, name):
                     return false
                 for x in c:
@@ -974,7 +974,7 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
         wmg := 0
         if i >= 2:
             match s:
-                ast.WhileS(lw9, cw9, bw9):
+                ast.WhileS(lw9, cw9, bw9, _):
                     wpr := _while_presize(&cs, body[i - 2], body[i - 1], s)
                     if len(wpr) > 0:
                         out = out + ind + wpr + "\n"

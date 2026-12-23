@@ -1402,16 +1402,16 @@ fn _eff_stmt(s: ast.Stmt, file: string, dir: string, out: inout [EffSite]):
                     _eff_expr(c, file, dir, &out)
                 _eff_block(arm.body, file, dir, &out)
             _eff_block(e, file, dir, &out)
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, _):
             for e2 in c:
                 _eff_expr(e2, file, dir, &out)
             _eff_block(b, file, dir, &out)
-        ast.For3(l, ip, c, b):
+        ast.For3(l, ip, c, b, _):
             _eff_block(ip, file, dir, &out)
             for e3 in c:
                 _eff_expr(e3, file, dir, &out)
             _eff_block(b, file, dir, &out)
-        ast.ForIn(l, n, c, b, z):
+        ast.ForIn(l, n, c, b, z, _):
             for e4 in c:
                 _eff_expr(e4, file, dir, &out)
             _eff_block(b, file, dir, &out)
@@ -1652,11 +1652,11 @@ fn _sym_locals(b: [ast.Stmt], fnline: int, pk: string, own: [string: bool], imp:
                 for arm in arms:
                     _sym_locals(arm.body, fnline, pk, own, imp)
                 _sym_locals(e, fnline, pk, own, imp)
-            ast.WhileS(l, c, bb): _sym_locals(bb, fnline, pk, own, imp)
-            ast.For3(l, ip, c, bb):
+            ast.WhileS(l, c, bb, _): _sym_locals(bb, fnline, pk, own, imp)
+            ast.For3(l, ip, c, bb, _):
                 _sym_locals(ip, fnline, pk, own, imp)
                 _sym_locals(bb, fnline, pk, own, imp)
-            ast.ForIn(l, n, c, bb, zpf): _sym_locals(bb, fnline, pk, own, imp)
+            ast.ForIn(l, n, c, bb, zpf, _): _sym_locals(bb, fnline, pk, own, imp)
             ast.ForRange(l, n, c, bb): _sym_locals(bb, fnline, pk, own, imp)
             ast.MatchS(l, sj, arms):
                 for a in arms:

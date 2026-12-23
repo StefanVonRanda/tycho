@@ -380,9 +380,9 @@ fn _pushn_s(s: ast.Stmt, nm: string) -> int:
             for arm in arms:
                 count = count + _pushn_l(arm.cond, nm) + _pushn_b(arm.body, nm)
             return count + _pushn_b(e, nm)
-        ast.WhileS(l, c2, b): return _pushn_l(c2, nm) + _pushn_b(b, nm)
-        ast.For3(l, ip, c2, b): return _pushn_b(ip, nm) + _pushn_l(c2, nm) + _pushn_b(b, nm)
-        ast.ForIn(l, n, c2, b, zpf): return _pushn_l(c2, nm) + _pushn_b(b, nm)
+        ast.WhileS(l, c2, b, _): return _pushn_l(c2, nm) + _pushn_b(b, nm)
+        ast.For3(l, ip, c2, b, _): return _pushn_b(ip, nm) + _pushn_l(c2, nm) + _pushn_b(b, nm)
+        ast.ForIn(l, n, c2, b, zpf, _): return _pushn_l(c2, nm) + _pushn_b(b, nm)
         ast.ForRange(l, n, c2, b): return _pushn_l(c2, nm) + _pushn_b(b, nm)
         ast.ParallelS(l, w, b): return _pushn_l(w, nm) + _pushn_b(b, nm)
         ast.MatchS(l, c2, a): return _pushn_l(c2, nm) + _pushn_a(a, nm)
@@ -412,9 +412,9 @@ fn _defs_s(s: ast.Stmt, nm: string) -> bool:
                 if _defs_b(arm.body, nm):
                     return true
             return _defs_b(e, nm)
-        ast.WhileS(l, c2, b): return _defs_b(b, nm)
-        ast.For3(l, ip, c2, b): return _defs_b(ip, nm) or _defs_b(b, nm)
-        ast.ForIn(l, n, c2, b, zpf): return n == nm or _defs_b(b, nm)
+        ast.WhileS(l, c2, b, _): return _defs_b(b, nm)
+        ast.For3(l, ip, c2, b, _): return _defs_b(ip, nm) or _defs_b(b, nm)
+        ast.ForIn(l, n, c2, b, zpf, _): return n == nm or _defs_b(b, nm)
         ast.ForRange(l, n, c2, b): return n == nm or _defs_b(b, nm)
         ast.ParallelS(l, w, b): return _defs_b(b, nm)
         ast.MatchS(l, c2, a): return _defs_a(a, nm)
@@ -524,9 +524,9 @@ fn _stmt_es(s: ast.Stmt) -> [ast.Expr]:
                 for c in arm.cond:
                     push(conds, c)
             return conds
-        ast.WhileS(l, c2, b): return c2
-        ast.For3(l, ip, c2, b): return c2
-        ast.ForIn(l, n, c2, b, zpf): return c2
+        ast.WhileS(l, c2, b, _): return c2
+        ast.For3(l, ip, c2, b, _): return c2
+        ast.ForIn(l, n, c2, b, zpf, _): return c2
         ast.ForRange(l, n, c2, b): return c2
         ast.ParallelS(l, w, b): return w
         ast.MatchS(l, c2, a): return c2
@@ -542,11 +542,11 @@ fn _stmt_bs(s: ast.Stmt) -> [[ast.Stmt]]:
             for arm in arms:
                 push(out, arm.body)
             push(out, e)
-        ast.WhileS(l, c2, b): push(out, b)
-        ast.For3(l, ip, c2, b):
+        ast.WhileS(l, c2, b, _): push(out, b)
+        ast.For3(l, ip, c2, b, _):
             push(out, ip)
             push(out, b)
-        ast.ForIn(l, n, c2, b, zpf): push(out, b)
+        ast.ForIn(l, n, c2, b, zpf, _): push(out, b)
         ast.ForRange(l, n, c2, b): push(out, b)
         ast.ParallelS(l, w, b): push(out, b)
         ast.MatchS(l, c2, a):
@@ -581,9 +581,9 @@ fn _direct_push_b(b: [ast.Stmt], nm: string) -> bool:
 fn _nested_loop_b(b: [ast.Stmt]) -> bool:
     for st in b:
         match st:
-            ast.WhileS(l, c, bb): return true
-            ast.For3(l, ip, c, bb): return true
-            ast.ForIn(l, n, c, bb, z): return true
+            ast.WhileS(l, c, bb, _): return true
+            ast.For3(l, ip, c, bb, _): return true
+            ast.ForIn(l, n, c, bb, z, _): return true
             ast.ForRange(l, n, c, bb): return true
             ast.ParallelS(l, w, bb): return true
             ast.IfS(l, arms, e):
@@ -677,6 +677,30 @@ fn _unroll_hint(cs: inout C, ind: string, b: [ast.Stmt]) -> string:
             ind + "    #pragma GCC unroll 4\n" +
             ind + "    #endif\n"
     return ""
+
+# The explicit loop attribute `unroll(N)` / `unroll(never)` (unr > 0 / -1).
+# Emits the same guarded clang/GCC pragmas as the automatic hint, with the
+# requested count, immediately before the loop; 0 means no attribute.
+fn _loop_pragma(ind: string, unr: int) -> string:
+    if unr == 0:
+        return ""
+    if unr < 0:
+        return ind + "    #if defined(__clang__)\n" +
+            ind + "    #pragma clang loop unroll(disable)\n" +
+            ind + "    #elif defined(__GNUC__) && !defined(__clang__)\n" +
+            ind + "    #pragma GCC unroll 1\n" +
+            ind + "    #endif\n"
+    n := str(unr)
+    return ind + "    #if defined(__clang__)\n" +
+        ind + "    #pragma clang loop unroll_count(" + n + ")\n" +
+        ind + "    #elif defined(__GNUC__) && !defined(__clang__)\n" +
+        ind + "    #pragma GCC unroll " + n + "\n" +
+        ind + "    #endif\n"
+
+fn _unroll_emit(cs: inout C, ind: string, unr: int, b: [ast.Stmt]) -> string:
+    if unr != 0:
+        return _loop_pragma(ind, unr)
+    return _unroll_hint(&cs, ind, b)
 
 # Emits the cursor declarations for every fusible array in `b`; returns the code
 # and how many were opened, which _fuse_close pops.

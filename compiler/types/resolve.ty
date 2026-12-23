@@ -94,6 +94,7 @@ fn _builtins() -> [string: bool]:
               "to_i8", "to_i16", "to_i32", "to_i64", "to_u8", "to_u16", "to_u32",
               "to_u64", "to_f32",
               "f32_to_bits", "bits_to_f32", "f64_to_bits", "bits_to_f64",
+              "likely", "unlikely",
               "wait", "write_file", "zero", "from_bytes", "size_of", "offset_of"]:
         m[n] = true
     return m
@@ -121,7 +122,7 @@ fn _shadowable() -> [string: bool]:
               "to_char", "hash",
               "print", "println", "eprint", "eprintln", "input", "read_all",
               "write_file", "list_dir", "getenv", "args", "die", "now", "clock",
-              "ncpu", "channel", "send", "recv", "close"]:
+              "ncpu", "channel", "send", "recv", "close", "likely", "unlikely"]:
         m[n] = true
     return m
 
@@ -132,7 +133,8 @@ fn _builtin_sigs() -> [string: bool]:
               "find", "floor", "getenv", "input", "is_null", "list_dir", "ncpu",
               "now", "pow", "print", "println", "read_all", "read_file", "split",
               "sqrt", "str", "substr", "to_char", "to_ptr", "write_file",
-              "f32_to_bits", "bits_to_f32", "f64_to_bits", "bits_to_f64"]:
+              "f32_to_bits", "bits_to_f32", "f64_to_bits", "bits_to_f64",
+              "likely", "unlikely"]:
         m[n] = true
     return m
 
@@ -1049,18 +1051,18 @@ fn _stmt(rs: inout R, bi: [string: bool], ctors: [string: bool], s: ast.Stmt):
                 _exprs(&rs, bi, ctors, arm.cond)
                 _block(&rs, bi, ctors, arm.body)
             _block(&rs, bi, ctors, e)
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, _):
             _exprs(&rs, bi, ctors, c)
             _block(&rs, bi, ctors, b)
             _wl_check(&rs, l, c, b)
-        ast.For3(l, init, c, b):
+        ast.For3(l, init, c, b, _):
             m := _mark(&rs)
             for st in init:
                 _stmt(&rs, bi, ctors, st)
             _exprs(&rs, bi, ctors, c)
             _block(&rs, bi, ctors, b)
             _restore(&rs, m)
-        ast.ForIn(l, v, coll, b, zpf):
+        ast.ForIn(l, v, coll, b, zpf, _):
             _exprs(&rs, bi, ctors, coll)
             m := _mark(&rs)
             rs.line = l

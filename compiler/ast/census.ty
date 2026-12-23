@@ -227,16 +227,16 @@ fn _cs(s: Stmt, out: inout [string]):
                 _ces(arms[i].cond, &out)
                 _cb(arms[i].body, &out)
             _cb(e, &out)
-        WhileS(l, c, b):
+        WhileS(l, c, b, u):
             push(out, "s.WhileS")
             _ces(c, &out)
             _cb(b, &out)
-        For3(l, ip, c, b):
+        For3(l, ip, c, b, u):
             push(out, "s.For3")
             _cb(ip, &out)
             _ces(c, &out)
             _cb(b, &out)
-        ForIn(l, n, c, b, zpf):
+        ForIn(l, n, c, b, zpf, u):
             push(out, "s.ForIn")
             _ces(c, &out)
             _cb(b, &out)

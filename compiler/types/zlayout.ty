@@ -263,13 +263,13 @@ fn _lam_stmt(s: ast.Stmt) -> bool:
                     return true
             if _lam_stmts(e):
                 return true
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, _):
             for e in c:
                 if _lam_expr(e):
                     return true
             if _lam_stmts(b):
                 return true
-        ast.For3(l, ip, c, b):
+        ast.For3(l, ip, c, b, _):
             if _lam_stmts(ip):
                 return true
             for e in c:
@@ -277,7 +277,7 @@ fn _lam_stmt(s: ast.Stmt) -> bool:
                     return true
             if _lam_stmts(b):
                 return true
-        ast.ForIn(l, n, c, b, p):
+        ast.ForIn(l, n, c, b, p, _):
             for e in c:
                 if _lam_expr(e):
                     return true

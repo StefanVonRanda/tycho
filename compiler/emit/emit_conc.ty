@@ -198,11 +198,11 @@ fn _red_op(b: [ast.Stmt], n: string) -> string:
                 o2 := _red_op(e, n)
                 if len(o2) > 0:
                     return o2
-            ast.WhileS(l, c, bb): 
+            ast.WhileS(l, c, bb, _):
                 o3 := _red_op(bb, n)
                 if len(o3) > 0:
                     return o3
-            ast.For3(l, ip, c, bb):
+            ast.For3(l, ip, c, bb, _):
                 o4 := _red_op(bb, n)
                 if len(o4) > 0:
                     return o4
@@ -392,7 +392,7 @@ fn _parfor(cs: inout C, b: [ast.Stmt], ind: string, w: [ast.Expr]) -> string:
             else:
                 out = out + ind + "        (void)_pp;\n"
             return out + ind + "    }\n" + ind + "}\n"
-        ast.ForIn(l2, v, coll, body, zpf):
+        ast.ForIn(l2, v, coll, body, zpf, _):
             return _parchan(&cs, l2, v, coll, body, ind, pkw, pkg)
         _: _bad("parallel requires `for i in lo..<hi:` or `for x in ch:`")
     return ""

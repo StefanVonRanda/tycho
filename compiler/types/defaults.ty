@@ -222,9 +222,9 @@ fn _dstmts(d: Dfl, body: [ast.Stmt], need: inout [string]) -> [ast.Stmt]:
                 for a in arms:
                     push(na, ast.IfArm(_dexprs(d, a.cond, &need), _dstmts(d, a.body, &need), a.line))
                 push(out, ast.IfS(l, na, _dstmts(d, e, &need)))
-            ast.WhileS(l, c, b): push(out, ast.WhileS(l, _dexprs(d, c, &need), _dstmts(d, b, &need)))
-            ast.For3(l, ip, c, b): push(out, ast.For3(l, _dstmts(d, ip, &need), _dexprs(d, c, &need), _dstmts(d, b, &need)))
-            ast.ForIn(l, n, c, b, par): push(out, ast.ForIn(l, n, _dexprs(d, c, &need), _dstmts(d, b, &need), par))
+            ast.WhileS(l, c, b, u): push(out, ast.WhileS(l, _dexprs(d, c, &need), _dstmts(d, b, &need), u))
+            ast.For3(l, ip, c, b, u): push(out, ast.For3(l, _dstmts(d, ip, &need), _dexprs(d, c, &need), _dstmts(d, b, &need), u))
+            ast.ForIn(l, n, c, b, par, u): push(out, ast.ForIn(l, n, _dexprs(d, c, &need), _dstmts(d, b, &need), par, u))
             ast.ForRange(l, n, k, b): push(out, ast.ForRange(l, n, _dexprs(d, k, &need), _dstmts(d, b, &need)))
             ast.ParallelS(l, w, b): push(out, ast.ParallelS(l, _dexprs(d, w, &need), _dstmts(d, b, &need)))
             ast.MatchS(l, c, arms): push(out, ast.MatchS(l, _dexprs(d, c, &need), _darms(d, arms, &need)))

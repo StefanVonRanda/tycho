@@ -161,9 +161,9 @@ enum Stmt:
     BreakS(int)
     ContinueS(int)
     IfS(int, [IfArm], [Stmt])          # flat if/elif arms, then the optional else branch
-    WhileS(int, [Expr], [Stmt])        # `for cond:` and bare `for:`
-    For3(int, [Stmt], [Expr], [Stmt])  # exactly [init, post], condition, body
-    ForIn(int, string, [Expr], [Stmt], bool) # `for x in COLL:`; last field is the parallel flag
+    WhileS(int, [Expr], [Stmt], int)   # `for cond:` and bare `for:`; last field: unroll count, -1 never, 0 none
+    For3(int, [Stmt], [Expr], [Stmt], int) # exactly [init, post], condition, body; last field is the unroll attribute
+    ForIn(int, string, [Expr], [Stmt], bool, int) # `for x in COLL:`; parallel flag, then the unroll attribute
     ForRange(int, string, [Expr], [Stmt]) # `parallel for i in 0..<N:`
     ParallelS(int, [Expr], [Stmt])     # width (0 or 1), the single loop statement
     MatchS(int, [Expr], [Arm])
@@ -183,9 +183,9 @@ fn sline_of(s: Stmt) -> int:
         BreakS(l): return l
         ContinueS(l): return l
         IfS(l, arms, e): return l
-        WhileS(l, c, b): return l
-        For3(l, ip, c, b): return l
-        ForIn(l, n, c, b, zpf): return l
+        WhileS(l, c, b, u): return l
+        For3(l, ip, c, b, u): return l
+        ForIn(l, n, c, b, zpf, u): return l
         ForRange(l, n, c, b): return l
         ParallelS(l, w, b): return l
         MatchS(l, c, a): return l

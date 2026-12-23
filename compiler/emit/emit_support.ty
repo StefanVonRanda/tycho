@@ -1348,9 +1348,9 @@ fn _escs_b(ss: [ast.Stmt], hv: [bool], out: inout [string]):
                 for arm in arms:
                     _escs_b(arm.body, hv, &out)
                 _escs_b(e, hv, &out)
-            ast.WhileS(l, c, b): _escs_b(b, hv, &out)
-            ast.For3(l, i2, c, b): _escs_b(b, hv, &out)
-            ast.ForIn(l, n, k, b, zpf): _escs_b(b, hv, &out)
+            ast.WhileS(l, c, b, _): _escs_b(b, hv, &out)
+            ast.For3(l, i2, c, b, _): _escs_b(b, hv, &out)
+            ast.ForIn(l, n, k, b, zpf, _): _escs_b(b, hv, &out)
             ast.ForRange(l, n, k, b): _escs_b(b, hv, &out)
             ast.ParallelS(l, k, b): _escs_b(b, hv, &out)
             _: pass
@@ -1437,13 +1437,13 @@ fn _acc_scan(ss: [ast.Stmt], selfapp: inout [string], other: inout [string],
                     _append_borrows(arm.cond, &borrowed)
                     _acc_scan(arm.body, &selfapp, &other, &decl, &borrowed)
                 _acc_scan(e, &selfapp, &other, &decl, &borrowed)
-            ast.WhileS(l, c, b):
+            ast.WhileS(l, c, b, _):
                 _append_borrows(c, &borrowed)
                 _acc_scan(b, &selfapp, &other, &decl, &borrowed)
-            ast.ForIn(l, v, c, b, zpf):
+            ast.ForIn(l, v, c, b, zpf, _):
                 _append_borrows(c, &borrowed)
                 _acc_scan(b, &selfapp, &other, &decl, &borrowed)
-            ast.For3(l, ip, c, b):
+            ast.For3(l, ip, c, b, _):
                 _append_borrows(c, &borrowed)
                 _acc_scan(ip, &selfapp, &other, &decl, &borrowed)
                 _acc_scan(b, &selfapp, &other, &decl, &borrowed)

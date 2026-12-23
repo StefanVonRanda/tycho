@@ -1739,14 +1739,82 @@ fn _dotlt_ahead(toks: [lex.Tok], i0: int) -> bool:
                 return true
     return false
 
-fn _forstmt_into(toks: [lex.Tok], i0: int, par: bool, out: inout ast.Stmt) -> int:
+# Loop attribute `unroll(N)` / `unroll(never)`, contextual before a sequential
+# `for`. Only an attribute when the closing ')' is followed on the same line by
+# `for` (or `parallel`, refused with a clear message) or another `unroll`, so
+# an ordinary call or variable named `unroll` keeps its meaning.
+fn _unroll_ahead(toks: [lex.Tok], i0: int) -> bool:
+    if not _isid(toks, i0, "unroll") or not _isop(toks, i0 + 1, lex.OP_LPAREN):
+        return false
+    depth := 1
+    k := i0 + 2
+    for true:
+        kk := _k(toks, k)
+        if kk == lex.K_NEWLINE or kk == lex.K_EOF or kk == lex.K_DEDENT:
+            return false
+        if kk == lex.K_OP:
+            v := _at(toks, k).ival
+            if v == lex.OP_LPAREN:
+                depth += 1
+            elif v == lex.OP_RPAREN:
+                depth -= 1
+                if depth == 0:
+                    k += 1
+                    break
+        k += 1
+    if _iskw(toks, k, lex.KW_FOR) or _iskw(toks, k, lex.KW_PARALLEL):
+        return true
+    if _isid(toks, k, "unroll"):
+        return true
+    kk2 := _k(toks, k)
+    if kk2 == lex.K_NEWLINE or kk2 == lex.K_EOF or kk2 == lex.K_DEDENT:
+        return false
+    if kk2 == lex.K_KW:
+        v := _at(toks, k).ival
+        if v == lex.KW_OR_RETURN or v == lex.KW_OR_ELSE:
+            return false
+    if kk2 == lex.K_OP:
+        v := _at(toks, k).ival
+        if v == lex.OP_DOT or v == lex.OP_LBRACK or v == lex.OP_LPAREN:
+            return false
+    return true
+
+fn _unroll_stmt_into(toks: [lex.Tok], i0: int, out: inout ast.Stmt) -> int:
+    t := _at(toks, i0)
+    j := i0 + 2
+    unr := 0
+    if _kis(toks, j, lex.K_INT):
+        n := _at(toks, j).ival
+        if not _isop(toks, j + 1, lex.OP_RPAREN):
+            _die(toks, t, "unroll(N) takes a literal count 1..64 or `never`")
+        if n < 1 or n > 64:
+            _die(toks, t, "unroll(" + str(n) + ") is out of range: the count is 1..64 or `never`")
+        unr = n
+        j = j + 2
+    elif _isid(toks, j, "never") and _isop(toks, j + 1, lex.OP_RPAREN):
+        unr = -1
+        j = j + 2
+    else:
+        _die(toks, t, "unroll(...) takes a literal count 1..64 or `never`")
+    if _isid(toks, j, "unroll"):
+        _die(toks, _at(toks, j), "`unroll` may be written only once")
+    if _iskw(toks, j, lex.KW_PARALLEL):
+        _die(toks, _at(toks, j), "`unroll(...)` cannot be applied to a `parallel for` -- the parallel lowering splits the loop across workers")
+    if not _iskw(toks, j, lex.KW_FOR):
+        _die(toks, _at(toks, j), "a loop attribute applies only to a `for` loop")
+    s := ast.PassS(0)
+    k := _forstmt_into(toks, j + 1, false, unr, &s)
+    out = s
+    return k
+
+fn _forstmt_into(toks: [lex.Tok], i0: int, par: bool, unr: int, out: inout ast.Stmt) -> int:
     ti := _cl(toks, i0 - 1)
     i := i0
     # bare `for:` -- an infinite loop, the condition form with a literal true
     if _isop(toks, i, lex.OP_COLON):
         i = _expect(toks, i + 1, lex.K_NEWLINE, "")
         b, j := block(toks, i)
-        out = ast.WhileS(toks[ti].line, [ast.BoolLit(toks[ti].line, true)], b)
+        out = ast.WhileS(toks[ti].line, [ast.BoolLit(toks[ti].line, true)], b, unr)
         return j
     s1, s2, cl := _for3_scan(toks, i, _at(toks, i0 - 1))
     if s1 >= 0:
@@ -1787,7 +1855,7 @@ fn _forstmt_into(toks: [lex.Tok], i0: int, par: bool, out: inout ast.Stmt) -> in
         if not (post is ast.Assign) and not (post is ast.PlaceSet):
             _die(toks, _at(toks, i0 - 1), "the post clause of a three-clause `for` is an assignment to a variable (`i += 1`)")
         b, n := block(toks, i)
-        out = ast.For3(toks[ti].line, [init, post], [cond], b)
+        out = ast.For3(toks[ti].line, [init, post], [cond], b, unr)
         return n
     # `for k, q in xs:` -- without this the comma reaches the condition form and
     # reports `expected ':', found op ','`. src/tychoc.c:4635.
@@ -1817,7 +1885,7 @@ fn _forstmt_into(toks: [lex.Tok], i0: int, par: bool, out: inout ast.Stmt) -> in
             init0 := ast.Decl(ln, v, []ast.Ty, [lo], []ast.Stmt)
             cond0 := ast.Binop(ln, "<", [ast.Name(ln, v), hi0])
             post0 := ast.Assign(ln, v, [ast.Binop(ln, "+", [ast.Name(ln, v), ast.IntLit(ln, 1)])])
-            out = ast.For3(ln, [init0, post0], [cond0], b0)
+            out = ast.For3(ln, [init0, post0], [cond0], b0, unr)
             return k0
         if _dotlt_ahead(toks, i):
             if not (_kis(toks, i, lex.K_INT) and _at(toks, i).ival == 0 and _isop(toks, i + 1, lex.OP_DOTDOTLT)):
@@ -1840,7 +1908,7 @@ fn _forstmt_into(toks: [lex.Tok], i0: int, par: bool, out: inout ast.Stmt) -> in
         i = _blockcolon(toks, j)
         i = _expect(toks, i, lex.K_NEWLINE, "")
         b, k := block(toks, i)
-        out = ast.ForIn(toks[ti].line, v, [coll], b, par)
+        out = ast.ForIn(toks[ti].line, v, [coll], b, par, unr)
         return k
     # condition form `for cond:`
     c := ast.NullLit(0)
@@ -1848,7 +1916,7 @@ fn _forstmt_into(toks: [lex.Tok], i0: int, par: bool, out: inout ast.Stmt) -> in
     i = _blockcolon(toks, j)
     i = _expect(toks, i, lex.K_NEWLINE, "")
     b, k := block(toks, i)
-    out = ast.WhileS(toks[ti].line, [c], b)
+    out = ast.WhileS(toks[ti].line, [c], b, unr)
     return k
 
 fn _if_arm(toks: [lex.Tok], i0: int) -> (ast.IfArm, int):
@@ -1896,6 +1964,9 @@ fn _stmt_into(toks: [lex.Tok], i0: int, out: inout ast.Stmt, pend: inout [ast.St
             bad = true
         if bad:
             _diec(toks, _at(toks, i0), "'" + kw + "' is a reserved keyword and cannot be used as a variable name")
+
+    if _unroll_ahead(toks, i0):
+        return _unroll_stmt_into(toks, i0, &out)
 
     if toks[ti].k == lex.K_IDENT and toks[ti].text == "const" and _kis(toks, i + 1, lex.K_IDENT):
         nm, j := _ident(toks, i + 1, "a constant name after 'const'")
@@ -1999,14 +2070,14 @@ fn _stmt_into(toks: [lex.Tok], i0: int, out: inout ast.Stmt, pend: inout [ast.St
         if not _iskw(toks, i, lex.KW_FOR):
             _die(toks, _at(toks, i0), "expected 'for' after 'parallel'")
         s := ast.PassS(0)
-        j := _forstmt_into(toks, i + 1, true, &s)
+        j := _forstmt_into(toks, i + 1, true, 0, &s)
         if not (s is ast.ForRange) and not (s is ast.ForIn):
             _die(toks, _at(toks, i0), "parallel supports `for i in 0..<N` and `for x in collection` loops only")
         out = ast.ParallelS(toks[ti].line, w, [s])
         return j
 
     if toks[ti].k == lex.K_KW and toks[ti].text == "for":
-        return _forstmt_into(toks, i + 1, false, &out)
+        return _forstmt_into(toks, i + 1, false, 0, &out)
 
     j, need_nl := _simple_into(toks, i, &out, &pend)
     if need_nl:

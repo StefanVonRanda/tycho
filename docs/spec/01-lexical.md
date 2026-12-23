@@ -191,6 +191,10 @@ bars an uppercase spelling from every run-time binding position. They are
 - **Declaration attributes:** `packed` and `align`, only immediately before
   `struct` (§17.1a); `inline` (as `inline(always)` or `inline(never)`) and
   `cold`, only before a top-level `fn` (§15.1).
+- **Loop attribute:** `unroll` (as `unroll(N)` or `unroll(never)`), only
+  immediately before a sequential `for` statement (§14.4). An ordinary call or
+  variable named `unroll` keeps its meaning unless the call is followed by
+  `for`.
 - **Type / expression position:** `where`, `channel`, `bounded` and `vector`
   (only before `[`), `void` (only as a `Result`'s ok payload), and the built-in
   generic type names `Option`, `Result`, `Channel`. The lowercase ones are

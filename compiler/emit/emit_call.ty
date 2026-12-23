@@ -1065,7 +1065,7 @@ fn _shadowable(n: string) -> bool:
               "f32_to_bits", "bits_to_f32", "f64_to_bits", "bits_to_f64",
               "to_char", "hash", "print", "println", "eprint", "eprintln", "input", "read_all",
               "write_file", "list_dir", "getenv", "args", "die", "now", "clock",
-              "ncpu", "channel", "send", "recv", "close"]:
+              "ncpu", "channel", "send", "recv", "close", "likely", "unlikely"]:
         if b == n:
             return true
     return false
@@ -1413,6 +1413,12 @@ fn _builtin(cs: inout C, n: string, args: [ast.Expr], dr: bool) -> (string, stri
     if n == "is_null" and len(args) == 1:
         c, t := _ex(&cs, args[0])
         return ("((" + c + ") == 0)", "bool")
+    if (n == "likely" or n == "unlikely") and len(args) == 1:
+        c, t := _ex(&cs, args[0])
+        w := "1"
+        if n == "unlikely":
+            w = "0"
+        return ("__builtin_expect(((" + c + ") ? 1 : 0), " + w + ")", "bool")
     if n == "to_ptr" and len(args) == 1:
         c, t := _ex(&cs, args[0])
         return ("((void*)(tycho_int)(" + c + "))", "ptr")

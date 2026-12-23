@@ -129,6 +129,7 @@ drawn from:
 | §14.4 | the four loop shapes: condition, infinite, three-clause (ascending and descending), foreach | `tests/foreach`, `tests/while_loop`, `tests/for3`, `tests/for_bare`, `tests/range_negative_step` |
 | §14.4 | all three clauses required; `range()` removed; `for i in a..<b:` counts sequentially | `reject/for3_empty_clause`, `tests/diag/range_removed`, `tests/for_range` — diagnostic text is pinned byte-for-byte by the `tests/diag/` fixtures |
 | §14.4 | `break` / `continue`; `continue` runs the three-clause post clause | `tests/break_continue`, `tests/loop_return`, `tests/for3` |
+| §14.4 | loop attribute `unroll(N)` / `unroll(never)` on sequential loops; emitted pragmas and refusals | `tests/emitter_hints.sh` |
 | §19.4 | `match` statement; exhaustive; wildcard-last | `tests/enums`, `tests/matchwild`, `reject/match_non_exhaustive`, `reject/match_dup_arm`, `reject/match_wildcard_not_last` |
 | §14.3.1 | nested patterns on an `Ok`/`Err`/`Some` payload; unqualified variant; refined-before-unrefined ordering; exhaustive by refined coverage | `tests/nested_pattern`, `corelib/test/result` (`why`, `io_why`) |
 
@@ -199,6 +200,7 @@ drawn from:
 | §29.6 | array builtins; `len` on scalar rejected | `tests/pop`, `tests/reservecomposite`, `reject/len_scalar` |
 | §29.12 | abnormal termination (`die`) | `tests/die` |
 | §29.12 | `exit(code)` terminates with an explicit status (`0` included) | `server/main.ty` (`--help`); no `tests/` fixture |
+| §29.13 | branch hints `likely`/`unlikely`: bool argument, evaluate once, emitted C | `tests/emitter_hints.sh` |
 | §29.12.1 | `die`/`exit` are diverging: legal as a value `if`/`match` tail; all-diverging rejected | `server/main.ty` (`srv := match net.listen(...)`); `tests/if_expr_die.ty`, `tests/reject/value_ctrl_all_diverge.ty` |
 | §30.1 | defined two's-complement wraparound | `tests/int_overflow` |
 | §30.2 | the abort set (div0, bounds, empty pop, …) | `tests/abort/div_zero`, `abort/div_overflow`, `abort/mod_zero`, `abort/index_oob`, `abort/chr_oob`, `abort/pop_empty`, `abort/reserve_range` |

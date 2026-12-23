@@ -182,7 +182,7 @@ A block is a newline-introduced, indentation-delimited sequence of statements:
 ```ebnf
 Block ::= INDENT Stmt+ DEDENT
 Stmt  ::= ConstStmt | DeleteStmt | Return | Break | Continue | PassStmt
-        | Select | Match | If | ParallelFor | For
+        | Select | Match | If | ParallelFor | ForStmt
         | MultiDecl | MultiAssign | SimulAssign
         | Decl | TypedDecl | Assign | PlaceAssign | CompoundAssign
         | ExprStmt
@@ -250,6 +250,8 @@ VariantName ::= IDENT | IDENT "." IDENT                       /* Variant or pkg.
 SubPattern  ::= VariantName ( "(" IDENT ( "," IDENT )* ")" )?
 ScalarPattern ::= ScalarElem ( ".." ScalarElem )? ( "|" ScalarElem ( ".." ScalarElem )? )*
 ScalarElem  ::= "-"? ( INT | CHAR | TRUE | FALSE ) | IDENT    /* IDENT: an int constant */
+ForStmt     ::= LoopAttr? For
+LoopAttr    ::= "unroll" "(" ( INT | "never" ) ")"
 For         ::= "for" ForInit ";" Expr ";" ForPost ":" NEWLINE Block  /* three-clause; all three REQUIRED */
               | "for" IDENT "in" Expr "..<" Expr ":" NEWLINE Block    /* counting: for i := a; i < b; i += 1 */
               | "for" IDENT "in" Expr ":" NEWLINE Block               /* foreach */
@@ -284,6 +286,10 @@ ValueCtrl   ::= If | Match              /* value form: block branches ending in 
   production, `ParallelFor` — a sequential `for i in 0..<N:` is refused (§22).
 - `parallel for` applies only to the `0..<N` counting form or the foreach form,
   and its foreach source must be a bare name, not an expression (§22).
+- The contextual `LoopAttr` before a sequential `For` is a compiler hint and
+  does not change semantics; `N` is `1..64`, duplicate/conflicting attributes
+  and `unroll(...)` before `parallel for` are refused (§14.4). `unroll` remains
+  an ordinary identifier elsewhere.
 - `match` is exhaustive; a bare variant name is a nullary-variant pattern, a
   parenthesized list binds a variant's payload, `pkg.Variant` matches a
   qualified variant, and `_` is the wildcard (§19).

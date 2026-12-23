@@ -169,6 +169,23 @@ head that names `range` is refused with both replacements spelled out. Count in
 parallel with `parallel for i in 0..<N:` ([§22](13-concurrency.md#22-parallel-for)),
 which must start at a literal `0`.
 
+**Loop attribute.** A sequential `for` statement MAY be preceded, on the same
+line, by the contextual loop attribute `unroll(N)` or `unroll(never)`. `N` is an
+integer literal from `1` to `64`; `never` disables unrolling. The attribute is a
+compiler hint only and does not change a program's meaning, loop bounds,
+evaluation order, or `break`/`continue` behaviour. It applies to the condition,
+infinite, three-clause, counting, and foreach forms. A duplicate or conflicting
+attribute, an out-of-range or non-literal count, an unknown policy, a statement
+that is not a `for` loop, and `unroll(...)` before `parallel for` are all
+refused. `unroll` is contextual (§3.7): an ordinary variable, field, or function
+named `unroll` is unaffected, and a call `unroll(x)` that is not followed by
+`for` is an ordinary call. In the C backend the attribute emits a guarded
+`#pragma clang loop unroll_count(N)` / `#pragma GCC unroll N` (or
+`#pragma clang loop unroll(disable)` / `#pragma GCC unroll 1` for `never`)
+immediately before the emitted loop; unannotated loops keep their existing
+emission. An explicit attribute replaces the compiler's automatic loop hint for
+that loop.
+
 **There is no zero-step check.** A three-clause `post` is arbitrary code:
 `for i := 0; i < n; i += 0:` is an infinite loop and is **not diagnosed**, at
 compile time or at run time. `0..<N` always steps by `1`.

@@ -806,7 +806,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 push(pieces, ind + "}")
             push(pieces, "\n")
             return _join_code(pieces)
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, unr):
             # the condition is re-evaluated every iteration but belongs to the
             # ENCLOSING arena, exactly as src/tychoc.c:17020 generates it
             svw := cs.arena
@@ -844,11 +844,11 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             elif fidw:
                 bdw = _replace(bdw, "arena_free(&" + idw + "); ", "")
             fcw := _fuse_close(&cs, fnw, ind + "    ")
-            return ind + "{\n" + openw + fow + _unroll_hint(&cs, ind, b) + ind + "    while (" + cc + ") {\n" + resw +
+            return ind + "{\n" + openw + fow + _unroll_emit(&cs, ind, unr, b) + ind + "    while (" + cc + ") {\n" + resw +
                 bdw + ind + "    }\n" + fcw + closw + ind + "}\n"
-        ast.For3(l, ip, c, b):
+        ast.For3(l, ip, c, b, unr):
             z_ok, z_arr, z_hi := _for3_zero_push(&cs, ip, c, b)
-            if z_ok:
+            if z_ok and unr == 0:
                 hi_c, hi_t := _ex(&cs, z_hi)
                 if hi_t == "int":
                     et := _elem(_vtype(&cs, z_arr))
@@ -910,7 +910,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             projected_loop := cs.ret_store and cs.ret_loop_inner >= 0
             # Sound preheader loop versioning for leaf For3 loops with runtime-bounded affine accesses.
             vp := _LoopVerPlan(false, "", "", "", []string, []string, []int, []int, []string, []int, []int, []string)
-            if not projected_loop:
+            if not projected_loop and unr == 0:
                 vp = _loop_ver_plan(&cs, ip, c, b)
             if vp.ok:
                 # Emit fast (guard-verified) and checked fallback branches with distinct _post labels.
@@ -1066,13 +1066,16 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 post = _replace(post, "arena_free(&" + id3 + "); ", "")
             fc3 := _fuse_close(&cs, fn3, ind + "    ")
             out := ind + "{\n" + ind + "    " + _trim_nl(init) + open3 + fo3 + ed3 +
-                _unroll_hint(&cs, ind, b) + ind + "    while (" + cc + ") {\n" + res3 +
+                _unroll_emit(&cs, ind, unr, b) + ind + "    while (" + cc + ") {\n" + res3 +
                 ind + "        {\n" + bd3 + ind + "        }\n" + lab3 + post +
                 ind + "    }\n" + fc3 + clos3 + ind + "}\n"
             _restore(&cs, m)
             return out
-        ast.ForIn(l, n, c, b, zpf):
-            svo := _split_view(&cs, n, c, b, ind)
+        ast.ForIn(l, n, c, b, zpf, unr):
+            urp := _loop_pragma(ind, unr)
+            svo := ""
+            if unr == 0:
+                svo = _split_view(&cs, n, c, b, ind)
             if len(svo) > 0:
                 return svo
             cc, ct := _ex(&cs, c[0])
@@ -1112,7 +1115,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 outs := ind + "{\n" + ind + "    char *" + fs + " = " + cc + ";\n" +
                     ind + "    tycho_int " + fn_s + " = tycho_str_len(" + fs + ");\n" +
                     ind + "    const unsigned char *" + fd_s + " = (const unsigned char *)tycho_str_data(" + fs + ");\n" +
-                    opens + fos +
+                    opens + fos + urp +
                     ind + "    for (tycho_int " + fj + " = 0; " + fj +
                     " < " + fn_s + "; " + fj + " += 1) {\n" + ress +
                     ind + "        tycho_int " + scn + " = (tycho_int)" + fd_s + "[" + fj + "];\n" +
@@ -1154,7 +1157,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                     bda = _replace(bda, "arena_free(&" + ida + "); ", "")
                 fna2 := _fuse_close(&cs, fna, ind + "    ")
                 outa := ind + "{\n" + ind + "    " + _ctyz(&cs, ct) + "" + fc +
-                    " = " + cc2 + ";\n" + opena + foa +
+                    " = " + cc2 + ";\n" + opena + foa + urp +
                     ind + "    for (tycho_int " + fi + " = 0; " + fi + " < " + fc + ".len; " + fi + " += 1) {\n" + resa +
                     ind + "        " + _ctyz(&cs, et) + "" + fcn + " = " + _spfx(&cs, ct) +
                     "_get(&(" + fc + "), " + fi + ");\n" + bda + ind + "    }\n" + fna2 + closa + ind + "}\n"
@@ -1223,7 +1226,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 fbound = str(_pfn(&cs, ct))
                 fslot = fc + ".v[" + fi + "]"
             out := ind + "{\n" + ind + "    " + fct + "" + fc +
-                " = " + cc2 + ";\n" + opena + foa +
+                " = " + cc2 + ";\n" + opena + foa + urp +
                 ind + "    for (tycho_int " + fi + " = 0; " + fi + " < " + fbound +
                 "; " + fi + " += 1) {\n" + resa +
                 ind + "        " + _ctyz(&cs, et) + "" + fcn + " = " + fslot + ";\n" + statea +
@@ -1453,9 +1456,9 @@ fn _mut_s(s: ast.Stmt, nm: string) -> bool:
                 if _mut_es(arm.cond, nm) or _mut_b(arm.body, nm):
                     return true
             return _mut_b(e2, nm)
-        ast.WhileS(l, c, b): return _mut_es(c, nm) or _mut_b(b, nm)
-        ast.For3(l, i2, c, b): return _mut_b(i2, nm) or _mut_es(c, nm) or _mut_b(b, nm)
-        ast.ForIn(l, n, k, b, zpf): return _mut_es(k, nm) or _mut_b(b, nm)
+        ast.WhileS(l, c, b, _): return _mut_es(c, nm) or _mut_b(b, nm)
+        ast.For3(l, i2, c, b, _): return _mut_b(i2, nm) or _mut_es(c, nm) or _mut_b(b, nm)
+        ast.ForIn(l, n, k, b, zpf, _): return _mut_es(k, nm) or _mut_b(b, nm)
         ast.ForRange(l, n, k, b): return _mut_es(k, nm) or _mut_b(b, nm)
         ast.ParallelS(l, k, b): return _mut_es(k, nm) or _mut_b(b, nm)
         ast.MatchS(l, k, arms): return _mut_es(k, nm) or _mut_arms(arms, nm)

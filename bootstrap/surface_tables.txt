@@ -52,11 +52,11 @@ static int is_builtin_name(const char *n) {
     static const char *bs[] = {
         "args", "bits_to_f32", "bits_to_f64", "channel", "char_at", "chr", "clock", "close",
         "die", "eprint", "eprintln", "exit", "f32_to_bits", "f64_to_bits", "find", "get", "getenv",
-        "hash", "input", "is_null", "len", "list_dir", "ncpu",
+        "hash", "input", "is_null", "len", "likely", "list_dir", "ncpu",
         "now", "pop", "print", "println", "push", "read_all",
         "read_file", "recv", "reserve", "send", "split", "sqrt",
         "str", "substr", "to_bytes", "to_char", "to_float", "to_i32",
-        "to_int", "to_ptr", "to_u32", "wait", "write_file",
+        "to_int", "to_ptr", "to_u32", "unlikely", "wait", "write_file",
         0 };
     for (int i = 0; bs[i]; i++) if (!strcmp(n, bs[i])) return 1;
     return 0;

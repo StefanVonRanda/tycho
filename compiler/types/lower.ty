@@ -628,7 +628,7 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             push(b.kids, tir.node(tir.CONTINUE, "", l))
         ast.IfS(l, arms, els):
             push(b.kids, _lw_if(&cs, &lw, arms, 0, els, l))
-        ast.WhileS(l, c, body):
+        ast.WhileS(l, c, body, _):
             n := tir.node(tir.LOOP, "", l)
             p0 := len(lw.pre)
             cond := tir.node(tir.BOOL, "bool", l)
@@ -642,7 +642,7 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             push(n.kids, inner)
             push(n.kids, tir.node(tir.BLOCK, "", l))
             push(b.kids, n)
-        ast.For3(l, ip, c, body):
+        ast.For3(l, ip, c, body, _):
             # { init; loop(cond) { body } post { post } } -- init's local ends with the loop
             outer := tir.node(tir.BLOCK, "", l)
             m := _vmark(&cs)
@@ -673,7 +673,7 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
             _lw_match(&cs, &lw, l, subj[0], arms, &b)
         ast.MDecl(l, isd, ns, r):
             _lw_mdecl(&cs, &lw, l, isd, ns, r, &b)
-        ast.ForIn(l, v, coll, body, par):
+        ast.ForIn(l, v, coll, body, par, _):
             if par:
                 _lw_parin(&cs, &lw, l, v, coll[0], body, []ast.Expr, &b)
             else:
@@ -1351,7 +1351,7 @@ fn _lw_parfor(cs: inout C, lw: inout Lw, l: int, w: [ast.Expr], bs: [ast.Stmt], 
             lw.names = lw.names[0:nm]
             lw.slots = lw.slots[0:nm]
             push(b.kids, n)
-        ast.ForIn(l2, v, coll, body, zpf):
+        ast.ForIn(l2, v, coll, body, zpf, _):
             _lw_parin(&cs, &lw, l2, v, coll[0], body, w, &b)
         _:
             _lw_err(&cs, &lw, l, "`parallel`")

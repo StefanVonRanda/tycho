@@ -26,6 +26,7 @@ alphabetical locator only.
 | `is_null` | FFI | §29 / [§24](14-ffi.md) |
 | `keys` | map | §29 / [§18](12-aggregates.md) |
 | `len` | string / array / map | §29 |
+| `likely`, `unlikely` | branch hint | §29 |
 | `list_dir` | filesystem | §29 |
 | `now` | time | §29 |
 | `ncpu` | concurrency | §29 |

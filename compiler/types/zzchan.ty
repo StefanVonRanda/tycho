@@ -123,14 +123,14 @@ fn _cbody(fns: [ast.Fn], body: [ast.Stmt], nm: string, u: inout CU, seen: inout 
                     _cexprs(fns, arm.cond, nm, &u, &seen)
                     _cbody(fns, arm.body, nm, &u, &seen)
                 _cbody(fns, e, nm, &u, &seen)
-            ast.WhileS(l, c, b):
+            ast.WhileS(l, c, b, _):
                 _cexprs(fns, c, nm, &u, &seen)
                 _cbody(fns, b, nm, &u, &seen)
-            ast.For3(l, ip, c, b):
+            ast.For3(l, ip, c, b, _):
                 _cbody(fns, ip, nm, &u, &seen)
                 _cexprs(fns, c, nm, &u, &seen)
                 _cbody(fns, b, nm, &u, &seen)
-            ast.ForIn(l, n, coll, b, zpf):
+            ast.ForIn(l, n, coll, b, zpf, _):
                 # `for x in ch:` is a blocking drain, and the parallel form ends
                 # only on close -- which is the `closed:` arm src/tychoc.c
                 # desugars it into.
@@ -146,7 +146,7 @@ fn _cbody(fns: [ast.Fn], body: [ast.Stmt], nm: string, u: inout CU, seen: inout 
                 _cexprs(fns, w, nm, &u, &seen)
                 for st in b:
                     match st:
-                        ast.ForIn(l2, n2, coll, b2, zpf):
+                        ast.ForIn(l2, n2, coll, b2, zpf, _):
                             if len(coll) > 0 and _cis(coll[0], nm) and u.closed_line == 0:
                                 u.closed_line = l
                         _: pass
@@ -205,13 +205,13 @@ fn _srets(body: [ast.Stmt], out: inout [int]):
                     _sret_es(arm.cond, &out)
                     _srets(arm.body, &out)
                 _srets(e, &out)
-            ast.WhileS(l, c, b):
+            ast.WhileS(l, c, b, _):
                 _sret_es(c, &out)
                 _srets(b, &out)
-            ast.For3(l, ip, c, b):
+            ast.For3(l, ip, c, b, _):
                 _srets(ip, &out)
                 _srets(b, &out)
-            ast.ForIn(l, n, coll, b, zpf):
+            ast.ForIn(l, n, coll, b, zpf, _):
                 _sret_es(coll, &out)
                 _srets(b, &out)
             ast.ForRange(l, n, k, b): _srets(b, &out)
@@ -287,9 +287,9 @@ fn _sblock(rs: inout R, fns: [ast.Fn], body: [ast.Stmt], ch: string, file: strin
                 for arm in arms:
                     _sblock(&rs, fns, arm.body, ch, file)
                 _sblock(&rs, fns, e, ch, file)
-            ast.WhileS(l, c, b): _sblock(&rs, fns, b, ch, file)
-            ast.For3(l, ip, c, b): _sblock(&rs, fns, b, ch, file)
-            ast.ForIn(l, n, coll, b, zpf): _sblock(&rs, fns, b, ch, file)
+            ast.WhileS(l, c, b, _): _sblock(&rs, fns, b, ch, file)
+            ast.For3(l, ip, c, b, _): _sblock(&rs, fns, b, ch, file)
+            ast.ForIn(l, n, coll, b, zpf, _): _sblock(&rs, fns, b, ch, file)
             ast.ForRange(l, n, k, b): _sblock(&rs, fns, b, ch, file)
             ast.ParallelS(l, w, b): _sblock(&rs, fns, b, ch, file)
             ast.MatchS(l, c, arms):
@@ -331,9 +331,9 @@ fn _cdecls(rs: inout R, fns: [ast.Fn], owner: int, body: [ast.Stmt], file: strin
                 for arm in arms:
                     _cdecls(&rs, fns, owner, arm.body, file)
                 _cdecls(&rs, fns, owner, e, file)
-            ast.WhileS(l, c, b): _cdecls(&rs, fns, owner, b, file)
-            ast.For3(l, ip, c, b): _cdecls(&rs, fns, owner, b, file)
-            ast.ForIn(l, n, coll, b, zpf): _cdecls(&rs, fns, owner, b, file)
+            ast.WhileS(l, c, b, _): _cdecls(&rs, fns, owner, b, file)
+            ast.For3(l, ip, c, b, _): _cdecls(&rs, fns, owner, b, file)
+            ast.ForIn(l, n, coll, b, zpf, _): _cdecls(&rs, fns, owner, b, file)
             ast.ForRange(l, n, k, b): _cdecls(&rs, fns, owner, b, file)
             ast.ParallelS(l, w, b): _cdecls(&rs, fns, owner, b, file)
             ast.MatchS(l, c, arms):
@@ -361,13 +361,13 @@ fn _any_chan_decl(body: [ast.Stmt]) -> bool:
                         return true
                 if _any_chan_decl(e):
                     return true
-            ast.WhileS(l, c, b):
+            ast.WhileS(l, c, b, _):
                 if _any_chan_decl(b):
                     return true
-            ast.For3(l, ip, c, b):
+            ast.For3(l, ip, c, b, _):
                 if _any_chan_decl(ip) or _any_chan_decl(b):
                     return true
-            ast.ForIn(l, n, coll, b, zpf):
+            ast.ForIn(l, n, coll, b, zpf, _):
                 if _any_chan_decl(b):
                     return true
             ast.ForRange(l, n, k, b):
@@ -641,14 +641,14 @@ fn _reads_stmt(s: ast.Stmt, out: inout [string]):
                 _reads_all(arm.cond, &out)
                 _reads_body(arm.body, &out)
             _reads_body(e, &out)
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, _):
             _reads_all(c, &out)
             _reads_body(b, &out)
-        ast.For3(l, ip, c, b):
+        ast.For3(l, ip, c, b, _):
             _reads_body(ip, &out)
             _reads_all(c, &out)
             _reads_body(b, &out)
-        ast.ForIn(l, n, coll, b, zpf):
+        ast.ForIn(l, n, coll, b, zpf, _):
             _reads_all(coll, &out)
             _reads_body(b, &out)
         ast.ForRange(l, n, k, b):

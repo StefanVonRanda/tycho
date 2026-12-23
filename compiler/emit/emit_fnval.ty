@@ -296,14 +296,14 @@ fn _fv_body(cs: inout C, body: [ast.Stmt], bs0: [string], out: inout [string], w
                     _fvs(&cs, arm.cond, bs, &out)
                     _fv_body(&cs, arm.body, bs, &out, &wr)
                 _fv_body(&cs, e2, bs, &out, &wr)
-            ast.WhileS(l, c, b2):
+            ast.WhileS(l, c, b2, _):
                 _fvs(&cs, c, bs, &out)
                 _fv_body(&cs, b2, bs, &out, &wr)
-            ast.For3(l, ip, c, b2):
+            ast.For3(l, ip, c, b2, _):
                 _fv_body(&cs, ip, bs, &out, &wr)
                 _fvs(&cs, c, bs, &out)
                 _fv_body(&cs, b2, bs, &out, &wr)
-            ast.ForIn(l, n, coll, b2, zpf):
+            ast.ForIn(l, n, coll, b2, zpf, _):
                 _fvs(&cs, coll, bs, &out)
                 push(bs, n)
                 _fv_body(&cs, b2, bs, &out, &wr)

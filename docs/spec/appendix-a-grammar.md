@@ -22,7 +22,7 @@ double-quoted string is a literal token. Grammar terminals are the token kinds o
 `STR`, `CHAR`, the layout tokens `NEWLINE`, `INDENT`, `DEDENT`, `EOF`, and the
 reserved words ([§3.6](01-lexical.md#36-keywords), listed in
 [Appendix B](appendix-b-keywords.md)). Some words the grammar uses as literal
-terminals — `channel`, `bounded`, `vector`, `packed`, `align`, `inline`, `cold`, `None`, `Some`, `Ok`, `Err`, and the builtin names
+terminals — `channel`, `bounded`, `vector`, `packed`, `align`, `inline`, `cold`, `unroll`, `None`, `Some`, `Ok`, `Err`, and the builtin names
 — are **contextual identifiers** ([§3.7](01-lexical.md#37-contextual-identifiers)),
 not reserved: they are keywords only in the positions shown here.
 
@@ -109,7 +109,7 @@ PrimType  ::= "int" | "float" | "bool" | "string" | "ptr" | "bytes"
             | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f32"
 Block ::= INDENT Stmt+ DEDENT
 Stmt  ::= ConstStmt | DeleteStmt | Return | Break | Continue | PassStmt
-        | Select | Match | If | ParallelFor | For
+        | Select | Match | If | ParallelFor | ForStmt
         | MultiDecl | MultiAssign | SimulAssign
         | Decl | TypedDecl | Assign | PlaceAssign | CompoundAssign
         | ExprStmt
@@ -143,6 +143,8 @@ VariantName ::= IDENT | IDENT "." IDENT                       /* Variant or pkg.
 SubPattern  ::= VariantName ( "(" IDENT ( "," IDENT )* ")" )?
 ScalarPattern ::= ScalarElem ( ".." ScalarElem )? ( "|" ScalarElem ( ".." ScalarElem )? )*
 ScalarElem  ::= "-"? ( INT | CHAR | TRUE | FALSE ) | IDENT    /* IDENT: an int constant */
+ForStmt     ::= LoopAttr? For
+LoopAttr    ::= "unroll" "(" ( INT | "never" ) ")"
 For         ::= "for" ForInit ";" Expr ";" ForPost ":" NEWLINE Block  /* three-clause; all three REQUIRED */
               | "for" IDENT "in" Expr "..<" Expr ":" NEWLINE Block    /* counting: for i := a; i < b; i += 1 */
               | "for" IDENT "in" Expr ":" NEWLINE Block               /* foreach */

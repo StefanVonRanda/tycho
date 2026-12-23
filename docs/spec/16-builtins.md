@@ -314,3 +314,18 @@ out-of-bounds index, a `pop` on an empty array, division or modulo by a zero
 other cases enumerated in [§30](17-runtime.md). Those aborts are internal to the
 runtime and not callable.
 
+## 29.13 Branch hints
+
+| Builtin | Signature | Kind | Semantics |
+|---|---|---|---|
+| `likely(x)` | `bool -> bool` | Sig | Evaluate `x` exactly once and yield its value, hinting to the optimizer that the branch condition is usually true. |
+| `unlikely(x)` | `bool -> bool` | Sig | Evaluate `x` exactly once and yield its value, hinting that the branch condition is usually false. |
+
+Both are `Sig` builtins over a single `bool`: a wrong arity or a non-`bool`
+argument is a type error, and a top-level declaration named `likely` or
+`unlikely` is rejected like other `Sig` builtin names; ordinary variables and
+fields with those names remain legal. The calls evaluate their argument exactly
+once and preserve short-circuiting and the value's `bool` result. They are
+compiler hints only and do not change program meaning. In the C backend they
+emit `__builtin_expect((x) ? 1 : 0, 1)` and `__builtin_expect((x) ? 1 : 0, 0)`.
+

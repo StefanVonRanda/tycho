@@ -985,6 +985,8 @@ fn _builtin_sigs_t(cs: inout C):
     _bsig(&cs, "bits_to_f32", "f32", ["u32"])
     _bsig(&cs, "f64_to_bits", "u64", ["float"])
     _bsig(&cs, "bits_to_f64", "float", ["u64"])
+    _bsig(&cs, "likely", "bool", ["bool"])
+    _bsig(&cs, "unlikely", "bool", ["bool"])
 
 # ---------------------------------------------------------------- scopes
 
@@ -4480,7 +4482,7 @@ fn _tstmt(cs: inout C, s: ast.Stmt):
                     _cerr(&cs, "if condition must be bool")
                 _tblock(&cs, arm.body)
             _tblock(&cs, e)
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, _):
             cs.loopd = cs.loopd + 1
             if len(c) == 1:
                 t := _ex(&cs, c[0])
@@ -4489,7 +4491,7 @@ fn _tstmt(cs: inout C, s: ast.Stmt):
                     _cerr(&cs, "for condition must be bool")
             _tblock(&cs, b)
             cs.loopd = cs.loopd - 1
-        ast.For3(l, init, c, b):
+        ast.For3(l, init, c, b, _):
             cs.loopd = cs.loopd + 1
             m := _vmark(&cs)
             for st in init:
@@ -4502,7 +4504,7 @@ fn _tstmt(cs: inout C, s: ast.Stmt):
             _tblock(&cs, b)
             _vrestore(&cs, m)
             cs.loopd = cs.loopd - 1
-        ast.ForIn(l, v, coll, b, par):
+        ast.ForIn(l, v, coll, b, par, _):
             cs.loopd = cs.loopd + 1
             ct := _base(&cs, _ex(&cs, coll[0]))
             cs.line = l
@@ -4993,10 +4995,10 @@ fn _self_call_s(s: ast.Stmt, nm: string) -> bool:
                 if _self_call_es(a.cond, nm) or _self_call_bs(a.body, nm):
                     return true
             return _self_call_bs(e, nm)
-        ast.WhileS(l, c, b): return _self_call_es(c, nm) or _self_call_bs(b, nm)
-        ast.For3(l, ip, c, b):
+        ast.WhileS(l, c, b, _): return _self_call_es(c, nm) or _self_call_bs(b, nm)
+        ast.For3(l, ip, c, b, _):
             return _self_call_bs(ip, nm) or _self_call_es(c, nm) or _self_call_bs(b, nm)
-        ast.ForIn(l, v, c, b, zpf): return _self_call_es(c, nm) or _self_call_bs(b, nm)
+        ast.ForIn(l, v, c, b, zpf, _): return _self_call_es(c, nm) or _self_call_bs(b, nm)
         ast.ForRange(l, v, bd, b): return _self_call_es(bd, nm) or _self_call_bs(b, nm)
         ast.ParallelS(l, w, b): return _self_call_es(w, nm) or _self_call_bs(b, nm)
         ast.MatchS(l, subj, arms):

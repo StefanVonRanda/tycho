@@ -21,6 +21,7 @@
   "input",
   "is_null",
   "len",
+  "likely",
   "list_dir",
   "ncpu",
   "now",
@@ -44,6 +45,7 @@
   "to_int",
   "to_ptr",
   "to_u32",
+  "unlikely",
   "wait",
   "write_file"
  ],

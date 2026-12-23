@@ -305,14 +305,14 @@ fn _ref_s(s: ast.Stmt, m: inout [string: bool]):
                 _ref_es(arm.cond, &m)
                 _ref_b(arm.body, &m)
             _ref_b(e, &m)
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, _):
             _ref_es(c, &m)
             _ref_b(b, &m)
-        ast.For3(l, i, c, b):
+        ast.For3(l, i, c, b, _):
             _ref_b(i, &m)
             _ref_es(c, &m)
             _ref_b(b, &m)
-        ast.ForIn(l, v, c, b, zpf):
+        ast.ForIn(l, v, c, b, zpf, _):
             _ref_es(c, &m)
             _ref_b(b, &m)
         ast.ForRange(l, v, bd, b):
@@ -757,13 +757,13 @@ fn _has_lambda_stmt(s: ast.Stmt) -> bool:
                     return true
             if _has_lambda_stmts(e):
                 return true
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, _):
             for e in c:
                 if _has_lambda_expr(e):
                     return true
             if _has_lambda_stmts(b):
                 return true
-        ast.For3(l, ip, c, b):
+        ast.For3(l, ip, c, b, _):
             if _has_lambda_stmts(ip):
                 return true
             for e in c:
@@ -771,7 +771,7 @@ fn _has_lambda_stmt(s: ast.Stmt) -> bool:
                     return true
             if _has_lambda_stmts(b):
                 return true
-        ast.ForIn(l, n, c, b, p):
+        ast.ForIn(l, n, c, b, p, _):
             for e in c:
                 if _has_lambda_expr(e):
                     return true
@@ -844,13 +844,13 @@ fn _nested_stmt(s: ast.Stmt, vs: [string: bool]) -> bool:
                     return true
             if _nested_stmts(e, vs):
                     return true
-        ast.WhileS(l, c, b):
+        ast.WhileS(l, c, b, _):
             if _nested_stmts(b, vs):
                     return true
-        ast.For3(l, ip, c, b):
+        ast.For3(l, ip, c, b, _):
             if _nested_stmts(ip, vs) or _nested_stmts(b, vs):
                     return true
-        ast.ForIn(l, n, c, b, p):
+        ast.ForIn(l, n, c, b, p, _):
             if _nested_stmts(b, vs):
                     return true
         ast.ForRange(l, n, c, b):
