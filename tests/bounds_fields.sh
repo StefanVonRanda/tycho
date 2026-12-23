@@ -239,4 +239,258 @@ grep -q "index 0 out of bounds (len 0)" "$tmp/trap2.err" || {
     echo "bounds-fields: checked trap message mismatch:"; cat "$tmp/trap2.err"; exit 1;
 }
 
-echo "bounds-fields: ok (field/nested/margin/lo-step/element/unrelated elided; push/assign/pass/shadow/alias/nested-assign kept; trap verified)"
+
+# --- generalized element-field paths: a.b[i].c[j], nested fixed/dynamic
+# fields through struct elements, strided/symbolic field arrays, and refusal
+# on mutation/alias/escape/rebinding. ---
+mkdir -p "$tmp/deep" "$tmp/deep_trap"
+cat >"$tmp/deep/main.ty" <<'TY'
+package main
+
+struct Cell:
+    vals: [int]
+    fixed: [4]int
+    tag: string
+
+struct Row:
+    cells: [Cell]
+    tags: [int]
+
+struct Grid:
+    rows: [Row]
+    name: string
+
+fn deep_sum(g: Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].vals); k += 1:
+        s += g.rows[ri].cells[ci].vals[k]
+    return s
+
+fn deep_guard(g: Grid, ri: int, ci: int, k: int) -> int:
+    if k >= 0 and k < len(g.rows[ri].cells[ci].vals):
+        return g.rows[ri].cells[ci].vals[k]
+    return -1
+
+fn deep_strided(g: Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k * 4 + 3 < len(g.rows[ri].cells[ci].vals); k += 1:
+        s += g.rows[ri].cells[ci].vals[k * 4]
+        s += g.rows[ri].cells[ci].vals[k * 4 + 3]
+    return s
+
+fn deep_symbolic(g: Grid, ri: int, ci: int, n: int) -> int:
+    s := 0
+    if n >= 0 and n <= len(g.rows[ri].cells[ci].vals) / 4:
+        for k := 0; k < n; k += 1:
+            s += g.rows[ri].cells[ci].vals[k * 4 + 3]
+    return s
+
+fn early_field(g: Grid, ri: int, ci: int, k: int) -> int:
+    if k < 0 or k + 3 >= len(g.rows[ri].cells[ci].vals):
+        return -1
+    return g.rows[ri].cells[ci].vals[k] + g.rows[ri].cells[ci].vals[k + 3]
+
+fn affine_field(g: Grid, ri: int, ci: int, i: int) -> int:
+    if i >= 0 and i < 100000 and i * 4 + 3 < len(g.rows[ri].cells[ci].vals):
+        return g.rows[ri].cells[ci].vals[i * 4] + g.rows[ri].cells[ci].vals[i * 4 + 3]
+    return -1
+
+fn deep_fixed(g: Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < 4; k += 1:
+        s += g.rows[ri].cells[ci].fixed[k]
+    return s
+
+fn deep_string(g: Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].tag); k += 1:
+        s += g.rows[ri].cells[ci].tag[k]
+    return s
+
+fn deep_refuse_mut(g: inout Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].vals); k += 1:
+        s += g.rows[ri].cells[ci].vals[k]
+        g.rows[ri].cells[ci].vals = []int
+    return s
+
+fn deep_refuse_alias(g: inout Grid, ri: int, ci: int, x: [int]) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].vals); k += 1:
+        s += g.rows[ri].cells[ci].vals[k]
+        g.rows[ri].cells[ci].vals = x
+    return s
+
+fn push_cell(xs: inout [int]):
+    push(xs, 7)
+
+fn deep_refuse_push(g: inout Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].vals); k += 1:
+        s += g.rows[ri].cells[ci].vals[k]
+        push(g.rows[ri].cells[ci].vals, 9)
+    return s
+
+fn deep_refuse_pass(g: inout Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].vals); k += 1:
+        s += g.rows[ri].cells[ci].vals[k]
+        push_cell(&g.rows[ri].cells[ci].vals)
+    return s
+
+fn deep_refuse_ancestor(g: inout Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].vals); k += 1:
+        s += g.rows[ri].cells[ci].vals[k]
+        g.rows[ri].cells = []Cell
+    return s
+
+fn deep_refuse_idxvar(g: inout Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].vals); k += 1:
+        s += g.rows[ri].cells[ci].vals[k]
+        ci = 0
+    return s
+
+fn deep_refuse_alias_local(g: Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].vals); k += 1:
+        xs := g.rows[ri].cells[ci].vals
+        s += g.rows[ri].cells[ci].vals[k] + len(xs)
+    return s
+
+fn grid_nested(g: [[int]]) -> int:
+    s := 0
+    for i := 0; i < len(g); i += 1:
+        for j := 0; j < len(g[i]); j += 1:
+            s += g[i][j]
+    return s
+
+fn grid_refuse(g: inout [[int]], i: int) -> int:
+    s := 0
+    for j := 0; j < len(g[i]); j += 1:
+        s += g[i][j]
+        g[i] = []int
+    return s
+
+fn main():
+    g := Grid([Row([Cell([1, 2, 3, 4, 5, 6, 7, 8], [10, 20, 30, 40], "ab"),
+                         Cell([9, 8], [1, 2, 3, 4], "z")], [1, 2])], "N")
+    println(str(deep_sum(g, 0, 0)) + " " + str(deep_guard(g, 0, 0, 3)) +
+            " " + str(deep_strided(g, 0, 0)) + " " + str(deep_symbolic(g, 0, 0, 2)))
+    println(str(deep_fixed(g, 0, 0)) + " " + str(deep_string(g, 0, 0)) +
+            " " + str(early_field(g, 0, 0, 1)) + " " + str(early_field(g, 0, 0, 5)) +
+            " " + str(affine_field(g, 0, 0, 1)) + " " + str(grid_nested([[1, 2], [3, 4, 5]])))
+    gg := [[1, 2]]
+    if len(g.name) < 0:
+        println(str(deep_refuse_mut(&g, 0, 0)) + str(deep_refuse_alias(&g, 0, 0, []int)) +
+                str(deep_refuse_push(&g, 0, 0)) + str(deep_refuse_pass(&g, 0, 0)) +
+                str(deep_refuse_ancestor(&g, 0, 0)) + str(deep_refuse_idxvar(&g, 0, 0)) +
+                str(deep_refuse_alias_local(g, 0, 0)) + str(grid_refuse(&gg, 0)))
+TY
+
+cat >"$tmp/deep_trap/main.ty" <<'TY'
+package main
+
+struct Cell:
+    vals: [int]
+    fixed: [4]int
+
+struct Row:
+    cells: [Cell]
+
+struct Grid:
+    rows: [Row]
+
+fn shrink_vals(g: inout Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < len(g.rows[ri].cells[ci].vals); k += 1:
+        g.rows[ri].cells[ci].vals = []int
+        s += g.rows[ri].cells[ci].vals[k]
+    return s
+
+fn fixed_oob(g: Grid, ri: int, ci: int) -> int:
+    s := 0
+    for k := 0; k < 5; k += 1:
+        s += g.rows[ri].cells[ci].fixed[k]
+    return s
+
+fn main():
+    a := args()
+    g := Grid([Row([Cell([1, 2, 3], [4, 5, 6, 7])])])
+    if a[1] == "fixed":
+        println(str(fixed_oob(g, 0, 0)))
+    else:
+        println(str(shrink_vals(&g, 0, 0)))
+TY
+
+DEEPWANT="36 4 18 12
+100 195 7 -1 13 15"
+./tychoc "$tmp/deep/main.ty" -o "$tmp/deep/elided" >/dev/null
+TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc "$tmp/deep/main.ty" -o "$tmp/deep/checked" >/dev/null
+got1=$("$tmp/deep/elided")
+got2=$("$tmp/deep/checked")
+[ "$got1" = "$DEEPWANT" ] || { echo "bounds-fields: deep elided got '$got1'"; exit 1; }
+[ "$got2" = "$DEEPWANT" ] || { echo "bounds-fields: deep checked got '$got2'"; exit 1; }
+
+./tychoc --bounds-report --json "$tmp/deep/main.ty" >"$tmp/deep_bounds.json"
+./tychoc --bounds-report --json "$tmp/deep_trap/main.ty" >"$tmp/deep_trap_bounds.json"
+python3 - "$tmp/deep_bounds.json" "$tmp/deep_trap_bounds.json" <<'PY'
+import json, sys
+
+b = json.load(open(sys.argv[1]))
+assert b["report"] == "bounds", b
+by = {f["name"]: f for f in b["functions"]}
+want = {
+    "deep_sum": (2, 1),
+    "deep_guard": (2, 1),
+    "deep_strided": (3, 2),
+    "deep_symbolic": (2, 1),
+    "early_field": (2, 1),
+    "affine_field": (2, 1),
+    "deep_fixed": (1, 1),
+    "deep_string": (2, 0),
+    "deep_refuse_mut": (3, 0),
+    "deep_refuse_alias": (3, 0),
+    "deep_refuse_push": (4, 0),
+    "deep_refuse_pass": (3, 0),
+    "deep_refuse_ancestor": (3, 0),
+    "deep_refuse_idxvar": (2, 0),
+    "deep_refuse_alias_local": (3, 0),
+    "grid_nested": (0, 2),
+    "grid_refuse": (3, 0),
+}
+for nm, (k, e) in want.items():
+    assert nm in by, f"missing fn {nm}"
+    f = by[nm]
+    assert (f["kept"], f["elided"]) == (k, e), f"{nm}: got {(f['kept'], f['elided'])} want {(k, e)} sites={f['sites']}"
+
+tb = json.load(open(sys.argv[2]))
+assert tb["report"] == "bounds", tb
+tby = {f["name"]: f for f in tb["functions"]}
+for nm in ("shrink_vals", "fixed_oob"):
+    assert nm in tby, tby.keys()
+    assert tby[nm]["elided"] == 0, f"{nm}: {tby[nm]}"
+PY
+
+./tychoc "$tmp/deep_trap/main.ty" -o "$tmp/deep_trap_bin" >/dev/null
+if "$tmp/deep_trap_bin" shrink >"$tmp/dt1.out" 2>"$tmp/dt1.err"; then
+    echo "bounds-fields: deep shrink loop lost its check"; exit 1
+fi
+grep -q "index 0 out of bounds (len 0)" "$tmp/dt1.err" || {
+    echo "bounds-fields: deep shrink wrong trap:"; cat "$tmp/dt1.err"; exit 1;
+}
+if "$tmp/deep_trap_bin" fixed >"$tmp/dt2.out" 2>"$tmp/dt2.err"; then
+    echo "bounds-fields: fixed field out-of-range lost its check"; exit 1
+fi
+grep -q "index 4 out of bounds (len 4)" "$tmp/dt2.err" || {
+    echo "bounds-fields: fixed oob wrong trap:"; cat "$tmp/dt2.err"; exit 1;
+}
+TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc "$tmp/deep_trap/main.ty" -o "$tmp/deep_trap_checked" >/dev/null
+for m in shrink fixed; do
+    if "$tmp/deep_trap_checked" "$m" >"$tmp/dt3.out" 2>"$tmp/dt3.err"; then
+        echo "bounds-fields: checked deep trap fixture did not trap ($m)"; exit 1
+    fi
+done
+
+echo "bounds-fields: ok (field/nested/margin/lo-step/element/unrelated elided; push/assign/pass/shadow/alias/nested-assign kept; deep element-field/strided/symbolic/fixed/grid elided; deep mutation/alias/escape/rebind kept+trap verified)"

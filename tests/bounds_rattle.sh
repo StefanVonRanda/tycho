@@ -116,4 +116,184 @@ assert e["counts"].get("fs", 0) >= 1, e
 assert any(s["name"] == "io.exists" for s in e["sites"]), e
 PY
 
-echo "bounds-rattle: ok (guarded, early-exit, debug.assert+strided, strided-loop elided; trap verified; --json valid)"
+
+# --- guarded arithmetic facts: bounded positive/non-zero divisor, shift count
+# range, negation wrap. Direct lowering only when proven; mutated/partial
+# guards keep the runtime checks and still trap. ---
+mkdir -p "$tmp/ops" "$tmp/ops_trap"
+cat >"$tmp/ops/main.ty" <<'TY'
+package main
+
+fn set_neg(p: inout int):
+    p = -1
+
+fn div_pos(x: int, d: int) -> int:
+    if d > 0:
+        return x / d
+    return 0
+
+fn mod_pos(x: int, d: int) -> int:
+    if d >= 1:
+        return x % d
+    return 0
+
+fn div_nz_nm1(x: int, d: int) -> int:
+    if d != 0 and d != -1:
+        return x / d
+    return 0
+
+fn div_only_nz(x: int, d: int) -> int:
+    if d != 0:
+        return x / d
+    return 0
+
+fn div_mut(x: int, d: int) -> int:
+    if d > 0:
+        d = -1
+        return x / d
+    return 0
+
+fn div_addr(x: int, d: int) -> int:
+    if d > 0:
+        set_neg(&d)
+        return x / d
+    return 0
+
+fn shift_guard(x: int, k: int) -> int:
+    if k >= 0 and k < 64:
+        return x << k
+    return 0
+
+fn shift_loop(x: int) -> int:
+    s := 0
+    for k := 0; k < 64; k += 1:
+        s += x << k
+    return s
+
+fn shift_wide(x: int, k: int) -> int:
+    if k >= 0:
+        return x << k
+    return 0
+
+fn raw_div(x: int, d: int) -> int:
+    return x / d
+
+fn neg_wrap(x: int) -> int:
+    return -x
+
+fn main():
+    a := args()
+    im := -9223372036854775807 - 1
+    if a[1] == "dpos":
+        println(str(div_pos(100, 4)) + " " + str(mod_pos(100, 7)) + " " + str(div_pos(-100, 3)))
+    elif a[1] == "dnz":
+        println(str(div_nz_nm1(100, 4)) + " " + str(div_nz_nm1(-100, -3)))
+    elif a[1] == "onlynz":
+        println(str(div_only_nz(im, -1)))
+    elif a[1] == "mut":
+        println(str(div_mut(im, 2)))
+    elif a[1] == "addr":
+        println(str(div_addr(im, 2)))
+    elif a[1] == "raw0":
+        println(str(raw_div(1, 0)))
+    elif a[1] == "sh":
+        println(str(shift_guard(3, 4)) + " " + str(shift_loop(1)) + " " + str(shift_guard(1, 64)))
+    elif a[1] == "swide":
+        println(str(shift_wide(1, 64)))
+    elif a[1] == "sneg":
+        println(str(shift_wide(1, -1)))
+    else:
+        println(str(neg_wrap(im)))
+TY
+
+cat >"$tmp/ops_trap/main.ty" <<'TY'
+package main
+
+fn div_ovf(x: int, d: int) -> int:
+    return x / d
+
+fn shift_neg(x: int, k: int) -> int:
+    return x << k
+
+fn main():
+    a := args()
+    im := -9223372036854775807 - 1
+    if a[1] == "div":
+        println(str(div_ovf(im, -1)))
+    else:
+        println(str(shift_neg(1, -1)))
+TY
+
+./tychoc "$tmp/ops/main.ty" -o "$tmp/ops/elided" >/dev/null
+TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc "$tmp/ops/main.ty" -o "$tmp/ops/checked" >/dev/null
+check_ops() {
+    exe="$1"; tag="$2"
+    for spec in "dpos:25 2 -33" "dnz:25 33" "sh:48 -1 0" "swide:0" "neg:-9223372036854775808"; do
+        mode=${spec%%:*}; want=${spec#*:}
+        got=$("$exe" "$mode")
+        [ "$got" = "$want" ] || { echo "bounds-rattle: $tag $mode got '$got' want '$want'"; exit 1; }
+    done
+}
+check_ops "$tmp/ops/elided" elided
+check_ops "$tmp/ops/checked" checked
+for spec in "onlynz:division overflow" "mut:division overflow" "addr:division overflow" "raw0:division by zero"; do
+    mode=${spec%%:*}; msg=${spec#*:}
+    for exe in "$tmp/ops/elided" "$tmp/ops/checked"; do
+        if "$exe" "$mode" >"$tmp/ops_$mode.out" 2>"$tmp/ops_$mode.err"; then
+            echo "bounds-rattle: $mode did not trap ($exe)"; exit 1
+        fi
+        grep -q "$msg" "$tmp/ops_$mode.err" || {
+            echo "bounds-rattle: $mode wrong trap ($exe): $(cat "$tmp/ops_$mode.err")"; exit 1;
+        }
+    done
+done
+
+./tychoc --emit-c "$tmp/ops/main.ty" -o "$tmp/ops_c" >/dev/null
+python3 - "$tmp/ops_c.c" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read()
+def body(name):
+    m = re.search(r"static inline TYCHO_UNUSED [^{]*\b" + name + r"\([^)]*\)\s*\{(.*?)\n\}", src, re.S)
+    assert m, f"missing emitted body for {name}"
+    return m.group(1)
+for nm in ("h_div_pos", "h_mod_pos", "h_div_nz_nm1"):
+    b = body(nm)
+    assert "tycho_idiv" not in b and "tycho_imod" not in b, (nm, b)
+assert " / " in body("h_div_pos") and " % " in body("h_mod_pos")
+for nm in ("h_div_only_nz", "h_div_mut", "h_div_addr"):
+    b = body(nm)
+    assert "tycho_idiv" in b, (nm, b)
+for nm in ("h_shift_guard", "h_shift_loop"):
+    b = body(nm)
+    assert "tycho_shl_i" not in b and "tycho_shift_count" not in b, (nm, b)
+    assert "<<" in b, (nm, b)
+for nm in ("h_shift_wide", "h_raw_div"):
+    b = body(nm)
+    assert "tycho_shl_i" in b or "tycho_idiv" in b, (nm, b)
+assert "tycho_idiv" in body("h_raw_div")
+PY
+
+./tychoc --bounds-report --json "$tmp/ops/main.ty" >"$tmp/ops_bounds.json"
+python3 - "$tmp/ops_bounds.json" <<'PY'
+import json, sys
+b = json.load(open(sys.argv[1]))
+assert b["report"] == "bounds", b
+assert isinstance(b["functions"], list) and b["functions"], b
+for f in b["functions"]:
+    assert isinstance(f["kept"], int) and isinstance(f["elided"], int), f
+PY
+
+./tychoc "$tmp/ops_trap/main.ty" -o "$tmp/ops_trap/bin" >/dev/null
+TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc "$tmp/ops_trap/main.ty" -o "$tmp/ops_trap/bin2" >/dev/null
+for exe in "$tmp/ops_trap/bin" "$tmp/ops_trap/bin2"; do
+    if "$exe" div >"$tmp/opt1.out" 2>"$tmp/opt1.err"; then
+        echo "bounds-rattle: division overflow trap missing ($exe)"; exit 1
+    fi
+    grep -q "division overflow" "$tmp/opt1.err" || { cat "$tmp/opt1.err"; exit 1; }
+    if "$exe" shift >"$tmp/opt2.out" 2>"$tmp/opt2.err"; then
+        echo "bounds-rattle: negative shift trap missing ($exe)"; exit 1
+    fi
+    grep -q "negative shift count" "$tmp/opt2.err" || { cat "$tmp/opt2.err"; exit 1; }
+done
+
+echo "bounds-rattle: ok (guarded, early-exit, debug.assert+strided, strided-loop elided; guarded div/mod/shift direct, unproved/mutated traps verified; --json valid)"
