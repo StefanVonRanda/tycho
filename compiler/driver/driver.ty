@@ -903,7 +903,9 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
             if failed:
                 exit(1)
 
-    largv := [cc9]
+    # LTO codegen runs at link from these objects, so the link carries the same
+    # optimization/codegen flags as the single-TU compile+link invocation.
+    largv := [cc9, opt, "-fwrapv", "-ffp-contract=off"]
     # lld does not accept GCC's LTO plugin (it ignores the bytecode and fails
     # on `main`); the LTO link uses the default linker like the single-TU path.
     fld := ""
@@ -916,12 +918,19 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
             push(largv, "-Werror=lto-type-mismatch")
         push(largv, "-flto=auto")
     if freest:
+        for f9 in ["-ffreestanding", "-fno-builtin", "-ffunction-sections", "-fdata-sections"]:
+            push(largv, f9)
         push(largv, "-Wl,--gc-sections")
         push(largv, "-nostdlib")
     else:
         push(largv, "-pthread")
+    if nat:
+        push(largv, "-march=native")
+    if len(tgt) > 0 and tgt != "baseline":
+        push(largv, "-march=" + tgt)
     if dbg:
         push(largv, "-g")
+        push(largv, "-DTYCHO_DEBUG")
     for pf in pgo.flags:
         push(largv, pf)
     for f in split(getenv("TYCHO_CFLAGS"), " "):
