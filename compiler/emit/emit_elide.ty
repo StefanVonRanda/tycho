@@ -379,10 +379,12 @@ fn _for3_elide4(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (s
         _: return no
     arr := ""
     margin := 0
+    le := false
     match c[0]:
         ast.Binop(l, op, k):
-            if op != "<" or len(k) != 2:
+            if (op != "<" and op != "<=") or len(k) != 2:
                 return no
+            le = op == "<="
             match k[0]:
                 ast.Name(l2, n2):
                     if n2 != iv:
@@ -421,6 +423,10 @@ fn _for3_elide4(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (s
                     _: pass
             if len(arr) == 0:
                 return no
+            if le:
+                margin = margin - 1
+                if margin < 0:
+                    return no
         _: return no
     if _for3_step_ok(ip[1], iv) <= 0:
         return no

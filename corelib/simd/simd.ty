@@ -10,6 +10,30 @@ extern fn simdx_count_byte(data: string, n: int, needle: int, from: int) -> int
 extern fn simdx_equals_bytes(a: string, alen: int, b: string, blen: int) -> bool
 extern fn simdx_find_seq(data: string, n: int, needle: string, m: int, from: int) -> int
 
+extern fn simdx_u8x16_cmpeq(a: bytes, b: bytes) -> u16
+extern fn simdx_u8x16_cmplt(a: bytes, b: bytes) -> u16
+extern fn simdx_u8x16_cmpgt(a: bytes, b: bytes) -> u16
+extern fn simdx_u8x16_movemask(a: bytes) -> u16
+extern fn simdx_u8x16_popcount(m: u16) -> int
+extern fn simdx_u8x16_select(m: u16, a: bytes, b: bytes) -> bytes
+extern fn simdx_u8x16_swizzle(v: bytes, idx: bytes) -> bytes
+extern fn simdx_u8x16_bit_and(a: bytes, b: bytes) -> bytes
+extern fn simdx_u8x16_bit_or(a: bytes, b: bytes) -> bytes
+extern fn simdx_u8x16_bit_xor(a: bytes, b: bytes) -> bytes
+extern fn simdx_u8x16_bit_not(a: bytes) -> bytes
+
+extern fn simdx_u8x32_cmpeq(a: bytes, b: bytes) -> u32
+extern fn simdx_u8x32_cmplt(a: bytes, b: bytes) -> u32
+extern fn simdx_u8x32_cmpgt(a: bytes, b: bytes) -> u32
+extern fn simdx_u8x32_movemask(a: bytes) -> u32
+extern fn simdx_u8x32_popcount(m: u32) -> int
+extern fn simdx_u8x32_select(m: u32, a: bytes, b: bytes) -> bytes
+extern fn simdx_u8x32_swizzle(v: bytes, idx: bytes) -> bytes
+extern fn simdx_u8x32_bit_and(a: bytes, b: bytes) -> bytes
+extern fn simdx_u8x32_bit_or(a: bytes, b: bytes) -> bytes
+extern fn simdx_u8x32_bit_xor(a: bytes, b: bytes) -> bytes
+extern fn simdx_u8x32_bit_not(a: bytes) -> bytes
+
 fn _find_byte(data: string, needle: int, from: int) -> int:
     if needle < 0 or needle > 255:
         return -1
@@ -114,3 +138,181 @@ fn equals_raw(a: bytes, b: bytes) -> bool:
 
 fn find_seq_bytes(data: bytes, needle: bytes, rest: ...int) -> int:
     return find_seq(to_str(data), to_str(needle), rest...)
+
+
+# Fixed-width byte vectors. U8x16/U8x32 are packed values of 16/32 bytes (no
+# heap storage); lanes are little-endian byte order as `to_bytes` states.
+# Loads/stores are bounded and return Option/bool; nothing here is `unsafe`.
+packed struct U8x16:
+    b: [16]u8
+
+packed struct U8x32:
+    b: [32]u8
+
+fn zero16() -> U8x16:
+    return U8x16([to_u8(0); 16])
+
+fn zero32() -> U8x32:
+    return U8x32([to_u8(0); 32])
+
+fn splat16(x: int) -> U8x16:
+    return U8x16([to_u8(x & 255); 16])
+
+fn splat32(x: int) -> U8x32:
+    return U8x32([to_u8(x & 255); 32])
+
+fn load16(data: bytes, pos: int) -> Option(U8x16):
+    if pos < 0 or pos > len(data) - 16:
+        return None
+    return Some(from_bytes$(U8x16)(data[pos:pos + 16]))
+
+fn load32(data: bytes, pos: int) -> Option(U8x32):
+    if pos < 0 or pos > len(data) - 32:
+        return None
+    return Some(from_bytes$(U8x32)(data[pos:pos + 32]))
+
+fn store16(dst: inout [u8], pos: int, v: U8x16) -> bool:
+    if pos < 0 or pos > len(dst) - 16:
+        return false
+    for i := 0; i < 16; i += 1:
+        dst[pos + i] = v.b[i]
+    return true
+
+fn store32(dst: inout [u8], pos: int, v: U8x32) -> bool:
+    if pos < 0 or pos > len(dst) - 32:
+        return false
+    for i := 0; i < 32; i += 1:
+        dst[pos + i] = v.b[i]
+    return true
+
+fn lane16(v: U8x16, i: int) -> int:
+    if i < 0 or i >= 16:
+        die("simd.lane16: lane out of range")
+    return to_int(v.b[i])
+
+fn lane32(v: U8x32, i: int) -> int:
+    if i < 0 or i >= 32:
+        die("simd.lane32: lane out of range")
+    return to_int(v.b[i])
+
+fn with_lane16(v: U8x16, i: int, x: int) -> U8x16:
+    if i < 0 or i >= 16:
+        die("simd.with_lane16: lane out of range")
+    w := v
+    w.b[i] = to_u8(x & 255)
+    return w
+
+fn with_lane32(v: U8x32, i: int, x: int) -> U8x32:
+    if i < 0 or i >= 32:
+        die("simd.with_lane32: lane out of range")
+    w := v
+    w.b[i] = to_u8(x & 255)
+    return w
+
+fn cmpeq16(a: U8x16, b: U8x16) -> u16:
+    return simdx_u8x16_cmpeq(to_bytes(a), to_bytes(b))
+
+fn cmplt16(a: U8x16, b: U8x16) -> u16:
+    return simdx_u8x16_cmplt(to_bytes(a), to_bytes(b))
+
+fn cmpgt16(a: U8x16, b: U8x16) -> u16:
+    return simdx_u8x16_cmpgt(to_bytes(a), to_bytes(b))
+
+fn cmpeq32(a: U8x32, b: U8x32) -> u32:
+    return simdx_u8x32_cmpeq(to_bytes(a), to_bytes(b))
+
+fn cmplt32(a: U8x32, b: U8x32) -> u32:
+    return simdx_u8x32_cmplt(to_bytes(a), to_bytes(b))
+
+fn cmpgt32(a: U8x32, b: U8x32) -> u32:
+    return simdx_u8x32_cmpgt(to_bytes(a), to_bytes(b))
+
+fn any16(m: u16) -> bool:
+    return m != to_u16(0)
+
+fn any32(m: u32) -> bool:
+    return m != to_u32(0)
+
+fn all16(m: u16) -> bool:
+    return m == to_u16(65535)
+
+fn all32(m: u32) -> bool:
+    return m == to_u32(4294967295)
+
+fn bitmask16(m: u16) -> int:
+    return to_int(m)
+
+fn bitmask32(m: u32) -> int:
+    return to_int(m)
+
+fn count16(m: u16) -> int:
+    return simdx_u8x16_popcount(m)
+
+fn count32(m: u32) -> int:
+    return simdx_u8x32_popcount(m)
+
+fn mask_and16(a: u16, b: u16) -> u16:
+    return a & b
+
+fn mask_or16(a: u16, b: u16) -> u16:
+    return a | b
+
+fn mask_xor16(a: u16, b: u16) -> u16:
+    return a ^ b
+
+fn mask_not16(a: u16) -> u16:
+    return to_u16((~to_int(a)) & 65535)
+
+fn mask_and32(a: u32, b: u32) -> u32:
+    return a & b
+
+fn mask_or32(a: u32, b: u32) -> u32:
+    return a | b
+
+fn mask_xor32(a: u32, b: u32) -> u32:
+    return a ^ b
+
+fn mask_not32(a: u32) -> u32:
+    return to_u32((~to_int(a)) & 4294967295)
+
+fn movemask16(v: U8x16) -> u16:
+    return simdx_u8x16_movemask(to_bytes(v))
+
+fn movemask32(v: U8x32) -> u32:
+    return simdx_u8x32_movemask(to_bytes(v))
+
+fn select16(m: u16, a: U8x16, b: U8x16) -> U8x16:
+    return from_bytes$(U8x16)(simdx_u8x16_select(m, to_bytes(a), to_bytes(b)))
+
+fn select32(m: u32, a: U8x32, b: U8x32) -> U8x32:
+    return from_bytes$(U8x32)(simdx_u8x32_select(m, to_bytes(a), to_bytes(b)))
+
+fn swizzle16(v: U8x16, idx: U8x16) -> U8x16:
+    return from_bytes$(U8x16)(simdx_u8x16_swizzle(to_bytes(v), to_bytes(idx)))
+
+fn swizzle32(v: U8x32, idx: U8x32) -> U8x32:
+    return from_bytes$(U8x32)(simdx_u8x32_swizzle(to_bytes(v), to_bytes(idx)))
+
+fn bit_and16(a: U8x16, b: U8x16) -> U8x16:
+    return from_bytes$(U8x16)(simdx_u8x16_bit_and(to_bytes(a), to_bytes(b)))
+
+fn bit_or16(a: U8x16, b: U8x16) -> U8x16:
+    return from_bytes$(U8x16)(simdx_u8x16_bit_or(to_bytes(a), to_bytes(b)))
+
+fn bit_xor16(a: U8x16, b: U8x16) -> U8x16:
+    return from_bytes$(U8x16)(simdx_u8x16_bit_xor(to_bytes(a), to_bytes(b)))
+
+fn bit_not16(a: U8x16) -> U8x16:
+    return from_bytes$(U8x16)(simdx_u8x16_bit_not(to_bytes(a)))
+
+fn bit_and32(a: U8x32, b: U8x32) -> U8x32:
+    return from_bytes$(U8x32)(simdx_u8x32_bit_and(to_bytes(a), to_bytes(b)))
+
+fn bit_or32(a: U8x32, b: U8x32) -> U8x32:
+    return from_bytes$(U8x32)(simdx_u8x32_bit_or(to_bytes(a), to_bytes(b)))
+
+fn bit_xor32(a: U8x32, b: U8x32) -> U8x32:
+    return from_bytes$(U8x32)(simdx_u8x32_bit_xor(to_bytes(a), to_bytes(b)))
+
+fn bit_not32(a: U8x32) -> U8x32:
+    return from_bytes$(U8x32)(simdx_u8x32_bit_not(to_bytes(a)))

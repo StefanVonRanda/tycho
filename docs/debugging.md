@@ -153,6 +153,21 @@ disagrees with them or reports an unannotated line (default fixture:
 `tests/bounds_report/main.ty`). Strings, maps, `soa` and `vector[N]T` reads are
 not listed; they use their own checked accessors.
 
+**Safe fixed-width loads:** a dominating guard `if pos >= 0 and pos + N <=
+len(data):` proves `data[pos + k]` for `0 <= k < N` (and the equivalent
+overflow-free `pos <= len(data) - N` form) on `[int]`/`[u8]` arrays; each
+access is reported `elided monotone`. The same proof applies to a three-clause
+loop `for pos := 0; pos + N <= len(data); pos += step:` and a conditional loop
+`pos := 0; for pos + N <= len(data): ...; pos += step:` (the guard bounds the
+body to offsets `0..N-1`; `pos + N < len(data)` allows offset `N`). A guard
+missing `pos >= 0` is refused (`kept`), because a negative `pos` satisfies the
+upper bound and would read before the array, and an access past the margin
+(e.g. `data[pos + N]` under `<=`) or a loop body that reassigns the array stays
+checked. `tests/bounds_safe_load.sh` pins the elided/kept verdicts and verifies
+that the refused loads still trap. `core:simd`'s `U8x16`/`U8x32` loads use this
+pattern where array indexing is emitted; a `bytes` slice clamps rather than
+trapping, so `load16`/`load32` return `None` explicitly outside the bound.
+
 ## Where copies, moves and recycles happen: `--copy-report`
 
 `tychoc --copy-report file.ty` emits the program and prints every heap-value

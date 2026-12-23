@@ -374,27 +374,6 @@ fn _while_limit(cs: inout C, c: [ast.Expr], iv: string) -> string:
         _: return ""
     return ""
 
-fn _while_array(c: [ast.Expr], iv: string) -> string:
-    match c[0]:
-        ast.Binop(l, op, k):
-            if op != "<" or len(k) != 2:
-                return ""
-            match k[0]:
-                ast.Name(l2, n2):
-                    if n2 != iv:
-                        return ""
-                _: return ""
-            match k[1]:
-                ast.Call(l3, q, fnm, ts, args):
-                    if len(q) > 0 or fnm != "len" or len(ts) > 0 or len(args) != 1:
-                        return ""
-                    match args[0]:
-                        ast.Name(l4, an): return an
-                        _: return ""
-                _: return ""
-        _: return ""
-    return ""
-
 fn _while_presize(cs: inout C, arr: ast.Stmt, ctr: ast.Stmt, w: ast.Stmt) -> string:
     if len(getenv("TYCHOC_NO_PRESIZE")) > 0:
         return ""
@@ -429,27 +408,68 @@ fn _while_presize(cs: inout C, arr: ast.Stmt, ctr: ast.Stmt, w: ast.Stmt) -> str
         _: return ""
     return ""
 
-fn _while_bounds(cs: inout C, ctr: ast.Stmt, w: ast.Stmt) -> (string, string):
+fn _last_inc_step(b: [ast.Stmt], iv: string) -> int:
+    if len(b) == 0:
+        return 0
+    match b[len(b) - 1]:
+        ast.Assign(l, n, r):
+            if n != iv or len(r) != 1:
+                return 0
+            match r[0]:
+                ast.Binop(l2, op, k):
+                    if op != "+" or len(k) != 2:
+                        return 0
+                    match k[0]:
+                        ast.Name(l3, n3):
+                            if n3 != iv:
+                                return 0
+                        _: return 0
+                    match k[1]:
+                        ast.IntLit(l4, step):
+                            if step >= 1 and step <= 65536:
+                                return step
+                        _: return 0
+                _: return 0
+        _: return 0
+    return 0
+
+fn _while_bounds(cs: inout C, ctr: ast.Stmt, w: ast.Stmt) -> (string, string, int):
     if not _elision_on():
-        return ("", "")
+        return ("", "", 0)
     iv := ""
     match ctr:
         ast.Decl(l, n, a, r, v): iv = n
-        _: return ("", "")
+        _: return ("", "", 0)
     if len(iv) == 0 or not _counter_init(ctr, iv):
-        return ("", "")
+        return ("", "", 0)
     match w:
         ast.WhileS(l2, c, b):
-            if not _last_inc(b, iv):
-                return ("", "")
-            arr := _while_array(c, iv)
+            if _last_inc_step(b, iv) <= 0:
+                return ("", "", 0)
+            arr := ""
+            mg := 0
+            if len(c) == 1:
+                match c[0]:
+                    ast.Binop(lc, op, k):
+                        if len(k) == 2 and (op == "<" or op == "<="):
+                            ok_s, sv, sc, soff := _parse_strided(&cs, k[0])
+                            if ok_s and sv == iv and sc == 1:
+                                rr, rsub := _parse_len_minus(&cs, k[1])
+                                if len(rr) > 0:
+                                    arr = rr
+                                    mg = soff + rsub
+                                    if op == "<=":
+                                        mg = mg - 1
+                                    if mg < 0:
+                                        arr = ""
+                    _: pass
             if len(arr) == 0 or len(b) < 2:
-                return ("", "")
+                return ("", "", 0)
             if _uns_b(b[0:len(b) - 1], iv, arr):
-                return ("", "")
-            return (iv, arr)
-        _: return ("", "")
-    return ("", "")
+                return ("", "", 0)
+            return (iv, arr, mg)
+        _: return ("", "", 0)
+    return ("", "", 0)
 
 # The capacity proof used by the fused push emitter. The loop must have exactly
 # one syntactic push to this array, and that push must be a direct top-level
@@ -951,6 +971,7 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
         # array and counter declarations are the two statements before the
         # while, and both are already registered here.
         wb := ""
+        wmg := 0
         if i >= 2:
             match s:
                 ast.WhileS(lw9, cw9, bw9):
@@ -962,16 +983,17 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
                             if len(pc) > 0:
                                 push(cs.pcap, pc)
                                 pcap_active = true
-                    wiv, war := _while_bounds(&cs, body[i - 1], s)
+                    wiv, war, wmg2 := _while_bounds(&cs, body[i - 1], s)
                     if len(war) > 0:
                         wb = wiv + "|" + war
+                        wmg = wmg2
                 _: pass
         if len(wb) > 0:
             wparts := split(wb, "|")
             push(cs.elv, wparts[0])
             push(cs.ela, wparts[1])
             push(cs.el_lo, 0)
-            push(cs.el_mg, 0)
+            push(cs.el_mg, wmg)
         copyget := _safe_map_get_local(&cs, body, i)
         oldcopyget := cs.copyless_get
         cs.copyless_get = copyget

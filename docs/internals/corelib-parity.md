@@ -48,7 +48,7 @@ Status values:
 | `reflect` | non-goal | compile-time `typeof`, generics, `size_of$`; no runtime type metadata | keep runtime reflection out unless metadata is added deliberately |
 | `relative` | non-goal | no references by decision | none |
 | `rexcode` | non-goal | Odin's RISC-V toolchain, not a library capability | none |
-| `simd` | covered | portable byte scanning: `find_byte`/`count_byte`/`equals_bytes`/`find_seq` and `bytes` wrappers (`find_byte_bytes`, `count_byte_bytes`, `equals_raw`, `find_seq_bytes`); scalar inline below 256 bytes, C shim above using memchr/memcmp and SSE2/AVX2/NEON counting with scalar tail | none |
+| `simd` | covered | portable byte scanning (`find_byte`/`count_byte`/`equals_bytes`/`find_seq` + `bytes` wrappers; scalar inline below 256 bytes, C shim above using memchr/memcmp and SSE2/AVX2/NEON counting with scalar tail) plus fixed-width byte vectors `U8x16`/`U8x32`: bounded `load16`/`load32`/`store16`/`store32`, lane `lane16`/`lane32`/`with_lane16`/`with_lane32`, unsigned masks (`cmpeq`/`cmplt`/`cmpgt`), mask `any`/`all`/`bitmask`/`count`/`and`/`or`/`xor`/`not`, `select`, `swizzle`, vector bitwise ops and `movemask`; guarded SSE2/AVX2/NEON/vector-extension shim with scalar fallback; `--bounds-report` safe-load guard (`pos + N <= len(data)`) for if/for/conditional loops | none |
 | `slice` | non-goal | `[T]` is the slice; no separate heap-slice type | none |
 | `sort` | covered | `sort` with generic ordering | none |
 | `strconv` | covered | decimal/base 2..36 parse and format, fixed float, widths via `fmt`, `format_g17`, builtin `str` | none |

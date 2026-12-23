@@ -27,4 +27,7 @@ ok repeated prefix seq
 ok builtin find edges
 ok long match end
 ok builtin find long
-prop checks=3041 mismatches=0
+ok u8 vec layout
+ok u8 vec splat
+ok u8 vec mask edges
+prop checks=54509 mismatches=0
