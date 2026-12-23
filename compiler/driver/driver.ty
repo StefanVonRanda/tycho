@@ -738,7 +738,10 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         push(man_files, f.path)
         push(man_hashes, _fnv64_hex(f.src))
 
-    opt := "-O2"
+    use_lto := false
+    if not dbg and not fast:
+        use_lto = cc_has_flto_auto(cc9)
+    opt := "-O3"
     if fast:
         opt = "-O1"
     if dbg:
@@ -751,6 +754,10 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         push(cargv, "-pthread")
     for w in ["incompatible-pointer-types", "int-conversion", "implicit-function-declaration"]:
         push(cargv, "-Werror=" + w)
+    if use_lto:
+        if cc_has_lto_mismatch(cc9):
+            push(cargv, "-Werror=lto-type-mismatch")
+        push(cargv, "-flto=auto")
     if nat:
         push(cargv, "-march=native")
     if len(tgt) > 0 and tgt != "baseline":
@@ -897,9 +904,17 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
                 exit(1)
 
     largv := [cc9]
-    fld := _fast_linker_flag(cc9, cache_dir, freest)
+    # lld does not accept GCC's LTO plugin (it ignores the bytecode and fails
+    # on `main`); the LTO link uses the default linker like the single-TU path.
+    fld := ""
+    if not use_lto:
+        fld = _fast_linker_flag(cc9, cache_dir, freest)
     if len(fld) > 0:
         push(largv, fld)
+    if use_lto:
+        if cc_has_lto_mismatch(cc9):
+            push(largv, "-Werror=lto-type-mismatch")
+        push(largv, "-flto=auto")
     if freest:
         push(largv, "-Wl,--gc-sections")
         push(largv, "-nostdlib")

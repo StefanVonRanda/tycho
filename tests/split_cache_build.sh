@@ -40,4 +40,43 @@ g2=$("$tmp/cached2")
 [ "$w" = "OK v=7 x7=49" ] || { echo "split-cache: single got '$w'"; exit 1; }
 [ "$g1" = "$w" ] || { echo "split-cache: cached1 got '$g1' want '$w'"; exit 1; }
 [ "$g2" = "$w" ] || { echo "split-cache: cached2 got '$g2' want '$w'"; exit 1; }
-echo "split-cache: ok (single-TU and --cache cold/warm agree)"
+
+# Release flag parity: log the real cc argv for single-TU, cached, and --fast.
+REAL_CC=$(command -v cc)
+cat >"$tmp/ccwrap" <<'WRAP'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CCLOG"
+exec "$REAL_CC" "$@"
+WRAP
+chmod +x "$tmp/ccwrap"
+: >"$tmp/single.log"
+CCLOG="$tmp/single.log" REAL_CC="$REAL_CC" ./tychoc --cc "$tmp/ccwrap" "$tmp/main.ty" -o "$tmp/wsingle" >/dev/null
+: >"$tmp/cached.log"
+CCLOG="$tmp/cached.log" REAL_CC="$REAL_CC" ./tychoc --cc "$tmp/ccwrap" --cache "$tmp/cache" "$tmp/main.ty" -o "$tmp/wcached" >/dev/null
+w=$("$tmp/wcached")
+[ "$w" = "OK v=7 x7=49" ] || { echo "split-cache: wrapped cached got '$w'"; exit 1; }
+grep -Eq '(^| )-O3( |$)' "$tmp/cached.log" || { cat "$tmp/cached.log"; echo "split-cache: cached build not -O3"; exit 1; }
+grep -Eq '(-c .*)(support|pkg_).*' "$tmp/cached.log" && grep -Eq '^(.* )-c .* -o ' "$tmp/cached.log" ||
+    { cat "$tmp/cached.log"; echo "split-cache: no per-package compiles seen"; exit 1; }
+if "$REAL_CC" -flto=auto -E -x c /dev/null -o /dev/null 2>/dev/null; then
+    lto_single=$(grep -E ' -o .*wsingle( |$)' "$tmp/single.log" | grep -c -- '-flto' || true)
+    lto_compile=$(grep -E -- ' -c .* -o ' "$tmp/cached.log" | grep -c -- '-flto' || true)
+    lto_link=$(grep -E ' -o .*wcached( |$)' "$tmp/cached.log" | grep -c -- '-flto' || true)
+    [ "$lto_single" -ge 1 ] || { cat "$tmp/single.log"; echo "split-cache: single-TU has no LTO"; exit 1; }
+    [ "$lto_compile" -ge 1 ] || { cat "$tmp/cached.log"; echo "split-cache: cached compiles have no LTO"; exit 1; }
+    [ "$lto_link" -ge 1 ] || { cat "$tmp/cached.log"; echo "split-cache: cached link has no LTO"; exit 1; }
+    if "$REAL_CC" -Werror -Werror=lto-type-mismatch -x c /dev/null -c -o /dev/null 2>/dev/null; then
+        grep -E ' -o .*wcached( |$)' "$tmp/cached.log" | grep -q -- '-Werror=lto-type-mismatch' ||
+            { cat "$tmp/cached.log"; echo "split-cache: cached LTO build lacks -Werror=lto-type-mismatch"; exit 1; }
+    fi
+fi
+# --fast must switch to -O1 and drop LTO even when reusing the release cache.
+: >"$tmp/fast.log"
+CCLOG="$tmp/fast.log" REAL_CC="$REAL_CC" ./tychoc --cc "$tmp/ccwrap" --cache "$tmp/cache" --fast \
+    "$tmp/main.ty" -o "$tmp/wfast" >/dev/null
+[ "$("$tmp/wfast")" = "OK v=7 x7=49" ] || { echo "split-cache: --fast cached output"; exit 1; }
+grep -Eq '(^| )-O1( |$)' "$tmp/fast.log" || { cat "$tmp/fast.log"; echo "split-cache: --fast not -O1"; exit 1; }
+if grep -Eq '(^| )-flto' "$tmp/fast.log"; then
+    cat "$tmp/fast.log"; echo "split-cache: --fast still used LTO"; exit 1
+fi
+echo "split-cache: ok (single-TU and --cache cold/warm agree; release -O3/LTO parity, --fast -O1 no-LTO)"
