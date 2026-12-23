@@ -117,6 +117,8 @@ fn _hoist_legs(cs: inout C, e: ast.Expr, ind: string, pre: inout string, tmps: i
                 push(tmps, kn)
                 if ok_el:
                     pk := _path_key(r)
+                    if len(pk) == 0:
+                        pk = _fpath_key(&cs, r)
                     if len(pk) > 0:
                         push(cs.hoist_ok, kn + "|" + pk)
                 return ast.Index(l, [r, ast.Name(l, kn)])

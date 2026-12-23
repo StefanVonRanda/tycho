@@ -141,6 +141,181 @@ fn _uns_b(b: [ast.Stmt], iv: string, arr: string) -> bool:
             return true
     return false
 
+fn _fp_pre(c: string, path: string) -> bool:
+    if len(c) == 0:
+        return false
+    return c == path or strings.starts_with(path, c + ".")
+
+fn _fp_chain(e: ast.Expr) -> string:
+    match e:
+        ast.Name(l, n): return n
+        ast.Field(l, k, f):
+            if len(k) == 1:
+                r := _fp_chain(k[0])
+                if len(r) > 0:
+                    return r + "." + f
+        _: pass
+    return ""
+
+fn _fldchain(cs: inout C, e: ast.Expr) -> (string, string):
+    match e:
+        ast.Name(l, n):
+            t := _vtype(&cs, n)
+            if len(t) == 0:
+                return ("", "")
+            return (n, t)
+        ast.Field(l, k, f):
+            if len(k) != 1:
+                return ("", "")
+            rp, rt := _fldchain(&cs, k[0])
+            if len(rp) == 0 or not _is_struct(rt):
+                return ("", "")
+            si := _sidx(&cs, _tname(rt))
+            if si < 0 or si >= len(cs.sds):
+                return ("", "")
+            for i := 0; i < len(cs.sds[si].fnames); i += 1:
+                if cs.sds[si].fnames[i] == f and i < len(cs.sds[si].ftypes):
+                    return (rp + "." + f, cs.sds[si].ftypes[i])
+        _: pass
+    return ("", "")
+
+fn _fpath_key(cs: inout C, e: ast.Expr) -> string:
+    match e:
+        ast.Field(l, k, f):
+            p, t := _fldchain(&cs, e)
+            if len(p) == 0:
+                return ""
+            if not (_is_arr(t) or t == "string" or t == "bytes"):
+                return ""
+            return "$f." + p
+        _: pass
+    return ""
+
+fn _uns_pes(es: [ast.Expr], path: string) -> bool:
+    for i := 0; i < len(es); i += 1:
+        if _uns_pe(es[i], path):
+            return true
+    return false
+
+fn _uns_pe(e: ast.Expr, path: string) -> bool:
+    match e:
+        ast.Name(l, n): return _fp_pre(n, path)
+        ast.Field(l, k, f):
+            if len(k) != 1:
+                return true
+            c := _fp_chain(e)
+            if len(c) > 0:
+                return _fp_pre(c, path)
+            return _uns_pe(k[0], path)
+        ast.Index(l, k):
+            if len(k) != 2:
+                return true
+            b := _fp_chain(k[0])
+            if len(b) > 0 and b == path:
+                return _uns_pe(k[1], path)
+            if len(b) > 0 and _fp_pre(b, path):
+                return true
+            return _uns_pe(k[0], path) or _uns_pe(k[1], path)
+        ast.Call(l, q, n, ts, k):
+            if len(q) == 0 and n == "len" and len(ts) == 0 and len(k) == 1:
+                c := _fp_chain(k[0])
+                if len(c) > 0 and _fp_pre(c, path):
+                    return false
+                return _uns_pe(k[0], path)
+            if _fp_pre(q, path):
+                return true
+            return _uns_pes(k, path)
+        ast.CallVal(l, k): return true
+        ast.Slice(l, a, b, k):
+            if len(k) < 1:
+                return true
+            c := _fp_chain(k[0])
+            if len(c) > 0 and _fp_pre(c, path):
+                return true
+            if _uns_pe(k[0], path):
+                return true
+            for i := 1; i < len(k); i += 1:
+                if _uns_pe(k[i], path):
+                    return true
+            return false
+        ast.Addr(l, k):
+            if len(k) != 1:
+                return true
+            return _uns_pe(k[0], path)
+        ast.Lambda(l, ps, r, b): return true
+        ast.SpawnE(l, k): return true
+        _: pass
+    for c in ast.kids(e):
+        if _uns_pe(c, path):
+            return true
+    return false
+
+fn _uns_pns(ns: [string], iv: string, path: string) -> bool:
+    for i := 0; i < len(ns); i += 1:
+        if ns[i] == iv or _fp_pre(ns[i], path):
+            return true
+    return false
+
+fn _uns_pa(ar: [ast.Arm], iv: string, path: string) -> bool:
+    for i := 0; i < len(ar); i += 1:
+        if _uns_pns(ar[i].binds, iv, path) or _uns_pns(ar[i].subbinds, iv, path):
+            return true
+        for j := 0; j < len(ar[i].pats); j += 1:
+            if _uns_pns([ar[i].pats[j].loname, ar[i].pats[j].hiname], iv, path):
+                return true
+        if _uns_pes(ar[i].ch, path) or _uns_pb(ar[i].body, iv, path):
+            return true
+    return false
+
+fn _uns_ps(s: ast.Stmt, iv: string, path: string) -> bool:
+    match s:
+        ast.ExprStmt(l, k): return _uns_pes(k, path)
+        ast.Decl(l, n, t, r, v):
+            return n == iv or _fp_pre(n, path) or _uns_pes(r, path) or _uns_pb(v, iv, path)
+        ast.MDecl(l, d, ns, r):
+            return _uns_pns(ns, iv, path) or _uns_pes(r, path)
+        ast.Assign(l, n, r):
+            return n == iv or _fp_pre(n, path) or _uns_pes(r, path)
+        ast.PlaceSet(l, k):
+            if len(k) != 2:
+                return true
+            c := _fp_chain(k[0])
+            if len(c) > 0 and _fp_pre(c, path):
+                return true
+            return _uns_pe(k[0], path) or _uns_pe(k[1], path)
+        ast.ConstS(l, n, k):
+            return n == iv or _fp_pre(n, path) or _uns_pes(k, path)
+        ast.ReturnS(l, k): return _uns_pes(k, path)
+        ast.IfS(l, arms, e):
+            for arm in arms:
+                if _uns_pes(arm.cond, path) or _uns_pb(arm.body, iv, path):
+                    return true
+            return _uns_pb(e, iv, path)
+        ast.WhileS(l, c, b):
+            return _uns_pes(c, path) or _uns_pb(b, iv, path)
+        ast.For3(l, ip, c, b):
+            return _uns_pb(ip, iv, path) or _uns_pes(c, path) or _uns_pb(b, iv, path)
+        ast.ForIn(l, n, c, b, zpf):
+            return n == iv or _fp_pre(n, path) or _uns_pes(c, path) or _uns_pb(b, iv, path)
+        ast.ForRange(l, n, c, b):
+            return n == iv or _fp_pre(n, path) or _uns_pes(c, path) or _uns_pb(b, iv, path)
+        ast.ParallelS(l, w, b):
+            return _uns_pes(w, path) or _uns_pb(b, iv, path)
+        ast.MatchS(l, c, a):
+            return _uns_pes(c, path) or _uns_pa(a, iv, path)
+        ast.SelectS(l, a):
+            return _uns_pa(a, iv, path)
+        ast.DeleteS(l, k):
+            return _uns_pes(k, path)
+        _: return false
+    return false
+
+fn _uns_pb(b: [ast.Stmt], iv: string, path: string) -> bool:
+    for i := 0; i < len(b); i += 1:
+        if _uns_ps(b[i], iv, path):
+            return true
+    return false
+
 fn _for3_step_ok(post: ast.Stmt, iv: string) -> int:
     match post:
         ast.Assign(l, n, r):
@@ -174,6 +349,9 @@ fn _len_arg_key(cs: inout C, e: ast.Expr) -> string:
                 ast.Field(l4, kf, f4):
                     arr := _path_key(args[0])
                     if len(arr) > 0 and _fuse_idx(&cs, arr) >= 0:
+                        return arr
+                    arr = _fpath_key(&cs, args[0])
+                    if len(arr) > 0:
                         return arr
                 _: pass
         _: pass
@@ -246,7 +424,12 @@ fn _for3_elide4(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) -> (s
         _: return no
     if _for3_step_ok(ip[1], iv) <= 0:
         return no
-    if arr == iv or _uns_b(b, iv, arr):
+    if arr == iv:
+        return no
+    if strings.starts_with(arr, "$f."):
+        if _uns_pb(b, iv, arr[3:len(arr)]):
+            return no
+    elif _uns_b(b, iv, arr):
         return no
     return (iv, arr, lo, margin)
 
@@ -1607,6 +1790,8 @@ fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
                     return true
         _: pass
     bn := _path_key(base)
+    if len(bn) == 0:
+        bn = _fpath_key(&cs, base)
     if len(bn) == 0:
         return false
     # 0. Index temp hoisted by _hoist_legs whose original expression was already proven in range.
