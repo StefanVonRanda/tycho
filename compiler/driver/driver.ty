@@ -315,15 +315,71 @@ fn cc_has_lto_mismatch(cc9: string) -> bool:
     pr := os.run(cc9 + " -Werror -Werror=lto-type-mismatch -x c " + dev + " -c -o " + dev + " 2>" + dev)
     return pr.code == 0
 
+struct Pgo:
+    gen: string
+    use: string
+    flags: [string]
+
+# `clang` spells profile feedback as .profraw/.profdata; GCC as .gcda under a
+# profile directory. Probe once per build rather than baking in a version string.
+fn _cc_is_clang(cc9: string) -> bool:
+    r := os.run(cc9 + " --version 2>&1")
+    return strings.contains(r.out, "clang")
+
+# Validate --pgo-generate/--pgo-use before emitting or compiling anything, and
+# return the cc flags both the normal and cached build paths must share.
+fn _pgo_flags(cc9: string, gen: string, use: string) -> [string]:
+    out := []string
+    if len(gen) > 0 and len(use) > 0:
+        die("tychoc: --pgo-generate and --pgo-use cannot be combined")
+    dev := "/dev/null"
+    if os.is_windows():
+        dev = "nul"
+    if len(gen) > 0:
+        match io.is_dir(gen):
+            Ok(d):
+                if not d:
+                    die("tychoc: --pgo-generate: '" + gen + "' is not a directory")
+            Err(_): die("tychoc: --pgo-generate: directory '" + gen + "' does not exist (create it first)")
+        fl := "-fprofile-generate=" + gen
+        pr := os.run(cc9 + " " + _shq(fl) + " -E -x c " + dev + " -o " + dev + " 2>" + dev)
+        if pr.code != 0:
+            die("tychoc: --pgo-generate: " + cc9 + " does not accept -fprofile-generate=<dir>")
+        push(out, fl)
+    if len(use) > 0:
+        is_clang := _cc_is_clang(cc9)
+        match io.is_dir(use):
+            Ok(d):
+                if not d and not is_clang:
+                    die("tychoc: --pgo-use: " + cc9 + " needs a profile directory (the --pgo-generate directory holding .gcda files), got file '" + use + "'")
+            Err(_): die("tychoc: --pgo-use: profile path '" + use + "' does not exist")
+        fl := "-fprofile-use=" + use
+        pr := os.run(cc9 + " " + _shq(fl) + " -E -x c " + dev + " -o " + dev + " 2>" + dev)
+        if pr.code != 0:
+            die("tychoc: --pgo-use: " + cc9 + " does not accept -fprofile-use=<path>")
+        push(out, fl)
+        if is_clang:
+            push(out, "-Werror=profile-instr-missing")
+        else:
+            push(out, "-fprofile-correction")
+            # A profile name that does not match the object/binary layout is a
+            # silent no-op in GCC unless the missing-profile warning is an error.
+            pr2 := os.run(cc9 + " -Werror=missing-profile -E -x c " + dev + " -o " + dev + " 2>" + dev)
+            if pr2.code == 0:
+                push(out, "-Werror=missing-profile")
+    return out
+
 # `cc9` is the C compiler to drive (--cc), `xtra` the -L/-I/-l/pkg-config flags
 # (--link, --pkg, -L, -I), `shim9` the extra shim sources (--shim), `nat`
 # is --native and `tgt` is --target. src/tychoc.c takes all six; tychoc1 took
 # none, so an FFI build could not name its library at all.
 fn build(src_path: string, runtime_path: string, base: string, argv0: string,
          cc9: string, xtra: [string], shim9: [string], nat: bool, dbg: bool,
-         tgt: string, freest: bool, entry: string, esec: string, fast: bool, cache_dir: string):
+         tgt: string, freest: bool, entry: string, esec: string, fast: bool, cache_dir: string,
+         req: Pgo):
+    pgo := Pgo(req.gen, req.use, _pgo_flags(cc9, req.gen, req.use))
     if len(cache_dir) > 0:
-        build_cached(src_path, runtime_path, base, argv0, cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, cache_dir)
+        build_cached(src_path, runtime_path, base, argv0, cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, cache_dir, pgo)
         return
     _check_entry(entry)
     _check_esec(esec)
@@ -393,6 +449,8 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     if dbg:
         push(argv, "-g")
         push(argv, "-DTYCHO_DEBUG")
+    for pf in pgo.flags:
+        push(argv, pf)
     for f in split(getenv("TYCHO_CFLAGS"), " "):
         if len(f) > 0:
             push(argv, f)
@@ -542,7 +600,7 @@ fn _stat_sig(path: string) -> string:
 fn _build_flags_key(src_path: string, base: string, argv0: string, cc9: string,
                     xtra: [string], shim9: [string], nat: bool, dbg: bool, tgt: string,
                     freest: bool, entry: string, esec: string, fast: bool,
-                    rt_src: string, rth_src: string) -> string:
+                    rt_src: string, rth_src: string, pgo: Pgo) -> string:
     s := src_path + "|" + base + "|" + _stat_sig(argv0) + "|" + cc9 + "|" +
         str(nat) + "|" + str(dbg) + "|" + tgt + "|" + str(freest) + "|" +
         entry + "|" + esec + "|" + str(fast) + "|" + rt_src + "|" + rth_src + "|" +
@@ -553,6 +611,10 @@ fn _build_flags_key(src_path: string, base: string, argv0: string, cc9: string,
         s = s + "|X:" + x
     for sh in shim9:
         s = s + "|S:" + sh
+    for pf in pgo.flags:
+        s = s + "|P:" + pf
+    if len(pgo.use) > 0:
+        s = s + "|PS:" + _stat_sig(pgo.use)
     return _fnv64_hex(s)
 
 fn _manifest_up_to_date(mpath: string, fkey: string, base: string) -> bool:
@@ -635,7 +697,8 @@ fn _pkg_deps_list(p: types.Program) -> [string]:
 
 fn build_cached(src_path: string, runtime_path: string, base: string, argv0: string,
                 cc9: string, xtra: [string], shim9: [string], nat: bool, dbg: bool,
-                tgt: string, freest: bool, entry: string, esec: string, fast: bool, cache_dir: string):
+                tgt: string, freest: bool, entry: string, esec: string, fast: bool, cache_dir: string,
+                pgo: Pgo):
     _check_entry(entry)
     _check_esec(esec)
     match io.make_dir(cache_dir):
@@ -645,7 +708,7 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
     rt_src := _find_rt_path(runtime_path, argv0)
     rth_src := _find_split_hdr(rt_src, argv0)
     mpath := cache_dir + "/build.manifest"
-    fkey := _build_flags_key(src_path, base, argv0, cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, rt_src, rth_src)
+    fkey := _build_flags_key(src_path, base, argv0, cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, rt_src, rth_src, pgo)
     if _manifest_up_to_date(mpath, fkey, base):
         print("built " + base + "\n")
         return
@@ -698,6 +761,8 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
     if dbg:
         push(cargv, "-g")
         push(cargv, "-DTYCHO_DEBUG")
+    for pf in pgo.flags:
+        push(cargv, pf)
     _append_compile_env(&cargv)
     root := types.corelib_root(argv0)
     if len(root) > 0:
@@ -842,6 +907,8 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         push(largv, "-pthread")
     if dbg:
         push(largv, "-g")
+    for pf in pgo.flags:
+        push(largv, pf)
     for f in split(getenv("TYCHO_CFLAGS"), " "):
         if len(f) > 0:
             push(largv, f)

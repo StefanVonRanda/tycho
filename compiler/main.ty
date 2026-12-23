@@ -41,6 +41,14 @@ fn _help() -> string:
         "  --native           tune the build for this machine\n" +
         "  --target <level>   raise the baseline for this build: x86-64-v2, x86-64-v3,\n" +
         "                     x86-64-v4, or baseline (the default -- adds nothing)\n" +
+        "  --pgo-generate <dir>, --pgo-generate=<dir>\n" +
+        "                     instrument this build for PGO; running it writes the\n" +
+        "                     C compiler's profile data under <dir> (which must exist)\n" +
+        "  --pgo-use <path>, --pgo-use=<path>\n" +
+        "                     optimize this build with profile data: the --pgo-generate\n" +
+        "                     directory for GCC (.gcda; rebuild with the same -o\n" +
+        "                     path that generated it), or a merged .profdata file\n" +
+        "                     for clang\n" +
         "\n" +
         "Linking and the FFI\n" +
         "  --cc <compiler>    use <compiler> instead of the default cc\n" +
@@ -104,6 +112,8 @@ fn main():
     fast := false
     json_out := false
     cache_dir := ""
+    pgo_gen := ""
+    pgo_use := ""
     mode := "compile"
     eof := false
     i := 1
@@ -191,6 +201,26 @@ fn main():
             if i >= len(av):
                 die("tychoc: --cache: missing directory argument")
             cache_dir = av[i]
+        elif a == "--pgo-generate" or strings.starts_with(a, "--pgo-generate="):
+            if strings.starts_with(a, "--pgo-generate="):
+                pgo_gen = a[15:]
+            else:
+                i += 1
+                if i >= len(av):
+                    die("tychoc: --pgo-generate: missing directory (want --pgo-generate=<dir>)")
+                pgo_gen = av[i]
+            if len(pgo_gen) == 0:
+                die("tychoc: --pgo-generate: needs a non-empty directory")
+        elif a == "--pgo-use" or strings.starts_with(a, "--pgo-use="):
+            if strings.starts_with(a, "--pgo-use="):
+                pgo_use = a[10:]
+            else:
+                i += 1
+                if i >= len(av):
+                    die("tychoc: --pgo-use: missing path (want --pgo-use=<dir|file>)")
+                pgo_use = av[i]
+            if len(pgo_use) == 0:
+                die("tychoc: --pgo-use: needs a non-empty path")
         elif a == "--version":
             print("tychoc " + VERSION() + "\n")
             return
@@ -311,7 +341,7 @@ fn main():
         base := out
         if len(base) == 0:
             base = _strip_ext(src)
-        driver.build(src, rt, base, av[0], cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, cache_dir)
+        driver.build(src, rt, base, av[0], cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, cache_dir, driver.Pgo(pgo_gen, pgo_use, []string))
         return
     if len(out) == 0:
         driver.compile(src, rt, "", av[0], dbg, tgt, nat, entry, esec)      # to stdout
