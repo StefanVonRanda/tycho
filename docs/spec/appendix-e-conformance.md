@@ -138,6 +138,7 @@ drawn from:
 |---|---|---|
 | §15.1 | declaration; duplicate/no-main rejected | `tests/early_return_main`, `reject/dup_fn`, `reject/no_main` |
 | §15.1 | at most 16 parameters (`fn` and `extern fn`) | `tests/params_16_max`, `reject/params_17`, `reject/extern_params_17` |
+| §15.1 | declaration attributes `inline(always)`, `inline(never)`, `cold`; emitted C and refusals | `tests/fn_attrs.sh` |
 | §15.2 | parameter passing modes | `tests/inout_string`, `tests/sink`, `reject/mut_arg_no_amp` |
 | §15.3 | variadic parameters | `tests/variadic` |
 | §15.5 | methods (UFCS) | `tests/methods`, `tests/pkg/methods`, `tests/pkg/methodscalar` |

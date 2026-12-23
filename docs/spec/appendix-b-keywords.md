@@ -46,6 +46,7 @@ variable of the same name is unaffected).
 | `void` | a `Result`'s ok payload, and nowhere else ([§5.3.6](03-types.md#536-enums-option-result)). Not a primitive type keyword: `int`/`float`/`bool`/`string`/… are lexed as keywords, `void` is an ordinary identifier the type parser recognises in that one slot, so a variable named `void` is still legal |
 | `pass` | a whole statement, and only then — the no-op ([§14.1](10-statements.md#141-blocks)). `pass := 0` and `pass = pass + 1` stay ordinary code |
 | `packed`, `align` | immediately before `struct` in a top-level declaration (`align` as `align(N)`; [§17.1a](12-aggregates.md#171a-packed-layout)). Ordinary everywhere else, including as a field or variable name |
+| `inline`, `cold` | declaration attributes immediately before a top-level `fn` (`inline` as `inline(always)` or `inline(never)`; [§15.1](11-functions.md#151-declarations)). Ordinary everywhere else, including as a field, variable, or function name |
 | `bounded`, `vector` | type position, immediately before `[` ([§4.2](02-grammar.md#42-types)) |
 | `sink` | parameter modifier |
 | `yield` | `subscript` body |

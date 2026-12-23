@@ -189,7 +189,8 @@ bars an uppercase spelling from every run-time binding position. They are
   immediately followed by an identifier — and `pass`, significant only as a
   whole statement (§14.1.1).
 - **Declaration attributes:** `packed` and `align`, only immediately before
-  `struct` (§17.1a).
+  `struct` (§17.1a); `inline` (as `inline(always)` or `inline(never)`) and
+  `cold`, only before a top-level `fn` (§15.1).
 - **Type / expression position:** `where`, `channel`, `bounded` and `vector`
   (only before `[`), `void` (only as a `Result`'s ok payload), and the built-in
   generic type names `Option`, `Result`, `Channel`. The lowercase ones are

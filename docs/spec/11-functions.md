@@ -18,6 +18,20 @@ The 16-parameter cap applies to a generic template as well.
 Exactly one function named `main`, with no parameters and `void` return, is the
 program entry point ([§27](15-program.md)).
 
+A `fn` declaration MAY carry declaration attributes immediately before `fn`, in
+any order: `inline(always)`, `inline(never)`, and `cold`. These words are
+contextual identifiers (§3.7): a variable, parameter, field or function may
+still be named `inline` or `cold`. The attributes are compiler hints and do not
+change a program's meaning. A repeated attribute, both `inline` policies,
+`cold` with `inline(always)`, an unknown `inline(...)` argument, or an
+attribute anywhere other than a `fn` (including an `extern fn`) is refused at
+the declaration. They are refused on `main`, and `inline(always)` is refused on
+a directly self-recursive function. A generic function's attribute applies to
+each monomorphized instance. In the C backend they emit `always_inline`
+(alongside `inline`), `noinline` and `cold` function attributes before the
+return type on both prototype and definition; unannotated declarations keep
+their existing emission unchanged.
+
 ## 15.2 Parameter passing modes
 
 A parameter is passed in one of three modes:

@@ -58,6 +58,8 @@ struct FD:
     rret: string                       # the raw C return, as the checker's ABI record has it
     opos: int                          # the hidden `out=` parameter's insertion index, -1 if none
     oret: string                       # the `out=` type T, filled through a pointer
+    inl: int                           # `inline(...)`: 0 none, 1 always, 2 never
+    cold: bool                         # `cold` declaration attribute
 
 struct C:
     sds: [SD]

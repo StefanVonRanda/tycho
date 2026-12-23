@@ -22,7 +22,7 @@ double-quoted string is a literal token. Grammar terminals are the token kinds o
 `STR`, `CHAR`, the layout tokens `NEWLINE`, `INDENT`, `DEDENT`, `EOF`, and the
 reserved words ([§3.6](01-lexical.md#36-keywords), listed in
 [Appendix B](appendix-b-keywords.md)). Some words the grammar uses as literal
-terminals — `channel`, `bounded`, `vector`, `packed`, `align`, `None`, `Some`, `Ok`, `Err`, and the builtin names
+terminals — `channel`, `bounded`, `vector`, `packed`, `align`, `inline`, `cold`, `None`, `Some`, `Ok`, `Err`, and the builtin names
 — are **contextual identifiers** ([§3.7](01-lexical.md#37-contextual-identifiers)),
 not reserved: they are keywords only in the positions shown here.
 
@@ -68,7 +68,8 @@ TopDecl   ::= PackageDecl | ImportDecl | ExternFn | ConstDecl
 PackageDecl ::= "package" IDENT NEWLINE
 ImportDecl  ::= "import" IDENT? STR NEWLINE
 ConstDecl   ::= "const" IDENT "=" ConstExpr NEWLINE
-Fn         ::= "fn" IDENT "(" ParamList? ")" ( "->" Type )? WhereClause? ":" NEWLINE Block
+Fn         ::= FnAttr* "fn" IDENT "(" ParamList? ")" ( "->" Type )? WhereClause? ":" NEWLINE Block
+FnAttr     ::= "inline" "(" ( "always" | "never" ) ")" | "cold"
 ParamList  ::= Param ( "," Param )*
 Param      ::= IDENT ":" ( "inout" | "sink" )? "..."? Type
 WhereClause ::= "where" Constraint ( "," Constraint )*

@@ -44,7 +44,7 @@ fn _collect1(cs: inout C, u: ast.Unit):
     for f in u.fns:
         if len(f.typarams) > 0:
             push(cs.gf, ast.Fn(p + f.name, f.params, f.ret, f.typarams, f.wheres,
-                f.body, f.is_extern, f.lib, f.dnote, f.err, f.line))
+                f.body, f.is_extern, f.lib, f.dnote, f.err, f.line, f.inl, f.cold))
             push(cs.gff, cs.cf)
 
 # A newtype over a LATER newtype is legal -- and, across packages, over one
@@ -159,7 +159,7 @@ fn _collect2(cs: inout C, u: ast.Unit):
             if s.err == "neg" or s.err == "null":
                 rret = s.rawret
             push(cs.fds, FD(nmf, s.pnames, pt, pio, psk, pv, rt, psz,
-                s.err, rret, s.opos, _abity(&cs, s.outt)))
+                s.err, rret, s.opos, _abity(&cs, s.outt), 0, false))
             continue
         opos := -1
         oret := ""
@@ -180,7 +180,7 @@ fn _collect2(cs: inout C, u: ast.Unit):
             push(pio, pp.is_inout)
             push(psk, pp.is_sink)
             push(psz, _sizep_of(pp.ty))
-        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, "", "", opos, oret))
+        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, "", "", opos, oret, f.inl, f.cold))
     for c in u.consts:
         if len(c.ty) == 1:
             at := _ty(&cs, c.ty[0])
@@ -482,6 +482,15 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     spfx := "static TYCHO_UNUSED "
     if nm == "main":
         spfx = ""
+    elif cs.fds[fi].inl == 1:
+        spfx = "static inline __attribute__((always_inline)) TYCHO_UNUSED "
+    elif cs.fds[fi].inl == 2:
+        if cs.fds[fi].cold:
+            spfx = "static __attribute__((cold, noinline)) TYCHO_UNUSED "
+        else:
+            spfx = "static __attribute__((noinline)) TYCHO_UNUSED "
+    elif cs.fds[fi].cold:
+        spfx = "static __attribute__((cold)) TYCHO_UNUSED "
     elif _stmt_weight_b(body) <= 16 and not _match_self_call_b(&cs, body, nm):
         spfx = "static inline TYCHO_UNUSED "
     sig := spfx + _ctyz(&cs, rt) + "h_" + nm + "(Arena *_parent"
@@ -937,10 +946,27 @@ fn _entry_body(cs: inout C, fi: int, args: string) -> (string, string):
         "' (an entry returns void, int or Result(void, string))")
     return ("", "")
 
-fn _strip_static_lines(s: string) -> string:
+fn _strip_static_lines(s: string, hdr: bool) -> string:
     parts := []string
+    p1 := "static inline __attribute__((always_inline)) TYCHO_UNUSED "
+    p2 := "static __attribute__((cold, noinline)) TYCHO_UNUSED "
+    p3 := "static __attribute__((noinline)) TYCHO_UNUSED "
+    p4 := "static __attribute__((cold)) TYCHO_UNUSED "
     for ln in split(s, "\n"):
-        if strings.starts_with(ln, "static inline TYCHO_UNUSED "):
+        if strings.starts_with(ln, p1):
+            # A header prototype cannot promise always_inline with no body, so
+            # the prototype is plain; the definition keeps inline + the attr.
+            if hdr:
+                push(parts, ln[len(p1):] + "\n")
+            else:
+                push(parts, "inline __attribute__((always_inline)) " + ln[len(p1):] + "\n")
+        elif strings.starts_with(ln, p2):
+            push(parts, "__attribute__((cold, noinline)) " + ln[len(p2):] + "\n")
+        elif strings.starts_with(ln, p3):
+            push(parts, "__attribute__((noinline)) " + ln[len(p3):] + "\n")
+        elif strings.starts_with(ln, p4):
+            push(parts, "__attribute__((cold)) " + ln[len(p4):] + "\n")
+        elif strings.starts_with(ln, "static inline TYCHO_UNUSED "):
             push(parts, ln[27:] + "\n")
         elif strings.starts_with(ln, "static TYCHO_UNUSED "):
             push(parts, ln[20:] + "\n")
@@ -1603,17 +1629,17 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         ft_h, ft_s := _split_lbd(ftd)
         s_types := _join_code(struct_pieces)
         hdr_s := htd + ied + ttd + ft_h + atd + asb + msb_h + osb_h + "\n" + s_types + tsb + ed_h + "\n" +
-            _strip_static_lines(apr + sproto + eproto + tpr + mpr + hpr + vpr + pfpr + rpr) +
-            cg_h + xpro + _strip_static_lines(protos) + _strip_static_lines(cpr + lpr) +
+            _strip_static_lines(apr + sproto + eproto + tpr + mpr + hpr + vpr + pfpr + rpr, false) +
+            cg_h + xpro + _strip_static_lines(protos, true) + _strip_static_lines(cpr + lpr, false) +
             "extern int tycho_fn_is_heap(void *p);\n" + ch_h + sp_h + cb_h + lb_h
         sup_s := msb_s + ed_s + cg_s + ft_s +
-            _strip_static_lines(afb + vfb + pffb + sbody + ebody + tfb + hfb + mfb + ofb + rbd) + "\n" +
-            _strip_static_lines(hfd) + ch_s + sp_s + cb_s + lb_s + entry
+            _strip_static_lines(afb + vfb + pffb + sbody + ebody + tfb + hfb + mfb + ofb + rbd, false) + "\n" +
+            _strip_static_lines(hfd, false) + ch_s + sp_s + cb_s + lb_s + entry
         bodies := []string
         for pi9 := 0; pi9 < len(pkg_chunks); pi9 += 1:
-            push(bodies, _strip_static_lines(_join_code(pkg_chunks[pi9])))
+            push(bodies, _strip_static_lines(_join_code(pkg_chunks[pi9]), false))
         if len(gen_chunks) > 0:
             push(pkg_names, "gen")
-            push(bodies, _strip_static_lines(_join_code(gen_chunks)))
+            push(bodies, _strip_static_lines(_join_code(gen_chunks), false))
         return ("", SplitProg(hdr_s, sup_s, pkg_names, bodies))
     return (head + xpro + protos + cpr + lpr + "\n" + hfd + chd + spd + cbd + lbd + fns + entry, empty_sp)

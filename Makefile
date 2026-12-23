@@ -283,6 +283,7 @@ test: tychoc
 	@sh tests/array_literal_scale.sh
 	@sh tests/emitter_nested_calls.sh
 	@sh tests/emitter_memory_scale.sh
+	@sh tests/fn_attrs.sh
 	@sh tests/packed_inout_ffi.sh
 	@sh tests/offset_of.sh
 	@sh tests/package_diagnostic_name.sh

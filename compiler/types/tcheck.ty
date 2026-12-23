@@ -4954,6 +4954,77 @@ fn _sub_ret(cs: inout C, n: string, recv: string) -> string:
     cs.skip = ks
     return r
 
+# Function declaration attributes are checked before any body runs, so the
+# refusal names the declaration's line for contexts and generic templates too.
+fn _self_call_e(e: ast.Expr, nm: string) -> bool:
+    match e:
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and n == nm:
+                return true
+        _: pass
+    for k in ast.kids(e):
+        if _self_call_e(k, nm):
+            return true
+    return false
+
+fn _self_call_es(es: [ast.Expr], nm: string) -> bool:
+    for e in es:
+        if _self_call_e(e, nm):
+            return true
+    return false
+
+fn _self_call_bs(bs: [ast.Stmt], nm: string) -> bool:
+    for s in bs:
+        if _self_call_s(s, nm):
+            return true
+    return false
+
+fn _self_call_s(s: ast.Stmt, nm: string) -> bool:
+    match s:
+        ast.ExprStmt(l, k): return _self_call_es(k, nm)
+        ast.Decl(l, n, t, r, v): return _self_call_es(r, nm) or _self_call_bs(v, nm)
+        ast.MDecl(l, d, ns, r): return _self_call_es(r, nm)
+        ast.Assign(l, n, r): return _self_call_es(r, nm)
+        ast.PlaceSet(l, k): return _self_call_es(k, nm)
+        ast.ConstS(l, n, k): return _self_call_es(k, nm)
+        ast.ReturnS(l, k): return _self_call_es(k, nm)
+        ast.IfS(l, arms, e):
+            for a in arms:
+                if _self_call_es(a.cond, nm) or _self_call_bs(a.body, nm):
+                    return true
+            return _self_call_bs(e, nm)
+        ast.WhileS(l, c, b): return _self_call_es(c, nm) or _self_call_bs(b, nm)
+        ast.For3(l, ip, c, b):
+            return _self_call_bs(ip, nm) or _self_call_es(c, nm) or _self_call_bs(b, nm)
+        ast.ForIn(l, v, c, b, zpf): return _self_call_es(c, nm) or _self_call_bs(b, nm)
+        ast.ForRange(l, v, bd, b): return _self_call_es(bd, nm) or _self_call_bs(b, nm)
+        ast.ParallelS(l, w, b): return _self_call_es(w, nm) or _self_call_bs(b, nm)
+        ast.MatchS(l, subj, arms):
+            if _self_call_es(subj, nm):
+                return true
+            for a in arms:
+                if _self_call_bs(a.body, nm):
+                    return true
+            return false
+        ast.SelectS(l, arms):
+            for a in arms:
+                if _self_call_es(a.ch, nm) or _self_call_bs(a.body, nm):
+                    return true
+            return false
+        ast.DeleteS(l, k): return _self_call_es(k, nm)
+        _: pass
+    return false
+
+fn _fn_attr_check(cs: inout C, pfx: string, fd: ast.Fn):
+    if pfx + fd.name == "main":
+        if fd.inl != 0:
+            _cerr(&cs, "'inline' cannot be applied to 'main' -- the entry point is called from C, not from a Tycho call site")
+        else:
+            _cerr(&cs, "'cold' cannot be applied to 'main' -- the entry point is called once by the C runtime")
+        return
+    if fd.inl == 1 and _self_call_bs(fd.body, fd.name):
+        _cerr(&cs, "'inline(always)' cannot be applied to recursive function '" + fd.name + "' -- a function cannot be inlined into itself")
+
 # --symbols wants the INFERRED type of every local, which only the checker
 # knows. Same walk as check(), with the recording switched on.
 fn check_syms(p: Program) -> C:
@@ -4993,6 +5064,13 @@ fn check_on2(p: Program, syms: bool, tgt: string) -> C:
     cs.ntd0 = len(cs.tds)
     _fill_decls(&cs, p)
     _infinite_check(&cs)
+    for f in p.files:
+        cs.file = f.path
+        for fd in f.unit.fns:
+            if fd.inl == 0 and not fd.cold:
+                continue
+            cs.line = fd.line
+            _fn_attr_check(&cs, f.prefix, fd)
     for f in p.files:
         cs.file = f.path
         cs.prefix = f.prefix

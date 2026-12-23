@@ -207,6 +207,8 @@ struct Fn:
     dnote: string                      # the `# deprecated:` line above it, "" if none
     err: string                        # an `err=` adapter after an extern's params, "" if none
     line: int
+    inl: int                           # `inline(...)`: 0 none, 1 always, 2 never
+    cold: bool                         # `cold` declaration attribute
 
 struct FieldD:
     name: string

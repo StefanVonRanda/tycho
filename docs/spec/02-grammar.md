@@ -27,7 +27,8 @@ The leader disambiguates: `package`, `import`, `const`, `subscript` (contextual
 identifiers, §3.7), `extern` (contextual, when not immediately followed by `(`),
 and the keywords `struct` (optionally preceded by the contextual `packed` or
 `align(N)`, §17.1a), `enum`, `handle`, `type` each select their declaration;
-anything else begins a function.
+anything else begins a function (optionally preceded by the contextual function
+attributes `inline(...)` or `cold`, §15.1).
 
 ```ebnf
 PackageDecl ::= "package" IDENT NEWLINE
@@ -46,7 +47,8 @@ visibility, and merging are specified in §28.
 ### 4.1.1 Functions
 
 ```ebnf
-Fn         ::= "fn" IDENT "(" ParamList? ")" ( "->" Type )? WhereClause? ":" NEWLINE Block
+Fn         ::= FnAttr* "fn" IDENT "(" ParamList? ")" ( "->" Type )? WhereClause? ":" NEWLINE Block
+FnAttr     ::= "inline" "(" ( "always" | "never" ) ")" | "cold"
 ParamList  ::= Param ( "," Param )*
 Param      ::= IDENT ":" ( "inout" | "sink" )? "..."? Type
 ```

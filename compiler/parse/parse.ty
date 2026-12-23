@@ -2323,7 +2323,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
                 "expected a type (int, float, bool, string, [int], or a struct)", false))
             ps0.failed = true
             out = ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, false, "", dn,
-                ad, _at(toks, i0).line)
+                ad, _at(toks, i0).line, 0, false)
             return i
         r, m := ty(toks, i + 1)
         push(ret, r)
@@ -2346,7 +2346,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
                 "`where` constraints require a generic function (one with a `$T` parameter)", false))
             ps0.failed = true
             out = ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, false, "", dn,
-                ad, _at(toks, i0).line)
+                ad, _at(toks, i0).line, 0, false)
             return i
         w, m := _wheres(toks, i, tps)
         wh = w
@@ -2356,7 +2356,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
             "expected ':' after the function signature", false))
         ps0.failed = true
         out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn,
-            ad, _at(toks, i0).line)
+            ad, _at(toks, i0).line, 0, false)
         return i
     i = _op(toks, i, lex.OP_COLON)
     if not _kis(toks, i, lex.K_NEWLINE):
@@ -2364,10 +2364,10 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
             "expected a newline after ':'", false))
         ps0.failed = true
         out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn,
-            ad, _at(toks, i0).line)
+            ad, _at(toks, i0).line, 0, false)
         return i
     i = _expect(toks, i, lex.K_NEWLINE, "")
-    out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn, ad, _ln(toks, i0))
+    out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn, ad, _ln(toks, i0), 0, false)
     _expr_nesting_guard(toks, i)
     return block_into(toks, i, &out.body)
 
@@ -2389,7 +2389,7 @@ fn externfn(toks: [lex.Tok], i0: int) -> (ast.Fn, int):
         push(ret, r)
         i = m
     i = _expect(toks, i, lex.K_NEWLINE, "")
-    return (ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, true, lib, "", ad, _ln(toks, i0)), i)
+    return (ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, true, lib, "", ad, _ln(toks, i0), 0, false), i)
 
 # A `packed` field written as a PRIMITIVE: decidable without the symbol table.
 # Anything else -- a named type, an array, a map -- is left to tcheck.
@@ -2793,7 +2793,52 @@ fn _resync(toks: [lex.Tok], i0: int) -> int:
     return i
 
 fn _empty_fn() -> ast.Fn:
-    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0)
+    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0, 0, false)
+
+# Function declaration attributes, written before `fn`: inline(always),
+# inline(never), and cold. All three are contextual identifiers. Returns
+# (inline policy, cold, next token).
+fn _fn_attrs(toks: [lex.Tok], i0: int) -> (int, bool, int):
+    inl := 0
+    cold := false
+    inlt := _at(toks, i0)
+    coldt := _at(toks, i0)
+    i := i0
+    for true:
+        if _isid(toks, i, "inline"):
+            t := _at(toks, i)
+            if not _isop(toks, i + 1, lex.OP_LPAREN):
+                _die(toks, t, "`inline` needs a policy: inline(always) or inline(never)")
+            pol := 0
+            if _kis(toks, i + 2, lex.K_IDENT) and _xis(toks, i + 2, "always"):
+                pol = 1
+            elif _kis(toks, i + 2, lex.K_IDENT) and _xis(toks, i + 2, "never"):
+                pol = 2
+            else:
+                _die(toks, t, "inline(...) takes 'always' or 'never'")
+            i = _op(toks, i + 3, lex.OP_RPAREN)
+            if inl != 0:
+                if inl != pol:
+                    _die(toks, t, "a function cannot be both 'inline(always)' and 'inline(never)'")
+                _die(toks, t, "`inline` may be written only once")
+            inl = pol
+            inlt = t
+            continue
+        if _isid(toks, i, "cold"):
+            t := _at(toks, i)
+            if cold:
+                _die(toks, t, "`cold` may be written only once")
+            cold = true
+            coldt = t
+            i += 1
+            continue
+        break
+    if cold and inl == 1:
+        t2 := coldt
+        if inlt.line < coldt.line:
+            t2 = inlt
+        _die(toks, t2, "a function cannot be both 'cold' and 'inline(always)'")
+    return (inl, cold, i)
 
 # The Unit is written into the CALLER's own. Returning it copied every
 # declaration -- every function body -- out of this scope, and _merge then
@@ -2889,6 +2934,23 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
             n, j := newtyped(toks, i)
             push(out.newtypes, n)
             i = j
+            continue
+        if _isid(toks, i, "inline") or _isid(toks, i, "cold"):
+            inl, cold, jattr := _fn_attrs(toks, i)
+            if not _iskw(toks, jattr, lex.KW_FN):
+                if _isid(toks, jattr, "extern"):
+                    _die(toks, _at(toks, jattr), "a function attribute cannot be applied to an `extern fn` -- an extern declares a C symbol and has no Tycho body")
+                _die(toks, _at(toks, jattr), "function attributes apply only to a `fn` declaration")
+            push(out.fns, _empty_fn())
+            jj := _func_into(&ps0, toks, jattr, notes, &out.fns[len(out.fns) - 1])
+            out.fns[len(out.fns) - 1].inl = inl
+            out.fns[len(out.fns) - 1].cold = cold
+            if ps0.failed:
+                ps0.failed = false
+                pop(out.fns)
+                i = _resync(toks, jj)
+                continue
+            i = jj
             continue
         push(out.fns, _empty_fn())
         j := _func_into(&ps0, toks, i, notes, &out.fns[len(out.fns) - 1])
