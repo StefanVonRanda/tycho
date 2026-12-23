@@ -18,9 +18,13 @@ ok chunk edge 1
 ok chunk edge 7
 ok chunk edge 8
 ok chunk edge 9
+ok all-same 4097
+ok high bytes tail
+ok slice views
+ok slice views large
 ok swar patterns
 ok repeated prefix seq
 ok builtin find edges
 ok long match end
 ok builtin find long
-prop checks=1879 mismatches=0
+prop checks=3041 mismatches=0

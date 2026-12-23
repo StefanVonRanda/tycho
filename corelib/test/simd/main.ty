@@ -119,7 +119,7 @@ fn main():
           simd.find_seq_bytes(bz, to_bytes(mk([66, 0])), 0) == 2)
 
     # Every short length, including the <8 tail and 8/9 boundaries.
-    for n := 0; n <= 40; n += 1:
+    for n := 0; n <= 80; n += 1:
         s := gen(1000 + n, n)
         for needle in [0, 1, 65, 128, 255]:
             for fr in [-1, 0, n / 2, n - 1, n]:
@@ -139,8 +139,8 @@ fn main():
               simd.find_byte(s, 121, 0) == -1 and
               simd.count_byte(s, 97, 0) == len(s) - 1 and
               simd.find_seq(s, "az", 0) == len(s) - 2)
-    for ci := 0; ci < 9; ci += 1:
-        n := [0, 1, 7, 8, 17, 255, 4095, 4096, 4097][ci]
+    for ci := 0; ci < 10; ci += 1:
+        n := [0, 1, 7, 8, 17, 255, 256, 4095, 4096, 4097][ci]
         s := gen(77 + ci, n)
         for needle in [0, 1, 65, 128, 255]:
             for fr in [-2, 0, 1, n / 3, n - 2, n - 1, n, n + 2]:
@@ -155,6 +155,71 @@ fn main():
         checks += 1
         if simd.equals_bytes(s, gen(77 + ci, n)) != true:
             mism += 1
+
+    # Hardware vector widths (16/32) with unaligned starts: match first/last,
+    # no match, all-same and high-byte needles.
+    for n in [15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129]:
+        for lead in [0, 1, 3, 7, 15]:
+            s := strings.repeat("q", lead) + strings.repeat("a", n) + "Z"
+            checks += 1
+            if simd.find_byte(s, 90, 0) != len(s) - 1 or
+               simd.find_byte(s, 90, lead) != len(s) - 1 or
+               simd.find_byte(s, 97, lead) != lead or
+               simd.find_byte(s, 122, 0) != -1:
+                mism += 1
+            if simd.count_byte(s, 97, 0) != n or simd.count_byte(s, 97, lead) != n or
+               simd.count_byte(s, 113, 0) != lead or simd.count_byte(s, 90, 0) != 1 or
+               simd.count_byte(s, 255, 0) != 0:
+                mism += 1
+            checks += 1
+            want := len(s) - 2
+            qpos := lead - 1
+            if lead == 0:
+                qpos = -1
+            if simd.find_seq(s, "aZ", lead) != want or
+               simd.find_seq(s, "qa", 0) != qpos or
+               simd.find_seq(s, strings.repeat("a", n), lead) != lead or
+               simd.find_seq(s, "aZ", want + 1) != -1:
+                mism += 1
+    allsame := strings.repeat("a", 4097)
+    check("all-same 4097", simd.find_byte(allsame, 97, 0) == 0 and
+          simd.find_byte(allsame, 97, 4096) == 4096 and
+          simd.find_byte(allsame, 98, 0) == -1 and
+          simd.count_byte(allsame, 97, 0) == 4097 and
+          simd.count_byte(allsame, 97, 4090) == 7 and
+          simd.find_byte("", 97, 0) == -1 and simd.count_byte("", 97, 0) == 0)
+    hb := strings.repeat("a", 100) + chr(255) + chr(0) + chr(128) + "Z"
+    check("high bytes tail", simd.find_byte(hb, 255, 0) == 100 and
+          simd.find_byte(hb, 0, 0) == 101 and simd.find_byte(hb, 128, 0) == 102 and
+          simd.find_byte(hb, 255, 101) == -1 and
+          simd.count_byte(hb, 255, 0) == 1 and simd.count_byte(hb, 0, 0) == 1 and
+          simd.count_byte(hb, 128, 0) == 1 and
+          simd.find_seq(hb, chr(255) + chr(0) + chr(128), 0) == 100 and
+          simd.find_seq(hb, chr(0) + chr(128) + "Z", 0) == 101 and
+          simd.equals_bytes(hb, hb) and not simd.equals_bytes(hb, substr(hb, 0, len(hb) - 1)) and
+          not simd.equals_bytes(hb, substr(hb, 0, len(hb) - 1) + "x"))
+
+    # Direct string slices cross the FFI boundary as views.
+    view := "xx" + strings.repeat("a", 70) + "Zyy"
+    check("slice views", simd.find_byte(view[2:len(view) - 2], 97, 0) == 0 and
+          simd.find_byte(view[2:len(view) - 2], 90, 0) == 70 and
+          simd.find_byte(view[2:len(view) - 2], 97, 69) == 69 and
+          simd.find_byte(view[2:len(view) - 2], 97, 70) == -1 and
+          simd.count_byte(view[2:len(view) - 2], 97, 0) == 70 and
+          simd.count_byte(view[2:len(view) - 2], 90, 0) == 1 and
+          simd.find_seq(view[2:len(view) - 2], "aZ", 0) == 69 and
+          simd.find_seq(view, "xxaaa", 0) == 0 and
+          simd.equals_bytes(view[2:len(view) - 2], strings.repeat("a", 70) + "Z") and
+          not simd.equals_bytes(view[2:len(view) - 2], view[3:len(view) - 1]))
+    bigv := "xx" + strings.repeat("a", 600) + "Zyy"
+    check("slice views large", simd.find_byte(bigv[2:len(bigv) - 2], 97, 0) == 0 and
+          simd.find_byte(bigv[2:len(bigv) - 2], 90, 0) == 600 and
+          simd.find_byte(bigv[2:len(bigv) - 2], 97, 600) == -1 and
+          simd.count_byte(bigv[2:len(bigv) - 2], 97, 0) == 600 and
+          simd.count_byte(bigv[2:len(bigv) - 2], 90, 0) == 1 and
+          simd.find_seq(bigv[2:len(bigv) - 2], "aZ", 0) == 599 and
+          simd.equals_bytes(bigv[2:len(bigv) - 2], strings.repeat("a", 600) + "Z") and
+          not simd.equals_bytes(bigv[2:len(bigv) - 2], bigv[3:len(bigv) - 1]))
 
     mixed := mk([0, 1, 0, 2, 1, 0, 128, 127, 255, 254, 0, 0, 255, 128, 1, 0, 0, 1, 1, 0, 127, 128, 0, 255, 1, 1, 1, 1, 0, 0, 2, 3])
     before := mism

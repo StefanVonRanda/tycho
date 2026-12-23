@@ -48,7 +48,7 @@ Status values:
 | `reflect` | non-goal | compile-time `typeof`, generics, `size_of$`; no runtime type metadata | keep runtime reflection out unless metadata is added deliberately |
 | `relative` | non-goal | no references by decision | none |
 | `rexcode` | non-goal | Odin's RISC-V toolchain, not a library capability | none |
-| `simd` | covered | portable byte scanning: `find_byte`/`count_byte`/`equals_bytes`/`find_seq` and `bytes` wrappers (`find_byte_bytes`, `count_byte_bytes`, `equals_raw`, `find_seq_bytes`), SWAR word scan with scalar tail, no FFI or arch intrinsics | none |
+| `simd` | covered | portable byte scanning: `find_byte`/`count_byte`/`equals_bytes`/`find_seq` and `bytes` wrappers (`find_byte_bytes`, `count_byte_bytes`, `equals_raw`, `find_seq_bytes`); scalar inline below 256 bytes, C shim above using memchr/memcmp and SSE2/AVX2/NEON counting with scalar tail | none |
 | `slice` | non-goal | `[T]` is the slice; no separate heap-slice type | none |
 | `sort` | covered | `sort` with generic ordering | none |
 | `strconv` | covered | decimal/base 2..36 parse and format, fixed float, widths via `fmt`, `format_g17`, builtin `str` | none |

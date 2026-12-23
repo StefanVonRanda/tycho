@@ -1,95 +1,14 @@
-# Portable byte scanning over `string`/`bytes`: byte search, counting,
-# equality and substring search in 8-byte words. A word is loaded through the
-# packed bytes bridge (`from_bytes$([_Word])`) for large ranges and assembled
-# from indexed bytes for the tail; the SWAR test finds a matching byte in one
-# word without a per-byte branch. No FFI, intrinsics or architecture gates.
+# Portable byte scanning over `string`/`bytes`. Ranges below _SHIM_MIN use
+# inline scalar loops (lower call overhead at tiny sizes); larger ranges use
+# the C shim's memchr/memcmp and SSE2/AVX2/NEON vector paths.
 package simd
 
-const _CHUNK = 4096
-const _WORD_MIN = 256
+const _SHIM_MIN = 256
 
-packed struct _Word:
-    v: u64
-
-fn _lo() -> u64:
-    return to_u64(0x0101010101010101)
-
-fn _l7() -> u64:
-    return to_u64(0x7F7F7F7F7F7F7F7F)
-
-fn _locate(w: u64, needle: int) -> int:
-    for k := 0; k < 8; k += 1:
-        if to_int((w >> (k * 8)) & to_u64(255)) == needle:
-            return k
-    return -1
-
-fn _zmask(v: u64) -> u64:
-    l := _l7()
-    return ~(((v & l) + l) | v | l)
-
-fn _mask_sum(m: u64, l: u64) -> int:
-    return to_int((((m >> 7) * l)) >> 56)
-
-fn _scan_chunk(b: string, needle: int) -> int:
-    ws := from_bytes$([_Word])(to_bytes(b))
-    l := _lo()
-    pat := to_u64(needle & 255) * l
-    for j := 0; j < len(ws); j += 1:
-        w := ws[j].v
-        m := _zmask(w ^ pat)
-        if m != to_u64(0):
-            k := _locate(w, needle)
-            if k >= 0:
-                return j * 8 + k
-    return -1
-
-fn _count_chunk(b: string, needle: int) -> int:
-    ws := from_bytes$([_Word])(to_bytes(b))
-    l := _lo()
-    pat := to_u64(needle & 255) * l
-    n := 0
-    for j := 0; j < len(ws); j += 1:
-        m := _zmask(ws[j].v ^ pat)
-        if m != to_u64(0):
-            n += _mask_sum(m, l)
-    return n
-
-fn _scan_range(data: string, off: int, t: int, needle: int) -> int:
-    return _scan_chunk(data[off:off + t], needle)
-
-fn _count_range(data: string, off: int, t: int, needle: int) -> int:
-    return _count_chunk(data[off:off + t], needle)
-
-fn _eq_ranges(a: string, ai: int, b: string, bi: int, t: int) -> bool:
-    return _eq_chunk(a[ai:ai + t], b[bi:bi + t])
-
-fn _eq_chunk(a: string, b: string) -> bool:
-    wa := from_bytes$([_Word])(to_bytes(a))
-    wb := from_bytes$([_Word])(to_bytes(b))
-    for j := 0; j < len(wa); j += 1:
-        if wa[j].v != wb[j].v:
-            return false
-    return true
-
-fn _take(rem: int) -> int:
-    if rem >= _CHUNK:
-        return _CHUNK
-    return (rem / 8) * 8
-
-fn _eq_range(a: string, ai: int, b: string, bi: int, n: int) -> bool:
-    i := 0
-    for i + _WORD_MIN <= n:
-        t := _take(n - i)
-        if t < _WORD_MIN:
-            break
-        if not _eq_ranges(a, ai + i, b, bi + i, t):
-            return false
-        i += t
-    for i < n:
-        if a[ai + i] != b[bi + i]:
-            return false
-        i += 1
-    return true
+extern fn simdx_find_byte(data: string, n: int, needle: int, from: int) -> int
+extern fn simdx_count_byte(data: string, n: int, needle: int, from: int) -> int
+extern fn simdx_equals_bytes(a: string, alen: int, b: string, blen: int) -> bool
+extern fn simdx_find_seq(data: string, n: int, needle: string, m: int, from: int) -> int
 
 fn _find_byte(data: string, needle: int, from: int) -> int:
     if needle < 0 or needle > 255:
@@ -99,20 +18,14 @@ fn _find_byte(data: string, needle: int, from: int) -> int:
         from = 0
     if from >= n:
         return -1
-    i := from
-    for i + _WORD_MIN <= n:
-        t := _take(n - i)
-        if t < _WORD_MIN:
-            break
-        r := _scan_range(data, i, t, needle)
-        if r >= 0:
-            return i + r
-        i += t
-    for i < n:
-        if data[i] == needle:
-            return i
-        i += 1
-    return -1
+    if n - from < _SHIM_MIN:
+        i := from
+        for i < n:
+            if data[i] == needle:
+                return i
+            i += 1
+        return -1
+    return simdx_find_byte(data, n, needle, from)
 
 fn _count_byte(data: string, needle: int, from: int) -> int:
     if needle < 0 or needle > 255:
@@ -122,24 +35,22 @@ fn _count_byte(data: string, needle: int, from: int) -> int:
         from = 0
     if from >= n:
         return 0
-    c := 0
-    i := from
-    for i + _WORD_MIN <= n:
-        t := _take(n - i)
-        if t < _WORD_MIN:
-            break
-        c += _count_range(data, i, t, needle)
-        i += t
-    for i < n:
-        if data[i] == needle:
-            c += 1
-        i += 1
-    return c
+    if n - from < _SHIM_MIN:
+        c := 0
+        i := from
+        for i < n:
+            if data[i] == needle:
+                c += 1
+            i += 1
+        return c
+    return simdx_count_byte(data, n, needle, from)
 
 fn equals_bytes(a: string, b: string) -> bool:
     if len(a) != len(b):
         return false
-    return a == b
+    if len(a) < _SHIM_MIN:
+        return a == b
+    return simdx_equals_bytes(a, len(a), b, len(b))
 
 fn _find_seq(data: string, needle: string, from: int) -> int:
     n := len(data)
@@ -152,6 +63,8 @@ fn _find_seq(data: string, needle: string, from: int) -> int:
         return from
     if from >= n or m > n - from:
         return -1
+    if n - from >= _SHIM_MIN:
+        return simdx_find_seq(data, n, needle, m, from)
     if m == 1:
         return _find_byte(data, needle[0], from)
     first := needle[0]
@@ -162,7 +75,12 @@ fn _find_seq(data: string, needle: string, from: int) -> int:
             return -1
         if k + m > n:
             return -1
-        if _eq_range(data, k + 1, needle, 1, m - 1):
+        ok := true
+        for j := 1; j < m; j += 1:
+            if data[k + j] != needle[j]:
+                ok = false
+                break
+        if ok:
             return k
         pos = k + 1
     return -1

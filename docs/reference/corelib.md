@@ -136,14 +136,15 @@ expression-bodied; pass a named function where you need a multi-line body.
   `write`/`write_byte`, then `as_string`; see [`strings.md`](strings.md#building-long-strings)).
   FFI `ptr` transfers (for GPU staging/readback buffers): `copy_to_ptr`,
   `copy_buf_to_ptr`, `copy_f32s_to_ptr`, `copy_u32s_to_ptr`, `copy_from_ptr`.
-- **`simd`** — portable word-at-a-time byte scanning over `string` and `bytes`
-  (no FFI, no architecture intrinsics, interior NUL and non-ASCII bytes exact):
+- **`simd`** — portable hardware-assisted byte scanning over `string` and `bytes`
+  (interior NUL and non-ASCII bytes exact):
   `find_byte(data, needle, [from])` (first byte index or −1), `count_byte(data, needle, [from])`,
   `find_seq(data, needle, [from])` (first byte index of a substring, or −1; empty needle is at
   `from` when `from <= len(data)`), and `equals_bytes(a, b)` (length plus byte equality).
-  The optional trailing `from` defaults to 0; a negative value clamps to 0. Ranges of 256 bytes
-  or more are loaded as packed 64-bit words in 4 KiB chunks with a SWAR zero-byte mask, and the
-  tail is scanned byte-wise. `bytes` variants: `find_byte_bytes`, `count_byte_bytes`, `equals_raw`,
+  The optional trailing `from` defaults to 0; a negative value clamps to 0. Ranges under 256 bytes
+  use inline scalar loops; larger ranges route to the C shim (`simd_shim.c`): `memchr`/`memcmp`
+  for search and equality, and SSE2/AVX2 or ARM NEON counting with a scalar tail (portable scalar
+  fallback otherwise). `bytes` variants: `find_byte_bytes`, `count_byte_bytes`, `equals_raw`,
   `find_seq_bytes`.
 - **`glob`** — shell-style wildcard matching. `matches(pattern, s)` treats `*`
   and `?` as matching any byte including `/`; `matches_path` stops them at `/`
