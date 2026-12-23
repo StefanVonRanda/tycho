@@ -1,0 +1,243 @@
+package main
+
+import "core:prop"
+import "core:strings"
+import "core:varint"
+
+struct Stats:
+    ok: int
+    fail: int
+
+fn _chk(s: inout Stats, name: string, cond: bool):
+    if cond:
+        s.ok += 1
+        println("ok   " + name)
+    else:
+        s.fail += 1
+        println("FAIL " + name)
+
+fn _true_bytes(b: bytes) -> bool:
+    return true
+
+fn _true_int(x: int) -> bool:
+    return true
+
+fn _bytes_bad(b: bytes) -> bool:
+    return not (len(b) >= 2 and b[0] >= 100 and b[1] >= 100)
+
+fn _int_big(x: int) -> bool:
+    return x < 123
+
+fn _bytes_second(b: bytes) -> bool:
+    return b != prop.case_bytes(7, 5, 16)
+
+fn _decoded_eq(tok: string, want: bytes) -> bool:
+    match prop.decode_token(tok):
+        Ok(b): return b == want
+        Err(_): return false
+    return false
+
+fn _replay_bytes_is(tok: string, f: fn(bytes) -> bool, want: bool) -> bool:
+    match prop.replay_bytes(tok, f):
+        Ok(v): return v == want
+        Err(_): return false
+    return false
+
+fn _decoded_int_is(tok: string, want: int) -> bool:
+    match prop.decode_int_token(tok):
+        Ok(v): return v == want
+        Err(_): return false
+    return false
+
+fn _replay_int_is(tok: string, f: fn(int) -> bool, want: bool) -> bool:
+    match prop.replay_int(tok, f):
+        Ok(v): return v == want
+        Err(_): return false
+    return false
+
+fn _tok_bad(s: string, want: int) -> bool:
+    match prop.decode_token(s):
+        Ok(_): return false
+        Err(e):
+            return (want == 1 and e == prop.BadPrefix) or (want == 2 and e == prop.BadHex) or
+                   (want == 3 and e == prop.TooLong)
+    return false
+
+fn _int_tok_bad(s: string) -> bool:
+    match prop.decode_int_token(s):
+        Ok(_): return false
+        Err(e): return e == prop.BadInt or e == prop.BadPrefix or e == prop.BadHex or e == prop.TooLong
+    return false
+
+fn _enc_too_long(b: bytes) -> bool:
+    match prop.encode_token(b):
+        Ok(_): return false
+        Err(e): return e == prop.TooLong
+    return false
+
+fn main():
+    st := Stats(0, 0)
+    # --- PRNG: deterministic SplitMix64, known vectors, arbitrary seeds
+    p := prop.prng(to_u64(0))
+    a := prop.next(&p)
+    b := prop.next(&p)
+    c := prop.next(&p)
+    println("splitmix0=" + str(a) + "," + str(b) + "," + str(c))
+    e0 := (to_u64(0xE220A839) << 32) | to_u64(0x7B1DCDAF)
+    e1 := (to_u64(0x6E789E6A) << 32) | to_u64(0xA1B965F4)
+    e2 := (to_u64(0x06C45D18) << 32) | to_u64(0x8009454F)
+    _chk(&st, "splitmix64 known vectors seed 0", a == e0 and b == e1 and c == e2)
+    p2 := prop.prng(to_u64(0))
+    a2 := prop.next(&p2)
+    _chk(&st, "same seed repeats the same stream", a2 == a)
+    p3 := prop.prng(to_u64(42))
+    x42 := prop.next(&p3)
+    e42 := (to_u64(0xBDD73226) << 32) | to_u64(0x2FEB6E95)
+    _chk(&st, "splitmix64 seed 42 known vector", x42 == e42)
+    pm := prop.prng(to_u64(-1))
+    xm := prop.next(&pm)
+    pm2 := prop.prng(to_u64(-1))
+    _chk(&st, "arbitrary seed 0xffffffffffffffff is valid and repeatable", xm == prop.next(&pm2))
+
+    # --- Tape and bounded generators
+    data := prop.case_bytes(123, 0, 4096)
+    t := prop.tape(data)
+    mn := 1000
+    mx := -1000
+    seen_t := false
+    seen_f := false
+    gok := true
+    first_v := 0
+    for i := 0; i < 30; i += 1:
+        v := prop.gen_int(&t, -937, 811)
+        if i == 0:
+            first_v = v
+        if v < mn:
+            mn = v
+        if v > mx:
+            mx = v
+        if prop.gen_bool(&t):
+            seen_t = true
+        else:
+            seen_f = true
+        ix := prop.gen_index(&t, 7)
+        if ix < 0 or ix >= 7:
+            gok = false
+        match prop.gen_choice(&t, ["alpha", "beta", "gamma"]):
+            Some(ch):
+                if ch != "alpha" and ch != "beta" and ch != "gamma":
+                    gok = false
+            None:
+                gok = false
+        bb := prop.gen_bytes(&t, 12)
+        if len(bb) > 12:
+            gok = false
+        ss := prop.gen_string(&t, 8)
+        if len(ss) > 8:
+            gok = false
+        for k := 0; k < len(ss); k += 1:
+            if ss[k] < 32 or ss[k] > 126:
+                gok = false
+    println("gen first=" + str(first_v) + " mn=" + str(mn) + " mx=" + str(mx) +
+            " bools=" + str(seen_t) + "/" + str(seen_f))
+    _chk(&st, "gen_int stays in range and varies", gok and mn >= -937 and mx <= 811 and mn < mx)
+    _chk(&st, "gen_bool yields both values", seen_t and seen_f)
+    _chk(&st, "gen_index, gen_choice, gen_bytes and gen_string stay bounded", gok)
+
+    # tape edge cases: missing bytes are zero, bad ranges fail closed
+    e := prop.tape(to_bytes(""))
+    z0 := prop.gen_u64(&e)
+    zi := prop.gen_int(&e, 5, 5)
+    zinv := prop.gen_int(&e, 9, 2)
+    zb := prop.gen_below(&e, 0)
+    zidx := prop.gen_index(&e, 0)
+    empty_choice_ok := false
+    match prop.gen_choice(&e, []string):
+        Some(_):
+            empty_choice_ok = false
+        None:
+            empty_choice_ok = true
+    zbytes := prop.gen_bytes(&e, 8)
+    zstr := prop.gen_string(&e, 8)
+    _chk(&st, "empty tape yields zeros, clamps bad ranges and empty choice",
+         z0 == to_u64(0) and zi == 5 and zinv == 9 and zb == 0 and zidx == -1 and empty_choice_ok and
+         len(zbytes) == 0 and len(zstr) == 0)
+    lim := prop.tape_limit(to_bytes([1, 2, 3, 4, 5, 6, 7, 8]), 0)
+    lim2 := prop.tape_limit(to_bytes([1, 2, 3, 4, 5, 6, 7, 8]), -9)
+    _chk(&st, "tape_limit 0 and negative refuse every pull",
+         prop.draw_u64(&lim) == to_u64(0) and prop.gen_u64(&lim2) == to_u64(0))
+
+    # --- check_bytes: pass, failure, shrink to minimal, replay
+    cp := prop.check_bytes(42, 50, 16, _true_bytes)
+    _chk(&st, "check_bytes passing records cases and no token",
+         cp.ok and cp.cases == 50 and cp.at == -1 and cp.shrinks == 0 and len(cp.input) == 0 and cp.token == "")
+    cb := prop.check_bytes(9, 200, 32, _bytes_bad)
+    println("check_bytes fail at=" + str(cb.at) + " cases=" + str(cb.cases) +
+            " shrinks=" + str(cb.shrinks) + " token=" + cb.token)
+    _chk(&st, "check_bytes detects a failing case and prints its index",
+         not cb.ok and cb.at >= 0 and cb.at < 200 and cb.cases == cb.at + 1)
+    _chk(&st, "check_bytes shrinks the failing input to [100, 100] and token p1:6464",
+         cb.input == to_bytes([100, 100]) and cb.token == "p1:6464" and cb.shrinks > 0)
+    _chk(&st, "token decodes to the minimal input and replays the same failure",
+         _decoded_eq(cb.token, cb.input) and _replay_bytes_is(cb.token, _bytes_bad, false) and
+         _replay_bytes_is(cb.token, _true_bytes, true))
+    cs := prop.check_bytes(7, 10, 16, _bytes_second)
+    _chk(&st, "check_bytes fails on the seeded case at index 5, cases = 6",
+         not cs.ok and cs.at == 5 and cs.cases == 6)
+    _chk(&st, "a non-shrinkable failing case still reports its input and replays",
+         cs.shrinks > 0 and _decoded_eq(cs.token, prop.case_bytes(7, 5, 16)) and
+         _replay_bytes_is(cs.token, _bytes_second, false))
+
+    # --- check_int: pass, shrink toward lo, replay
+    ci := prop.check_int(5, 100, -50, 50, _true_int)
+    _chk(&st, "check_int passing records cases and no token",
+         ci.ok and ci.cases == 100 and ci.at == -1 and ci.shrinks == 0 and ci.token == "" and len(ci.input) == 0)
+    cix := prop.check_int(1, 100, 0, 1000, _int_big)
+    println("check_int fail at=" + str(cix.at) + " cases=" + str(cix.cases) +
+            " shrinks=" + str(cix.shrinks) + " token=" + cix.token)
+    _chk(&st, "check_int shrinks a threshold failure to 123 and token p1:f601",
+         not cix.ok and cix.input == varint.put_i64(123) and cix.token == "p1:f601" and cix.shrinks > 0)
+    _chk(&st, "int token decodes and replays the same failure",
+         _decoded_int_is(cix.token, 123) and _replay_int_is(cix.token, _int_big, false) and
+         _replay_int_is(cix.token, _true_int, true))
+    cinv := prop.check_int(1, 10, 5, 4, _true_int)
+    _chk(&st, "check_int inverted bounds runs no cases",
+         cinv.ok and cinv.cases == 0 and cinv.at == -1 and cinv.token == "")
+
+    # --- token codec: exact bytes with NUL/high bytes, int tokens, bad inputs
+    raw := to_bytes([0, 1, 255, 0, 128, 7])
+    tokraw := ""
+    enc_ok := false
+    match prop.encode_token(raw):
+        Ok(s0):
+            tokraw = s0
+            enc_ok = true
+        Err(_):
+            enc_ok = false
+    _chk(&st, "token round-trips NUL and high bytes as lowercase hex",
+         enc_ok and tokraw == "p1:0001ff008007" and _decoded_eq(tokraw, raw) and
+         _replay_bytes_is(tokraw, _true_bytes, true))
+    itok := ""
+    match prop.encode_token(varint.put_i64(-123456)):
+        Ok(s1):
+            itok = s1
+        Err(_):
+            itok = ""
+    _chk(&st, "signed int token round-trips and replays",
+         itok != "" and _decoded_int_is(itok, -123456) and
+         _replay_int_is(itok, fn(x: int): x == -123456, true) and
+         _replay_int_is(itok, fn(x: int): x != -123456, false))
+    bad := _tok_bad("", 1) and _tok_bad("p2:00", 1) and _tok_bad("p1", 1)
+    bad = bad and _tok_bad("p1:0", 2) and _tok_bad("p1:zz", 2) and _tok_bad("p1:0A", 2)
+    bad = bad and _tok_bad("p1:" + strings.repeat("00", 4097), 3)
+    _chk(&st, "invalid tokens are refused: prefix, odd hex, non-hex, uppercase, too long", bad)
+    big := to_bytes(strings.repeat("x", 4097))
+    _chk(&st, "encode_token refuses more than MAX_INPUT bytes",
+         _enc_too_long(big) and _int_tok_bad("p1:") and _int_tok_bad("p1:f60100") and
+         _int_tok_bad("p1:ff") and _int_tok_bad("p1:80"))
+    _chk(&st, "empty bytes token is p1: and decodes empty",
+         _decoded_eq("p1:", to_bytes("")) and _enc_too_long(to_bytes(strings.repeat("x", 4097))))
+
+    println("prop: " + str(st.ok) + " ok, " + str(st.fail) + " failed")
+    if st.fail != 0:
+        exit(1)

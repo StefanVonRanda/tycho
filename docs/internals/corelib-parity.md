@@ -5,7 +5,7 @@ Tycho's value semantics and implicit arenas. Not line-for-line, not
 API-for-API. Odin's `vendor/` tree is a separate ecosystem and out of scope.
 
 Reference: Odin `dev-2026-11a` (`core` is 40 packages, 1,433 files, ~609k
-lines). The Tycho corelib is 91 packages, ~26.7k lines, about 1,300 locked
+lines). The Tycho corelib is 92 packages, ~26.8k lines, about 1,320 locked
 public functions (`surface.lock`).
 
 Every row is **covered** or an explicit **non-goal**; there are no open partials.
@@ -56,7 +56,7 @@ Status values:
 | `sync` | covered | C11 atomics (int/bool/pointer), `Mutex`, `RwLock`, `Cond`, `Semaphore`, `WaitGroup`, `Once`, `Barrier`, recursive mutex; channels are language builtins | ticket mutex (not a capability gap) |
 | `sys` | non-goal | libc and shims are the portability boundary | none |
 | `terminal` | covered | ANSI escapes, tty/size, raw mode, byte read, key decoding, `cursor_query`/`cursor_position` with DSR parsing, and non-console Windows tty fallbacks | none |
-| `testing` | covered | `T`, `check`, `eq`, `report`, `subtest`/`merge`, `bench`, `report_bench` | none |
+| `testing` | covered | `T`, `check`, `eq`, `report`, `subtest`/`merge`, `bench`, `report_bench`; `prop` (deterministic PRNG/Tape, generators, shrinking, replay tokens) | none |
 | `text` | covered | `strings`, `utf8`, `utf16`, `char`, `regex`, `textmatch` (including `%b`, `%f` and non-greedy `-`), `edit`, `scanner`, `table`, `glob`, GNU MO and Qt `.qm` `i18n`, and locale data | none |
 | `thread` | covered | language `spawn`/`wait` (one OS thread per task), channels, `parallel for`; `thread.id`/`yield_now`/`cpus`, synchronous `thread.run`, and 32-slot per-thread `local_set`/`local_get` | none |
 | `time` | covered | monotonic stopwatch, unix time, sleep, civil date, ISO/CLF parse and format, local offset, IANA TZif zones via `core:tz` including the POSIX footer and leap-second records | none |

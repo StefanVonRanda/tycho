@@ -1,0 +1,29 @@
+splitmix0=16294208416658607535,7960286522194355700,487617019471545679
+ok   splitmix64 known vectors seed 0
+ok   same seed repeats the same stream
+ok   splitmix64 seed 42 known vector
+ok   arbitrary seed 0xffffffffffffffff is valid and repeatable
+gen first=-912 mn=-930 mx=784 bools=true/true
+ok   gen_int stays in range and varies
+ok   gen_bool yields both values
+ok   gen_index, gen_choice, gen_bytes and gen_string stay bounded
+ok   empty tape yields zeros, clamps bad ranges and empty choice
+ok   tape_limit 0 and negative refuse every pull
+ok   check_bytes passing records cases and no token
+check_bytes fail at=3 cases=4 shrinks=30 token=p1:6464
+ok   check_bytes detects a failing case and prints its index
+ok   check_bytes shrinks the failing input to [100, 100] and token p1:6464
+ok   token decodes to the minimal input and replays the same failure
+ok   check_bytes fails on the seeded case at index 5, cases = 6
+ok   a non-shrinkable failing case still reports its input and replays
+ok   check_int passing records cases and no token
+check_int fail at=0 cases=1 shrinks=8 token=p1:f601
+ok   check_int shrinks a threshold failure to 123 and token p1:f601
+ok   int token decodes and replays the same failure
+ok   check_int inverted bounds runs no cases
+ok   token round-trips NUL and high bytes as lowercase hex
+ok   signed int token round-trips and replays
+ok   invalid tokens are refused: prefix, odd hex, non-hex, uppercase, too long
+ok   encode_token refuses more than MAX_INPUT bytes
+ok   empty bytes token is p1: and decodes empty
+prop: 24 ok, 0 failed

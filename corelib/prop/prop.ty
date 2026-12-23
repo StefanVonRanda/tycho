@@ -1,0 +1,391 @@
+package prop
+
+import "core:varint"
+
+# Deterministic property testing: a seeded SplitMix64 PRNG, a bounded `Tape`
+# pull source, generators, shrinking and replay tokens. There is no ambient
+# random source, clock or I/O: every case is a pure function of (seed, index),
+# and the caller prints whatever it wants.
+
+const MAX_INPUT = 4096             # bytes one case or replay token may hold
+const MAX_DRAWS = 2048             # pulls one Tape may make
+const MAX_GEN_BYTES = 1024         # longest bytes/string a generator makes
+const MAX_CASES = 1000000          # cases one check runs
+const MAX_SHRINK = 8192            # property calls shrinking may spend
+
+struct Prng:
+    state: u64
+
+fn _gamma() -> u64:
+    return (to_u64(0x9E3779B9) << 32) | to_u64(0x7F4A7C15)
+
+fn _mul1() -> u64:
+    return (to_u64(0xBF58476D) << 32) | to_u64(0x1CE4E5B9)
+
+fn _mul2() -> u64:
+    return (to_u64(0x94D049BB) << 32) | to_u64(0x133111EB)
+
+fn _mix64(z: u64) -> u64:
+    x := z
+    x = x ^ (x >> 30)
+    x = x * _mul1()
+    x = x ^ (x >> 27)
+    x = x * _mul2()
+    return x ^ (x >> 31)
+
+fn prng(seed: u64) -> Prng:
+    return Prng(seed)
+
+# The next SplitMix64 output; any state including 0 is valid.
+fn next(p: inout Prng) -> u64:
+    p.state = p.state + _gamma()
+    return _mix64(p.state)
+
+# A bounded pull source. Pulling past `left` or past the end of `data` yields
+# zero; the missing bytes are defined as zero, so a shorter replay is the same
+# case with a zero suffix.
+struct Tape:
+    data: bytes
+    at: int
+    left: int
+
+fn tape(data: bytes) -> Tape:
+    return Tape(data, 0, MAX_DRAWS)
+
+fn tape_limit(data: bytes, max_draws: int) -> Tape:
+    n := max_draws
+    if n < 0:
+        n = 0
+    if n > MAX_DRAWS:
+        n = MAX_DRAWS
+    return Tape(data, 0, n)
+
+fn draw_u64(t: inout Tape) -> u64:
+    if t.left <= 0:
+        return to_u64(0)
+    t.left -= 1
+    v := to_u64(0)
+    for k := 0; k < 8; k += 1:
+        i := t.at + k
+        if i < len(t.data):
+            v = v | (to_u64(t.data[i]) << (k * 8))
+    t.at += 8
+    return v
+
+fn _map_range(u: u64, lo: int, hi: int) -> int:
+    if lo > hi:
+        return lo
+    span := to_u64(hi) - to_u64(lo) + to_u64(1)
+    if span == to_u64(0):
+        return to_int(u)
+    return to_int(to_u64(lo) + (u % span))
+
+fn gen_u64(t: inout Tape) -> u64:
+    return draw_u64(&t)
+
+fn gen_int(t: inout Tape, lo: int, hi: int) -> int:
+    return _map_range(draw_u64(&t), lo, hi)
+
+fn gen_below(t: inout Tape, n: int) -> int:
+    if n <= 0:
+        return 0
+    return to_int(draw_u64(&t) % to_u64(n))
+
+fn gen_bool(t: inout Tape) -> bool:
+    return (draw_u64(&t) & to_u64(1)) != to_u64(0)
+
+fn gen_index(t: inout Tape, n: int) -> int:
+    if n <= 0:
+        return -1
+    return gen_below(&t, n)
+
+fn gen_choice(t: inout Tape, xs: [$T]) -> Option($T):
+    if len(xs) == 0:
+        return None
+    return Some(xs[gen_below(&t, len(xs))])
+
+fn gen_bytes(t: inout Tape, max_len: int) -> bytes:
+    if max_len <= 0:
+        return to_bytes("")
+    m := max_len
+    if m > MAX_GEN_BYTES:
+        m = MAX_GEN_BYTES
+    n := gen_int(&t, 0, m)
+    out := []int
+    for len(out) < n:
+        u := draw_u64(&t)
+        for k := 0; k < 8 and len(out) < n; k += 1:
+            push(out, to_int((u >> (k * 8)) & to_u64(255)))
+    return to_bytes(out)
+
+fn gen_string(t: inout Tape, max_len: int) -> string:
+    if max_len <= 0:
+        return ""
+    m := max_len
+    if m > MAX_GEN_BYTES:
+        m = MAX_GEN_BYTES
+    n := gen_int(&t, 0, m)
+    out := []int
+    for i := 0; i < n; i += 1:
+        push(out, 32 + to_int(draw_u64(&t) % to_u64(95)))
+    return to_str(to_bytes(out))
+
+# --- deterministic cases ----------------------------------------------------
+
+fn _case_prng(seed: u64, index: int) -> Prng:
+    return Prng(seed ^ (to_u64(index) * _gamma()))
+
+fn case_bytes(seed: u64, index: int, size: int) -> bytes:
+    n := size
+    if n < 0:
+        n = 0
+    if n > MAX_INPUT:
+        n = MAX_INPUT
+    p := _case_prng(seed, index)
+    out := []int
+    i := 0
+    for i < n:
+        v := next(&p)
+        for k := 0; k < 8 and i < n; k += 1:
+            push(out, to_int((v >> (k * 8)) & to_u64(255)))
+            i += 1
+    return to_bytes(out)
+
+fn case_int(seed: u64, index: int, lo: int, hi: int) -> int:
+    p := _case_prng(seed, index)
+    return _map_range(next(&p), lo, hi)
+
+# --- tokens -----------------------------------------------------------------
+
+enum TokenErr:
+    BadPrefix
+    BadHex
+    TooLong
+    BadInt
+
+fn _digit(n: int) -> int:
+    if n < 10:
+        return 48 + n
+    return 97 + (n - 10)
+
+fn _token_of_bytes(b: bytes) -> string:
+    out := []int
+    for i := 0; i < len(b); i += 1:
+        x := b[i]
+        push(out, _digit(x / 16))
+        push(out, _digit(x % 16))
+    return "p1:" + to_str(to_bytes(out))
+
+fn encode_token(b: bytes) -> Result(string, TokenErr):
+    if len(b) > MAX_INPUT:
+        return Err(TooLong)
+    return Ok(_token_of_bytes(b))
+
+fn _nib(c: int) -> int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 97 and c <= 102:
+        return c - 87
+    return -1
+
+fn decode_token(s: string) -> Result(bytes, TokenErr):
+    if len(s) < 3 or s[0:3] != "p1:":
+        return Err(BadPrefix)
+    n := len(s) - 3
+    if n % 2 != 0:
+        return Err(BadHex)
+    nb := n / 2
+    if nb > MAX_INPUT:
+        return Err(TooLong)
+    out := []int
+    i := 0
+    for i < n:
+        hi := _nib(s[3 + i])
+        lo := _nib(s[3 + i + 1])
+        if hi < 0 or lo < 0:
+            return Err(BadHex)
+        push(out, hi * 16 + lo)
+        i += 2
+    return Ok(to_bytes(out))
+
+fn decode_int_token(s: string) -> Result(int, TokenErr):
+    match decode_token(s):
+        Ok(b):
+            if len(b) == 0:
+                return Err(BadInt)
+            match varint.get_i64(b, 0):
+                Ok(pair):
+                    if pair.1 != len(b):
+                        return Err(BadInt)
+                    return Ok(pair.0)
+                Err(_):
+                    return Err(BadInt)
+        Err(e):
+            return Err(e)
+    return Err(BadInt)
+
+fn replay_bytes(s: string, f: fn(bytes) -> bool) -> Result(bool, TokenErr):
+    match decode_token(s):
+        Ok(b):
+            return Ok(f(b))
+        Err(e):
+            return Err(e)
+    return Err(BadPrefix)
+
+fn replay_int(s: string, f: fn(int) -> bool) -> Result(bool, TokenErr):
+    match decode_int_token(s):
+        Ok(v):
+            return Ok(f(v))
+        Err(e):
+            return Err(e)
+    return Err(BadInt)
+
+# --- shrinking and checks ---------------------------------------------------
+
+struct Check:
+    ok: bool
+    cases: int
+    at: int
+    shrinks: int
+    input: bytes
+    token: string
+
+struct _S:
+    f: fn(bytes) -> bool
+    cur: bytes
+    calls: int
+    budget: int
+
+fn _try(s: inout _S, cand: bytes) -> bool:
+    if s.calls >= s.budget:
+        return false
+    s.calls += 1
+    if not s.f(cand):
+        s.cur = cand
+        return true
+    return false
+
+fn _set_byte(b: bytes, i: int, v: int) -> bytes:
+    return b[0:i] + to_bytes([v]) + b[i + 1:len(b)]
+
+# Chunk deletion then per-byte binary lowering toward zero.
+fn _shrink_bytes(f: fn(bytes) -> bool, first: bytes) -> (bytes, int):
+    s := _S(f, first, 0, MAX_SHRINK)
+    if len(s.cur) == 0:
+        return (s.cur, 0)
+    if _try(&s, to_bytes("")):
+        return (s.cur, s.calls)
+    chunk := len(s.cur) / 2
+    for chunk > 0 and s.calls < s.budget:
+        i := 0
+        for i + chunk <= len(s.cur) and s.calls < s.budget:
+            cand := s.cur[0:i] + s.cur[i + chunk:len(s.cur)]
+            if _try(&s, cand):
+                if i > len(s.cur):
+                    i = len(s.cur)
+            else:
+                i += 1
+        chunk = chunk / 2
+    i := 0
+    for i < len(s.cur) and s.calls < s.budget:
+        v := s.cur[i]
+        if v != 0:
+            if not _try(&s, _set_byte(s.cur, i, 0)):
+                l := 1
+                h := v - 1
+                for l <= h and s.calls < s.budget:
+                    mid := l + (h - l) / 2
+                    if _try(&s, _set_byte(s.cur, i, mid)):
+                        h = mid - 1
+                    else:
+                        l = mid + 1
+        i += 1
+    return (s.cur, s.calls)
+
+struct _SI:
+    f: fn(int) -> bool
+    cur: int
+    calls: int
+    budget: int
+
+fn _try_i(s: inout _SI, cand: int) -> bool:
+    if s.calls >= s.budget:
+        return false
+    s.calls += 1
+    if not s.f(cand):
+        s.cur = cand
+        return true
+    return false
+
+# Binary search toward `lo` for the smallest failing value (unsigned offset
+# arithmetic so a full int range cannot overflow).
+fn _shrink_int(f: fn(int) -> bool, first: int, lo: int) -> (int, int):
+    s := _SI(f, first, 0, MAX_SHRINK)
+    if s.cur > lo:
+        diff := to_u64(s.cur) - to_u64(lo)
+        l := to_u64(0)
+        h := diff - to_u64(1)
+        done := false
+        for not done and l <= h and s.calls < s.budget:
+            mid := l + ((h - l) >> 1)
+            cand := to_int(to_u64(lo) + mid)
+            if _try_i(&s, cand):
+                if mid == to_u64(0):
+                    done = true
+                else:
+                    h = mid - to_u64(1)
+            else:
+                l = mid + to_u64(1)
+    return (s.cur, s.calls)
+
+fn check_bytes(seed: u64, cases: int, size: int, f: fn(bytes) -> bool) -> Check:
+    n := cases
+    if n < 0:
+        n = 0
+    if n > MAX_CASES:
+        n = MAX_CASES
+    sz := size
+    if sz < 0:
+        sz = 0
+    if sz > MAX_INPUT:
+        sz = MAX_INPUT
+    i := 0
+    fail := -1
+    first := to_bytes("")
+    for i < n:
+        b := case_bytes(seed, i, sz)
+        if not f(b):
+            fail = i
+            first = b
+            break
+        i += 1
+    if fail < 0:
+        return Check(true, i, -1, 0, to_bytes(""), "")
+    r := _shrink_bytes(f, first)
+    b := r.0
+    return Check(false, fail + 1, fail, r.1, b, _token_of_bytes(b))
+
+fn check_int(seed: u64, cases: int, lo: int, hi: int, f: fn(int) -> bool) -> Check:
+    n := cases
+    if n < 0:
+        n = 0
+    if n > MAX_CASES:
+        n = MAX_CASES
+    if lo > hi:
+        n = 0
+    i := 0
+    fail := -1
+    first := 0
+    for i < n:
+        x := case_int(seed, i, lo, hi)
+        if not f(x):
+            fail = i
+            first = x
+            break
+        i += 1
+    if fail < 0:
+        return Check(true, i, -1, 0, to_bytes(""), "")
+    r := _shrink_int(f, first, lo)
+    v := r.0
+    b := varint.put_i64(v)
+    return Check(false, fail + 1, fail, r.1, b, _token_of_bytes(b))

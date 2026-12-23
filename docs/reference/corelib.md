@@ -410,6 +410,25 @@ expression-bodied; pass a named function where you need a multi-line body.
   `fn pick(st: inout int) -> int`. Calls: `st := rand.seed(42)`,
   `rand.next(&st)` ([1, 2³²)), `rand.below(&st, n)` ([0, n)), `rand.shuffle(&st, xs)`
   (Fisher-Yates, returns a new array).
+- **`prop`** — deterministic property testing with shrinking and replay tokens
+  (no ambient clock, I/O or random source). `prng(seed)` seeds the SplitMix64
+  `Prng`; `next(&p)` returns its next u64 for any seed including 0. A bounded
+  `Tape` pulls raw values: `tape(data)` / `tape_limit(data, max_draws)`,
+  `draw_u64(&t)`, `gen_u64(&t)`, `gen_int(&t, lo, hi)`, `gen_below(&t, n)`,
+  `gen_bool(&t)`, `gen_index(&t, n)`, generic `gen_choice(&t, xs)`,
+  `gen_bytes(&t, max_len)` and `gen_string(&t, max_len)` (printable ASCII).
+  Seeded cases are pure functions of the seed and index: `case_bytes(seed,
+  index, size)` and `case_int(seed, index, lo, hi)`. `check_bytes(seed, cases,
+  size, f)` and `check_int(seed, cases, lo, hi, f)` return a `Check` (`ok`,
+  `cases`, `at`, `shrinks`, `input`, `token`); on failure they shrink the
+  failing input (chunk deletion + per-byte binary lowering for bytes, binary
+  search toward `lo` for ints) and expose a replay token. Tokens are
+  `p1:` followed by lowercase hex of the input bytes (`encode_token` /
+  `decode_token`, `decode_int_token` for varint-encoded ints; errors are
+  `TokenErr` variants `BadPrefix`/`BadHex`/`TooLong`/`BadInt`), and
+  `replay_bytes(token, f)` / `replay_int(token, f)` decode and rerun the
+  property. Inputs, pulls, generated lengths, cases and shrink calls are
+  bounded, missing tape bytes read as zero, and bad ranges fail closed.
 - **`time`** — wraps the `clock()` (monotonic ns) and `now()` (UNIX seconds) builtins.
   Stopwatch (value-semantic, no inout — a reading is just an int): `sw := time.start()`,
   then `time.elapsed_ns(sw)` / `elapsed_us` / `elapsed_ms`. Duration conversions
