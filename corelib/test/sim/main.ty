@@ -1,0 +1,118 @@
+package main
+
+import "core:conc"
+import "core:sim"
+
+fn _cancel_tok(t: conc.Token) -> int:
+    conc.cancel(t)
+    return 1
+
+fn _check_tok(t: conc.Token) -> int:
+    if conc.cancelled(t):
+        return 2
+    return 0
+
+fn main():
+    # ---- ordering: virtual time first, schedule sequence second ----
+    s := sim.new(7)
+    const_late := fn() -> int: 1
+    const_a := fn() -> int: 2
+    const_b := fn() -> int: 3
+    sim.schedule(&s, 20, "late", const_late)
+    sim.schedule(&s, 10, "a", const_a)
+    sim.schedule(&s, 10, "b", const_b)
+    steps := sim.run(&s, 100, -1)
+    println("order_steps=" + str(steps == 3) + " order_now=" + str(sim.virtual_now(s) == 20))
+    println("order_results=" + str(len(s.results) == 3 and s.results[0] == 2 and s.results[1] == 3 and s.results[2] == 1))
+    println("order_pending=" + str(sim.pending(s) == 0))
+    println(sim.trace_text(s))
+
+    # ---- cancellation: cancelled callback is skipped, never called ----
+    s2 := sim.new(1)
+    called := fn() -> int: 1
+    keep := fn() -> int: 2
+    doomed := sim.schedule(&s2, 5, "doomed", called)
+    sim.schedule(&s2, 6, "keep", keep)
+    c_ok := sim.cancel(&s2, doomed)
+    c_again := sim.cancel(&s2, doomed)
+    sim.run(&s2, 100, -1)
+    println("cancel_ok=" + str(c_ok and not c_again) + " cancel_skipped=" + str(s2.skipped == 1))
+    println("cancel_results=" + str(len(s2.results) == 1 and s2.results[0] == 2))
+    println(sim.trace_text(s2))
+
+    # ---- timeout marker cancels a pending target; late timeout is a no-op ----
+    s3 := sim.new(2)
+    late_cb := fn() -> int: 9
+    tgt := sim.schedule(&s3, 50, "target", late_cb)
+    sim.timeout(&s3, tgt, 20, "deadline")
+    sim.run(&s3, 100, -1)
+    println("timeout_cancelled=" + str(len(s3.results) == 0) + " timeout_skipped=" + str(s3.skipped == 1))
+    println(sim.trace_text(s3))
+
+    s4 := sim.new(2)
+    early_cb := fn() -> int: 7
+    tgt2 := sim.schedule(&s4, 5, "early", early_cb)
+    sim.timeout(&s4, tgt2, 10, "late_deadline")
+    sim.run(&s4, 100, -1)
+    println("timeout_noop=" + str(len(s4.results) == 1 and s4.results[0] == 7))
+    println(sim.trace_text(s4))
+
+    # ---- max_time / max_steps stop without dropping pending events ----
+    s5 := sim.new(3)
+    e1 := fn() -> int: 1
+    e2 := fn() -> int: 2
+    sim.schedule(&s5, 5, "e1", e1)
+    sim.schedule(&s5, 50, "e2", e2)
+    st := sim.run(&s5, 100, 10)
+    println("maxtime_steps=" + str(st == 1) + " maxtime_now=" + str(sim.virtual_now(s5) == 5) + " maxtime_pending=" + str(sim.pending(s5) == 1))
+    st2 := sim.run(&s5, 1, -1)
+    println("maxsteps=" + str(st2 == 1 and sim.pending(s5) == 0 and sim.virtual_now(s5) == 50))
+
+    # ---- seeded randomness and deterministic replay ----
+    a := sim.new(42)
+    b := sim.new(42)
+    c := sim.new(43)
+    same_rng := true
+    for i := 0; i < 5; i += 1:
+        if sim.rand(&a) != sim.rand(&b):
+            same_rng = false
+    r1 := sim.rand(&c)
+    d := sim.new(43)
+    r0 := sim.rand(&d)
+    println("rng_seeded=" + str(same_rng) + " rng_diff_seed=" + str(r1 == r0) + " rng_nonzero=" + str(r1 != 0))
+
+    replay_ok := true
+    first_trace := ""
+    first_results := []int
+    for trial := 0; trial < 2; trial += 1:
+        s_run := sim.new(99)
+        for i := 0; i < 6; i += 1:
+            n := i * 10
+            g := fn() -> int: n
+            sim.schedule_jitter(&s_run, 5, 10, "j" + str(i), g)
+        sim.run(&s_run, 100, -1)
+        if trial == 0:
+            first_trace = sim.trace_text(s_run)
+            first_results = s_run.results
+        else:
+            if sim.trace_text(s_run) != first_trace:
+                replay_ok = false
+            if len(s_run.results) != len(first_results):
+                replay_ok = false
+            else:
+                for i := 0; i < len(s_run.results); i += 1:
+                    if s_run.results[i] != first_results[i]:
+                        replay_ok = false
+    println("replay=" + str(replay_ok))
+    println("replay_trace_len=" + str(len(first_trace) > 0))
+
+    # ---- token cancellation driven by virtual time ----
+    s6 := sim.new(5)
+    tok := conc.token_new()
+    ce := fn() -> int: _cancel_tok(tok)
+    ke := fn() -> int: _check_tok(tok)
+    sim.schedule(&s6, 10, "cancel_tok", ce)
+    sim.schedule(&s6, 20, "check_tok", ke)
+    sim.run(&s6, 100, -1)
+    println("sim_token=" + str(len(s6.results) == 2 and s6.results[0] == 1 and s6.results[1] == 2))
+    conc.token_free(tok)

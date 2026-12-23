@@ -407,6 +407,29 @@ expression-bodied; pass a named function where you need a multi-line body.
   `recursive_mutex_try_lock` and `recursive_mutex_unlock` allow the owning
   thread to re-enter. Channels are language builtins
   (`channel`, `send`, `recv`, `close`), not part of this package.
+- **`conc`** — cooperative cancellation tokens and scoped concurrent combinators over
+  `spawn`/threads. `token_new()`, `token_child(parent)`, `token_free(t)`, `cancel(t)`
+  (atomic request, idempotent), `cancelled(t)` and `check_cancelled(t)` (both walk the
+  parent chain; a parent cancellation cancels descendants). `all(fs, tok)` runs
+  `fn(Token) -> int` closures across at most 64 worker chunks and returns results in
+  input order; `try_all(fs, tok)` takes `fn(Token) -> Result(int, string)`, returns the
+  lowest-index `Err("index N: msg")`, cancels cooperative siblings and joins all tasks;
+  `race(fs, tok)` returns `RaceWon(index, value)` for the first completion to claim the
+  winner slot (or `RaceCancelled`), cancels losers and joins every task;
+  `with_timeout(ms, tok, f)` returns `TimedDone(value)`, `TimedOut` or `TimedCancelled`,
+  cancels and joins the worker before returning. Cancellation is cooperative: a task
+  that never polls its token cannot be stopped early, and combinators always join
+  before returning (no detached threads). A parent token must outlive its children.
+- **`sim`** — deterministic single-threaded discrete-event scheduler and virtual clock
+  for replayable concurrency tests (no wall clock or OS scheduling). `new(seed)` makes a
+  `Sim`; `schedule(&s, delay, label, f)` queues `fn() -> int` at `now + delay` with a
+  deterministic schedule sequence, `schedule_jitter(&s, delay, span, label, f)` adds a
+  seeded LCG offset, `rand(&s)` advances the LCG, `cancel(&s, id)` cancels a pending
+  event, `timeout(&s, target, delay, label)` schedules a marker that cancels `target`
+  if still pending, `run(&s, max_steps, max_time)` advances virtual time in
+  `(time, sequence)` order and records values/trace, `virtual_now(s)`, `pending(s)`
+  and `trace_text(s)` report state. Same seed and schedule order reproduce the same
+  trace and results.
 - **`intern`** — hash-consing / interning: canonical storage of values keyed by a hashable
   key. Generic `Interner($K, $V)`: `intern(&i, k, v) -> Handle` returns the canonical handle
   for key `k` — the first sight stores `v` and mints the handle, every later sight of the

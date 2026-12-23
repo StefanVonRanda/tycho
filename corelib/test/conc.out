@@ -1,0 +1,21 @@
+tok_fresh=true
+tok_check_fresh=true
+tok_child_cancel=true
+tok_parent_cancel=true
+cancel_before=true
+cancel_during=true
+cancel_after=true
+all_order=true all_empty=true
+all_big=true
+try_ok=true
+try_err=true try_joined=true
+try_cancelled=true try_cancel_calls=true
+race_winner=true race_loser_stopped=true
+race_cancelled=true
+race_empty=true
+race_tie_stress=true
+race_repeat_cleanup=true
+timeout_done=true
+timeout_fired=true
+timeout_cancelled=true
+timeout_repeat=true

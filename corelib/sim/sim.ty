@@ -1,0 +1,145 @@
+# corelib: sim. A deterministic single-threaded discrete-event scheduler with a
+# virtual clock, for tests that need reproducible ordering and timing without
+# depending on wall-clock or OS scheduling.
+#
+# Events run in (virtual time, schedule sequence) order. Virtual time advances
+# only when `run` moves the clock to the next due event; nothing reads a real
+# clock. A callback returns an int which is recorded in `results`. Cancellation
+# is either `cancel(id)` or a `timeout(target, deadline)` event; a cancelled
+# callback is skipped and its id can never run again. `rand` is a seeded LCG, so
+# replaying the same seed and schedule order reproduces the same trace.
+package sim
+
+struct Event:
+    id: int
+    time: int
+    seq: int
+    label: string
+    f: fn() -> int
+    kind: int        # 0 = callback, 1 = timeout marker
+    target: int      # timeout target event id (-1 for callbacks)
+    state: int       # 0 pending, 1 done, 2 cancelled, 3 skipped
+
+struct Sim:
+    now: int
+    seq: int
+    rng: int
+    events: [Event]
+    trace: [string]
+    results: [int]
+    ran: int
+    skipped: int
+
+fn new(seed: int) -> Sim:
+    r := seed % 2147483647
+    if r < 0:
+        r = -r
+    return Sim(0, 0, r + 1, []Event, []string, []int, 0, 0)
+
+fn _noop() -> int:
+    return 0
+
+fn virtual_now(s: Sim) -> int:
+    return s.now
+
+fn rand(s: inout Sim) -> int:
+    s.rng = (s.rng * 1103515245 + 12345) % 2147483648
+    if s.rng < 0:
+        s.rng = -s.rng
+    return s.rng
+
+# Schedule `f` to run after `delay` virtual time units; returns its event id.
+fn schedule(s: inout Sim, delay: int, label: string, f: fn() -> int) -> int:
+    d := delay
+    if d < 0:
+        d = 0
+    id := len(s.events)
+    push(s.events, Event(id, s.now + d, s.seq, label, f, 0, -1, 0))
+    s.seq += 1
+    return id
+
+# Schedule with deterministic seeded jitter: delay + rand() % (span + 1).
+fn schedule_jitter(s: inout Sim, delay: int, span: int, label: string, f: fn() -> int) -> int:
+    d := delay
+    if span > 0:
+        d = d + rand(&s) % (span + 1)
+    return schedule(&s, d, label, f)
+
+# Cancel a pending event; returns false if it was unknown or already settled.
+fn cancel(s: inout Sim, id: int) -> bool:
+    if id < 0 or id >= len(s.events):
+        return false
+    if s.events[id].state != 0:
+        return false
+    s.events[id].state = 2
+    return true
+
+# Schedule a timeout marker after `delay` that cancels `target` if it is still
+# pending when the marker runs. Returns the marker's event id.
+fn timeout(s: inout Sim, target: int, delay: int, label: string) -> int:
+    d := delay
+    if d < 0:
+        d = 0
+    id := len(s.events)
+    push(s.events, Event(id, s.now + d, s.seq, label, _noop, 1, target, 0))
+    s.seq += 1
+    return id
+
+fn _pick(s: Sim) -> int:
+    best := -1
+    for i := 0; i < len(s.events); i += 1:
+        e := s.events[i]
+        if e.state == 0 or e.state == 2:
+            if best < 0:
+                best = i
+            else:
+                b := s.events[best]
+                if e.time < b.time or (e.time == b.time and e.seq < b.seq):
+                    best = i
+    return best
+
+# Run due events in deterministic order until none are pending, `max_steps`
+# events have been processed, or the next event is after `max_time` (pass a
+# negative `max_time` for no limit). Returns the number of events processed.
+fn run(s: inout Sim, max_steps: int, max_time: int) -> int:
+    steps := 0
+    for steps < max_steps:
+        i := _pick(s)
+        if i < 0:
+            return steps
+        e := s.events[i]
+        if max_time >= 0 and e.time > max_time:
+            return steps
+        s.now = e.time
+        steps += 1
+        if e.state == 2:
+            s.events[i].state = 3
+            s.skipped += 1
+            push(s.trace, "@t=" + str(e.time) + " skip " + e.label)
+        elif e.kind == 1:
+            s.events[i].state = 1
+            if e.target >= 0 and e.target < len(s.events) and s.events[e.target].state == 0:
+                s.events[e.target].state = 2
+            push(s.trace, "@t=" + str(e.time) + " timeout " + e.label)
+        else:
+            s.events[i].state = 1
+            v := e.f()
+            s.ran += 1
+            push(s.results, v)
+            push(s.trace, "@t=" + str(e.time) + " run " + e.label + " = " + str(v))
+    return steps
+
+fn pending(s: Sim) -> int:
+    n := 0
+    for i := 0; i < len(s.events); i += 1:
+        if s.events[i].state == 0:
+            n += 1
+    return n
+
+fn trace_text(s: Sim) -> string:
+    out := ""
+    for i := 0; i < len(s.trace); i += 1:
+        if i > 0:
+            out = out + "\n"
+        out = out + s.trace[i]
+    return out

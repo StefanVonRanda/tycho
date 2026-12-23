@@ -1,0 +1,265 @@
+# corelib: conc. Cooperative cancellation tokens and scoped concurrent
+# combinators over Tycho's OS-thread tasks.
+#
+# Cancellation is cooperative: `cancel(t)` only sets an atomic flag; running
+# work must poll `cancelled(t)` / `check_cancelled(t)`. No thread is detached or
+# killed: every combinator joins all tasks it starts before returning.
+package conc
+
+import "core:sync"
+import "core:time"
+
+# A cancellation token is a shared atomic cell plus its ancestry. Cancelling a
+# parent cancels every descendant; cancelling a child never reaches the parent.
+# A parent token must stay alive (not be token_free'd) for a child exists.
+struct Token:
+    cell: ptr
+    ancestors: [ptr]
+
+fn token_new() -> Token:
+    p := sync.atomic_int_new(0)
+    if is_null(p):
+        die("conc.token_new: atomic allocation failed")
+    return Token(p, []ptr)
+
+fn token_child(parent: Token) -> Token:
+    p := sync.atomic_int_new(0)
+    if is_null(p):
+        die("conc.token_child: atomic allocation failed")
+    anc := parent.ancestors
+    push(anc, parent.cell)
+    return Token(p, anc)
+
+fn token_free(t: Token):
+    if not is_null(t.cell):
+        sync.atomic_int_free(t.cell)
+
+# Request cancellation of `t` and all its descendants. Idempotent.
+fn cancel(t: Token):
+    if is_null(t.cell):
+        die("conc.cancel: null token")
+    sync.atomic_int_store(t.cell, 1)
+
+# True when `t` or any ancestor has been cancelled. Wait-free read.
+fn cancelled(t: Token) -> bool:
+    if is_null(t.cell):
+        die("conc.cancelled: null token")
+    if sync.atomic_int_load(t.cell) != 0:
+        return true
+    for i := 0; i < len(t.ancestors); i += 1:
+        if sync.atomic_int_load(t.ancestors[i]) != 0:
+            return true
+    return false
+
+# Cooperative poll point. Returns the same answer as `cancelled`; a long-running
+# task calls it between units of work and returns early when true.
+fn check_cancelled(t: Token) -> bool:
+    return cancelled(t)
+
+struct _Msg:
+    idx: int
+    val: int
+
+struct _Chunk:
+    lo: int
+    vals: [int]
+
+# Run every closure with `tok` and return the results in input order. All
+# closures are invoked even when `tok` is cancelled; a closure polls the token
+# itself to return early. Bounded fan-out: at most 64 worker chunks.
+fn all(fs: [fn(Token) -> int], tok: Token) -> [int]:
+    n := len(fs)
+    out := []int
+    if n <= 0:
+        return out
+    reserve(out, n)
+    for i := 0; i < n; i += 1:
+        push(out, 0)
+    k := n
+    if k > 64:
+        k = 64
+    ch := channel(_Chunk, k)
+    parallel(k) for c in 0..<k:
+        lo := n * c / k
+        hi := n * (c + 1) / k
+        vals := []int
+        reserve(vals, hi - lo)
+        for i := lo; i < hi; i += 1:
+            push(vals, fs[i](tok))
+        send(ch, _Chunk(lo, vals))
+    for c := 0; c < k; c += 1:
+        match recv(ch):
+            Some(part):
+                for j := 0; j < len(part.vals); j += 1:
+                    out[part.lo + j] = part.vals[j]
+            None:
+                pass
+    return out
+
+struct _TryChunk:
+    lo: int
+    vals: [int]
+    failed: bool
+    fidx: int
+    ferr: string
+
+# Like `all`, but each closure returns Result(int, string). The first failure
+# by lowest input index is returned as Err("index N: message"); the failure
+# cancels the child token so cooperative siblings stop, and every task is
+# joined before returning. A parent cancellation with no failure returns
+# Err("cancelled").
+fn try_all(fs: [fn(Token) -> Result(int, string)], tok: Token) -> Result([int], string):
+    n := len(fs)
+    out := []int
+    if n <= 0:
+        return Ok(out)
+    reserve(out, n)
+    for i := 0; i < n; i += 1:
+        push(out, 0)
+    k := n
+    if k > 64:
+        k = 64
+    child := token_child(tok)
+    ch := channel(_TryChunk, k)
+    parallel(k) for c in 0..<k:
+        lo := n * c / k
+        hi := n * (c + 1) / k
+        vals := []int
+        reserve(vals, hi - lo)
+        for i := lo; i < hi; i += 1:
+            push(vals, 0)
+        failed := false
+        fidx := -1
+        ferr := ""
+        i := lo
+        for i < hi and not failed:
+            if cancelled(child):
+                i = hi
+            else:
+                match fs[i](child):
+                    Ok(v):
+                        vals[i - lo] = v
+                        i += 1
+                    Err(e):
+                        failed = true
+                        fidx = i
+                        ferr = e
+                        cancel(child)
+                        i += 1
+        send(ch, _TryChunk(lo, vals, failed, fidx, ferr))
+    worst := -1
+    worst_msg := ""
+    for c := 0; c < k; c += 1:
+        match recv(ch):
+            Some(part):
+                if part.failed:
+                    if worst < 0 or part.fidx < worst:
+                        worst = part.fidx
+                        worst_msg = part.ferr
+                for j := 0; j < len(part.vals); j += 1:
+                    out[part.lo + j] = part.vals[j]
+            None:
+                pass
+    was_cancelled := cancelled(child)
+    token_free(child)
+    if worst >= 0:
+        return Err("index " + str(worst) + ": " + worst_msg)
+    if was_cancelled:
+        return Err("cancelled")
+    return Ok(out)
+
+enum RaceOutcome:
+    RaceWon(int, int)
+    RaceCancelled
+
+# Run the closures concurrently; the first one whose completion claims the
+# winner slot returns Winner(index, value), cancels the child token so
+# cooperative losers stop, and joins every task before returning. Ties are
+# resolved by the winner-claim CAS: under the deterministic scheduler this is
+# scheduled order; under OS threads it is whichever finish linearizes first.
+# Returns Cancelled when `tok` was already cancelled, the list is empty, or
+# every closure observed cancellation before completing.
+fn race(fs: [fn(Token) -> int], tok: Token) -> RaceOutcome:
+    n := len(fs)
+    if n <= 0:
+        return RaceCancelled
+    k := n
+    if k > 64:
+        k = 64
+    child := token_child(tok)
+    win := sync.atomic_int_new(-1)
+    ch := channel(_Msg, 1)
+    parallel(k) for c in 0..<k:
+        lo := n * c / k
+        hi := n * (c + 1) / k
+        i := lo
+        for i < hi:
+            if cancelled(child):
+                i = hi
+            else:
+                v := fs[i](child)
+                if sync.atomic_int_cas(win, -1, i):
+                    cancel(child)
+                    send(ch, _Msg(i, v))
+                    i = hi
+                else:
+                    i += 1
+    w := sync.atomic_int_load(win)
+    outcome := RaceCancelled
+    if w >= 0:
+        match recv(ch):
+            Some(m):
+                outcome = RaceWon(m.idx, m.val)
+            None:
+                outcome = RaceCancelled
+    sync.atomic_int_free(win)
+    token_free(child)
+    return outcome
+
+enum TimeoutOutcome:
+    TimedDone(int)
+    TimedOut
+    TimedCancelled
+
+fn _timed_worker(ch: Channel(_Msg), f: fn(Token) -> int, tok: Token) -> int:
+    if cancelled(tok):
+        return 0
+    v := f(tok)
+    send(ch, _Msg(0, v))
+    return v
+
+# Run `f` with a child token and wait at most `ms` milliseconds (<= 0 means
+# "only if already complete"). On the deadline the child token is cancelled
+# and the worker is joined before returning TimedOut; on parent cancellation
+# the same join happens and Cancelled is returned. A result that is already
+# available is checked first, so a completed task wins a deadline race.
+fn with_timeout(ms: int, tok: Token, f: fn(Token) -> int) -> TimeoutOutcome:
+    child := token_child(tok)
+    ch := channel(_Msg, 1)
+    t := spawn _timed_worker(ch, f, child)
+    start := time.start()
+    verdict := 0
+    val := 0
+    for verdict == 0:
+        select:
+            recv(ch, m):
+                val = m.val
+                verdict = 1
+            default:
+                pass
+        if verdict == 0:
+            if cancelled(tok):
+                cancel(child)
+                verdict = 3
+            elif ms <= 0 or time.elapsed_ns(start) >= ms * 1000000:
+                cancel(child)
+                verdict = 2
+            else:
+                time.sleep_ms(1)
+    wait(t)
+    token_free(child)
+    if verdict == 1:
+        return TimedDone(val)
+    if verdict == 2:
+        return TimedOut
+    return TimedCancelled

@@ -1,0 +1,22 @@
+order_steps=true order_now=true
+order_results=true
+order_pending=true
+@t=10 run a = 2
+@t=10 run b = 3
+@t=20 run late = 1
+cancel_ok=true cancel_skipped=true
+cancel_results=true
+@t=5 skip doomed
+@t=6 run keep = 2
+timeout_cancelled=true timeout_skipped=true
+@t=20 timeout deadline
+@t=50 skip target
+timeout_noop=true
+@t=5 run early = 7
+@t=10 timeout late_deadline
+maxtime_steps=true maxtime_now=true maxtime_pending=true
+maxsteps=true
+rng_seeded=true rng_diff_seed=true rng_nonzero=true
+replay=true
+replay_trace_len=true
+sim_token=true

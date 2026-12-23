@@ -1,0 +1,282 @@
+package main
+
+import "core:conc"
+import "core:sync"
+import "core:time"
+
+fn _cancel_soon(t: conc.Token, ms: int) -> int:
+    time.sleep_ms(ms)
+    conc.cancel(t)
+    return 1
+
+fn _wait_cancel(t: conc.Token) -> int:
+    n := 0
+    for i := 0; i < 4000; i += 1:
+        if conc.check_cancelled(t):
+            return n
+        n += 1
+        time.sleep_ms(1)
+    return 0 - 1
+
+fn _poll_cancel(t: conc.Token) -> int:
+    for i := 0; i < 4000; i += 1:
+        if conc.check_cancelled(t):
+            return 7
+        time.sleep_ms(1)
+    return 0 - 2
+
+fn _sleep_ret(ms: int, v: int) -> int:
+    time.sleep_ms(ms)
+    return v
+
+fn _slow_cancel(t: conc.Token, started: ptr, stopped: ptr) -> int:
+    sync.atomic_int_store(started, 1)
+    for not conc.check_cancelled(t):
+        time.sleep_ms(1)
+    sync.atomic_int_add(stopped, 1)
+    return 100
+
+fn _fast_after_start(started: ptr) -> int:
+    for i := 0; i < 4000; i += 1:
+        if sync.atomic_int_load(started) == 1:
+            return 200
+        time.sleep_ms(1)
+    return 0 - 1
+
+fn _timed_sleep(t: conc.Token, out: ptr) -> int:
+    sync.atomic_int_add(out, 1)
+    for not conc.check_cancelled(t):
+        time.sleep_ms(1)
+    return 1
+
+fn _try_wait_err(msg: string, delay_ms: int, done: ptr) -> Result(int, string):
+    time.sleep_ms(delay_ms)
+    sync.atomic_int_add(done, 1)
+    return Err(msg)
+
+fn _try_wait_ok(t: conc.Token, done: ptr) -> Result(int, string):
+    _wait_cancel(t)
+    sync.atomic_int_add(done, 1)
+    return Ok(0)
+
+fn _check_ret(t: conc.Token, early: int, late: int) -> int:
+    if conc.check_cancelled(t):
+        return early
+    return late
+
+fn _inc_ret(ctr: ptr, v: int) -> int:
+    sync.atomic_int_add(ctr, 1)
+    return v
+
+fn _res_ok(n: int) -> Result(int, string):
+    return Ok(n)
+
+fn _ok_inc(ctr: ptr) -> Result(int, string):
+    sync.atomic_int_add(ctr, 1)
+    return Ok(1)
+
+fn main():
+    # ---- cancellation tokens ----
+    root := conc.token_new()
+    child := conc.token_child(root)
+    grand := conc.token_child(child)
+    println("tok_fresh=" + str(not conc.cancelled(root) and not conc.cancelled(child) and not conc.cancelled(grand)))
+    println("tok_check_fresh=" + str(not conc.check_cancelled(root)))
+    conc.cancel(child)
+    println("tok_child_cancel=" + str(not conc.cancelled(root) and conc.cancelled(child) and conc.cancelled(grand)))
+    conc.cancel(root)
+    conc.cancel(root)
+    println("tok_parent_cancel=" + str(conc.cancelled(root) and conc.cancelled(child) and conc.cancelled(grand)))
+    conc.token_free(grand)
+    conc.token_free(child)
+    conc.token_free(root)
+
+    # before: token already cancelled, closure observes it on entry
+    tb := conc.token_new()
+    conc.cancel(tb)
+    fb := fn(t: conc.Token) -> int: _check_ret(t, 0 - 1, 5)
+    rb := conc.all([fb], tb)
+    println("cancel_before=" + str(len(rb) == 1 and rb[0] == 0 - 1))
+    conc.token_free(tb)
+
+    # during: sibling cancels the parent while the closure polls
+    td := conc.token_new()
+    cd := conc.token_child(td)
+    ct := spawn _cancel_soon(td, 20)
+    fd := fn(t: conc.Token) -> int: _poll_cancel(t)
+    rd := conc.all([fd], cd)
+    wait(ct)
+    println("cancel_during=" + str(len(rd) == 1 and rd[0] == 7))
+    conc.token_free(cd)
+    conc.token_free(td)
+
+    # after: cancelling a token after work completed leaves the result intact
+    ta := conc.token_new()
+    fa := fn(t: conc.Token) -> int: 11
+    ra := conc.all([fa], ta)
+    conc.cancel(ta)
+    println("cancel_after=" + str(len(ra) == 1 and ra[0] == 11))
+    conc.token_free(ta)
+
+    # ---- all: order, empty, >64 chunk fan-out ----
+    f0 := fn(t: conc.Token) -> int: _sleep_ret(20, 1)
+    f1 := fn(t: conc.Token) -> int: 2
+    f2 := fn(t: conc.Token) -> int: _sleep_ret(5, 3)
+    tk := conc.token_new()
+    oa := conc.all([f0, f1, f2], tk)
+    ok_order := len(oa) == 3 and oa[0] == 1 and oa[1] == 2 and oa[2] == 3
+    empty_fs: [fn(conc.Token) -> int] = []
+    eb := conc.all(empty_fs, tk)
+    println("all_order=" + str(ok_order) + " all_empty=" + str(len(eb) == 0))
+    big := []fn(conc.Token) -> int
+    for i := 0; i < 70; i += 1:
+        n := i
+        g := fn(t: conc.Token) -> int: n * 2
+        push(big, g)
+    ob := conc.all(big, tk)
+    ok_big := len(ob) == 70
+    for i := 0; i < len(ob); i += 1:
+        if ob[i] != i * 2:
+            ok_big = false
+    println("all_big=" + str(ok_big))
+    conc.token_free(tk)
+
+    # ---- try_all: success and error propagation with join ----
+    ts := conc.token_new()
+    okf0 := fn(t: conc.Token) -> Result(int, string): _res_ok(4)
+    okf1 := fn(t: conc.Token) -> Result(int, string): _res_ok(5)
+    okf2 := fn(t: conc.Token) -> Result(int, string): _res_ok(6)
+    match conc.try_all([okf0, okf1, okf2], ts):
+        Ok(vs): println("try_ok=" + str(len(vs) == 3 and vs[0] == 4 and vs[1] == 5 and vs[2] == 6))
+        Err(_): println("try_ok=false")
+    conc.token_free(ts)
+
+    te := conc.token_new()
+    done := sync.atomic_int_new(0)
+    w0 := fn(t: conc.Token) -> Result(int, string): _try_wait_ok(t, done)
+    w1 := fn(t: conc.Token) -> Result(int, string): _try_wait_ok(t, done)
+    ef := fn(t: conc.Token) -> Result(int, string): _try_wait_err("boom", 5, done)
+    w3 := fn(t: conc.Token) -> Result(int, string): _try_wait_ok(t, done)
+    match conc.try_all([w0, w1, ef, w3], te):
+        Ok(_): println("try_err=false")
+        Err(msg): println("try_err=" + str(msg == "index 2: boom") + " try_joined=" + str(sync.atomic_int_load(done) == 4))
+    sync.atomic_int_free(done)
+    conc.token_free(te)
+
+    tpc := conc.token_new()
+    conc.cancel(tpc)
+    calls := sync.atomic_int_new(0)
+    cf := fn(t: conc.Token) -> Result(int, string): _ok_inc(calls)
+    match conc.try_all([cf, cf], tpc):
+        Ok(_): println("try_cancelled=false")
+        Err(m): println("try_cancelled=" + str(m == "cancelled") + " try_cancel_calls=" + str(sync.atomic_int_load(calls) == 0))
+    sync.atomic_int_free(calls)
+    conc.token_free(tpc)
+
+    # ---- race: winner, loser cancellation/cleanup, cancelled-before, empty ----
+    tr := conc.token_new()
+    started := sync.atomic_int_new(0)
+    stopped := sync.atomic_int_new(0)
+    slow := fn(t: conc.Token) -> int: _slow_cancel(t, started, stopped)
+    fast := fn(t: conc.Token) -> int: _fast_after_start(started)
+    match conc.race([slow, fast], tr):
+        conc.RaceWon(i, v):
+            println("race_winner=" + str(i == 1 and v == 200) + " race_loser_stopped=" + str(sync.atomic_int_load(stopped) == 1))
+        conc.RaceCancelled:
+            println("race_winner=false race_loser_stopped=false")
+    sync.atomic_int_free(started)
+    sync.atomic_int_free(stopped)
+    conc.token_free(tr)
+
+    tcan := conc.token_new()
+    conc.cancel(tcan)
+    ran := sync.atomic_int_new(0)
+    rf := fn(t: conc.Token) -> int: _inc_ret(ran, 1)
+    match conc.race([rf, rf], tcan):
+        conc.RaceCancelled: println("race_cancelled=" + str(sync.atomic_int_load(ran) == 0))
+        conc.RaceWon(_, _): println("race_cancelled=false")
+    sync.atomic_int_free(ran)
+    conc.token_free(tcan)
+
+    tz := conc.token_new()
+    ef2: [fn(conc.Token) -> int] = []
+    match conc.race(ef2, tz):
+        conc.RaceCancelled: println("race_empty=true")
+        conc.RaceWon(_, _): println("race_empty=false")
+    conc.token_free(tz)
+
+    # race tie stress: winner is always a valid finishing task, repeated cleanly
+    tie_ok := true
+    for k := 0; k < 60; k += 1:
+        tt := conc.token_new()
+        a := fn(t: conc.Token) -> int: 10
+        b := fn(t: conc.Token) -> int: 20
+        match conc.race([a, b], tt):
+            conc.RaceWon(i, v):
+                if (i == 0 and v != 10) or (i == 1 and v != 20) or (i < 0 or i > 1):
+                    tie_ok = false
+            conc.RaceCancelled:
+                tie_ok = false
+        conc.token_free(tt)
+    println("race_tie_stress=" + str(tie_ok))
+
+    # repeated race with loser cleanup and no leaked tasks
+    leak_ok := true
+    for k := 0; k < 25; k += 1:
+        tt := conc.token_new()
+        st := sync.atomic_int_new(0)
+        sp := sync.atomic_int_new(0)
+        a := fn(t: conc.Token) -> int: _slow_cancel(t, st, sp)
+        b := fn(t: conc.Token) -> int: _fast_after_start(st)
+        match conc.race([a, b], tt):
+            conc.RaceWon(i, v):
+                if i != 1 or v != 200 or sync.atomic_int_load(sp) != 1:
+                    leak_ok = false
+            conc.RaceCancelled:
+                leak_ok = false
+        sync.atomic_int_free(st)
+        sync.atomic_int_free(sp)
+        conc.token_free(tt)
+    println("race_repeat_cleanup=" + str(leak_ok))
+
+    # ---- with_timeout: done, timeout+join, parent cancel ----
+    tw := conc.token_new()
+    wf := fn(t: conc.Token) -> int: _sleep_ret(5, 42)
+    match conc.with_timeout(200, tw, wf):
+        conc.TimedDone(v): println("timeout_done=" + str(v == 42))
+        _: println("timeout_done=false")
+    conc.token_free(tw)
+
+    tto := conc.token_new()
+    seen := sync.atomic_int_new(0)
+    tof := fn(t: conc.Token) -> int: _timed_sleep(t, seen)
+    match conc.with_timeout(20, tto, tof):
+        conc.TimedOut: println("timeout_fired=" + str(sync.atomic_int_load(seen) == 1))
+        _: println("timeout_fired=false")
+    sync.atomic_int_free(seen)
+    conc.token_free(tto)
+
+    tc := conc.token_new()
+    conc.cancel(tc)
+    called := sync.atomic_int_new(0)
+    cf2 := fn(t: conc.Token) -> int: _inc_ret(called, 9)
+    match conc.with_timeout(50, tc, cf2):
+        conc.TimedCancelled: println("timeout_cancelled=" + str(sync.atomic_int_load(called) == 0))
+        _: println("timeout_cancelled=false")
+    sync.atomic_int_free(called)
+    conc.token_free(tc)
+
+    # repeated timeout completion: every worker is joined and returns its value
+    rep_timeout_ok := true
+    for k := 0; k < 10; k += 1:
+        tr2 := conc.token_new()
+        want := 100 + k
+        g := fn(t: conc.Token) -> int: _sleep_ret(1, want)
+        match conc.with_timeout(300, tr2, g):
+            conc.TimedDone(v):
+                if v != want:
+                    rep_timeout_ok = false
+            _:
+                rep_timeout_ok = false
+        conc.token_free(tr2)
+    println("timeout_repeat=" + str(rep_timeout_ok))
