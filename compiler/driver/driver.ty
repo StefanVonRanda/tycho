@@ -1074,6 +1074,15 @@ fn copy_report(src_path: string, argv0: string, tgt: string, nat: bool, json_out
     else:
         print(emit.copy_report(p, sigs))
 
+# --copy-lint: same pass and sites, emitted as sorted diagnostics with rules.
+fn copy_lint(src_path: string, argv0: string, tgt: string, nat: bool, json_out: bool):
+    p := types.Program([]types.File, "", "", "", "")
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    if json_out:
+        print(emit.copy_lint_json(p, sigs))
+    else:
+        print(emit.copy_lint(p, sigs))
+
 # --- --dump-tokens ----------------------------------------------------------
 # The lexer's own gate. One line per token so a disagreement names a position
 # rather than a file.

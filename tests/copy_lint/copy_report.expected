@@ -1,0 +1,27 @@
+fn disjoint_borrow:
+  tests/copy_report/main.ty:12: borrow [int]
+  disjoint_borrow: 0 copy, 0 move, 1 borrow, 0 recycle, 0 append-inplace
+fn overlap_parent:
+  tests/copy_report/main.ty:17: copy [int]
+  tests/copy_report/main.ty:18: recycle Box
+  overlap_parent: 1 copy, 0 move, 0 borrow, 1 recycle, 0 append-inplace
+fn make_box:
+  tests/copy_report/main.ty:22: move [int]
+  make_box: 0 copy, 1 move, 0 borrow, 0 recycle, 0 append-inplace
+fn copy_vs_move:
+  tests/copy_report/main.ty:28: copy [int]
+  tests/copy_report/main.ty:31: move [int]
+  copy_vs_move: 1 copy, 1 move, 0 borrow, 0 recycle, 0 append-inplace
+fn read_borrow:
+  tests/copy_report/main.ty:36: borrow Box
+  read_borrow: 0 copy, 0 move, 1 borrow, 0 recycle, 0 append-inplace
+fn replace_field:
+  tests/copy_report/main.ty:40: recycle [int]
+  replace_field: 0 copy, 0 move, 0 borrow, 1 recycle, 0 append-inplace
+fn grow:
+  tests/copy_report/main.ty:43: move string
+  tests/copy_report/main.ty:45: append-inplace string
+  grow: 0 copy, 1 move, 0 borrow, 0 recycle, 1 append-inplace
+fn main:
+  tests/copy_report/main.ty:52: copy Box
+  main: 1 copy, 0 move, 0 borrow, 0 recycle, 0 append-inplace

@@ -158,7 +158,8 @@ arena, so per-frame temporaries copied into it (byte conversions, newly built
 strings) accumulate until the scope exits; hoist constants, keep fixed data in
 inline `[N]T`/POD fields, or reuse a scratch buffer instead. Run
 `tychoc --copy-report file.ty` ([debugging.md](debugging.md)) to see which
-sites copy, move, borrow, recycle, or append in place, and see
+sites copy, move, borrow, recycle, or append in place,
+`tychoc --copy-lint file.ty` for loop-copy/retention diagnostics, and see
 [performance.md](performance.md) for the per-frame guidance.
 
 ## Verification

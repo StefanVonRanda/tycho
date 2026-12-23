@@ -1,0 +1,25 @@
+# Fixture for tests/copy_lint.sh: borrows, moves and in-place appends only;
+# --copy-lint must report zero findings.
+package main
+
+struct Box:
+    xs: [int]
+    label: string
+
+fn grow(n: int) -> string:
+    out := ""
+    for i := 0; i < n; i += 1:
+        out = out + "x"
+    return out
+
+fn read_len(b: Box) -> int:
+    return len(b.xs) + len(b.label)
+
+fn main():
+    b := Box([1, 2, 3], "box")
+    total := read_len(b)
+    for i := 0; i < 3; i += 1:
+        if i == 1:
+            total += len(b.xs)
+    s := grow(3)
+    println(str(total) + " " + s)

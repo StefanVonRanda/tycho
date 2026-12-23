@@ -1641,12 +1641,15 @@ fn _ty_disp(cs: inout C, t: string) -> string:
     return t
 
 fn _cnote(cs: inout C, what: string, t: string):
-    if not cs.crep_on or len(cs.pname) == 0 or cs.cline <= 0:
+    if (not cs.crep_on and not cs.clint_on) or len(cs.pname) == 0 or cs.cline <= 0:
         return
     path := "?"
     if cs.cf >= 0 and cs.cf < len(cs.fpath):
         path = cs.fpath[cs.cf]
-    push(cs.crep, cs.pname + "\t" + path + ":" + str(cs.cline) + ": " + what + " " + _ty_disp(&cs, t))
+    if cs.crep_on:
+        push(cs.crep, cs.pname + "\t" + path + ":" + str(cs.cline) + ": " + what + " " + _ty_disp(&cs, t))
+    if cs.clint_on:
+        _clint_push(&cs, what, t, "")
 
 fn _crep_text(cs: inout C) -> string:
     seen := []string: bool

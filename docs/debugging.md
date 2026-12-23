@@ -186,6 +186,64 @@ A fixture can pin verdicts with `# copy: copy|move|borrow|recycle|append-inplace
 `scripts/copy_report_check.sh [compiler] [fixture]` checks them (default fixture:
 `tests/copy_report/main.ty`).
 
+### Copy/retention lint: `--copy-lint`
+
+`tychoc --copy-lint file.ty` runs the same emission pass and records the same
+sites, with loop depth and a static aggregate weight, then prints sorted
+diagnostics instead of the raw report. The human form groups by function (an
+excerpt from the loop fixture):
+
+```text
+fn main:
+  tests/copy_lint/loop/main.ty:31: warning: copy-in-loop: copy Quad (loop depth 1): copy of Quad executes each iteration of a loop (depth 1); suggestion: borrow or mutate in place (inout/push), pass a sink/move where the source is dead, or hoist the copy out of the loop
+  tests/copy_lint/loop/main.ty:42: info: loop-recycle: recycle [int] (loop depth 1): recycle of [int] inside a loop (depth 1) rebuilds the value each iteration; suggestion: old buffer is recycled, but prefer in-place mutation (field/element assign, push, truncate) to avoid the rebuild copy
+copy-lint: <N> findings in <M> functions [tycho-copy-lint/v1]
+```
+
+`--copy-lint --json` emits schema `tycho-copy-lint/v1`:
+`{"schema":"tycho-copy-lint/v1","findings":N,"diagnostics":[...],"functions":[...]}`.
+Each diagnostic carries `file`, `line`, `function`, `kind`, `type`,
+`loop_depth`, `weight`, `rule`, `severity`, `message` and `suggestion`;
+`functions` is a sorted per-function summary with rule counts. Ordering is
+deterministic (function, file, line, kind, type, rule, message). Findings are
+advisory: the command exits 0 with diagnostics and nonzero only on a CLI or
+compile error.
+
+Rules, all derived from the recorded emission sites rather than a separate AST
+guess:
+
+- **`copy-in-loop`** (`copy`, `loop_depth > 0`): a heap copy executes each
+  iteration. Prefer a borrow/`inout`/in-place mutation, a `sink`/move where the
+  source is dead, or hoisting the copy out of the loop.
+- **`large-copy`** (`copy`, `weight >= 4`): a copy of a statically large
+  aggregate. Weight is 1 for scalars, strings, arrays, maps, `soa`, functions
+  and heap references, and sums struct fields, tuple elements and enum payload
+  fields recursively (depth-capped at 8, clamped at 64). Arrays/maps/strings
+  count as 1 because their payload size is runtime-variable.
+- **`loop-recycle`** (`recycle`, `loop_depth > 0`): a loop-carried value is
+  rebuilt each iteration and its old buffer is recycled. Recycling bounds arena
+  growth, but in-place mutation avoids the rebuild copy.
+- **`repeated-loop-copy`** (`copy`, `loop_depth > 0`): two or more distinct
+  loop copy sites of the same type in one function; factor or reuse a buffer.
+- **`redundant-copy`** (emitter-elided self-assignment): `x = x` is an identity
+  assignment; the emitter skips it entirely (no copy, recycle or C statement)
+  and the lint still reports the no-op so the source can drop it.
+
+Suppress diagnostics on a line with a same-line comment:
+
+```ty
+r := q    # copy-lint: ignore large-copy
+z := arr  # copy-lint: ignore
+```
+
+`ignore` with no rule names suppresses every rule on that line; named rules
+suppress only those. Limits: only emission-recorded sites are considered (a
+borrow or move that already avoided a copy produces no site), loop depth is
+lexical nesting, `repeated-loop-copy` counts sites per function and displayed
+type, and the lint does not claim a specific rewrite is legal. A suppression
+hides a diagnostic, not the site: a suppressed copy of the same type still
+counts toward `repeated-loop-copy` on the other sites.
+
 ## What the frames look like
 
 The emitted C is faithful but not idiomatic, so a few things read differently

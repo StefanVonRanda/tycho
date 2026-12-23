@@ -1,0 +1,271 @@
+package emit
+
+import "core:sort"
+import "core:strings"
+
+# --copy-lint: diagnostics computed from the emitter's own recorded sites.
+# The site table is the same one --copy-report prints, plus loop depth and a
+# static aggregate weight; no rule re-derives ownership from the AST.
+
+struct ClintDiag:
+    func: string
+    file: string
+    line: int
+    kind: string
+    ty: string
+    loop: int
+    weight: int
+    rule: string
+    severity: string
+    message: string
+    suggestion: string
+
+fn _clint_weight(cs: inout C, t: string) -> int:
+    return _clint_w(&cs, t, 0)
+
+# Aggregate weight counts statically shaped slots: struct fields, tuple
+# elements, enum payload fields. Arrays/maps/soas/strings/functions count 1
+# because their payload size is runtime-variable; recursion is depth-capped.
+fn _clint_w(cs: inout C, t: string, d: int) -> int:
+    if d >= 8:
+        return 1
+    if _is_struct(t):
+        si := _sidx(&cs, _tname(t))
+        if si < 0:
+            return 1
+        w := 0
+        for ft in cs.sds[si].ftypes:
+            w = w + _clint_w(&cs, ft, d + 1)
+            if w >= 64:
+                return 64
+        if w < 1:
+            return 1
+        return w
+    if _is_tup(t):
+        w := 0
+        for et in _telems(&cs, t):
+            w = w + _clint_w(&cs, et, d + 1)
+            if w >= 64:
+                return 64
+        if w < 1:
+            return 1
+        return w
+    if _is_enum(t):
+        ei := _eidx(&cs, _tname(t))
+        if ei < 0:
+            return 1
+        w := 1
+        for v in cs.eds[ei].vpay:
+            vw := 0
+            for pt in v.ptypes:
+                vw = vw + _clint_w(&cs, pt, d + 1)
+            if vw + 1 > w:
+                w = vw + 1
+            if w >= 64:
+                return 64
+        return w
+    return 1
+
+fn _clint_push(cs: inout C, what: string, t: string, note: string):
+    if not cs.clint_on or len(cs.pname) == 0 or cs.cline <= 0:
+        return
+    path := "?"
+    if cs.cf >= 0 and cs.cf < len(cs.fpath):
+        path = cs.fpath[cs.cf]
+    push(cs.clint, ClintSite(cs.pname, path, cs.cline, what, _ty_disp(&cs, t),
+        cs.loopdepth, _clint_weight(&cs, t), note))
+
+fn _clint_elide(cs: inout C, what: string, t: string, note: string):
+    _clint_push(&cs, what, t, note)
+
+fn _clint_known_rule(r: string) -> bool:
+    return r == "copy-in-loop" or r == "large-copy" or r == "loop-recycle" or
+        r == "repeated-loop-copy" or r == "redundant-copy"
+
+fn _clint_line_of(src: string, ln: int) -> string:
+    if ln <= 0:
+        return ""
+    cur := 1
+    start := 0
+    for i := 0; i < len(src); i += 1:
+        if src[i] == 10:
+            if cur == ln:
+                return src[start:i]
+            cur += 1
+            start = i + 1
+    if cur == ln:
+        return src[start:len(src)]
+    return ""
+
+# A same-line `# copy-lint: ignore [rule ...]` suppresses matching diagnostics;
+# a marker with no recognized rule name suppresses every rule on the line.
+fn _clint_ignore(cs: inout C, s: ClintSite, rule: string) -> bool:
+    src := ""
+    found := false
+    for i := 0; i < len(cs.fpath) and i < len(cs.fsrc); i += 1:
+        if cs.fpath[i] == s.file:
+            src = cs.fsrc[i]
+            found = true
+            break
+    if not found:
+        return false
+    line := _clint_line_of(src, s.line)
+    pos := find(line, "copy-lint: ignore")
+    if pos < 0:
+        return false
+    rest := line[pos + 17:len(line)]
+    toks := strings.fields(rest)
+    anyrule := false
+    for tok in toks:
+        t := tok
+        for len(t) > 0 and (t[len(t) - 1] == 44 or t[len(t) - 1] == 46):
+            t = t[0:len(t) - 1]
+        if _clint_known_rule(t):
+            anyrule = true
+            if t == rule:
+                return true
+    if not anyrule:
+        return true
+    return false
+
+fn _clint_diag(s: ClintSite, rule: string, severity: string, message: string, suggestion: string) -> ClintDiag:
+    return ClintDiag(s.func, s.file, s.line, s.kind, s.ty, s.loop, s.weight,
+        rule, severity, message, suggestion)
+
+fn _clint_findings(cs: inout C) -> [ClintDiag]:
+    seen := []string: bool
+    uniq := []ClintSite
+    for s in cs.clint:
+        key := s.func + "\t" + s.file + "\t" + str(s.line) + "\t" + s.kind + "\t" +
+            s.ty + "\t" + str(s.loop) + "\t" + str(s.weight) + "\t" + s.note
+        if key in seen:
+            continue
+        seen[key] = true
+        push(uniq, s)
+    loop_copies := []string: int
+    for s in uniq:
+        if s.kind == "copy" and s.note == "" and s.loop > 0:
+            k := s.func + "\t" + s.ty
+            loop_copies[k] = loop_copies.get(k, 0) + 1
+    ds := []ClintDiag
+    for s in uniq:
+        if s.note == "self-assign":
+            if not _clint_ignore(&cs, s, "redundant-copy"):
+                push(ds, _clint_diag(s, "redundant-copy", "warning",
+                    "self-assignment copies " + s.ty + "; the compiler elides this no-op copy",
+                    "remove the self-assignment"))
+            continue
+        if s.kind == "copy":
+            if s.loop > 0 and not _clint_ignore(&cs, s, "copy-in-loop"):
+                push(ds, _clint_diag(s, "copy-in-loop", "warning",
+                    "copy of " + s.ty + " executes each iteration of a loop (depth " + str(s.loop) + ")",
+                    "borrow or mutate in place (inout/push), pass a sink/move where the source is dead, or hoist the copy out of the loop"))
+            if s.weight >= 4 and not _clint_ignore(&cs, s, "large-copy"):
+                push(ds, _clint_diag(s, "large-copy", "warning",
+                    "copy of " + s.ty + " has static aggregate weight " + str(s.weight) + " (>= 4)",
+                    "move or borrow the aggregate, pass it inout, or keep large data in a reusable buffer"))
+            if s.loop > 0:
+                n := loop_copies.get(s.func + "\t" + s.ty, 0)
+                if n >= 2 and not _clint_ignore(&cs, s, "repeated-loop-copy"):
+                    push(ds, _clint_diag(s, "repeated-loop-copy", "warning",
+                        str(n) + " loop copy sites of " + s.ty + " in this function",
+                        "reuse one buffer or factor a helper so the same type is not copied at multiple loop sites"))
+        elif s.kind == "recycle":
+            if s.loop > 0 and not _clint_ignore(&cs, s, "loop-recycle"):
+                push(ds, _clint_diag(s, "loop-recycle", "info",
+                    "recycle of " + s.ty + " inside a loop (depth " + str(s.loop) + ") rebuilds the value each iteration",
+                    "old buffer is recycled, but prefer in-place mutation (field/element assign, push, truncate) to avoid the rebuild copy"))
+    return ds
+
+fn _clint_less(a: ClintDiag, b: ClintDiag) -> bool:
+    if a.func != b.func:
+        return a.func < b.func
+    if a.file != b.file:
+        return a.file < b.file
+    if a.line != b.line:
+        return a.line < b.line
+    if a.kind != b.kind:
+        return a.kind < b.kind
+    if a.ty != b.ty:
+        return a.ty < b.ty
+    if a.rule != b.rule:
+        return a.rule < b.rule
+    return a.message < b.message
+
+fn _clint_sort(ds: [ClintDiag]) -> [ClintDiag]:
+    out := ds
+    for i := 1; i < len(out); i += 1:
+        cur := out[i]
+        j := i - 1
+        for j >= 0 and _clint_less(cur, out[j]):
+            out[j + 1] = out[j]
+            j -= 1
+        out[j + 1] = cur
+    return out
+
+fn _clint_text(cs: inout C) -> string:
+    ds := _clint_sort(_clint_findings(&cs))
+    if len(ds) == 0:
+        return "copy-lint: 0 findings in 0 functions [tycho-copy-lint/v1]\n"
+    out := ""
+    lastf := ""
+    nf := 0
+    for d in ds:
+        if d.func != lastf:
+            out = out + "fn " + d.func + ":\n"
+            lastf = d.func
+            nf += 1
+        out = out + "  " + d.file + ":" + str(d.line) + ": " + d.severity + ": " +
+            d.rule + ": " + d.kind + " " + d.ty + " (loop depth " + str(d.loop) + "): " +
+            d.message + "; suggestion: " + d.suggestion + "\n"
+    fw := "findings"
+    if len(ds) == 1:
+        fw = "finding"
+    fnw := "functions"
+    if nf == 1:
+        fnw = "function"
+    return out + "copy-lint: " + str(len(ds)) + " " + fw + " in " + str(nf) + " " + fnw +
+        " [tycho-copy-lint/v1]\n"
+
+fn _clint_json(cs: inout C) -> string:
+    ds := _clint_sort(_clint_findings(&cs))
+    parts := []string
+    push(parts, "{\"schema\":\"tycho-copy-lint/v1\",\"findings\":" + str(len(ds)) + ",\"diagnostics\":[")
+    for i := 0; i < len(ds); i += 1:
+        if i > 0:
+            push(parts, ",")
+        d := ds[i]
+        push(parts, "{\"file\":" + _jstr(d.file) + ",\"line\":" + str(d.line) +
+            ",\"function\":" + _jstr(d.func) + ",\"kind\":" + _jstr(d.kind) +
+            ",\"type\":" + _jstr(d.ty) + ",\"loop_depth\":" + str(d.loop) +
+            ",\"weight\":" + str(d.weight) + ",\"rule\":" + _jstr(d.rule) +
+            ",\"severity\":" + _jstr(d.severity) + ",\"message\":" + _jstr(d.message) +
+            ",\"suggestion\":" + _jstr(d.suggestion) + "}")
+    push(parts, "],\"functions\":[")
+    i := 0
+    firstf := true
+    for i < len(ds):
+        f := ds[i].func
+        j := i
+        rnames := []string
+        rcounts := []string: int
+        for j < len(ds) and ds[j].func == f:
+            r := ds[j].rule
+            if not (r in rcounts):
+                rcounts[r] = 0
+                push(rnames, r)
+            rcounts[r] = rcounts[r] + 1
+            j += 1
+        rnames = sort.asc(rnames)
+        if not firstf:
+            push(parts, ",")
+        firstf = false
+        push(parts, "{\"name\":" + _jstr(f) + ",\"findings\":" + str(j - i) + ",\"rules\":{")
+        for k := 0; k < len(rnames); k += 1:
+            if k > 0:
+                push(parts, ",")
+            push(parts, _jstr(rnames[k]) + ":" + str(rcounts[rnames[k]]))
+        push(parts, "}}")
+        i = j
+    push(parts, "]}\n")
+    return _join_code(parts)

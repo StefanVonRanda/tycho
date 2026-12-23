@@ -1,0 +1,47 @@
+# Fixture for tests/copy_lint.sh. Each `# expect-lint: rule[,rule]` line pins
+# the exact rule set reported at that line; unannotated reported lines fail.
+# A `copy-lint: ignore` marker in the same comment suppresses the named rule
+# (or every rule when no rule name follows).
+package main
+
+struct Quad:
+    a: [int]
+    b: string
+    c: [int]
+    d: [string]
+
+fn make_quad(i: int) -> Quad:
+    return Quad([i], "s", [i + 1], ["t"])
+
+fn step(n: int) -> [int]:
+    return [n, n + 1]
+
+fn clean(n: int) -> int:
+    s := ""
+    for i := 0; i < n; i += 1:
+        s = s + "x"
+    return len(s)
+
+fn main():
+    arr := [1, 2, 3]
+    rows: [int] = []
+    total := 0
+    for i := 0; i < 4; i += 1:
+        q := make_quad(i)
+        r := q                                  # expect-lint: copy-in-loop,large-copy,repeated-loop-copy
+        push(r.a, i)
+        total += len(q.d) + len(r.a)
+        r2 := q                                 # expect-lint: copy-in-loop,repeated-loop-copy; copy-lint: ignore large-copy
+        push(r2.a, i)
+        total += len(r2.a)
+        x := arr                                # expect-lint: copy-in-loop,repeated-loop-copy
+        push(x, i)
+        y := arr                                # expect-lint: copy-in-loop,repeated-loop-copy
+        push(y, i)
+        rows = rows                             # expect-lint: redundant-copy
+        rows = step(i)                          # expect-lint: loop-recycle
+        total += len(rows) + len(x) + len(y)
+        z := arr                                # copy-lint: ignore; expect-lint:
+        push(z, i)
+        total += len(z)
+    println(str(total) + str(clean(3)))

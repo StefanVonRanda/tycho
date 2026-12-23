@@ -388,6 +388,16 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 return ind + _vcname(&cs, n) + " = " + gc + ";\n"
             if t == "?":
                 t = ""
+            # `x = x` is an identity: the value, owner and arena are unchanged.
+            # Skipping it also skips the copy+recycle pair a loop rebind paid.
+            if len(k) == 1 and len(t) > 0:
+                match k[0]:
+                    ast.Name(l0, n0):
+                        if n0 == n:
+                            if _heap(&cs, t):
+                                _clint_elide(&cs, "copy", t, "self-assign")
+                            return ""
+                    _: pass
             # `xs = xs[0:n]` shrinks xs where it stands (FRICTION 251)
             if _is_arr(t):
                 trunc := _self_truncate(&cs, n, k[0], ind)

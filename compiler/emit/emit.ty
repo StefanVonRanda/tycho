@@ -40,6 +40,16 @@ struct VD:
     name: string
     ptypes: [string]
 
+struct ClintSite:
+    func: string
+    file: string
+    line: int
+    kind: string
+    ty: string
+    loop: int
+    weight: int
+    note: string
+
 struct ED:
     name: string
     vnames: [string]
@@ -206,6 +216,8 @@ struct C:
     xsi: [string: int]                 # FSig name -> index (an extern keeps its bare name)
     crep_on: bool                      # --copy-report: record heap copy/move/borrow/recycle sites
     crep: [string]                     # "<fn>\t<path>:<line>: <kind> <type>", emission order
+    clint_on: bool                     # --copy-lint: record structured sites for diagnostics
+    clint: [ClintSite]                 # unique-enough emission-order sites; renderers dedupe
     cline: int                         # current statement line while inside _block
     borrow_map: bool                   # top-level m[k] arg borrowed read-only by callee
     cglob_n: [string]
@@ -250,7 +262,7 @@ struct _FactMark:
     m_b: int
 
 fn _new() -> C:
-    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string, []string, []string, []int, []int, []string, []int, []string, false)
+    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, false, []ClintSite, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string, []string, []string, []int, []int, []string, []int, []string, false)
 
 fn _bad(msg: string):
     die("tychoc: " + msg)
