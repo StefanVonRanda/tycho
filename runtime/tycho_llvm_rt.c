@@ -435,6 +435,90 @@ void ty_ll_soa_slice_bounds(long long len, long long lo, long long hi,
     }
 }
 
+/* Map storage: a generic insertion-ordered entry array. Keys and values are
+ * raw element bytes at their own strides; the generated per-map helpers supply
+ * equality/cloning. A NULL data pointer is the empty/zero map. */
+typedef struct {
+    void *keys;
+    void *vals;
+    long long len;
+    long long cap;
+} TyMapData;
+
+void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
+    if (cap < 0) cap = 0;
+    if (ksz < 1) ksz = 1;
+    if (vsz < 1) vsz = 1;
+    TyMapData *m = (TyMapData *)calloc(1, sizeof(TyMapData));
+    if (!m) ty_ll_oom();
+    if (cap > 0) {
+        m->keys = malloc((size_t)cap * (size_t)ksz);
+        m->vals = malloc((size_t)cap * (size_t)vsz);
+        if (!m->keys || !m->vals) ty_ll_oom();
+        m->cap = cap;
+    }
+    return m;
+}
+
+long long ty_ll_map_len(void *p) {
+    if (!p) return 0;
+    TyMapData *m = (TyMapData *)p;
+    return m->len;
+}
+
+void ty_ll_map_set_len(void *p, long long n) {
+    if (!p) return;
+    ((TyMapData *)p)->len = n;
+}
+
+void ty_ll_map_ensure(void *p, long long ksz, long long vsz) {
+    if (!p) return;
+    if (ksz < 1) ksz = 1;
+    if (vsz < 1) vsz = 1;
+    TyMapData *m = (TyMapData *)p;
+    if (m->len < m->cap) return;
+    long long nc = m->cap ? m->cap * 2 : 4;
+    void *nk = realloc(m->keys, (size_t)nc * (size_t)ksz);
+    if (!nk) ty_ll_oom();
+    void *nv = realloc(m->vals, (size_t)nc * (size_t)vsz);
+    if (!nv) ty_ll_oom();
+    m->keys = nk;
+    m->vals = nv;
+    m->cap = nc;
+}
+
+void *ty_ll_map_keyptr(void *p, long long i, long long ksz) {
+    if (!p) return NULL;
+    if (ksz < 1) ksz = 1;
+    TyMapData *m = (TyMapData *)p;
+    return (char *)m->keys + (size_t)i * (size_t)ksz;
+}
+
+void *ty_ll_map_valptr(void *p, long long i, long long vsz) {
+    if (!p) return NULL;
+    if (vsz < 1) vsz = 1;
+    TyMapData *m = (TyMapData *)p;
+    return (char *)m->vals + (size_t)i * (size_t)vsz;
+}
+
+void ty_ll_map_del_at(void *p, long long i, long long ksz, long long vsz) {
+    if (!p) return;
+    if (ksz < 1) ksz = 1;
+    if (vsz < 1) vsz = 1;
+    TyMapData *m = (TyMapData *)p;
+    if (i < 0 || i >= m->len) return;
+    long long tail = m->len - i - 1;
+    if (tail > 0) {
+        memmove((char *)m->keys + (size_t)i * (size_t)ksz,
+                (char *)m->keys + (size_t)(i + 1) * (size_t)ksz,
+                (size_t)tail * (size_t)ksz);
+        memmove((char *)m->vals + (size_t)i * (size_t)vsz,
+                (char *)m->vals + (size_t)(i + 1) * (size_t)vsz,
+                (size_t)tail * (size_t)vsz);
+    }
+    m->len = m->len - 1;
+}
+
 void ty_ll_soa_pop_empty(void) {
     fprintf(stderr, "tycho: pop from an empty array\n");
     exit(1);

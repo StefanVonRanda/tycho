@@ -34,7 +34,11 @@ generic struct instances and structs with heap fields), structs (`struct`,
 user enums (fieldless, scalar payloads, multi-payload and heap/string/tuple/
 vector payloads, recursive and generic instances), `Option($T)` / `Result($T,$E)`
 (including `Result(void, $E)` and `main() -> Result(void, string)`), tuples
-(`tup(A, B, ...)`), function types (`fn(P...) -> R`), and newtypes over those.
+(`tup(A, B, ...)`), function types (`fn(P...) -> R`), maps over `string` or
+integer-like keys (`int`, `char`, `bool`, sized ints and newtypes over them) and
+any supported value type (scalars, strings/bytes, arrays, fixed/bounded arrays,
+structs, tuples, enums/`Option`/`Result`, vectors, SoA, function values, maps),
+and newtypes over those.
 Expressions: integer/float/bool/string/char literals, locals, arithmetic,
 comparison, short-circuit `and`/`or`, unary operators (including lane-wise
 vector `-`), bit ops and shifts, explicit `CONV` (including scalar-to-vector
@@ -51,7 +55,9 @@ projection read/write, whole-element `xs[i] = v` scatter, slices, equality),
 struct construction, tuple construction, `.N` indexing and destructuring, enum
 construction, `TAG`/`PAYLOAD` pattern tests (all `match` forms the checker
 lowers: payload binds, nested patterns, wildcard and literal arms, `x is V`,
-`or_return` / `or_else`), structural equality on enums, structs, tuples,
+`or_return` / `or_else`), map literals, `len(m)`, `m[k]` reads/places,
+`m.get(k[, d])`, `k in m`, `keys(m)`, `delete m[k]`, map equality and `str()` in
+insertion order, structural equality on enums, structs, tuples,
 vectors, arrays, fixed arrays and bounded arrays, string/bytes slices, and the
 builtins `len`, `str` (scalars, vectors, arrays, fixed arrays and bounded
 arrays), `print`, `println`, `eprint`, `eprintln`, `push`, `pop`, `to_bytes`,
@@ -153,6 +159,38 @@ are in the subset pass through because the checker monomorphises them.
   payload. `PAYLOAD` extracts by variant tag with the same payload order.
   Structural equality compares tags and the matching variant's payloads
   recursively through an `@eqE_<n>` helper emitted only for compared enums.
+- Maps use `%tycho_map = type { ptr, i32 }` (16 bytes, alignment 8), matching
+  the C `TychoMapM { d; int32_t len }`. The pointer names a malloc'ed
+  `TyMapData` in `tycho_llvm_rt.c` holding raw key and value arrays at their
+  own strides (`_sizeof(K)`, `_sizeof(V)`), a live length and capacity; a NULL
+  data pointer is the zero/empty map. Keys are canonicalized to 8 bytes (a
+  `string` pointer or an `i64` for integer-like keys, widened/narrowed at the
+  boundary, including `char`/`bool`/sized ints and newtypes); `keys(m)`
+  converts every key back to the key type's own array element width. The
+  generated per-map helpers (`@map_<i>_find`, `_slot`, `_put`, `_get`, `_has`,
+  `_del`, `_keys`, soa-style equality `_eq` and `_str`) walk entries in
+  insertion order with a linear key-equality scan (`ty_ll_str_eq` for string
+  keys, `icmp eq i64` for integer-like keys; no hash table is needed because
+  order is the entry array's order, independent of hashing): first insertion
+  fixes a key's position, updating a present
+  key keeps it, and a delete shifts later entries left so a re-insert appends
+  at the tail. A read misses to the value type's zero without inserting; a
+  place (`m[k] = v`, `m[k].field = v`, `push(m[k], x)`, nested
+  `m[k1][k2] = v`) uses `_slot`, inserting the zero value first and then
+  storing the deep-cloned RHS, so array/struct/map values mutate in place
+  inside the map slot. Entries own their values like every other backend value:
+  literals, inserts, reads, `.get`, map copies, closure captures and by-value
+  arguments/returns deep-clone owning `V` through `@clone_<n>`; string keys
+  share immutable bytes. Equality compares lengths, finds each key in the
+  other map and compares values deeply, independent of insertion order; `str()`
+  prints `[k: v, ...]` in insertion order and empty as `[]`, matching C's
+  `tycho_str_mapM`. Runtime helpers `@ty_ll_map_new`, `@ty_ll_map_len`,
+  `@ty_ll_map_set_len`, `@ty_ll_map_ensure`, `@ty_ll_map_keyptr`,
+  `@ty_ll_map_valptr` and `@ty_ll_map_del_at` are the malloc-without-free
+  counterparts of the C arena map helpers. Unsupported key shapes (fieldless
+  enum keys, composite array/struct/tuple/vector keys) fail closed with
+  `llvm: map key type '...' is not in the LLVM backend subset`; `reserve` on
+  a map remains outside the subset.
 - Function values use `%tycho_fn = { ptr, i64, i64 }` (24 bytes, align 8),
   matching the C emitter's `FnC` descriptor size/layout (`call`, `c0`, `c1`).
   The call pointer has the internal thunk signature `R (ptr env, P...)`:
@@ -175,9 +213,11 @@ are in the subset pass through because the checker monomorphises them.
   array) still fails closed with `llvm: closure capture of type ... is not in
   the LLVM backend subset`; C remains the fallback. Environments are malloc'ed
   and never freed like other prototype storage, so an escaping closure is safe
-  without arena re-homing. A source-level null function value comes only from
-  a map miss today (maps are outside this subset): the emitted null guard is
-  checked in the IR contract and the runtime trap helper is tested directly.
+  without arena re-homing. A source-level null function value comes from a
+  map miss / zero function value (`m["missing"]` of a `fn`-valued map): the
+  emitted null guard traps through `ty_ll_fn_null_die` with the C message and
+  exit 1, checked by the `map_null_fn` differential case and the runtime trap
+  helper test.
 - `inout` parameters cross as `ptr`. Trapping helpers take the source file and
   line so array/string bounds, bounded `push` capacity, division/modulo by zero,
   empty `pop`, negative shifts, `chr` range and float-to-int range diagnostics
@@ -233,16 +273,19 @@ borrows its frame). Trap and conversion semantics are matched.
 Ownership is the prototype's malloc-without-free model: clone helpers allocate
 fresh storage and prototype storage is never arena-reset, recycled or freed, so
 memory use is higher than the C emitter's arena-scoped output and long-running
-loops leak copies. Move-on-last-use and arena recycling are not implemented;
-copying every value is observably identical to C's sound elisions, just
-larger.
+loops leak copies. Map backing arrays and map value tables use the same
+malloc-without-free policy (no C CoW sharing or arena recycle); map copies
+allocate fresh entry arrays and deep-clone owning values, so observable
+semantics match the C backend. Move-on-last-use and arena recycling are not
+implemented; copying every value is observably identical to C's sound
+elisions, just larger.
 
 ## Tests
 
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (51 differential cases: basics, control flow,
+exit status byte-for-byte (57 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -262,10 +305,16 @@ bounds and vector lane bounds; and four SoA suites (basic construction/push/
 len/projection/scatter/gather/pop/equality/for-in, heap-field scatter/copy
 semantics, nested struct fields/generic element/`inout`/closure-capture copies,
 slices with omitted/full/empty bounds) plus five SoA trap cases (index
-projection, gather, slice bounds, scatter set and empty pop)). It then checks
+projection, gather, slice bounds, scatter set and empty pop), and six map
+suites (`map_basic` string-key literals/get/set/delete/reinsert/in/len/keys/
+equality/str/copy/inout; `map_int` int-key/float/string values, key 0, nested
+maps, array-of-maps places, map of arrays, newtype keys; `map_closure_edges`
+map params/returns, closure captures, array-of-map copy and map of closures;
+`map_value_enum` enum payload map `str()` and equality; `map_soa_field` SoA
+struct field map; `map_null_fn` map-miss null function trap)). It then checks
 fail-closed diagnostics and the
-C fallback for map, enum-`str()` over a map payload, SoA over a struct with a
-map field, a channel program and
+C fallback for composite-key maps, enum-`str()` over an unsupported map
+payload, SoA over a struct with an unsupported map field, a channel program and
 a recursive-aggregate closure capture, `--emit-llvm`/`-o`, invalid
 `--backend`, `--emit-c`/`--emit-llvm` exclusion, `--backend=llvm -g`, emitted
 IR metadata (`!llvm.loop`, `!range`, debug line/file nodes, `noalias`), closure
@@ -273,15 +322,16 @@ IR contracts (`%tycho_fn`, `%Env_` allocation, `@fnref_` adapters, capture
 clone and null-call guard), the null-function runtime trap helper, and new IR
 contracts (`%Soa_<si>` layout, `ty_ll_buf_copy`/`ty_ll_buf_grow`, `strH`
 helpers, `ty_ll_arr_slice` calls, canonical `sret`/`byval`
-extern declarations). It skips loudly if `clang` is absent.
+extern declarations, `%tycho_map` layout and map runtime/helper calls). It
+skips loudly if `clang` is absent.
 
 ## Remaining Phase 3 work
 
 The narrower FFI breadth outside the TIR-lowered surface (`bytes`, `ptr`,
 sized ints, arrays, `inout`, callbacks and handles — extending lowering plus
-the runtime boundary would be a separate phase), maps (also the only source of
-a null function value, so the null-call trap has no source-level differential
-case yet), channels/tasks/parallel, closure captures of recursive
+the runtime boundary would be a separate phase), maps beyond the string/int
+key subset (fieldless-enum and composite keys, map `reserve`),
+channels/tasks/parallel, closure captures of recursive
 aggregate types, and generic breadth beyond the exercised instances remain
 outside the subset. Also open: arena/ownership parity (move-on-last-use,
 recycling and string/env ownership rather than malloc-without-free), aggregate

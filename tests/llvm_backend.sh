@@ -1410,7 +1410,186 @@ fn main():
     println(str(p.x))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop; do
+mk map_basic <<'TY'
+fn sumvals(m: [string: int]) -> int:
+    ks := keys(m)
+    t := 0
+    for i := 0; i < len(ks); i += 1:
+        t += m.get(ks[i], 0)
+    return t
+
+fn bump(m: inout [string: int], k: string):
+    m[k] = m.get(k, 0) + 1
+
+fn drop(m: inout [string: int], k: string):
+    delete m[k]
+
+fn yn(b: bool) -> string:
+    if b:
+        return "T"
+    return "F"
+
+struct P:
+    x: int
+    y: int
+
+fn main():
+    m := ["a": 1, "b": 2]
+    println("get=" + str(m.get("a", 0)) + " miss=" + str(m.get("z", -1)) + " idx=" + str(m["b"]) + " imiss=" + str(m["z"]))
+    println("len=" + str(len(m)) + " has=" + yn("a" in m) + str("z" in m))
+    m["c"] = 3
+    m["a"] = 9
+    println(str(m))
+    for k in keys(m):
+        print(k + ":" + str(m[k]) + " ")
+    println("")
+    delete m["b"]
+    m["b"] = 20
+    for k in keys(m):
+        print(k + ",")
+    println("")
+    snapshot := m
+    m["a"] = 100
+    delete snapshot["c"]
+    println(str(snapshot.get("a", -1)) + " " + str(m.get("a", -1)) + " " + str(len(snapshot)) + " " + str(len(m)))
+    e := []string: int
+    println("empty=" + str(len(e)) + " " + str(len(keys(e))) + " " + str(e) + " " + yn(e == []string: int))
+    bump(&m, "z")
+    bump(&m, "z")
+    delete m["c"]
+    drop(&m, "a")
+    println(str(sumvals(m)) + " len=" + str(len(m)) + " hasA=" + yn("a" in m))
+    a := ["x": 1, "y": 2]
+    b := ["y": 2, "x": 1]
+    c := ["x": 1, "y": 3]
+    println("eq=" + yn(a == b) + yn(a != b) + yn(a == c))
+    p := ["p": P(1, 2), "q": P(3, 4)]
+    println(str(p) + " " + str(p.get("p", P(0, 0)).x) + " " + str(p["missing"].x))
+TY
+
+mk map_int <<'TY'
+fn mk() -> [int: int]:
+    m := [7: 70, 3: 30]
+    return m
+
+fn main():
+    m := [10: 1, 3: 2]
+    m[0] = 9
+    m[3] = 5
+    println(str(len(m)) + " " + str(m) + " " + str(0 in m) + str(9 in m))
+    delete m[10]
+    m[10] = 8
+    for k in keys(m):
+        print(str(k) + ",")
+    println("")
+    n := m
+    n[3] = 50
+    println(str(m.get(3, -1)) + " " + str(n.get(3, -1)))
+    im := [1: "one", 2: "two"]
+    println(im.get(1, "?") + " " + im.get(2, "?") + " " + im.get(9, "none"))
+    fm := [1: 1.5, 2: 2.5]
+    println(str(fm.get(1, 0.0)) + " " + str(fm.get(9, -1.0)))
+    nested := []int: [int: int]
+    nested[1][5] = 50
+    nested[1][6] = 60
+    nested[2][9] = 90
+    delete nested[1][5]
+    println(str(len(nested)) + " " + str(len(nested[1])) + " " + str(nested[1][6]) + " " + str(5 in nested[1]))
+    arr := [][int: int]
+    push(arr, []int: int)
+    push(arr, []int: int)
+    arr[0][1] = 10
+    arr[0][2] = 20
+    arr[1][3] = 30
+    delete arr[0][1]
+    arr[0][5] = 50
+    println(str(arr[0][2]) + " " + str(arr[0][5]) + " " + str(len(arr[1])) + " " + str(arr))
+    valarr := []int: [int]
+    push(valarr[1], 7)
+    push(valarr[1], 8)
+    valarr[1][0] = 9
+    println(str(valarr.get(1, []int)) + " " + str(len(valarr.get(2, []int))))
+    sv := []string: string
+    sv["g"] = "greet"
+    println(sv.get("g", "?") + " " + str(sv))
+    ks := mk()
+    println(str(ks) + " " + str(len(keys(ks))))
+TY
+
+mk map_closure_edges <<'TY'
+fn echo(m: [string: int]) -> [string: int]:
+    d := m
+    d["x"] = 5
+    return d
+
+fn make() -> fn(int) -> int:
+    m := []int: int
+    m[10] = 1
+    m[20] = 2
+    return fn(k: int) -> int: m.get(k, 0)
+
+fn main():
+    base := ["a": 1]
+    got := echo(base)
+    println(str(base) + " " + str(got))
+    f := make()
+    println(str(f(10)) + " " + str(f(20)) + " " + str(f(30)))
+    m := []string: int
+    m["a"] = 1
+    cl := fn(k: string) -> int: m.get(k, 0)
+    m["a"] = 9
+    m["b"] = 2
+    println(str(cl("a")) + " " + str(cl("b")))
+    n := []int: int
+    n[1] = 10
+    xs := [n]
+    ys := xs
+    xs[0][1] = 99
+    println(str(ys[0][1]) + " " + str(xs[0][1]))
+    b := []string: fn(float) -> float
+    b["double"] = fn(x: float) -> float: x * 2.0
+    basef := 100.0
+    b["add"] = fn(x: float) -> float: x + basef
+    println(str(b["double"](3.0)) + " " + str(b["add"](1.0)))
+TY
+
+mk map_value_enum <<'TY'
+enum Box:
+    Empty
+    Has([string: int])
+
+fn main():
+    b: Box = Has(["a": 1, "b": 2])
+    e: Box = Empty
+    println(str(b))
+    println(str(e))
+    println(str(b == Has(["b": 2, "a": 1])))
+TY
+
+mk map_soa_field <<'TY'
+struct Row:
+    m: [string: int]
+    tag: string
+
+fn main():
+    xs := soa []Row
+    r := Row([]string: int, "a")
+    push(xs, r)
+    xs[0].m["k"] = 7
+    xs[0].m["j"] = 8
+    println(xs[0].tag + ":" + str(xs[0].m.get("k", -1)) + "," + str(len(xs[0].m)) + "," + str(xs[0].m))
+    q := xs[0]
+    println(str(q.m.get("j", -1)))
+TY
+
+mk map_null_fn <<'TY'
+fn main():
+    m := []string: fn(int) -> int
+    f := m["missing"]
+    println(str(f(1)))
+TY
+
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -1584,27 +1763,42 @@ else
     echo "FAIL llvm-backend: extern IR lacks canonical struct ABI declarations" >&2
     bad=1
 fi
+if "$TY" --emit-llvm "$T/map_basic.ty" >"$T/map.ll" 2>/dev/null &&
+        grep -qF '%tycho_map = type { ptr, i32 }' "$T/map.ll" &&
+        grep -qF '@ty_ll_map_new' "$T/map.ll" &&
+        grep -qF '@map_0_put' "$T/map.ll" &&
+        grep -qF '@map_0_eq' "$T/map.ll" &&
+        grep -qF '@map_0_str' "$T/map.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-backend: map IR contract missing" >&2
+    bad=1
+fi
 
 # Unsupported constructs must fail closed with a diagnostic naming the subset,
 # and the default C backend must still build and run the same program.
-mk unsupported_map <<'TY'
+mk unsupported_map_key <<'TY'
+struct K:
+    a: int
+
 fn main():
-    m := ["a": 1]
-    println(str(m["a"]))
+    m := [K(1): "x", K(2): "y"]
+    println(m.get(K(1), "?"))
 TY
-if "$TY" --emit-llvm "$T/unsupported_map.ty" >"$T/u.out" 2>"$T/u.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a map program" >&2
+if "$TY" --emit-llvm "$T/unsupported_map_key.ty" >"$T/u.out" 2>"$T/u.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted a composite-key map" >&2
     bad=1
-elif ! grep -q "not in the LLVM backend subset" "$T/u.err"; then
-    echo "FAIL llvm-backend: unsupported diagnostic did not name the subset" >&2
+elif ! grep -q "map key type" "$T/u.err" ||
+        ! grep -q "not in the LLVM backend subset" "$T/u.err"; then
+    echo "FAIL llvm-backend: unsupported map-key diagnostic did not name the subset" >&2
     cat "$T/u.err" >&2
     bad=1
 else
     pass=$((pass + 1))
 fi
-if ! "$TY" "$T/unsupported_map.ty" -o "$T/um_c" >"$T/um_c.build" 2>&1 ||
-        [ "$("$T/um_c")" != "1" ]; then
-    echo "FAIL llvm-backend: C fallback for an unsupported program did not run" >&2
+if ! "$TY" "$T/unsupported_map_key.ty" -o "$T/um_c" >"$T/um_c.build" 2>&1 ||
+        [ "$("$T/um_c")" != "x" ]; then
+    echo "FAIL llvm-backend: C fallback for an unsupported map key did not run" >&2
     bad=1
 else
     pass=$((pass + 1))
@@ -1613,16 +1807,19 @@ fi
 # An enum whose payload str() is outside the subset still fails closed, and
 # C still builds and prints the same program.
 mk unsupported_enum_str <<'TY'
+struct K:
+    a: int
+
 enum Box:
     Empty
-    Has([string: int])
+    Has([K: int])
 
 fn main():
-    b: Box = Has(["a": 1])
+    b: Box = Has([])
     println(str(b))
 TY
 if "$TY" --emit-llvm "$T/unsupported_enum_str.ty" >"$T/ue.out" 2>"$T/ue.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted enum str() over a map payload" >&2
+    echo "FAIL llvm-backend: --emit-llvm accepted enum str() over an unsupported map payload" >&2
     bad=1
 elif ! grep -q "not in the LLVM backend subset" "$T/ue.err"; then
     echo "FAIL llvm-backend: enum refusal diagnostic did not name the subset" >&2
@@ -1632,7 +1829,7 @@ else
     pass=$((pass + 1))
 fi
 if ! "$TY" "$T/unsupported_enum_str.ty" -o "$T/ue_c" >"$T/ue_c.build" 2>&1 ||
-        [ "$("$T/ue_c")" != "Has([a: 1])" ]; then
+        [ "$("$T/ue_c")" != "Has([])" ]; then
     echo "FAIL llvm-backend: C fallback for enum str() did not run" >&2
     bad=1
 else
@@ -1642,8 +1839,11 @@ fi
 # A SoA over a struct whose field type stays outside the LLVM subset still fails
 # closed, and the C fallback runs.
 mk unsupported_soa_map <<'TY'
+struct K:
+    a: int
+
 struct M:
-    m: [string: int]
+    m: [K: string]
 
 fn probe(ps: soa [M]) -> int:
     return len(ps[0].m)
@@ -1652,10 +1852,10 @@ fn main():
     println(str(1))
 TY
 if "$TY" --emit-llvm "$T/unsupported_soa_map.ty" >"$T/us.out" 2>"$T/us.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a soa with a map field" >&2
+    echo "FAIL llvm-backend: --emit-llvm accepted a soa with an unsupported map field" >&2
     bad=1
 elif ! grep -q "not in the LLVM backend subset" "$T/us.err"; then
-    echo "FAIL llvm-backend: soa map-field refusal diagnostic did not name the subset" >&2
+    echo "FAIL llvm-backend: soa unsupported-map-field refusal diagnostic did not name the subset" >&2
     cat "$T/us.err" >&2
     bad=1
 else
@@ -1800,8 +2000,8 @@ else
     pass=$((pass + 1))
 fi
 # The null-function runtime trap prints the C runtime's exact message and
-# exits non-zero (source programs reach a null fn only through a map miss, which
-# stays outside this backend's map subset; the emitted IR guard is checked above).
+# exits non-zero (source programs reach a null fn through a map miss; the
+# map_null_fn differential case and the emitted IR guard check it).
 if clang -x c -O0 -o "$T/nullfn_rt" -x c - "$ROOT/runtime/tycho_llvm_rt.c" -lm <<'C' 2>"$T/nullfn_rt.build"
 extern void ty_ll_fn_null_die(void);
 int main(void) { ty_ll_fn_null_die(); return 0; }
@@ -1851,8 +2051,8 @@ elif ! grep -q "cannot be combined" "$T/ee.err"; then
 else
     pass=$((pass + 1))
 fi
-if "$TY" --emit-llvm "$T/unsupported_map.ty" -o "$T/um" >"$T/um.out" 2>&1; then
-    echo "FAIL llvm-backend: unsupported program produced IR" >&2
+if "$TY" --emit-llvm "$T/unsupported_map_key.ty" -o "$T/um" >"$T/um.out" 2>&1; then
+    echo "FAIL llvm-backend: unsupported map program produced IR" >&2
     bad=1
 else
     pass=$((pass + 1))
