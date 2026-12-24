@@ -1,0 +1,123 @@
+package main
+
+import "core:thread"
+
+fn sq_i(i: int) -> int:
+    return i * i
+
+fn mix_i(i: int) -> int:
+    return (i * 37 + 11) % 101 - 50
+
+fn dbl_i(x: int) -> int:
+    return x * 2 + 1
+
+fn burn(rounds: int) -> int:
+    a := 0
+    for i := 0; i < rounds; i += 1:
+        a = (a + i * 3) % 1000003
+    return a
+
+fn skew_i(i: int) -> int:
+    if i == 17:
+        return burn(20000) + i
+    return mix_i(i)
+
+fn tag_s(s: string) -> string:
+    return "[" + s + "#" + str(len(s)) + "]"
+
+fn tag_i(i: int) -> string:
+    return str(i) + ":" + str((i * 5 + 3) % 7)
+
+fn same_int(a: [int], b: [int]) -> bool:
+    if len(a) != len(b):
+        return false
+    for i := 0; i < len(a); i += 1:
+        if a[i] != b[i]:
+            return false
+    return true
+
+fn same_str(a: [string], b: [string]) -> bool:
+    if len(a) != len(b):
+        return false
+    for i := 0; i < len(a); i += 1:
+        if a[i] != b[i]:
+            return false
+    return true
+
+fn main():
+    workers := [0 - 2, 0, 1, 2, 4, 8, 64, 100]
+    sizes := [0, 1, 2, 3, 7, 20, 64, 257]
+
+    ok_range := true
+    ok_static := true
+    for n in sizes:
+        seq := []int
+        for i := 0; i < n; i += 1:
+            push(seq, mix_i(i))
+        for w in workers:
+            got := thread.par_range_ws(n, w, mix_i)
+            if not same_int(got, seq):
+                ok_range = false
+            st := thread.par_range(n, w, mix_i)
+            if not same_int(st, seq):
+                ok_static = false
+
+    big_seq := []int
+    for i := 0; i < 5000; i += 1:
+        push(big_seq, mix_i(i))
+    ok_big := same_int(thread.par_range_ws(5000, 32, mix_i), big_seq)
+
+    xs := []int
+    for i := 0; i < 300; i += 1:
+        push(xs, i * 3 - 7)
+    map_seq := []int
+    for x in xs:
+        push(map_seq, dbl_i(x))
+    ok_map := true
+    for w in workers:
+        got := thread.par_map_ws(xs, w, dbl_i)
+        if not same_int(got, map_seq):
+            ok_map = false
+    ok_map_static := same_int(thread.par_map(xs, 4, dbl_i), map_seq)
+
+    empty_xs := []int
+    ok_empty := len(thread.par_map_ws(empty_xs, 0, dbl_i)) == 0 and len(thread.par_map_ws(empty_xs, 1, dbl_i)) == 0 and len(thread.par_map_ws(empty_xs, 8, dbl_i)) == 0
+
+    words := ["alpha", "beta", "", "gamma", "alpha"]
+    tag_seq := []string
+    for s in words:
+        push(tag_seq, tag_s(s))
+    ok_str := true
+    for w in [0, 1, 2, 4, 8]:
+        got := thread.par_map_ws(words, w, tag_s)
+        if not same_str(got, tag_seq):
+            ok_str = false
+
+    range_seq := []string
+    for i := 0; i < 20; i += 1:
+        push(range_seq, tag_i(i))
+    ok_rstr := true
+    for w in [0, 1, 4, 8]:
+        got := thread.par_range_ws(20, w, tag_i)
+        if not same_str(got, range_seq):
+            ok_rstr = false
+
+    sk_n := 40
+    sk_seq := []int
+    for i := 0; i < sk_n; i += 1:
+        push(sk_seq, skew_i(i))
+    sk_xs := []int
+    for i := 0; i < sk_n; i += 1:
+        push(sk_xs, i)
+    ok_skew := same_int(thread.par_range_ws(sk_n, 4, skew_i), sk_seq) and same_int(thread.par_map_ws(sk_xs, 4, skew_i), sk_seq)
+    sk_repeat := true
+    for r := 0; r < 10; r += 1:
+        if not same_int(thread.par_range_ws(sk_n, 4, skew_i), sk_seq):
+            sk_repeat = false
+    if not same_int(thread.par_range_ws(sk_n, 0, skew_i), sk_seq):
+        sk_repeat = false
+
+    println("range_ws=" + str(ok_range) + " range_static=" + str(ok_static) + " big=" + str(ok_big))
+    println("map_ws=" + str(ok_map) + " map_static=" + str(ok_map_static) + " empty=" + str(ok_empty))
+    println("strings=" + str(ok_str) + " range_strings=" + str(ok_rstr))
+    println("skew=" + str(ok_skew) + " repeat=" + str(sk_repeat))

@@ -104,7 +104,7 @@ with `corelib/test/<pkg>.out` (the whole lane is `make corelib`).
 | ANSI output and terminal state | `core:terminal` — `reset`, `bold`, `dim` | `make corelib` → [corelib/test/terminal/](../corelib/test/terminal/main.ty) |
 | a unit-test framework, state threaded like `core:rand`'s: | `core:testing` — see catalogue | `make corelib` → [corelib/test/testing/](../corelib/test/testing/main.ty) |
 | Lua-style patterns translated to POSIX ERE over `core:regex` | `core:textmatch` — see catalogue | `make corelib` → [corelib/test/textmatch/](../corelib/test/textmatch/main.ty) |
-| the OS-thread facts and thread-local storage | `core:thread` — `spawn`, `wait` | `make corelib` → [corelib/test/thread/](../corelib/test/thread/main.ty) |
+| the OS-thread facts, thread-local storage and deterministic parallel helpers | `core:thread` — `spawn`, `wait`, `par_map_ws` | `make corelib` → [corelib/test/thread_ws/](../corelib/test/thread_ws/main.ty) |
 | wraps the `clock()` (monotonic ns) and `now()` (UNIX seconds) builtins | `core:time` — `elapsed_us`, `elapsed_ms`, `ns_to_us` | `make corelib` → [corelib/test/time/](../corelib/test/time/main.ty) |
 | a TLS 1.2/1.3 client over OpenSSL (`deps: openssl`) | `core:tls` — `write`, `read`, `close_conn` | `make corelib` → [corelib/test/tls/](../corelib/test/tls/main.ty) |
 | a TOML v1.0-subset parser: `parse(s) -> Result(Value, string)` | `core:toml` — `get` | `make corelib` → [corelib/test/toml/](../corelib/test/toml/main.ty) |

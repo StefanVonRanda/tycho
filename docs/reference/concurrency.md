@@ -264,8 +264,10 @@ is a bug.
 
 - No `async`/`await` colouring, and no actors — per-task arenas plus channels
   already isolate state.
-- No mutex or atomic in the language, and no work-stealing runtime: a blocked
-  waiter is a parked OS thread.
+- No mutex or atomic built into the language: `core:sync` provides them as
+  opaque handles, and `core:thread`'s `par_map_ws`/`par_range_ws` use an atomic
+  next-chunk queue for dynamic scheduling. There is no work-stealing task
+  scheduler in the runtime: a blocked waiter is a parked OS thread.
 - Deadlock is the caller's bug. Beyond the three provable cases above, the
   compiler does not detect it: a `recv` whose only sender took a branch that
   returns early parks forever and nothing warns. A panic or abort in any task

@@ -1,5 +1,7 @@
 package thread
 
+import "core:sync"
+
 extern fn thx_id() -> int
 extern fn thx_yield() -> int
 
@@ -124,6 +126,132 @@ fn par_map(xs: [$A], workers: int, f: fn($A) -> $B) -> [$B]:
             None:
                 pass
     for c := 0; c < k; c += 1:
+        for v in chunks[c]:
+            push(out, v)
+    return out
+
+const _WS_MAX_CHUNKS = 256
+
+# Chunk size for the dynamic queue: about 16 chunks per worker, at least 1,
+# and large enough to keep the total chunk count <= _WS_MAX_CHUNKS.
+fn _ws_chunk(n: int, k: int) -> int:
+    c := n / (k * 16)
+    if c < 1:
+        c = 1
+    lo := (n + _WS_MAX_CHUNKS - 1) / _WS_MAX_CHUNKS
+    if c < lo:
+        c = lo
+    return c
+
+struct _WsChunk($T):
+    idx: int
+    vals: [$T]
+
+# Like `par_range`, but workers claim fixed-size chunks from one atomic counter
+# (dynamic scheduling/work stealing) instead of taking static shards. Chunk
+# size is ~16 per worker, capped at _WS_MAX_CHUNKS total, so a slow item does
+# not stall a whole static shard. Output order, copy-in/copy-out arenas, panic
+# behavior and 0/1/64 worker clamping match `par_range`.
+fn par_range_ws(n: int, workers: int, f: fn(int) -> $T) -> [$T]:
+    out := []$T
+    if n <= 0:
+        return out
+    reserve(out, n)
+    k := workers
+    if k <= 0:
+        k = ncpu()
+    if k > n:
+        k = n
+    if k > 64:
+        k = 64
+    if k <= 1:
+        for i := 0; i < n; i += 1:
+            push(out, f(i))
+        return out
+    cs := _ws_chunk(n, k)
+    nchunks := (n + cs - 1) / cs
+    next := sync.atomic_int_new(0)
+    if is_null(next):
+        die("thread.par_range_ws: atomic allocation failed")
+    ch := channel(_WsChunk($T), nchunks)
+    parallel(k) for _w in 0..<k:
+        for true:
+            off := sync.atomic_int_add(next, cs) - cs
+            if off >= n:
+                break
+            hi := off + cs
+            if hi > n:
+                hi = n
+            part := []$T
+            reserve(part, hi - off)
+            for i := off; i < hi; i += 1:
+                push(part, f(i))
+            send(ch, _WsChunk(off / cs, part))
+    chunks: [[$T]] = []
+    for c := 0; c < nchunks; c += 1:
+        push(chunks, []$T)
+    for c := 0; c < nchunks; c += 1:
+        match recv(ch):
+            Some(item):
+                chunks[item.idx] = item.vals
+            None:
+                pass
+    sync.atomic_int_free(next)
+    for c := 0; c < nchunks; c += 1:
+        for v in chunks[c]:
+            push(out, v)
+    return out
+
+# Dynamic-scheduling counterpart of `par_map`: same order-preserving
+# copy-in/copy-out semantics and worker clamping, but workers pull items from a
+# shared atomic next-chunk queue so skewed per-item costs spread across workers.
+fn par_map_ws(xs: [$A], workers: int, f: fn($A) -> $B) -> [$B]:
+    n := len(xs)
+    out := []$B
+    if n <= 0:
+        return out
+    reserve(out, n)
+    k := workers
+    if k <= 0:
+        k = ncpu()
+    if k > n:
+        k = n
+    if k > 64:
+        k = 64
+    if k <= 1:
+        for i := 0; i < n; i += 1:
+            push(out, f(xs[i]))
+        return out
+    cs := _ws_chunk(n, k)
+    nchunks := (n + cs - 1) / cs
+    next := sync.atomic_int_new(0)
+    if is_null(next):
+        die("thread.par_map_ws: atomic allocation failed")
+    ch := channel(_WsChunk($B), nchunks)
+    parallel(k) for _w in 0..<k:
+        for true:
+            off := sync.atomic_int_add(next, cs) - cs
+            if off >= n:
+                break
+            hi := off + cs
+            if hi > n:
+                hi = n
+            part := []$B
+            reserve(part, hi - off)
+            for i := off; i < hi; i += 1:
+                push(part, f(xs[i]))
+            send(ch, _WsChunk(off / cs, part))
+    chunks: [[$B]] = []
+    for c := 0; c < nchunks; c += 1:
+        push(chunks, []$B)
+    for c := 0; c < nchunks; c += 1:
+        match recv(ch):
+            Some(item):
+                chunks[item.idx] = item.vals
+            None:
+                pass
+    sync.atomic_int_free(next)
+    for c := 0; c < nchunks; c += 1:
         for v in chunks[c]:
             push(out, v)
     return out

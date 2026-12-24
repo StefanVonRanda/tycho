@@ -1,0 +1,4 @@
+range_ws=true range_static=true big=true
+map_ws=true map_static=true empty=true
+strings=true range_strings=true
+skew=true repeat=true

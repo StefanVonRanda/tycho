@@ -854,7 +854,11 @@ expression-bodied; pass a named function where you need a multi-line body.
   `spawn`/`wait` creates one OS thread per task; `run(f) -> int` is the
   synchronous joinable form; `par_range(n, workers, f)` and `par_map(xs, workers, f)`
   evaluate ranges or slices across OS threads in deterministic order using
-  copy-in/copy-out task arenas. `local_set(key, value)` / `local_get(key)` use a
+  copy-in/copy-out task arenas. `par_range_ws(n, workers, f)` and
+  `par_map_ws(xs, workers, f)` add dynamic work stealing over a shared atomic
+  next-chunk queue (~16 chunks per worker, at most 256 chunks) with the same
+  order, copy, clamping and panic behavior, so skewed per-item costs spread
+  across workers. `local_set(key, value)` / `local_get(key)` use a
   32-slot per-thread store (`TLS_KEYS`); unset slots read as 0 and values are
   freed when the thread exits.
 - **`prof`** — manual instrumentation plus deterministic sampling and trace
