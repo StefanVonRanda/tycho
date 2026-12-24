@@ -1724,7 +1724,384 @@ fn main():
     println(str("a" < "ab") + str("ab" == "a" + "b") + str("b" > "aa") + str("" < "a"))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul; do
+mk conc_chan <<'TY'
+fn main():
+    ch := channel(int, 2)
+    send(ch, 10)
+    send(ch, 20)
+    close(ch)
+    for true:
+        match recv(ch):
+            Some(v): println("v=" + str(v))
+            None: break
+    match recv(ch):
+        Some(v): println("unexpected")
+        None: println("drained")
+    s := channel(string, 1)
+    send(s, "alpha")
+    match recv(s):
+        Some(t): println(t + "!")
+        None: println("none")
+    close(s)
+    match recv(s):
+        Some(t): println("bad")
+        None: println("none2")
+    a := channel([int], 2)
+    xs := [1, 2]
+    send(a, xs)
+    push(xs, 3)
+    match recv(a):
+        Some(ys):
+            println(str(len(ys)) + ":" + str(ys[0]) + str(ys[1]))
+            push(ys, 99)
+        None: println("bad")
+    close(a)
+    match recv(a):
+        Some(z): println("bad2")
+        None: println("empty")
+TY
+
+mk conc_stream <<'TY'
+fn producer(ch: Channel(string), n: int) -> int:
+    for i := 0; i < n; i += 1:
+        send(ch, "item-" + str(i))
+    close(ch)
+    return n
+
+fn drain(ch: Channel(string)) -> int:
+    count := 0
+    total := 0
+    for true:
+        match recv(ch):
+            Some(s):
+                count += 1
+                total += len(s)
+            None:
+                return count * 1000 + total
+    return 0
+
+fn main():
+    ch := channel(string, 3)
+    p := spawn producer(ch, 40)
+    c := spawn drain(ch)
+    np := wait(p)
+    res := wait(c)
+    println(str(np) + " " + str(res))
+
+    one := channel(int, 1)
+    t := spawn pump(one)
+    s := 0
+    for true:
+        match recv(one):
+            Some(v): s += v
+            None: break
+    println(str(s) + " " + str(wait(t)))
+
+fn pump(ch: Channel(int)) -> int:
+    for i := 0; i < 50; i += 1:
+        send(ch, i * i)
+    close(ch)
+    return 50
+TY
+
+mk conc_spawn <<'TY'
+struct Box:
+    n: int
+    s: string
+    xs: [int]
+
+fn fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fn shout(s: string, n: int) -> string:
+    acc := ""
+    for i := 0; i < n; i += 1:
+        acc = acc + s
+    return acc
+
+fn sum(xs: [int]) -> int:
+    t := 0
+    for i := 0; i < len(xs); i += 1:
+        t = t + xs[i]
+    return t
+
+fn label(n: int) -> string:
+    return "L" + str(n)
+
+fn make_box(n: int) -> Box:
+    xs := []int
+    for i := 0; i < n; i += 1:
+        push(xs, i * 2)
+    return Box(n, "box-" + str(n), xs)
+
+fn hold(ch: Channel(int)) -> int:
+    send(ch, 41 + 1)
+    return 1
+
+fn main():
+    t1 := spawn fib(20)
+    t2 := spawn shout("ab", 3)
+    xs := [1, 2, 3, 4]
+    t3 := spawn sum(xs)
+    push(xs, 100)
+    a := wait(t1)
+    s := wait(t2)
+    b := wait(t3)
+    println(str(a) + " " + s + " " + str(b) + " " + str(sum(xs)))
+    println(str(wait(spawn fib(10))))
+    t4 := spawn make_box(5)
+    bx := wait(t4)
+    push(bx.xs, 99)
+    println(str(bx.n) + " " + bx.s + " " + str(len(bx.xs)) + " " + str(bx.xs[5]))
+    println(wait(spawn label(7)))
+    u1 := spawn fib(8)
+    u2 := spawn fib(9)
+    println(str(wait(u2)) + " " + str(wait(u1)))
+    ch := channel(int, 1)
+    if true:
+        _t := spawn hold(ch)
+    match recv(ch):
+        Some(v): println("implicit=" + str(v))
+        None: println("implicit=none")
+TY
+
+mk conc_select <<'TY'
+fn feed(ch: Channel(int), n: int) -> int:
+    for i := 0; i < n; i += 1:
+        send(ch, i + 1)
+    close(ch)
+    return n
+
+fn main():
+    a := channel(int, 4)
+    b := channel(int, 4)
+    send(a, 1)
+    send(a, 2)
+    send(b, 10)
+    close(a)
+    close(b)
+    sa := 0
+    sb := 0
+    got := 0
+    for true:
+        select:
+            recv(a, x):
+                sa += x
+                got += 1
+            recv(b, y):
+                sb += y
+                got += 1
+            closed:
+                break
+    println(str(sa) + " " + str(sb) + " " + str(got))
+
+    empty := channel(int, 1)
+    hits := 0
+    select:
+        recv(empty, z):
+            hits = 0 - 1
+        default:
+            hits = 7
+    println(str(hits))
+    close(empty)
+
+    cd := channel(int, 1)
+    close(cd)
+    arm := 0
+    select:
+        recv(cd, q):
+            arm = 1
+        default:
+            arm = 2
+        closed:
+            arm = 3
+    println(str(arm))
+
+    cd2 := channel(int, 1)
+    close(cd2)
+    println("before")
+    select:
+        recv(cd2, z):
+            println("no")
+    println("after")
+
+    jobs := channel(int, 8)
+    t := spawn feed(jobs, 20)
+    total := 0
+    for true:
+        select:
+            recv(jobs, v):
+                total = total + v
+            closed:
+                break
+    println(str(total) + " " + str(wait(t)))
+
+    sc := channel(string, 1)
+    send(sc, "hi" + "!")
+    close(sc)
+    select:
+        recv(sc, s):
+            println(s)
+        closed:
+            println("closed")
+TY
+
+mk conc_parfor <<'TY'
+fn score(n: int) -> int:
+    return n * n
+
+fn main():
+    total := 0
+    parallel for i in 0..<1000:
+        total += score(i)
+    println(str(total))
+    s := 0
+    p := 1
+    parallel for i in 0..<10:
+        s = s + (i + 1)
+        if i + 1 < 6:
+            p = p * (i + 1)
+    println(str(s) + " " + str(p))
+    xs := [3, 1, 4, 1, 5, 9, 2, 6]
+    sum := 0
+    parallel for x in xs:
+        sum += x * 10
+    println(str(sum))
+    word := "abcde"
+    bsum := 0
+    parallel for b in word:
+        bsum += b
+    println(str(bsum))
+    w := 0
+    parallel(3) for i in 0..<12:
+        w += i
+    println(str(w))
+    n := 8
+    wn := 0
+    parallel(n) for i in 0..<(n * 2):
+        wn += i
+    println(str(wn))
+    outer := 0
+    parallel for i in 0..<4:
+        inner := 0
+        parallel for j in 0..<4:
+            inner += 1
+        outer += inner
+    println(str(outer))
+    cxs := []int
+    for k := 0; k < 64; k += 1:
+        push(cxs, k)
+    hits := 0
+    parallel for i in 0..<64:
+        cys := cxs
+        cys[i] = 99
+        hits += cys[i] - cxs[i]
+    same := 0
+    for k := 0; k < 64; k += 1:
+        if cxs[k] == k:
+            same += 1
+    println(str(hits) + " " + str(same))
+    f := fn(x: int) -> int: x * 2
+    tot := 0
+    parallel for i in 0..<100:
+        tot += f(i)
+    println(str(tot))
+TY
+
+mk conc_parfor_chan <<'TY'
+fn produce(ch: Channel(int), n: int) -> int:
+    for i := 0; i < n; i += 1:
+        send(ch, i)
+    close(ch)
+    return n
+
+fn main():
+    jobs := channel(int, 8)
+    pr := spawn produce(jobs, 100)
+    sum := 0
+    parallel for x in jobs:
+        sum = sum + x
+    np := wait(pr)
+    println(str(sum) + " " + str(np))
+
+    ch := channel(int, 8)
+    send(ch, 1)
+    send(ch, 2)
+    send(ch, 3)
+    send(ch, 4)
+    send(ch, 5)
+    close(ch)
+    s := 0
+    p := 1
+    parallel for x in ch:
+        s = s + x
+        if x < 4:
+            p = p * x
+    print(str(s))
+    print(str(p))
+TY
+
+mk conc_chan_zero <<'TY'
+fn main():
+    ch := channel(int, 0)
+    send(ch, 1)
+TY
+
+mk conc_chan_send_closed <<'TY'
+fn main():
+    ch := channel(int, 2)
+    close(ch)
+    send(ch, 1)
+    println("unreachable")
+TY
+
+mk conc_chan_close_twice <<'TY'
+fn main():
+    ch := channel(int, 2)
+    close(ch)
+    close(ch)
+TY
+
+mk conc_double_wait <<'TY'
+fn f(n: int) -> int:
+    return n
+fn main():
+    t := spawn f(7)
+    print(str(wait(t)))
+    print(str(wait(t)))
+TY
+
+mk conc_parfor_bad_width <<'TY'
+fn width() -> int:
+    return 0
+fn main():
+    w := width()
+    parallel(w) for i in 0..<8:
+        println(str(i))
+TY
+
+mk conc_parfor_bad_width65 <<'TY'
+fn width() -> int:
+    return 65
+fn main():
+    w := width()
+    parallel(w) for i in 0..<8:
+        println(str(i))
+TY
+
+# Concurrency cases complete quickly and deterministically; bound each run
+# with a wall-clock timeout where the host has one so a scheduler bug cannot
+# hang the suite (conc_stream's cap-1 channel and select retry would block).
+RUN=""
+if command -v timeout >/dev/null 2>&1; then
+    RUN="timeout 30"
+elif command -v gtimeout >/dev/null 2>&1; then
+    RUN="gtimeout 30"
+fi
+
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -1737,12 +2114,18 @@ for f in basics control recursion formats logic aggregates traps_oob traps_str t
         bad=1
         continue
     fi
-    "$T/${f}_c" >"$T/${f}_c.out" 2>"$T/${f}_c.err"; rc_c=$?
-    "$T/${f}_ll" >"$T/${f}_ll.out" 2>"$T/${f}_ll.err"; rc_ll=$?
+    $RUN "$T/${f}_c" >"$T/${f}_c.out" 2>"$T/${f}_c.err"; rc_c=$?
+    $RUN "$T/${f}_ll" >"$T/${f}_ll.out" 2>"$T/${f}_ll.err"; rc_ll=$?
     ok=1
+    if [ "$rc_c" = 124 ] || [ "$rc_ll" = 124 ]; then
+        echo "FAIL llvm-backend $f: timed out (C=$rc_c LLVM=$rc_ll)" >&2
+        bad=1
+        continue
+    fi
     if [ "$rc_c" != "$rc_ll" ]; then
         echo "FAIL llvm-backend $f: exit C=$rc_c LLVM=$rc_ll" >&2
-        ok=0
+        bad=1
+        continue
     fi
     if ! cmp -s "$T/${f}_c.out" "$T/${f}_ll.out"; then
         echo "FAIL llvm-backend $f: stdout differs" >&2
@@ -1760,6 +2143,85 @@ for f in basics control recursion formats logic aggregates traps_oob traps_str t
         bad=1
     fi
 done
+
+# Deferred task join/numbering caps: with TYCHO_MAX_TASKS=1 a second
+# concurrently-live unjoined task is refused deterministically (the first
+# task's slot stays live until wait/scope-exit even after its thread returns).
+cat > "$T/conc_task_cap.ty" <<'TY'
+fn f(n: int) -> int:
+    return n + 1
+fn main():
+    a := spawn f(1)
+    b := spawn f(2)
+    println(str(wait(a) + wait(b)))
+TY
+if ! "$TY" "$T/conc_task_cap.ty" -o "$T/conc_task_cap_c" >"$T/conc_task_cap_c.build" 2>&1 ||
+        ! "$TY" --backend=llvm "$T/conc_task_cap.ty" -o "$T/conc_task_cap_ll" >"$T/conc_task_cap_ll.build" 2>&1; then
+    echo "FAIL llvm-backend conc_task_cap: build failed" >&2
+    cat "$T/conc_task_cap_c.build" "$T/conc_task_cap_ll.build" >&2
+    bad=1
+else
+    TYCHO_MAX_TASKS=1 $RUN "$T/conc_task_cap_c" >"$T/conc_task_cap_c.out" 2>"$T/conc_task_cap_c.err"; rc_c=$?
+    TYCHO_MAX_TASKS=1 $RUN "$T/conc_task_cap_ll" >"$T/conc_task_cap_ll.out" 2>"$T/conc_task_cap_ll.err"; rc_ll=$?
+    if [ "$rc_c" = 124 ] || [ "$rc_ll" = 124 ] || [ "$rc_c" != "$rc_ll" ] ||
+            ! cmp -s "$T/conc_task_cap_c.out" "$T/conc_task_cap_ll.out" ||
+            ! cmp -s "$T/conc_task_cap_c.err" "$T/conc_task_cap_ll.err" ||
+            ! grep -q "too many concurrent tasks (max 1)" "$T/conc_task_cap_ll.err"; then
+        echo "FAIL llvm-backend conc_task_cap: C vs LLVM mismatch" >&2
+        diff -u "$T/conc_task_cap_c.err" "$T/conc_task_cap_ll.err" | head -20 >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+# Concurrency IR contracts: the runtime ABI calls, per-site spawn thunks, and
+# the select/parallel helpers must appear in the emitted IR.
+if ! "$TY" --emit-llvm "$T/conc_chan.ty" >"$T/conc_chan.ll" 2>"$T/conc_chan.ll.err" ||
+        ! "$TY" --emit-llvm "$T/conc_spawn.ty" >"$T/conc_spawn.ll" 2>"$T/conc_spawn.ll.err" ||
+        ! "$TY" --emit-llvm "$T/conc_select.ty" >"$T/conc_select.ll" 2>"$T/conc_select.ll.err" ||
+        ! "$TY" --emit-llvm "$T/conc_parfor.ty" >"$T/conc_parfor.ll" 2>"$T/conc_parfor.ll.err"; then
+    echo "FAIL llvm-backend: concurrency --emit-llvm failed" >&2
+    cat "$T/conc_chan.ll.err" "$T/conc_spawn.ll.err" "$T/conc_select.ll.err" "$T/conc_parfor.ll.err" >&2
+    bad=1
+else
+    ok=1
+    for pat in 'declare ptr @ty_ll_chan_new(i64, i64)' 'call ptr @ty_ll_chan_new' \
+            'call void @ty_ll_chan_send' 'call i32 @ty_ll_chan_recv' \
+            'call void @ty_ll_chan_close' 'call void @ty_ll_chan_free'; do
+        if ! grep -qF "$pat" "$T/conc_chan.ll"; then
+            echo "FAIL llvm-backend: channel IR lacks: $pat" >&2
+            bad=1
+            ok=0
+        fi
+    done
+    for pat in 'declare ptr @ty_ll_task_new()' 'call ptr @ty_ll_task_new' \
+            'call ptr @ty_ll_task_arg' 'call void @ty_ll_task_start' \
+            'call void @ty_ll_task_join' 'call void @ty_ll_task_finish' \
+            'call void @ty_ll_task_release' 'define internal ptr @ty_spawn_'; do
+        if ! grep -qF "$pat" "$T/conc_spawn.ll"; then
+            echo "FAIL llvm-backend: spawn/wait IR lacks: $pat" >&2
+            bad=1
+            ok=0
+        fi
+    done
+    for pat in 'call i32 @ty_ll_chan_try_recv' 'call void @ty_ll_select_pause'; do
+        if ! grep -qF "$pat" "$T/conc_select.ll"; then
+            echo "FAIL llvm-backend: select IR lacks: $pat" >&2
+            bad=1
+            ok=0
+        fi
+    done
+    for pat in 'call void @ty_ll_par_width_check' 'call i64 @ty_ll_ncpu()'; do
+        if ! grep -qF "$pat" "$T/conc_parfor.ll"; then
+            echo "FAIL llvm-backend: parallel-for IR lacks: $pat" >&2
+            bad=1
+            ok=0
+        fi
+    done
+    if [ "$ok" = 1 ]; then
+        pass=$((pass + 1))
+    fi
+fi
 
 # FFI: extern calls link the same shim through both backends; the LLVM IR
 # declaration/coercion must match the C ABI (scalars, bool, string, flat POD
@@ -2502,27 +2964,30 @@ else
     pass=$((pass + 1))
 fi
 
-mk unsupported_chan <<'TY'
+mk unsupported_chan_elem <<'TY'
+struct K:
+    a: int
+
 fn main():
-    ch := channel(int, 2)
-    send(ch, 7)
+    ch := channel([K: string], 1)
+    send(ch, [K(1): "x"])
     match recv(ch):
-        Some(v): println(str(v))
+        Some(m): println(m.get(K(1), "?"))
         None: println("none")
 TY
-if "$TY" --emit-llvm "$T/unsupported_chan.ty" >"$T/uch.out" 2>"$T/uch.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a channel program" >&2
+if "$TY" --emit-llvm "$T/unsupported_chan_elem.ty" >"$T/uch.out" 2>"$T/uch.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted a channel with an unsupported element type" >&2
     bad=1
 elif ! grep -q "not in the LLVM backend subset" "$T/uch.err"; then
-    echo "FAIL llvm-backend: channel refusal diagnostic missing" >&2
+    echo "FAIL llvm-backend: channel element refusal diagnostic missing" >&2
     cat "$T/uch.err" >&2
     bad=1
 else
     pass=$((pass + 1))
 fi
-if ! "$TY" "$T/unsupported_chan.ty" -o "$T/uch_c" >"$T/uch_c.build" 2>&1 ||
-        [ "$("$T/uch_c")" != "7" ]; then
-    echo "FAIL llvm-backend: C fallback for channel did not run" >&2
+if ! "$TY" "$T/unsupported_chan_elem.ty" -o "$T/uch_c" >"$T/uch_c.build" 2>&1 ||
+        [ "$("$T/uch_c")" != "x" ]; then
+    echo "FAIL llvm-backend: C fallback for channel of composite-key map did not run" >&2
     bad=1
 else
     pass=$((pass + 1))

@@ -70,6 +70,11 @@ struct G:
     rngidx: [string: int]
     tgtcpu: string
     tgtfeat: string
+    hs: [int]
+    hsk: [string]
+    bmarks: [int]
+    lmarks: [int]
+    spawnn: int
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -86,7 +91,8 @@ fn _newg(m: tir.Module) -> G:
         []string, []string: int,
         []string: int, []string, []string, []string, []string: int, []string: int,
         []string: int, []string: int, []string: int, "", false,
-        []int, []string: int, []string: int, []string: int, 0, []string: int, "", "")
+        []int, []string: int, []string: int, []string: int, 0, []string: int, "", "",
+        []int, []string, []int, []int, 0)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -364,6 +370,8 @@ fn _ty_ll(g: inout G, t0: string) -> string:
     if t == "string" or t == "bytes" or t == "ptr":
         return "ptr"
     h := _head(t)
+    if h == "chan" or h == "task":
+        return "ptr"
     if h == "arr" or h == "fix" or h == "bnd":
         return "%tycho_arr"
     if h == "vec":
@@ -1023,6 +1031,24 @@ fn _runtime_decls() -> string:
         "declare i64 @ty_ll_map_find_i(ptr, i64)\n" +
         "declare ptr @ty_ll_map_slot_i(ptr, i64, i64, i64, ptr)\n" +
         "declare void @ty_ll_map_del_i(ptr, i64, i64, i64)\n" +
+        "declare ptr @ty_ll_chan_new(i64, i64)\n" +
+        "declare void @ty_ll_chan_free(ptr)\n" +
+        "declare void @ty_ll_chan_close(ptr, ptr, i64)\n" +
+        "declare void @ty_ll_chan_send(ptr, ptr, i64)\n" +
+        "declare i32 @ty_ll_chan_recv(ptr, ptr, i64)\n" +
+        "declare i32 @ty_ll_chan_try_recv(ptr, ptr, i64)\n" +
+        "declare void @ty_ll_select_pause(ptr)\n" +
+        "declare ptr @ty_ll_task_new()\n" +
+        "declare ptr @ty_ll_task_arg(ptr, i64)\n" +
+        "declare void @ty_ll_task_start(ptr, ptr, ptr)\n" +
+        "declare void @ty_ll_task_join(ptr)\n" +
+        "declare ptr @ty_ll_task_ret(ptr)\n" +
+        "declare ptr @ty_ll_task_set_ret(ptr, i64)\n" +
+        "declare void @ty_ll_task_release(ptr)\n" +
+        "declare void @ty_ll_task_free(ptr)\n" +
+        "declare void @ty_ll_task_finish(ptr)\n" +
+        "declare i64 @ty_ll_ncpu()\n" +
+        "declare void @ty_ll_par_width_check(i64)\n" +
         "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n"
 
 fn _new_string_global(g: inout G, s: string) -> string:
@@ -1652,6 +1678,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.cont = []string
     g.addrs = []string
     g.addral = []int
+    g.hs = []int
+    g.hsk = []string
+    g.bmarks = []int
+    g.lmarks = []int
     first_arg := 0
     if f.ncaps >= 0:
         first_arg = f.ncaps
@@ -3239,6 +3269,326 @@ fn _call(g: inout G, n: tir.Node) -> string:
     _line(&g, t + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
     return t
 
+fn _handle_kind(g: inout G, t0: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    h := _head(t)
+    if h == "chan" or h == "task":
+        return h
+    return ""
+
+fn _chan_elt(g: inout G, t0: string) -> string:
+    a := _targs(_base_ty(&g, t0, 0))
+    if len(a) >= 1:
+        return a[0]
+    return ""
+
+fn _task_ret(g: inout G, t0: string) -> string:
+    a := _targs(_base_ty(&g, t0, 0))
+    if len(a) >= 1:
+        return a[0]
+    return "void"
+
+fn _handle_cleanup(g: inout G, from: int):
+    j := len(g.hs) - 1
+    for j >= from:
+        slot := g.hs[j]
+        kind := g.hsk[j]
+        addr := _local_addr(&g, slot)
+        v := _newtmp(&g)
+        _line(&g, v + " = load ptr, ptr " + addr + ", align 8")
+        if kind == "chan":
+            _line(&g, "call void @ty_ll_chan_free(ptr " + v + ")")
+        else:
+            _line(&g, "call void @ty_ll_task_finish(ptr " + v + ")")
+        j -= 1
+
+fn _mk_opt(g: inout G, ot: string, tag: int, val: string) -> string:
+    boff := _enum_base_off(&g, ot)
+    csz := boff + _enum_maxpay(&g, ot)
+    al := _enum_pay_align(&g, ot)
+    if al < 4:
+        al = 4
+    csz = _up(csz, al)
+    cell := _newtmp(&g)
+    _line(&g, cell + " = call ptr @ty_ll_alloc(i64 " + str(csz) + ")")
+    _line(&g, "store i32 " + str(tag) + ", ptr " + cell + ", align 4")
+    if tag == 1 and len(val) > 0:
+        pays := _enum_pays(&g, ot, 1)
+        if len(pays) > 0:
+            _sz, offs := _payload_layout(&g, pays)
+            p := _newtmp(&g)
+            _line(&g, p + " = getelementptr inbounds i8, ptr " + cell + ", i64 " +
+                str(boff + offs[0]))
+            _line(&g, "store " + _lty(&g, pays[0]) + " " + val + ", ptr " + p + ", align 1")
+    return cell
+
+fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int]):
+    f := g.m.funcs[fi]
+    stmp := g.tmp
+    slbl := g.lbl
+    scode := g.code
+    scur := g.cur
+    sterm := g.term
+    spre := g.pre
+    sret := g.ret
+    sbrk := g.brk
+    scont := g.cont
+    sdbg := g.dbgscope
+    sline := g.line
+    g.tmp = 0
+    g.lbl = 0
+    g.code = "entry:\n"
+    g.cur = "entry"
+    g.term = false
+    g.pre = ""
+    g.ret = "void"
+    g.brk = []string
+    g.cont = []string
+    g.dbgscope = 0
+    t := _newtmp(&g)
+    _line(&g, t + " = load ptr, ptr %arg0, align 8")
+    args := ""
+    for i := 0; i < len(offs); i += 1:
+        l := f.locals[i]
+        p := _newtmp(&g)
+        _line(&g, p + " = getelementptr inbounds i8, ptr %arg0, i64 " + str(offs[i]))
+        lt := _lty(&g, l.ty)
+        v := _newtmp(&g)
+        _line(&g, v + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, l.ty))
+        if len(args) > 0:
+            args = args + ", "
+        args = args + lt + " " + v
+    if f.ret == "void":
+        _line(&g, "call void @fn_" + str(fi) + "(" + args + ")")
+    else:
+        rt := _lty(&g, f.ret)
+        r := _newtmp(&g)
+        _line(&g, r + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
+        rp := _newtmp(&g)
+        _line(&g, rp + " = call ptr @ty_ll_task_set_ret(ptr " + t + ", i64 " +
+            str(_sizeof(&g, f.ret)) + ")")
+        _line(&g, "store " + rt + " " + r + ", ptr " + rp + ", align 1")
+    _term(&g, "ret ptr null")
+    body := _fncode(&g)
+    th := "define internal ptr @ty_spawn_" + spid + "(ptr %arg0) {\n" + body + "}\n"
+    g.defs = g.defs + "\n" + th
+    g.tmp = stmp
+    g.lbl = slbl
+    g.code = scode
+    g.cur = scur
+    g.term = sterm
+    g.pre = spre
+    g.ret = sret
+    g.brk = sbrk
+    g.cont = scont
+    g.dbgscope = sdbg
+    g.line = sline
+
+fn _spawn_expr(g: inout G, n: tir.Node) -> string:
+    if not (n.s in g.fmap):
+        _err(&g, "llvm: spawn of unknown function '" + n.s + "' (" +
+            g.file + ":" + str(n.line) + ")")
+        return "null"
+    fi := g.fmap[n.s]
+    f := g.m.funcs[fi]
+    if f.ncaps >= 0:
+        _err(&g, "llvm: spawn of closure '" + n.s + "' is not in the LLVM backend subset (" +
+            g.file + ":" + str(n.line) + ")")
+        return "null"
+    if len(n.kids) != f.nparams:
+        _err(&g, "llvm: spawn of '" + n.s + "' passes " + str(len(n.kids)) +
+            " arguments, expected " + str(f.nparams) + " (" +
+            g.file + ":" + str(n.line) + ")")
+        return "null"
+    offs := []int
+    cur := 8
+    for i := 0; i < len(n.kids); i += 1:
+        l := f.locals[i]
+        if l.by_ref:
+            _err(&g, "llvm: spawn of '" + n.s + "' with an inout parameter is not in the " +
+                "LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
+            return "null"
+        al := _tyalign(&g, l.ty)
+        o := _up(cur, al)
+        push(offs, o)
+        cur = o + _sizeof(&g, l.ty)
+    tk := _newtmp(&g)
+    _line(&g, tk + " = call ptr @ty_ll_task_new()")
+    ap := _newtmp(&g)
+    _line(&g, ap + " = call ptr @ty_ll_task_arg(ptr " + tk + ", i64 " + str(cur) + ")")
+    _line(&g, "store ptr " + tk + ", ptr " + ap + ", align 8")
+    for i := 0; i < len(offs); i += 1:
+        l := f.locals[i]
+        v := _expr(&g, n.kids[i])
+        cv := _clone_val(&g, l.ty, v)
+        p := _newtmp(&g)
+        _line(&g, p + " = getelementptr inbounds i8, ptr " + ap + ", i64 " + str(offs[i]))
+        _line(&g, "store " + _lty(&g, l.ty) + " " + cv + ", ptr " + p + ", align 1" +
+            _bool_rng(&g, l.ty))
+    spid := str(g.spawnn)
+    g.spawnn += 1
+    _spawn_thunk(&g, spid, fi, offs)
+    _line(&g, "call void @ty_ll_task_start(ptr " + tk + ", ptr @ty_spawn_" + spid +
+        ", ptr " + ap + ")")
+    return tk
+
+fn _select_stmt(g: inout G, n: tir.Node):
+    has_dflt := n.i % 2 == 1
+    has_closed := n.i >= 2
+    extra := 0
+    if has_dflt:
+        extra += 1
+    if has_closed:
+        extra += 1
+    nr := (len(n.kids) - extra) / 3
+    chv := []string
+    ets := []string
+    for i := 0; i < nr; i += 1:
+        ch := _expr(&g, n.kids[3 * i])
+        push(chv, ch)
+        push(ets, n.kids[3 * i + 1].ty)
+    dflt_idx := -1
+    closed_idx := -1
+    ti := 3 * nr
+    if has_dflt:
+        dflt_idx = ti
+        ti += 1
+    if has_closed:
+        closed_idx = ti
+    openp := _newtmp(&g)
+    _alloca(&g, openp + " = alloca i64, align 8")
+    _line(&g, "store i64 0, ptr " + openp + ", align 8")
+    spins := _newtmp(&g)
+    _alloca(&g, spins + " = alloca i64, align 8")
+    _line(&g, "store i64 0, ptr " + spins + ", align 8")
+    lretry := _newlbl(&g)
+    ldone := _newlbl(&g)
+    _term(&g, "br label %" + lretry)
+    _start(&g, lretry)
+    _line(&g, "store i64 0, ptr " + openp + ", align 8")
+    for i := 0; i < nr; i += 1:
+        et := ets[i]
+        lt := _lty(&g, et)
+        dst := _newtmp(&g)
+        _alloca(&g, dst + " = alloca " + lt + ", align 8")
+        st := _newtmp(&g)
+        _line(&g, st + " = call i32 @ty_ll_chan_try_recv(ptr " + chv[i] + ", ptr " +
+            dst + ", i64 " + str(_sizeof(&g, et)) + ")")
+        c0 := _newtmp(&g)
+        _line(&g, c0 + " = icmp eq i32 " + st + ", 0")
+        z := _newtmp(&g)
+        _line(&g, z + " = zext i1 " + c0 + " to i64")
+        cur := _newtmp(&g)
+        _line(&g, cur + " = load i64, ptr " + openp + ", align 8")
+        nw := _newtmp(&g)
+        _line(&g, nw + " = or i64 " + cur + ", " + z)
+        _line(&g, "store i64 " + nw + ", ptr " + openp + ", align 8")
+        c1 := _newtmp(&g)
+        _line(&g, c1 + " = icmp eq i32 " + st + ", 1")
+        lgot := _newlbl(&g)
+        laft := _newlbl(&g)
+        _term(&g, "br i1 " + c1 + ", label %" + lgot + ", label %" + laft)
+        _start(&g, lgot)
+        raw := _newtmp(&g)
+        _line(&g, raw + " = load " + lt + ", ptr " + dst + ", align 1" + _bool_rng(&g, et))
+        cv := _clone_val(&g, et, raw)
+        slot := n.kids[3 * i + 1].i
+        addr := _local_addr(&g, slot)
+        _line(&g, "store " + lt + " " + cv + ", ptr " + addr + ", align " +
+            str(_local_align(&g, slot)) + _bool_rng(&g, et))
+        _stmt(&g, n.kids[3 * i + 2])
+        if not g.term:
+            _term(&g, "br label %" + ldone)
+        _start(&g, laft)
+    if has_dflt:
+        if has_closed:
+            cur := _newtmp(&g)
+            _line(&g, cur + " = load i64, ptr " + openp + ", align 8")
+            ac := _newtmp(&g)
+            _line(&g, ac + " = icmp eq i64 " + cur + ", 0")
+            lcl := _newlbl(&g)
+            ldf := _newlbl(&g)
+            _term(&g, "br i1 " + ac + ", label %" + lcl + ", label %" + ldf)
+            _start(&g, lcl)
+            _stmt(&g, n.kids[closed_idx])
+            if not g.term:
+                _term(&g, "br label %" + ldone)
+            _start(&g, ldf)
+            _stmt(&g, n.kids[dflt_idx])
+            if not g.term:
+                _term(&g, "br label %" + ldone)
+        else:
+            _stmt(&g, n.kids[dflt_idx])
+            if not g.term:
+                _term(&g, "br label %" + ldone)
+    else:
+        cur := _newtmp(&g)
+        _line(&g, cur + " = load i64, ptr " + openp + ", align 8")
+        ac := _newtmp(&g)
+        _line(&g, ac + " = icmp eq i64 " + cur + ", 0")
+        lcl := _newlbl(&g)
+        lwt := _newlbl(&g)
+        _term(&g, "br i1 " + ac + ", label %" + lcl + ", label %" + lwt)
+        _start(&g, lcl)
+        if has_closed:
+            _stmt(&g, n.kids[closed_idx])
+        if not g.term:
+            _term(&g, "br label %" + ldone)
+        _start(&g, lwt)
+        _line(&g, "call void @ty_ll_select_pause(ptr " + spins + ")")
+        _term(&g, "br label %" + lretry)
+    _start(&g, ldone)
+
+fn _parfor_stmt(g: inout G, n: tir.Node):
+    if len(n.kids) < 4:
+        _err(&g, "llvm: malformed parallel-for node (" + g.file + ":" + str(n.line) + ")")
+        return
+    lo := _conv(&g, _expr(&g, n.kids[0]), n.kids[0].ty, "int")
+    hi := _conv(&g, _expr(&g, n.kids[1]), n.kids[1].ty, "int")
+    kp := 2
+    if n.i == 1:
+        wv := _conv(&g, _expr(&g, n.kids[2]), n.kids[2].ty, "int")
+        _line(&g, "call void @ty_ll_par_width_check(i64 " + wv + ")")
+        kp = 3
+    else:
+        ncv := _newtmp(&g)
+        _line(&g, ncv + " = call i64 @ty_ll_ncpu()")
+    ivn := n.kids[kp]
+    body := n.kids[kp + 1]
+    ip := _newtmp(&g)
+    _alloca(&g, ip + " = alloca i64, align 8")
+    _line(&g, "store i64 " + lo + ", ptr " + ip + ", align 8")
+    lcond := _newlbl(&g)
+    lbody := _newlbl(&g)
+    lpost := _newlbl(&g)
+    lexit := _newlbl(&g)
+    _term(&g, "br label %" + lcond)
+    _start(&g, lcond)
+    cur := _newtmp(&g)
+    _line(&g, cur + " = load i64, ptr " + ip + ", align 8")
+    c := _newtmp(&g)
+    _line(&g, c + " = icmp slt i64 " + cur + ", " + hi)
+    _term(&g, "br i1 " + c + ", label %" + lbody + ", label %" + lexit)
+    push(g.brk, lexit)
+    push(g.cont, lpost)
+    _start(&g, lbody)
+    addr := _local_addr(&g, ivn.i)
+    _line(&g, "store i64 " + cur + ", ptr " + addr + ", align " +
+        str(_local_align(&g, ivn.i)) + _bool_rng(&g, ivn.ty))
+    _stmt(&g, body)
+    if not g.term:
+        _term(&g, "br label %" + lpost)
+    _start(&g, lpost)
+    cur2 := _newtmp(&g)
+    _line(&g, cur2 + " = load i64, ptr " + ip + ", align 8")
+    nx := _newtmp(&g)
+    _line(&g, nx + " = add i64 " + cur2 + ", 1")
+    _line(&g, "store i64 " + nx + ", ptr " + ip + ", align 8")
+    _term(&g, "br label %" + lcond)
+    pop(g.brk)
+    pop(g.cont)
+    _start(&g, lexit)
+
 fn _arr_elt(bt: string) -> string:
     h := _head(bt)
     a := _targs(bt)
@@ -4547,6 +4897,139 @@ fn _is_place_op(op: int) -> bool:
 
 fn _builtin(g: inout G, n: tir.Node) -> string:
     nm := n.s
+    if nm == "channel" and len(n.kids) >= 1:
+        et := _chan_elt(&g, n.ty)
+        if len(et) == 0:
+            _err(&g, "llvm: channel type '" + n.ty + "' is not in the LLVM backend subset (" +
+                g.file + ":" + str(n.line) + ")")
+            return "null"
+        cp := _conv(&g, _expr(&g, n.kids[0]), n.kids[0].ty, "int")
+        t := _newtmp(&g)
+        _line(&g, t + " = call ptr @ty_ll_chan_new(i64 " + cp + ", i64 " +
+            str(_sizeof(&g, et)) + ")")
+        return t
+    if nm == "send" and len(n.kids) == 2:
+        et := _chan_elt(&g, n.kids[0].ty)
+        if len(et) == 0:
+            _err(&g, "llvm: send on non-channel type '" + n.kids[0].ty + "' (" +
+                g.file + ":" + str(n.line) + ")")
+            return ""
+        ch := _expr(&g, n.kids[0])
+        v := _expr(&g, n.kids[1])
+        cv := _clone_val(&g, et, v)
+        slot := _newtmp(&g)
+        lt := _lty(&g, et)
+        _alloca(&g, slot + " = alloca " + lt + ", align 8")
+        _line(&g, "store " + lt + " " + cv + ", ptr " + slot + ", align 8")
+        _line(&g, "call void @ty_ll_chan_send(ptr " + ch + ", ptr " + slot + ", i64 " +
+            str(_sizeof(&g, et)) + ")")
+        return ""
+    if nm == "recv" and len(n.kids) == 1:
+        et := _chan_elt(&g, n.kids[0].ty)
+        if len(et) == 0:
+            _err(&g, "llvm: recv on non-channel type '" + n.kids[0].ty + "' (" +
+                g.file + ":" + str(n.line) + ")")
+            return "null"
+        ch := _expr(&g, n.kids[0])
+        lt := _lty(&g, et)
+        tmp := _newtmp(&g)
+        _alloca(&g, tmp + " = alloca " + lt + ", align 8")
+        res := _newtmp(&g)
+        _alloca(&g, res + " = alloca ptr, align 8")
+        _line(&g, "store ptr null, ptr " + res + ", align 8")
+        got := _newtmp(&g)
+        _line(&g, got + " = call i32 @ty_ll_chan_recv(ptr " + ch + ", ptr " + tmp +
+            ", i64 " + str(_sizeof(&g, et)) + ")")
+        c := _newtmp(&g)
+        _line(&g, c + " = icmp ne i32 " + got + ", 0")
+        lsome := _newlbl(&g)
+        lnone := _newlbl(&g)
+        ldone := _newlbl(&g)
+        _term(&g, "br i1 " + c + ", label %" + lsome + ", label %" + lnone)
+        _start(&g, lsome)
+        raw := _newtmp(&g)
+        _line(&g, raw + " = load " + lt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et))
+        cv := _clone_val(&g, et, raw)
+        cell := _mk_opt(&g, n.ty, 1, cv)
+        _line(&g, "store ptr " + cell + ", ptr " + res + ", align 8")
+        _term(&g, "br label %" + ldone)
+        _start(&g, lnone)
+        nc := _mk_opt(&g, n.ty, 0, "")
+        _line(&g, "store ptr " + nc + ", ptr " + res + ", align 8")
+        _term(&g, "br label %" + ldone)
+        _start(&g, ldone)
+        rv := _newtmp(&g)
+        _line(&g, rv + " = load ptr, ptr " + res + ", align 8")
+        return rv
+    if nm == "try_recv" and len(n.kids) == 1:
+        et := _chan_elt(&g, n.kids[0].ty)
+        if len(et) == 0:
+            _err(&g, "llvm: try_recv on non-channel type '" + n.kids[0].ty + "' (" +
+                g.file + ":" + str(n.line) + ")")
+            return "null"
+        ch := _expr(&g, n.kids[0])
+        lt := _lty(&g, et)
+        tmp := _newtmp(&g)
+        _alloca(&g, tmp + " = alloca " + lt + ", align 8")
+        res := _newtmp(&g)
+        _alloca(&g, res + " = alloca ptr, align 8")
+        _line(&g, "store ptr null, ptr " + res + ", align 8")
+        got := _newtmp(&g)
+        _line(&g, got + " = call i32 @ty_ll_chan_try_recv(ptr " + ch + ", ptr " + tmp +
+            ", i64 " + str(_sizeof(&g, et)) + ")")
+        c := _newtmp(&g)
+        _line(&g, c + " = icmp eq i32 " + got + ", 1")
+        lsome := _newlbl(&g)
+        lnone := _newlbl(&g)
+        ldone := _newlbl(&g)
+        _term(&g, "br i1 " + c + ", label %" + lsome + ", label %" + lnone)
+        _start(&g, lsome)
+        raw := _newtmp(&g)
+        _line(&g, raw + " = load " + lt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et))
+        cv := _clone_val(&g, et, raw)
+        cell := _mk_opt(&g, n.ty, 1, cv)
+        _line(&g, "store ptr " + cell + ", ptr " + res + ", align 8")
+        _term(&g, "br label %" + ldone)
+        _start(&g, lnone)
+        nc := _mk_opt(&g, n.ty, 0, "")
+        _line(&g, "store ptr " + nc + ", ptr " + res + ", align 8")
+        _term(&g, "br label %" + ldone)
+        _start(&g, ldone)
+        rv := _newtmp(&g)
+        _line(&g, rv + " = load ptr, ptr " + res + ", align 8")
+        return rv
+    if nm == "close" and len(n.kids) == 1:
+        if _handle_kind(&g, n.kids[0].ty) != "chan":
+            _err(&g, "llvm: close on type '" + n.kids[0].ty +
+                "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
+            return ""
+        ch := _expr(&g, n.kids[0])
+        fp := _fileptr(&g)
+        _line(&g, "call void @ty_ll_chan_close(ptr " + ch + ", ptr " + fp +
+            ", i64 " + str(n.line) + ")")
+        return ""
+    if nm == "wait" and len(n.kids) == 1:
+        kid := n.kids[0]
+        rt := _task_ret(&g, kid.ty)
+        tv := _expr(&g, kid)
+        _line(&g, "call void @ty_ll_task_join(ptr " + tv + ")")
+        val := ""
+        if rt != "void":
+            rp := _newtmp(&g)
+            _line(&g, rp + " = call ptr @ty_ll_task_ret(ptr " + tv + ")")
+            raw := _newtmp(&g)
+            _line(&g, raw + " = load " + _lty(&g, rt) + ", ptr " + rp + ", align 1" +
+                _bool_rng(&g, rt))
+            val = _clone_val(&g, rt, raw)
+        if kid.op == tir.LOCAL:
+            _line(&g, "call void @ty_ll_task_release(ptr " + tv + ")")
+        else:
+            _line(&g, "call void @ty_ll_task_free(ptr " + tv + ")")
+        return val
+    if nm == "ncpu" and len(n.kids) == 0:
+        t := _newtmp(&g)
+        _line(&g, t + " = call i64 @ty_ll_ncpu()")
+        return t
     if nm == "len" and len(n.kids) == 1:
         kid := n.kids[0]
         bt := _base_ty(&g, kid.ty, 0)
@@ -5553,6 +6036,8 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         return _conv(&g, v, kid.ty, n.ty)
     if op == tir.CALL:
         return _call(&g, n)
+    if op == tir.SPAWN:
+        return _spawn_expr(&g, n)
     if op == tir.FNVAL:
         return _fnval(&g, n)
     if op == tir.CLOSURE:
@@ -5676,8 +6161,15 @@ fn _stmt0(g: inout G, n: tir.Node):
     g.line = n.line
     op := n.op
     if op == tir.BLOCK:
+        push(g.bmarks, len(g.hs))
         for k in n.kids:
             _stmt(&g, k)
+        bm := g.bmarks[len(g.bmarks) - 1]
+        pop(g.bmarks)
+        if not g.term:
+            _handle_cleanup(&g, bm)
+        g.hs = g.hs[0:bm]
+        g.hsk = g.hsk[0:bm]
         return
     if op == tir.EXPR:
         if len(n.kids) > 0:
@@ -5720,6 +6212,13 @@ fn _stmt0(g: inout G, n: tir.Node):
         addr := _local_addr(&g, n.i)
         _line(&g, "store " + lt + " " + v + ", ptr " + addr + ", align " +
             str(_local_align(&g, n.i)) + _tbaa(&g, n.kids[0].ty))
+        hk := _handle_kind(&g, n.kids[0].ty)
+        if hk == "chan" and n.kids[0].op == tir.BUILTIN and n.kids[0].s == "channel":
+            push(g.hs, n.i)
+            push(g.hsk, hk)
+        elif hk == "task" and n.kids[0].op == tir.SPAWN:
+            push(g.hs, n.i)
+            push(g.hsk, hk)
         return
     if op == tir.SET:
         if len(n.kids) < 2:
@@ -5800,6 +6299,7 @@ fn _stmt0(g: inout G, n: tir.Node):
         if len(n.kids) < 3:
             _err(&g, "llvm: loop without condition/body/post (" + g.file + ":" + str(n.line) + ")")
             return
+        push(g.lmarks, len(g.hs))
         cl := _newlbl(&g)
         bl := _newlbl(&g)
         pl := _newlbl(&g)
@@ -5825,6 +6325,7 @@ fn _stmt0(g: inout G, n: tir.Node):
             g.used_loop = true
         g.brk = g.brk[0:len(g.brk) - 1]
         g.cont = g.cont[0:len(g.cont) - 1]
+        pop(g.lmarks)
         _start(&g, xl)
         return
     if op == tir.BREAK:
@@ -5832,6 +6333,8 @@ fn _stmt0(g: inout G, n: tir.Node):
             _err(&g, "llvm: break outside a loop (" + g.file + ":" + str(n.line) + ")")
             return
         tgt := g.brk[len(g.brk) - 1]
+        if len(g.lmarks) > 0:
+            _handle_cleanup(&g, g.lmarks[len(g.lmarks) - 1])
         _term(&g, "br label %" + tgt)
         return
     if op == tir.CONTINUE:
@@ -5839,18 +6342,28 @@ fn _stmt0(g: inout G, n: tir.Node):
             _err(&g, "llvm: continue outside a loop (" + g.file + ":" + str(n.line) + ")")
             return
         tgt := g.cont[len(g.cont) - 1]
+        if len(g.lmarks) > 0:
+            _handle_cleanup(&g, g.lmarks[len(g.lmarks) - 1])
         _term(&g, "br label %" + tgt)
         return
     if op == tir.RETURN:
         if len(n.kids) == 0 or g.ret == "void":
             if len(n.kids) > 0:
                 _expr(&g, n.kids[0])
+            _handle_cleanup(&g, 0)
             _term(&g, "ret void")
             return
         v := _expr(&g, n.kids[0])
         v = _clone_val(&g, g.ret, v)
         lt := _lty(&g, g.ret)
+        _handle_cleanup(&g, 0)
         _term(&g, "ret " + lt + " " + v)
+        return
+    if op == tir.SELECT:
+        _select_stmt(&g, n)
+        return
+    if op == tir.PARFOR:
+        _parfor_stmt(&g, n)
         return
     _err(&g, "llvm: TIR statement '" + tir.op_name(op) + "' is not in the LLVM backend subset (" +
         g.file + ":" + str(n.line) + ")")
@@ -6014,5 +6527,6 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
         dl = ARM64_DARWIN_DATALAYOUT
         tr = ARM64_DARWIN_TRIPLE
     head := "target datalayout = \"" + dl + "\"\ntarget triple = \"" + tr + "\"\n\n"
-    out := head + types + "\n" + _runtime_decls() + xdecls + "\n" + globs + "\n" + defs + "\n" + meta + attrs
+    out := head + types + "\n" + _runtime_decls() + xdecls + "\n" + globs + "\n" +
+        g.defs + defs + "\n" + meta + attrs
     return (out, []string)

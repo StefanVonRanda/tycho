@@ -41,7 +41,8 @@ vector payloads, recursive and generic instances), `Option($T)` / `Result($T,$E)
 integer-like keys (`int`, `char`, `bool`, sized ints and newtypes over them) and
 any supported value type (scalars, strings/bytes, arrays, fixed/bounded arrays,
 structs, tuples, enums/`Option`/`Result`, vectors, SoA, function values, maps),
-and newtypes over those.
+`Channel(T)`/`chan(T)` bounded channels and `Task(R)` handles, and newtypes over
+those.
 Expressions: integer/float/bool/string/char literals, `null`, locals,
 arithmetic, comparison, short-circuit `and`/`or`, unary operators (including
 lane-wise vector `-`), bit ops and shifts, explicit `CONV` (including
@@ -67,11 +68,15 @@ builtins `len`, `str` (scalars, vectors, arrays, fixed arrays and bounded
 arrays), `print`, `println`, `eprint`, `eprintln`, `push`, `pop`, `to_bytes`,
 `to_str`, `to_int`, `to_float`, `to_bool`, `to_f32`, `to_under`,
 `to_u8..to_i64`, `to_ptr`, `chr`, `char_at`, `is_null`, `likely`, `unlikely`, `size_of$`,
-`offset_of$`, `f32_to_bits`, `f64_to_bits`, `bits_to_f32`, `bits_to_f64`.
+`offset_of$`, `f32_to_bits`, `f64_to_bits`, `bits_to_f32`, `bits_to_f64`,
+plus concurrency builtins `channel(T, cap)`, `send(ch, v)`, `recv(ch)`
+(yielding `Option(T)`), `close(ch)`, `ncpu()`, and `wait(t)`.
 Statements: blocks, `let`/assignment, expression statements, `if`/`elif`/`else`,
 `for cond`, three-clause `for`, `for x in` over arrays, fixed/bounded arrays,
 vectors, strings and bytes (all lowered as TIR `LOOP`), `break`, `continue`,
-`return`. Generic function, struct and enum instances whose field/payload types
+`return`, `select` (recv arms, `default:` and `closed:`) and `parallel for`
+over a range, array, string/bytes or channel (see the concurrency rules below).
+Generic function, struct and enum instances whose field/payload types
 are in the subset pass through because the checker monomorphises them.
 
 ## ABI, layout and runtime
@@ -256,6 +261,54 @@ are in the subset pass through because the checker monomorphises them.
   emitted null guard traps through `ty_ll_fn_null_die` with the C message and
   exit 1, checked by the `map_null_fn` differential case and the runtime trap
   helper test.
+- Concurrency uses the same runtime model as the C backend, without arenas.
+  A `chan(T)`/`task(R)` local is an 8-byte `ptr` handle; its element/result type
+  is registered for deep-clone helpers exactly when the type owns mutable
+  storage. Channels are bounded Vyukov-style MPMC rings (minimum 2 cells, power
+  of two capacity) in `runtime/tycho_llvm_rt.c` with per-cell value buffers;
+  `channel(T, cap)` traps `tycho: channel capacity must be >= 1` for `cap < 1`
+  and `tycho: channel capacity too large` on overflow, `send` on a closed
+  channel traps `tycho: send on a closed channel`, `close` twice traps
+  `tycho: channel already closed` with the C close call site (`at file:line`),
+  `recv` drains buffered values after close and then returns `None`, and
+  `try_recv` is used internally by `select`. `send` deep-clones its payload
+  into a temporary before the runtime copies element bytes into the cell;
+  `recv` and `select` copy bytes out and deep-clone into the destination
+  (arrays/maps/structs/tuples/enums get fresh storage), so mutation on either
+  side is isolated like C's arena copies. Strings/bytes are immutable pointers
+  in this runtime and are shared rather than copied. Channel handles bound to
+  an internal alias (the hidden `$c` of a `for x in ch` or `parallel for x in
+  ch` lowering) are not finalized a second time; only the creating `LET` owns
+  the channel.
+- `spawn f(args)` allocates an `HTask` and a task-owned argument block (the
+  first word is the task pointer, remaining fields laid out at natural size
+  offsets), evaluates arguments left to right and deep-clones any owning value
+  into the snapshot before starting the thread. Each spawn site gets one
+  `define internal ptr @ty_spawn_<n>(ptr %arg0)` thunk that reads the block,
+  calls `@fn_<callee>` and stores the result into a task-owned result block
+  (`_sizeof(result)` bytes); `wait(t)` joins the thread, deep-clones the result
+  out, then releases the task's argument/result blocks. A named task keeps its
+  handle until its scope's finalizer (`ty_ll_task_finish`, emitting the C
+  implicit join on normal block exit, `return`, `break` and `continue`), while
+  `wait(spawn f(...))` frees the anonymous handle directly; a second `wait` on
+  the same handle traps `tycho: task already waited`. Concurrently-live tasks
+  are capped at `TYCHO_MAX_TASKS` (default 1024) with the C message
+  `tycho: too many concurrent tasks (max N); raise TYCHO_MAX_TASKS to override`.
+  `select` evaluates each channel arm once, tries arms left to right via
+  `ty_ll_chan_try_recv`, takes the first status-1 arm, records any status-0
+  (open-but-empty) arm, and repeats with the C `ty_ll_select_pause` ladder
+  until a value arrives or all arms are closed/drained; `default:` and
+  `closed:` follow the C emitter's precedence (with both present, closed wins
+  when every arm is closed and drained). `parallel for` is supported; the
+  prototype backend runs its TIR body in a deterministic single-worker order
+  (the per-worker reduction semantics coincide for integer `+`/`*` accumulators
+  and the documented order-independent channel/array forms, and `ncpu()`/
+  declared-width range checking are preserved), while `parallel for x in ch`
+  lowers in TIR to a sequential drain loop over `recv`. Runtime channel/task
+  storage is malloc'ed and per-thread string/array/map bump storage is
+  `__thread`, so spawned tasks allocate safely in parallel without locking;
+  all such memory is still never freed, matching the prototype's no-free
+  policy.
 - `inout` parameters cross as `ptr`. Trapping helpers take the source file and
   line so array/string bounds, bounded `push` capacity, division/modulo by zero,
   empty `pop`, negative shifts, `chr` range and float-to-int range diagnostics
@@ -405,7 +458,7 @@ elisions, just larger.
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (62 differential cases: basics, control flow,
+exit status byte-for-byte (76 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -441,12 +494,26 @@ independence and owning-array values), plus `enum_payload_place` (inline-enum
 `match` payload reads through a struct field, array element and tuple element;
 payload bind mutation isolated from the original; non-exhaustive wildcard
 arms) and `string_bytes_nul` (concat chains, aliasing reads, slices of
-temporaries, embedded NUL, UTF-8 bytes, bytes round-trip, comparison edges)).
-It then checks
+temporaries, embedded NUL, UTF-8 bytes, bytes round-trip, comparison edges),
+plus twelve concurrency cases: `conc_chan` (bounded FIFO, close/drain/None,
+string and array payload deep copies), `conc_stream` (spawned producer/consumer
+over a cap-3 string channel and a cap-1 int channel), `conc_spawn` (spawn/wait
+results and argument snapshots, anonymous wait, heap Box result copy, out-of-
+order waits, implicit join at an if-block exit), `conc_select` (multi-arm
+select, default/closed precedence, recv-only closed fallthrough, spawned
+producer retry loop, payload bind), `conc_parfor` (range/array/string/array
+capture/closure reductions, declared and computed widths, nested parallel),
+`conc_parfor_chan` (spawned producer draining a channel form with two
+reductions), and six trap cases (`conc_chan_zero`,
+`conc_chan_send_closed`, `conc_chan_close_twice`, `conc_double_wait`,
+`conc_parfor_bad_width`, `conc_parfor_bad_width65`). It then checks
 fail-closed diagnostics and the
 C fallback for composite-key maps, enum-`str()` over an unsupported map
-payload, SoA over a struct with an unsupported map field, a channel program, a
-callback extern, a handle extern and a recursive-aggregate closure capture,
+payload, SoA over a struct with an unsupported map field, a channel with an
+unsupported composite-key map element, a callback extern, a handle extern and
+a recursive-aggregate closure capture, plus a `TYCHO_MAX_TASKS=1` deferred-join
+trapping case and concurrency IR contract checks (`ty_ll_chan_*`, `ty_ll_task_*`,
+`@ty_spawn_` thunks, select pause and width check/NCPU calls),
 `--emit-llvm`/`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion,
 `--backend=llvm -g` plus C/LLVM/LLVM-`-g`/C-`-g` output parity, emitted IR
 metadata (`!llvm.loop`, `!range`, `noalias nonnull` attributes, `!tbaa`,
@@ -526,8 +593,8 @@ temporary string and allocated each intermediate in a concat chain — now all
 prototype allocations bump through zero-page blocks (mmap + `MADV_HUGEPAGE`
 on Linux) and chains up to six operands call one `ty_ll_str_concat3..6`.
 No workload-specific shortcuts: the changes apply to the general constructs
-(copy semantics, maps, string ops); all 62 differential cases including the
-new map/string/enum edge cases stay byte-identical. This is still a
+(copy semantics, maps, string ops); all 76 differential cases including the
+map/string/enum and concurrency edge cases stay byte-identical. This is still a
 preliminary sanity table, not a claim of LLVM superiority or parity on the
 whole language; memory is not measured and LLVM prototype memory use is still
 larger on allocation-heavy rows (the bump allocator never frees, like the
@@ -540,9 +607,19 @@ handles and direct `Option(string)` extern returns without `err=null` — a
 callback trampoline or handle-ownership lowering boundary would be a separate
 phase), maps beyond the string/int
 key subset (fieldless-enum and composite keys, map `reserve`),
-channels/tasks/parallel, closure captures of recursive
+closure captures of recursive
 aggregate types, and generic breadth beyond the exercised instances remain
-outside the subset. Also open: arena/ownership parity (move-on-last-use,
+outside the subset. Concurrency supports bounded channels, spawn/wait,
+`select` and a deterministic single-worker `parallel for` (the concurrency
+differential cases match C byte-for-byte); still open are a true
+multi-worker parallel-for scheduler in LLVM IR (per-worker capture copies and
+chunk reduction outlines, which the single-worker schedule deliberately avoids;
+float or non-associative reductions can therefore round differently than C's
+multi-chunk schedule), the channel-form `parallel(n) for x in ch` width range
+check (TIR lowers that form's width as a plain expression before the sequential
+drain loop), and finer select fairness/blocking (the C retry ladder is
+mirrored).
+Also open: arena/ownership parity (move-on-last-use,
 recycling and string/env ownership rather than the bump, never-freed
 allocator), source loop attributes (`unroll(N)`/`unroll(never)` are not carried
 by TIR), aggregate

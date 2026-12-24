@@ -21,6 +21,11 @@
 #include <string.h>
 #include <math.h>
 #include <locale.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <sched.h>
+#include <time.h>
+#include <unistd.h>
 #if defined(__linux__)
 #include <sys/mman.h>
 #endif
@@ -38,8 +43,8 @@ static void ty_ll_oom(void) {
 
 /* Prototype storage is never freed, so allocations bump through large
  * zero-filled blocks instead of going to malloc one value at a time. */
-static char *ty_bump_cur;
-static char *ty_bump_end;
+static __thread char *ty_bump_cur;
+static __thread char *ty_bump_end;
 
 static void *ty_bump(size_t n) {
     size_t a = (n + 15u) & ~(size_t)15u;
@@ -800,4 +805,371 @@ void ty_ll_soa_pop_empty(void) {
 void ty_ll_fn_null_die(void) {
     fprintf(stderr, "tycho: call of a null function value\n");
     exit(1);
+}
+
+/* ---- bounded channels, tasks, select and parallel-for helpers ----------
+ * The same bounded queue and task lifecycle as runtime/tycho_rt.c, without
+ * arenas: payload cells, arguments and results are malloc blocks owned by the
+ * queue slot or the task and released with them. Deep copies in and out are
+ * the generated clone helpers' work; these functions only move element bytes
+ * and synchronize. */
+
+static void ty_ll_conc_die(const char *msg) {
+    fprintf(stderr, "%s\n", msg);
+    exit(1);
+}
+
+typedef struct __attribute__((aligned(64))) {
+    _Atomic long long seq;
+    long long pos;
+    void *val;
+} LLChanCell;
+
+typedef struct {
+    LLChanCell *cells;
+    long long cap;
+    char _pad0[64];
+    _Atomic long long enq;
+    char _pad1[64];
+    _Atomic long long deq;
+    char _pad2[64];
+    _Atomic int closed;
+    _Atomic int waiters;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    long long esize;
+} LLChan;
+
+static void *ty_ll_aligned_alloc64(size_t n) {
+#ifdef _WIN32
+    unsigned char *p = malloc(n + 63 + 8);
+    if (!p) return NULL;
+    uintptr_t a = ((uintptr_t)p + 8 + 63) & ~(uintptr_t)63;
+    ((uintptr_t *)a)[-1] = (uintptr_t)p;
+    return (void *)a;
+#else
+    return aligned_alloc(64, n);
+#endif
+}
+
+static void ty_ll_aligned_free64(void *aligned) {
+#ifdef _WIN32
+    free((void *)((uintptr_t *)aligned)[-1]);
+#else
+    free(aligned);
+#endif
+}
+
+static void ty_ll_chan_park(LLChan *ch) {
+    pthread_mutex_lock(&ch->mu);
+    atomic_fetch_add_explicit(&ch->waiters, 1, memory_order_relaxed);
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_nsec += 1000000;
+    if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+    pthread_cond_timedwait(&ch->cv, &ch->mu, &ts);
+    atomic_fetch_sub_explicit(&ch->waiters, 1, memory_order_relaxed);
+    pthread_mutex_unlock(&ch->mu);
+}
+
+static void ty_ll_chan_wake(LLChan *ch) {
+    if (atomic_load_explicit(&ch->waiters, memory_order_relaxed) > 0) {
+        pthread_mutex_lock(&ch->mu);
+        pthread_cond_signal(&ch->cv);
+        pthread_mutex_unlock(&ch->mu);
+    }
+}
+
+void *ty_ll_chan_new(long long cap, long long esize) {
+    if (cap < 1) ty_ll_conc_die("tycho: channel capacity must be >= 1");
+    const size_t max_cells = (size_t)-1 / sizeof(LLChanCell);
+    if ((uint64_t)cap > max_cells) ty_ll_conc_die("tycho: channel capacity too large");
+    long long c2 = 2;
+    while (c2 < cap) {
+        if (c2 > INT64_MAX / 2 || (uint64_t)c2 > max_cells / 2)
+            ty_ll_conc_die("tycho: channel capacity too large");
+        c2 *= 2;
+    }
+    if (esize < 1) esize = 1;
+    LLChan *ch = (LLChan *)malloc(sizeof(LLChan));
+    if (!ch) ty_ll_oom();
+    ch->cells = (LLChanCell *)ty_ll_aligned_alloc64((size_t)c2 * sizeof(LLChanCell));
+    if (!ch->cells) ty_ll_oom();
+    memset(ch->cells, 0, (size_t)c2 * sizeof(LLChanCell));
+    for (long long i = 0; i < c2; i++) {
+        atomic_store_explicit(&ch->cells[i].seq, i, memory_order_relaxed);
+        ch->cells[i].pos = 0;
+        ch->cells[i].val = malloc((size_t)esize);
+        if (!ch->cells[i].val) ty_ll_oom();
+    }
+    ch->cap = c2;
+    ch->esize = esize;
+    atomic_store_explicit(&ch->enq, 0, memory_order_relaxed);
+    atomic_store_explicit(&ch->deq, 0, memory_order_relaxed);
+    atomic_store_explicit(&ch->closed, 0, memory_order_relaxed);
+    atomic_store_explicit(&ch->waiters, 0, memory_order_relaxed);
+    pthread_mutex_init(&ch->mu, NULL);
+    pthread_cond_init(&ch->cv, NULL);
+    return ch;
+}
+
+static LLChanCell *ty_ll_chan_send_cell(LLChan *ch) {
+    long long pos = atomic_load_explicit(&ch->enq, memory_order_relaxed);
+    int spins = 0;
+    for (;;) {
+        LLChanCell *c = &ch->cells[pos & (ch->cap - 1)];
+        long long d = atomic_load_explicit(&c->seq, memory_order_acquire) - pos;
+        if (d == 0) {
+            if (atomic_compare_exchange_weak_explicit(&ch->enq, &pos, pos + 1,
+                                                      memory_order_relaxed, memory_order_relaxed)) {
+                if (atomic_load_explicit(&ch->closed, memory_order_acquire))
+                    ty_ll_conc_die("tycho: send on a closed channel");
+                c->pos = pos;
+                return c;
+            }
+        } else if (d < 0) {
+            if (atomic_load_explicit(&ch->closed, memory_order_acquire))
+                ty_ll_conc_die("tycho: send on a closed channel");
+            if (++spins < 256) { }
+            else if (spins < 512) sched_yield();
+            else { ty_ll_chan_park(ch); spins = 0; }
+            pos = atomic_load_explicit(&ch->enq, memory_order_relaxed);
+        } else {
+            pos = atomic_load_explicit(&ch->enq, memory_order_relaxed);
+        }
+    }
+}
+
+void ty_ll_chan_send(void *p, const void *src, long long size) {
+    LLChan *ch = (LLChan *)p;
+    LLChanCell *c = ty_ll_chan_send_cell(ch);
+    if (size < 1) size = 1;
+    memcpy(c->val, src, (size_t)size);
+    atomic_store_explicit(&c->seq, c->pos + 1, memory_order_release);
+    ty_ll_chan_wake(ch);
+}
+
+static LLChanCell *ty_ll_chan_recv_cell(LLChan *ch) {
+    long long pos = atomic_load_explicit(&ch->deq, memory_order_relaxed);
+    int spins = 0;
+    for (;;) {
+        LLChanCell *c = &ch->cells[pos & (ch->cap - 1)];
+        long long d = atomic_load_explicit(&c->seq, memory_order_acquire) - (pos + 1);
+        if (d == 0) {
+            if (atomic_compare_exchange_weak_explicit(&ch->deq, &pos, pos + 1,
+                                                      memory_order_relaxed, memory_order_relaxed)) {
+                c->pos = pos;
+                return c;
+            }
+        } else if (d < 0) {
+            if (atomic_load_explicit(&ch->closed, memory_order_acquire)
+                && atomic_load_explicit(&ch->enq, memory_order_acquire) == pos)
+                return NULL;
+            if (++spins < 256) { }
+            else if (spins < 512) sched_yield();
+            else { ty_ll_chan_park(ch); spins = 0; }
+            pos = atomic_load_explicit(&ch->deq, memory_order_relaxed);
+        } else {
+            pos = atomic_load_explicit(&ch->deq, memory_order_relaxed);
+        }
+    }
+}
+
+static void ty_ll_chan_recv_commit(LLChan *ch, LLChanCell *c) {
+    atomic_store_explicit(&c->seq, c->pos + ch->cap, memory_order_release);
+    ty_ll_chan_wake(ch);
+}
+
+int ty_ll_chan_recv(void *p, void *dst, long long size) {
+    LLChan *ch = (LLChan *)p;
+    LLChanCell *c = ty_ll_chan_recv_cell(ch);
+    if (!c) return 0;
+    if (size < 1) size = 1;
+    memcpy(dst, c->val, (size_t)size);
+    ty_ll_chan_recv_commit(ch, c);
+    return 1;
+}
+
+int ty_ll_chan_try_recv(void *p, void *dst, long long size) {
+    LLChan *ch = (LLChan *)p;
+    long long pos = atomic_load_explicit(&ch->deq, memory_order_relaxed);
+    LLChanCell *c = NULL;
+    for (;;) {
+        LLChanCell *cp = &ch->cells[pos & (ch->cap - 1)];
+        long long d = atomic_load_explicit(&cp->seq, memory_order_acquire) - (pos + 1);
+        if (d == 0) {
+            if (atomic_compare_exchange_weak_explicit(&ch->deq, &pos, pos + 1,
+                                                      memory_order_relaxed, memory_order_relaxed)) {
+                cp->pos = pos;
+                c = cp;
+                break;
+            }
+        } else if (d < 0) {
+            if (atomic_load_explicit(&ch->closed, memory_order_acquire)
+                && atomic_load_explicit(&ch->enq, memory_order_acquire) == pos)
+                return 2;
+            return 0;
+        } else {
+            pos = atomic_load_explicit(&ch->deq, memory_order_relaxed);
+        }
+    }
+    if (size < 1) size = 1;
+    memcpy(dst, c->val, (size_t)size);
+    ty_ll_chan_recv_commit(ch, c);
+    return 1;
+}
+
+void ty_ll_select_pause(void *sp) {
+    long long *spins = (long long *)sp;
+    (*spins)++;
+    if (*spins < 64) return;
+    if (*spins < 256) { sched_yield(); return; }
+    struct timespec ts = { 0, 50000 };
+    nanosleep(&ts, NULL);
+}
+
+void ty_ll_chan_close(void *p, const char *sf, long long sl) {
+    LLChan *ch = (LLChan *)p;
+    pthread_mutex_lock(&ch->mu);
+    if (atomic_load_explicit(&ch->closed, memory_order_relaxed)) {
+        pthread_mutex_unlock(&ch->mu);
+        fprintf(stderr, "tycho: channel already closed\n");
+        if (sf) fprintf(stderr, "  at %s:%lld\n", sf, sl);
+        exit(1);
+    }
+    atomic_store_explicit(&ch->closed, 1, memory_order_release);
+    pthread_cond_broadcast(&ch->cv);
+    pthread_mutex_unlock(&ch->mu);
+}
+
+void ty_ll_chan_free(void *p) {
+    if (!p) return;
+    LLChan *ch = (LLChan *)p;
+    for (long long i = 0; i < ch->cap; i++) free(ch->cells[i].val);
+    ty_ll_aligned_free64(ch->cells);
+    pthread_mutex_destroy(&ch->mu);
+    pthread_cond_destroy(&ch->cv);
+    free(ch);
+}
+
+long long ty_ll_ncpu(void) {
+    const char *e = getenv("TYCHO_THREADS");
+    if (e && *e) { long v = atol(e); if (v >= 1) return (long long)v; }
+#ifdef _WIN32
+    return 1;
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (long long)n : 1;
+#endif
+}
+
+void ty_ll_par_width_check(long long pk) {
+    if (pk < 1 || pk > 64) {
+        fprintf(stderr, "parallel width out of range 1..64\n");
+        exit(1);
+    }
+}
+
+typedef struct {
+    pthread_t th;
+    void *(*fn)(void *);
+    void *argblock;
+    void *ret;
+    int done;
+} LLTask;
+
+static _Atomic long long ty_ll_live_tasks = 0;
+
+static long long ty_ll_max_tasks(void) {
+    static long long m = 0;
+    if (m == 0) {
+        const char *e = getenv("TYCHO_MAX_TASKS");
+        m = (e && *e && atol(e) >= 1) ? atol(e) : 1024;
+    }
+    return m;
+}
+
+static void *ty_ll_task_trampoline(void *p) {
+    LLTask *t = (LLTask *)p;
+    return t->fn(t->argblock);
+}
+
+void *ty_ll_task_new(void) {
+    LLTask *t = (LLTask *)malloc(sizeof(LLTask));
+    if (!t) ty_ll_oom();
+    memset(t, 0, sizeof(LLTask));
+    return t;
+}
+
+void *ty_ll_task_arg(void *p, long long n) {
+    (void)p;
+    if (n < 1) n = 1;
+    void *b = calloc(1, (size_t)n);
+    if (!b) ty_ll_oom();
+    return b;
+}
+
+void ty_ll_task_start(void *p, void *fn, void *arg) {
+    LLTask *t = (LLTask *)p;
+    if (atomic_fetch_add(&ty_ll_live_tasks, 1) + 1 > ty_ll_max_tasks()) {
+        atomic_fetch_sub(&ty_ll_live_tasks, 1);
+        fprintf(stderr, "tycho: too many concurrent tasks (max %lld); raise TYCHO_MAX_TASKS to override\n",
+                ty_ll_max_tasks());
+        exit(1);
+    }
+    t->fn = (void *(*)(void *))fn;
+    t->argblock = arg;
+    if (pthread_create(&t->th, NULL, ty_ll_task_trampoline, t) != 0) {
+        atomic_fetch_sub(&ty_ll_live_tasks, 1);
+        ty_ll_conc_die("tycho: spawn failed (cannot create thread)");
+    }
+}
+
+void ty_ll_task_join(void *p) {
+    LLTask *t = (LLTask *)p;
+    if (!t) return;
+    if (t->done) ty_ll_conc_die("tycho: task already waited");
+    pthread_join(t->th, NULL);
+    t->done = 1;
+    atomic_fetch_sub(&ty_ll_live_tasks, 1);
+}
+
+void *ty_ll_task_ret(void *p) {
+    LLTask *t = (LLTask *)p;
+    return t ? t->ret : NULL;
+}
+
+void *ty_ll_task_set_ret(void *p, long long n) {
+    LLTask *t = (LLTask *)p;
+    if (n < 1) n = 1;
+    void *b = calloc(1, (size_t)n);
+    if (!b) ty_ll_oom();
+    t->ret = b;
+    return b;
+}
+
+void ty_ll_task_release(void *p) {
+    LLTask *t = (LLTask *)p;
+    if (!t) return;
+    if (t->argblock) { free(t->argblock); t->argblock = NULL; }
+    if (t->ret) { free(t->ret); t->ret = NULL; }
+}
+
+void ty_ll_task_free(void *p) {
+    LLTask *t = (LLTask *)p;
+    if (!t) return;
+    ty_ll_task_release(t);
+    free(t);
+}
+
+void ty_ll_task_finish(void *p) {
+    LLTask *t = (LLTask *)p;
+    if (!t) return;
+    if (!t->done) {
+        pthread_join(t->th, NULL);
+        t->done = 1;
+        atomic_fetch_sub(&ty_ll_live_tasks, 1);
+    }
+    ty_ll_task_release(t);
+    free(t);
 }
