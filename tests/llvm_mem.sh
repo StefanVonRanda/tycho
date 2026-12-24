@@ -1,0 +1,63 @@
+#!/bin/sh
+# Bounded-memory check for the LLVM backend's loop scratch regions: a
+# long-running loop of string/slice temporaries must keep peak RSS close to
+# the C backend instead of growing linearly with iteration count.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+TY="${TYCHOC:-./tychoc}"
+[ -x "$TY" ] || { echo "llvm-mem: no $TY -- run make tychoc" >&2; exit 1; }
+CC="${LLVM_MEM_CC:-clang}"
+if ! command -v "$CC" >/dev/null 2>&1; then
+    echo "llvm-mem: SKIP ($CC not found; LLVM backend memory check not run)" >&2
+    exit 0
+fi
+TIME_BIN=/usr/bin/time
+[ -x "$TIME_BIN" ] || { echo "llvm-mem: SKIP (no /usr/bin/time)" >&2; exit 0; }
+T="${TMPDIR:-/tmp}/tycho-llvm-mem.$$"
+rm -rf "$T"
+mkdir -p "$T"
+trap 'rm -rf "$T"' EXIT HUP INT TERM
+cat > "$T/temps.ty" <<'TY'
+fn main():
+    acc := 0
+    for i := 0; i < 2800000; i += 1:
+        s := "prefix-" + str(i % 1000) + "-suffix"
+        t := s[3:len(s) - 2]
+        u := t + "!"
+        b := 0
+        if u[0] == 102:
+            b = 1
+        acc = (acc * 131 + len(u) + b) % 1000000007
+    println(str(acc))
+TY
+if ! "$TY" --cc "$CC" "$T/temps.ty" -o "$T/c" >"$T/c.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/temps.ty" -o "$T/ll" >"$T/ll.build" 2>&1; then
+    echo "FAIL llvm-mem: build failed" >&2
+    cat "$T/c.build" "$T/ll.build" >&2
+    exit 1
+fi
+rss_kb() {
+    if [ "$(uname -s)" = "Darwin" ]; then
+        "$TIME_BIN" -l "$1" >"$T/$2.out" 2>"$T/$2.time"
+        awk '/maximum resident set size/ { printf "%d\n", $1 / 1024 }' "$T/$2.time"
+    else
+        "$TIME_BIN" -v "$1" >"$T/$2.out" 2>"$T/$2.time"
+        awk '/Maximum resident set size/ { print $6 }' "$T/$2.time"
+    fi
+}
+C_KB=$(rss_kb "$T/c" c)
+LL_KB=$(rss_kb "$T/ll" ll)
+if ! cmp -s "$T/c.out" "$T/ll.out"; then
+    echo "FAIL llvm-mem: output parity mismatch" >&2
+    exit 1
+fi
+# Generous slack: the old never-freed path grew to ~300 MiB here, while the
+# reclaimed loop stays within a few MiB of C. 64 MiB above C rejects the leak
+# without depending on allocator or page-size noise.
+LIMIT_KB=$((C_KB + 65536))
+echo "llvm-mem: peak RSS C ${C_KB} KiB vs LLVM ${LL_KB} KiB (limit ${LIMIT_KB} KiB)"
+if [ "$LL_KB" -gt "$LIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM peak RSS ${LL_KB} KiB exceeds limit ${LIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

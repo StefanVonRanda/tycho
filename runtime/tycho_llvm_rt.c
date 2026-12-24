@@ -42,72 +42,258 @@ static void ty_ll_oom(void) {
     exit(1);
 }
 
-/* Prototype storage is never freed, so allocations bump through large
- * zero-filled blocks instead of going to malloc one value at a time.
- * Single-threaded programs use the global pair directly; spawning the first
- * task switches every thread to its own TLS pair. On Darwin a TLS load is an
- * out-of-line tlv_get_addr call, so keeping the common one-thread case off
- * TLS matters to allocation-heavy loops. */
+/* Prototype storage bumps through zero-filled blocks. Single-threaded
+ * programs use the global allocator directly; spawning the first task switches
+ * every thread to its own TLS allocator. On Darwin a TLS load is an
+ * out-of-line tlv_get_addr call, so keeping the common one-thread case off TLS
+ * matters to allocation-heavy loops.
+ *
+ * Loop scratch regions (ty_ll_reg_push/reset/pop) are emitted only for loops
+ * whose body the backend proved cannot let allocated values escape. Names in a
+ * region survive until reset; reset rewinds the marked block and returns every
+ * block allocated since the push to a per-thread pool. Blocks carry a small
+ * header so a region can find and pool them; the Pool/current-block bookkeeping
+ * stays out of the single-allocation fast path. */
+typedef struct TyBlk {
+    struct TyBlk *next;
+    size_t cap;
+    size_t mapped;
+    size_t pad;
+} TyBlk;
+#define TY_BLK_HDR ((size_t)sizeof(TyBlk))
+
 static _Atomic int ty_bump_mt = 0;
 static char *ty_bump_gcur;
 static char *ty_bump_gend;
+static TyBlk *ty_blk_g;
+static TyBlk *ty_pool_g;
 static __thread char *ty_bump_cur;
 static __thread char *ty_bump_end;
+static __thread TyBlk *ty_blk_t;
+static __thread TyBlk *ty_pool_t;
 
-static char *ty_bump_region(size_t a) {
-    size_t bs = a > (size_t)(8u << 20) ? a : (size_t)(8u << 20);
-    char *blk = NULL;
+typedef struct TyReg {
+    char *cur;
+    char *end;
+    TyBlk *blk;
+    TyBlk *extra;
+    int tls;                    /* 0 global stack entry, 1 TLS entry, 2 noop */
+} TyReg;
+#define TY_MAX_REG 256
+static TyReg ty_regs_g[TY_MAX_REG];
+static int ty_reg_gn = 0;
+static int ty_reg_govf = 0;
+static __thread TyReg ty_regs_t[TY_MAX_REG];
+static __thread int ty_reg_tn = 0;
+static __thread int ty_reg_tovf = 0;
+
+static int ty_bump_is_mt(void) {
+    return atomic_load_explicit(&ty_bump_mt, memory_order_acquire) != 0;
+}
+
+static TyBlk *ty_bump_block_new(size_t a) {
+    size_t cap = a > (size_t)(8u << 20) ? a : (size_t)(8u << 20);
+    size_t total = TY_BLK_HDR + cap;
+    char *p = NULL;
+    int mapped = 0;
 #if defined(__linux__)
     const size_t hp = (size_t)2u << 20;
-    bs = (bs + hp - 1u) & ~(hp - 1u);
-    void *mp = mmap(NULL, bs, PROT_READ | PROT_WRITE,
+    total = (total + hp - 1u) & ~(hp - 1u);
+    void *mp = mmap(NULL, total, PROT_READ | PROT_WRITE,
                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mp != MAP_FAILED) {
 #ifdef MADV_HUGEPAGE
-        madvise(mp, bs, MADV_HUGEPAGE);
+        madvise(mp, total, MADV_HUGEPAGE);
 #endif
-        blk = (char *)mp;
+        p = (char *)mp;
+        mapped = 1;
     }
 #endif
-    if (!blk) {
-        blk = (char *)malloc(bs);
-        if (!blk) ty_ll_oom();
+    if (!p) {
+        p = (char *)malloc(total);
+        if (!p) ty_ll_oom();
     }
-    return blk;
+    TyBlk *b = (TyBlk *)p;
+    b->next = NULL;
+    b->cap = total - TY_BLK_HDR;
+    b->mapped = (size_t)mapped;
+    b->pad = 0;
+    return b;
 }
 
-static size_t ty_bump_block_size(size_t a) {
-    size_t bs = a > (size_t)(8u << 20) ? a : (size_t)(8u << 20);
+static TyBlk *ty_bump_block_get(size_t a) {
+    TyBlk *b = NULL;
+    if (!ty_bump_is_mt()) {
+        if (ty_pool_g && ty_pool_g->cap >= a) {
+            b = ty_pool_g;
+            ty_pool_g = b->next;
+        } else {
+            for (TyBlk **link = &ty_pool_g; *link; link = &(*link)->next) {
+                if ((*link)->cap >= a) {
+                    b = *link;
+                    *link = b->next;
+                    break;
+                }
+            }
+        }
+    } else {
+        if (ty_pool_t && ty_pool_t->cap >= a) {
+            b = ty_pool_t;
+            ty_pool_t = b->next;
+        } else {
+            for (TyBlk **link = &ty_pool_t; *link; link = &(*link)->next) {
+                if ((*link)->cap >= a) {
+                    b = *link;
+                    *link = b->next;
+                    break;
+                }
+            }
+        }
+    }
+    if (!b) b = ty_bump_block_new(a);
+    b->next = NULL;
+    return b;
+}
+
+static void ty_bump_block_put(TyBlk *b) {
+    /* A one-off oversized block is not worth keeping in a thread pool. */
+    if (b->cap > ((size_t)16u << 20)) {
 #if defined(__linux__)
-    const size_t hp = (size_t)2u << 20;
-    bs = (bs + hp - 1u) & ~(hp - 1u);
+        if (b->mapped) {
+            munmap((void *)b, TY_BLK_HDR + b->cap);
+            return;
+        }
 #endif
-    return bs;
+        free((void *)b);
+        return;
+    }
+    if (!ty_bump_is_mt()) {
+        b->next = ty_pool_g;
+        ty_pool_g = b;
+    } else {
+        b->next = ty_pool_t;
+        ty_pool_t = b;
+    }
 }
 
-static void *ty_bump(size_t n) {
-    size_t a = (n + 15u) & ~(size_t)15u;
-    if (a < n) ty_ll_oom();
-    if (!atomic_load_explicit(&ty_bump_mt, memory_order_acquire)) {
-        if (!ty_bump_gcur || (size_t)(ty_bump_gend - ty_bump_gcur) < a) {
-            size_t bs = ty_bump_block_size(a);
-            char *blk = ty_bump_region(a);
-            ty_bump_gcur = blk;
-            ty_bump_gend = blk + bs;
+static __attribute__((noinline)) void *ty_bump_refill(size_t a) {
+    if (!ty_bump_is_mt()) {
+        TyBlk *b = ty_bump_block_get(a);
+        ty_blk_g = b;
+        ty_bump_gcur = (char *)(b + 1);
+        ty_bump_gend = ty_bump_gcur + b->cap;
+        if (ty_reg_gn > 0 && ty_regs_g[ty_reg_gn - 1].tls == 0) {
+            b->next = ty_regs_g[ty_reg_gn - 1].extra;
+            ty_regs_g[ty_reg_gn - 1].extra = b;
         }
         void *p = ty_bump_gcur;
         ty_bump_gcur += a;
         return p;
     }
-    if (!ty_bump_cur || (size_t)(ty_bump_end - ty_bump_cur) < a) {
-        size_t bs = ty_bump_block_size(a);
-        char *blk = ty_bump_region(a);
-        ty_bump_cur = blk;
-        ty_bump_end = blk + bs;
+    TyBlk *b = ty_bump_block_get(a);
+    ty_blk_t = b;
+    ty_bump_cur = (char *)(b + 1);
+    ty_bump_end = ty_bump_cur + b->cap;
+    if (ty_reg_tn > 0 && ty_regs_t[ty_reg_tn - 1].tls == 1) {
+        b->next = ty_regs_t[ty_reg_tn - 1].extra;
+        ty_regs_t[ty_reg_tn - 1].extra = b;
     }
     void *p = ty_bump_cur;
     ty_bump_cur += a;
     return p;
+}
+
+static inline void *ty_bump(size_t n) {
+    size_t a = (n + 15u) & ~(size_t)15u;
+    if (a < n) ty_ll_oom();
+    if (!atomic_load_explicit(&ty_bump_mt, memory_order_acquire)) {
+        if (ty_blk_g && (size_t)(ty_bump_gend - ty_bump_gcur) >= a) {
+            void *p = ty_bump_gcur;
+            ty_bump_gcur += a;
+            return p;
+        }
+        return ty_bump_refill(a);
+    }
+    if (ty_blk_t && (size_t)(ty_bump_end - ty_bump_cur) >= a) {
+        void *p = ty_bump_cur;
+        ty_bump_cur += a;
+        return p;
+    }
+    return ty_bump_refill(a);
+}
+
+/* Region stack operations. A push records the current block and bump offset;
+ * reset returns every later block to the pool and rewinds to that mark; pop
+ * resets once more and drops the frame. A region whose allocation mode changed
+ * (a spawn happened inside it) is abandoned without rewinding, which leaks at
+ * most that loop's blocks and can never point a live value at freed storage. */
+void ty_ll_reg_push(void) {
+    if (!ty_bump_is_mt()) {
+        if (ty_reg_gn >= TY_MAX_REG) { ty_reg_govf++; return; }
+        TyReg *r = &ty_regs_g[ty_reg_gn++];
+        r->cur = ty_bump_gcur;
+        r->end = ty_bump_gend;
+        r->blk = ty_blk_g;
+        r->extra = NULL;
+        r->tls = 0;
+        return;
+    }
+    if (ty_reg_tn >= TY_MAX_REG) { ty_reg_tovf++; return; }
+    TyReg *r = &ty_regs_t[ty_reg_tn++];
+    r->cur = ty_bump_cur;
+    r->end = ty_bump_end;
+    r->blk = ty_blk_t;
+    r->extra = NULL;
+    r->tls = 1;
+}
+
+static void ty_reg_release(TyReg *r, int is_tls) {
+    TyBlk *e = r->extra;
+    r->extra = NULL;
+    while (e) {
+        TyBlk *nx = e->next;
+        ty_bump_block_put(e);
+        e = nx;
+    }
+    if (!is_tls) {
+        ty_bump_gcur = r->cur;
+        ty_bump_gend = r->end;
+        ty_blk_g = r->blk;
+    } else {
+        ty_bump_cur = r->cur;
+        ty_bump_end = r->end;
+        ty_blk_t = r->blk;
+    }
+}
+
+void ty_ll_reg_reset(void) {
+    int is_tls = ty_bump_is_mt();
+    if (!is_tls) {
+        if (ty_reg_govf > 0 || ty_reg_gn <= 0) return;
+        TyReg *r = &ty_regs_g[ty_reg_gn - 1];
+        if (r->tls == 0) ty_reg_release(r, 0);
+        return;
+    }
+    if (ty_reg_tovf > 0 || ty_reg_tn <= 0) return;
+    TyReg *r = &ty_regs_t[ty_reg_tn - 1];
+    if (r->tls == 1) ty_reg_release(r, 1);
+}
+
+void ty_ll_reg_pop(void) {
+    int is_tls = ty_bump_is_mt();
+    if (!is_tls) {
+        if (ty_reg_govf > 0) { ty_reg_govf--; return; }
+        if (ty_reg_gn <= 0) return;
+        TyReg *r = &ty_regs_g[ty_reg_gn - 1];
+        if (r->tls == 0) ty_reg_release(r, 0);
+        ty_reg_gn--;
+        return;
+    }
+    if (ty_reg_tovf > 0) { ty_reg_tovf--; return; }
+    if (ty_reg_tn <= 0) return;
+    TyReg *r = &ty_regs_t[ty_reg_tn - 1];
+    if (r->tls == 1) ty_reg_release(r, 1);
+    ty_reg_tn--;
 }
 
 void *ty_ll_alloc(long long n) {

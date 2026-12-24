@@ -1,0 +1,307 @@
+#!/bin/sh
+# Focused ownership/region coverage for the LLVM backend: non-escaping loop
+# temporaries (reclaimed), and every escape shape that must keep the old
+# allocation lifetime (escaping pushes/slices/returns/map values/closures/
+# struct fields, nested loops, spawn and channel loops). Differential: C vs
+# LLVM IR stdout, stderr and exit status must be byte-identical.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+TY="${TYCHOC:-./tychoc}"
+[ -x "$TY" ] || { echo "llvm-own: no $TY -- run make tychoc" >&2; exit 1; }
+CC="${LLVM_OWN_CC:-clang}"
+if ! command -v "$CC" >/dev/null 2>&1; then
+    echo "llvm-own: SKIP ($CC not found; LLVM backend ownership tests not run)" >&2
+    exit 0
+fi
+T="${TMPDIR:-/tmp}/tycho-llvm-own.$$"
+rm -rf "$T"
+mkdir -p "$T"
+trap 'rm -rf "$T"' EXIT HUP INT TERM
+mk() { cat > "$T/$1.ty"; }
+
+mk own_temps <<'TY'
+fn main():
+    acc := 0
+    for i := 0; i < 5000; i += 1:
+        s := "p-" + str(i % 97) + "-q"
+        t := s[2:len(s) - 1]
+        xs := [i, i + 1, i + 2]
+        push(xs, i * 3)
+        sl := xs[1:len(xs)]
+        m := ["a": i, "b": i + 1]
+        acc = (acc * 131 + len(t) + len(sl) + m.get("a", 0) + sl[0]) % 1000000007
+        if i % 7 == 0:
+            u := t + "!"
+            acc += len(u)
+        elif i % 5 == 0:
+            continue
+        else:
+            acc -= 1
+    println(str(acc))
+TY
+
+mk own_break_continue <<'TY'
+fn main():
+    out := 0
+    for i := 0; i < 200; i += 1:
+        s := "x" + str(i)
+        if i % 13 == 0:
+            continue
+        if i > 150:
+            break
+        out += len(s)
+    println(str(out))
+TY
+
+mk own_escape_string <<'TY'
+fn main():
+    xs := []string
+    for i := 0; i < 100; i += 1:
+        s := "v" + str(i)
+        push(xs, s)
+    xs[5] = "changed"
+    println(str(len(xs)) + " " + xs[0] + " " + xs[5] + " " + xs[99])
+TY
+
+mk own_outer_assign <<'TY'
+fn main():
+    xs := []string
+    acc := ""
+    for i := 0; i < 100; i += 1:
+        s := "v" + str(i)
+        push(xs, s)
+        if i % 10 == 0:
+            acc = s + "!"
+    println(str(len(xs)) + " " + xs[0] + " " + xs[99] + " " + acc)
+TY
+
+mk own_slice_escape <<'TY'
+fn main():
+    keep := [][int]
+    nested := [][[int]]
+    for i := 0; i < 60; i += 1:
+        xs := []int
+        for j := 0; j < 4; j += 1:
+            push(xs, i * 10 + j)
+        sl := xs[1:len(xs)]
+        push(keep, sl)
+        if i % 3 == 0:
+            push(nested, [sl, [i]])
+    keep[0][0] = 999
+    println(str(keep[0]) + " " + str(keep[59]) + " " + str(len(nested)) + " " + str(nested[0][0]))
+TY
+
+mk own_map_escape <<'TY'
+fn main():
+    m := []string: [string]
+    for i := 0; i < 50; i += 1:
+        a := ["k" + str(i), "x" + str(i)]
+        m["k" + str(i)] = a
+    m["k10"][0] = "mut"
+    println(str(len(m)) + " " + str(m.get("k0", []string)) + " " + str(m.get("k10", []string)))
+TY
+
+mk own_struct_escape <<'TY'
+struct Holder:
+    s: string
+    xs: [string]
+
+fn main():
+    h := Holder("", []string)
+    for i := 0; i < 40; i += 1:
+        t := "h" + str(i)
+        h.s = t
+        push(h.xs, t)
+    h.xs[3] = "changed"
+    println(h.s + " " + str(len(h.xs)) + " " + h.xs[3])
+TY
+
+mk own_closure_capture <<'TY'
+fn main():
+    fs: [fn() -> string] = []
+    for i := 0; i < 20; i += 1:
+        s := "cap-" + str(i)
+        f := fn() -> string: s + "!"
+        push(fs, f)
+    println(fs[0]() + " " + fs[19]())
+    last := fn() -> int: 0
+    for i := 0; i < 30; i += 1:
+        t := "t-" + str(i)
+        g := fn() -> int: len(t) + i
+        last = g
+    println(str(last()))
+TY
+
+mk own_return_loop <<'TY'
+fn build(n: int) -> string:
+    s := ""
+    for i := 0; i < n; i += 1:
+        piece := "p" + str(i)
+        s = s + piece
+        if i == n / 2:
+            return s + "-mid"
+    return s
+
+fn finder(xs: [string], want: string) -> [int]:
+    for i := 0; i < len(xs); i += 1:
+        if xs[i] == want:
+            got := [i, i * 2]
+            return got
+    return [-1]
+
+fn main():
+    println(build(12))
+    ys := ["aa", "bb", "cc"]
+    println(str(finder(ys, "bb")) + " " + str(finder(ys, "zz")))
+TY
+
+mk own_nested <<'TY'
+fn main():
+    acc := 0
+    for i := 0; i < 300; i += 1:
+        a := "a" + str(i)
+        for j := 0; j < 20; j += 1:
+            b := a + ":" + str(j)
+            c := b[1:len(b) - 1]
+            acc = (acc * 17 + len(c)) % 1000000007
+        acc = (acc + len(a)) % 1000000007
+    outer := ""
+    total := 0
+    for i := 0; i < 40; i += 1:
+        built := ""
+        for j := 0; j < 5; j += 1:
+            built = built + "x" + str(j)
+        total += len(built)
+        if i == 39:
+            outer = built
+    println(str(acc) + " " + str(total) + " " + outer)
+TY
+
+mk own_containers <<'TY'
+fn main():
+    total := 0
+    for i := 0; i < 2000; i += 1:
+        xs := []int
+        for j := 0; j < 12; j += 1:
+            push(xs, i + j)
+        m := []int: string
+        for j := 0; j < 8; j += 1:
+            m[j] = "v" + str(i + j)
+        total = (total + len(xs) + len(m) + xs[11] + len(m.get(7, ""))) % 1000000007
+    println(str(total))
+TY
+
+mk own_spawn <<'TY'
+fn worker(n: int) -> string:
+    acc := 0
+    for i := 0; i < n; i += 1:
+        s := "w" + str(n) + "-" + str(i)
+        t := s[1:len(s)]
+        acc = (acc * 31 + len(t)) % 1000003
+    return "w" + str(n) + ":" + str(acc)
+
+fn main():
+    h1 := spawn worker(2000)
+    h2 := spawn worker(1500)
+    h3 := spawn worker(2500)
+    a := wait(h1)
+    b := wait(h2)
+    c := wait(h3)
+    tot := 0
+    for i := 0; i < 20; i += 1:
+        t := spawn worker(3)
+        r := wait(t)
+        acc := len(r)
+        s := "m" + str(i)
+        tot += acc + len(s)
+    ch := channel(string, 4)
+    send(ch, a)
+    send(ch, b)
+    send(ch, c)
+    close(ch)
+    got := ""
+    for true:
+        match recv(ch):
+            Some(v): got = got + v + "|"
+            None: break
+    println(a + " " + b + " " + c + " " + str(tot) + " " + got)
+TY
+
+mk own_return_after_loop <<'TY'
+fn collect(n: int) -> [string]:
+    out := []string
+    for i := 0; i < n; i += 1:
+        s := "c" + str(i)
+        push(out, s + "!")
+    return out
+
+fn main():
+    xs := collect(30)
+    xs[4] = "mut"
+    println(str(len(xs)) + " " + xs[0] + " " + xs[4] + " " + xs[29])
+TY
+
+mk own_large_temps <<'TY'
+fn main():
+    acc := 0
+    for i := 0; i < 2800000; i += 1:
+        s := "prefix-" + str(i % 1000) + "-suffix"
+        t := s[3:len(s) - 2]
+        u := t + "!"
+        b := 0
+        if u[0] == 102:
+            b = 1
+        acc = (acc * 131 + len(u) + b) % 1000000007
+    println(str(acc))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps"
+bad=0
+pass=0
+for f in $CASES; do
+    if ! "$TY" --cc "$CC" "$T/$f.ty" -o "$T/${f}_c" >"$T/$f.cbuild" 2>&1; then
+        echo "FAIL llvm-own: C build failed for $f" >&2
+        cat "$T/$f.cbuild" >&2
+        bad=1
+        continue
+    fi
+    if ! "$TY" --backend=llvm --cc "$CC" "$T/$f.ty" -o "$T/${f}_ll" >"$T/$f.llbuild" 2>&1; then
+        echo "FAIL llvm-own: LLVM build failed for $f" >&2
+        cat "$T/$f.llbuild" >&2
+        bad=1
+        continue
+    fi
+    "$T/${f}_c" >"$T/$f.cout" 2>"$T/$f.cerr"; rc_c=$?
+    "$T/${f}_ll" >"$T/$f.llout" 2>"$T/$f.llerr"; rc_ll=$?
+    if [ "$rc_c" != "$rc_ll" ] || ! cmp -s "$T/$f.cout" "$T/$f.llout" ||
+            ! cmp -s "$T/$f.cerr" "$T/$f.llerr"; then
+        echo "FAIL llvm-own: parity mismatch in $f (exit C=$rc_c LLVM=$rc_ll)" >&2
+        diff -u "$T/$f.cout" "$T/$f.llout" | head -20 >&2
+        diff -u "$T/$f.cerr" "$T/$f.llerr" | head -20 >&2
+        bad=1
+        continue
+    fi
+    pass=$((pass + 1))
+done
+
+# IR contracts: a non-escaping temp loop emits region push/reset/pop; a loop
+# pushing into an outer container stays on the never-freed path.
+if "$TY" --emit-llvm "$T/own_temps.ty" >"$T/own_temps.ll" 2>"$T/own_temps.ll.err" &&
+        grep -q 'call void @ty_ll_reg_push()' "$T/own_temps.ll" &&
+        grep -q 'call void @ty_ll_reg_reset()' "$T/own_temps.ll" &&
+        grep -q 'call void @ty_ll_reg_pop()' "$T/own_temps.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: non-escaping loop IR lacks region calls" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_escape_string.ty" >"$T/own_escape_string.ll" 2>"$T/own_escape_string.ll.err" &&
+        grep -q 'call ptr @ty_ll_str_concat' "$T/own_escape_string.ll" &&
+        ! grep -q 'call void @ty_ll_reg_' "$T/own_escape_string.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: escaping loop IR unexpectedly uses a scratch region" >&2
+    bad=1
+fi
+[ "$bad" -eq 0 ] || exit 1
+echo "llvm-own: $pass focused ownership differential/IR checks pass (C vs LLVM IR byte-identical)"
