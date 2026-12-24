@@ -61,7 +61,7 @@ with `corelib/test/<pkg>.out` (the whole lane is `make corelib`).
 | pure-Tycho TrueType reader and scanline rasterizer for untrusted | `core:font` — `loca`, `units_per_em`, `ascender` | `make corelib` → [corelib/test/font/](../corelib/test/font/main.ty) |
 | an SDL3-backed window, 2D renderer and stream-audio shim | `core:gfx` — `begin`, `draw_fb`, `draw_lines` | `make corelib` → [corelib/test/gfx/](../corelib/test/gfx/main.ty) |
 | a pure software 3D camera, mesh and flat-shaded triangle | `core:gfx3d` — `look_at`, `project`, `draw_tri` | `make corelib` → [corelib/test/gfx3d/](../corelib/test/gfx3d/main.ty) |
-| an SDL_GPU backend | `core:gfxgpu` — `gfxgpu_close` | no test dir; `make shadercross` builds its translator |
+| an SDL_GPU backend | `core:gfxgpu` — `gfxgpu_close` | `tests/gfxgpu_sim.sh` (headless `TYCHO_GPU_SIM=1`); `make shadercross` builds its translator |
 | shell-style wildcard matching | `core:glob` — `matches_path` | `make corelib` → [corelib/test/glob/](../corelib/test/glob/main.ty) |
 | non-cryptographic hashes for hash tables / checksums / dedup | `core:hash` — `fnv1a_32`, `djb2`, `sdbm` | `make corelib` → [corelib/test/hash/](../corelib/test/hash/main.ty) |
 | hexadecimal `encode` (lowercase) / `encode_upper` / `decode`, two… | `core:hex` — `encode`, `encode_upper`, `decode` | `make corelib` → [corelib/test/hex/](../corelib/test/hex/main.ty) |

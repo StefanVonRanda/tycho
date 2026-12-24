@@ -654,7 +654,7 @@ in [§15.7](spec/11-functions.md#157-compile-time-function-evaluation); a
 compile that exceeds a limit or leaves the subset stops with a
 `comptime: ...` diagnostic naming the limit or construct.
 
-## Deterministic test substitutions: `TYCHO_MEMFS`, `TYCHO_FIXED_CLOCK_NS`, `TYCHO_NET_SIM`
+## Deterministic test substitutions: `TYCHO_MEMFS`, `TYCHO_FIXED_CLOCK_NS`, `TYCHO_NET_SIM`, `TYCHO_GPU_SIM`
 
 A compiled Tycho program can be made hermetic for a test without changing its
 source or rebuilding it, through process-local env gates:
@@ -700,6 +700,13 @@ source or rebuilding it, through process-local env gates:
   shim reads the env once, lazily; any non-empty value other than `0` enables
   it. When unset, the default real-socket path is the original code, guarded by
   one cached atomic branch per shim entry point.
+- **`TYCHO_GPU_SIM=1`** replaces every `core:gfxgpu` device, pipeline,
+  swapchain, texture, upload and readback operation with a process-local
+  deterministic no-op (`corelib/gfxgpu/gfxgpu_shim.c`; coverage in
+  `tests/gfxgpu_sim.sh`). The C shim reads the env on each entry point; any
+  non-empty value other than `0` enables it, while unset, empty and `0` leave
+  the real SDL_GPU path byte-for-byte unchanged. Sim handles own no SDL device,
+  shadercross session, window, pipeline, texture or transfer buffer.
 
 ### `TYCHO_NET_SIM=1`: supported operations
 
@@ -768,6 +775,50 @@ fixture default + three sim runs + network-namespace run + the four existing
 the gate is one cached atomic load/branch per shim call: 100M no-op
 `netx_write(fd, "", 0)` calls took 103–107 ms before the hook and 142–153 ms
 after it, i.e. roughly 0.4 ns per call, negligible beside any real socket call.
+
+### `TYCHO_GPU_SIM=1`: simulated operations and limits
+
+The substitution covers the existing C exports of `core:gfxgpu`:
+
+- **Open/close.** `gfxgpu_open(window)` returns NULL for a NULL window handle
+  and otherwise a lightweight simulated window handle without consulting
+  `gfx_native_window`, SDL video, a display or a GPU device. Dimensions are not
+  read from a window. `gfxgpu_open_offscreen(w, h)` keeps the real
+  `1..16384` dimension bounds and returns a simulated offscreen handle. Both
+  `gfxgpu_close` and `gfxgpu_close_offscreen` free the handle and return 0;
+  closing a NULL handle returns 0 on either entry point.
+- **Window frame.** `gfxgpu_frame(handle, angle)` returns 0 for a simulated
+  window handle (a deterministic repeated-frame result) and `-1` for a NULL or
+  offscreen handle. `gfxgpu_frame_scene(handle, verts, mvp, overlay, w, h)`
+  returns 0 for a simulated window handle when `verts` has a non-negative
+  length that is a multiple of 6 and `w, h` are in `1..16384` and
+  `overlay_len >= 0`; a NULL/offscreen handle, bad length, bad dimension or
+  negative overlay length returns `-1`, and a NULL `verts` with non-zero length
+  returns `-2`. Under sim the overlay bytes are validated only for length and
+  are not uploaded; `mvp` is not applied.
+- **Offscreen render.** `gfxgpu_render_mesh(handle, verts, mvp, out, outlen)`
+  sets `*out = NULL` and `*outlen = 0` before any validation and returns
+  without writing pixels; NULL `out`/`outlen` are ignored. A simulated
+  offscreen handle with valid arguments is a successful no-op, while a NULL or
+  window handle, negative/unaligned vertex length or NULL non-empty `verts`
+  also leaves an empty result. No buffer is allocated, so there is nothing for
+  the caller to free.
+
+The substitution is deliberately **not** a renderer or shader validator: it
+does not compile SPIR-V, create or validate pipelines, acquire a swapchain
+texture, update resize state, upload meshes or overlays, download pixels, or
+emit logs or a pixel digest. It cannot catch GPU-only failures (driver init,
+unsupported shader formats, resource limits, synchronization or present
+errors), and no image output is produced. It is determined solely by the
+arguments and entry point: the same call sequence returns the same codes on
+every process with no persistent state and no files written. The env read is
+an uncached `getenv` per API call; real GPU calls dominate that cost by orders
+of magnitude.
+
+Measured on the development host (2026-12-24): `sh tests/gfxgpu_sim.sh`
+(compile fixture, three isolated `env -i` sim runs, and two default-path
+controls) takes ~1.1 s. The fixture runs with no `DISPLAY`, no Xvfb, no SDL
+video/audio driver, and no GPU device initialization.
 
 ## Limits
 

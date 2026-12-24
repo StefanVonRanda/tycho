@@ -27,7 +27,13 @@ typedef struct {
     SDL_Window *window;
     uint32_t w, h;
     int offscreen;
+    int sim;
 } Gpu;
+
+static int gpu_sim_on(void) {
+    const char *e = getenv("TYCHO_GPU_SIM");
+    return e && *e && strcmp(e, "0") != 0;
+}
 
 static int gpu_upload_mesh(Gpu *g, const double *verts, int64_t nfloats);
 
@@ -182,6 +188,13 @@ static int gpu_init_hud(Gpu *g) {
 }
 
 void *gfxgpu_open(void *handle) {
+    if (!handle) return NULL;
+    if (gpu_sim_on()) {
+        Gpu *g = (Gpu *)calloc(1, sizeof(*g));
+        if (!g) return NULL;
+        g->sim = 1;
+        return g;
+    }
     SDL_Window *window = (SDL_Window *)gfx_native_window(handle);
     if (!window) return NULL;
     if (!SDL_ShaderCross_Init()) {
@@ -321,7 +334,8 @@ fail:
 
 int64_t gfxgpu_frame(void *handle, double angle) {
     Gpu *g = (Gpu *)handle;
-    if (!g) return -1;
+    if (!g || (g->sim && g->offscreen)) return -1;
+    if (g->sim) return 0;
     SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(g->device);
     if (!cb) return -2;
     SDL_GPUTexture *swap = NULL;
@@ -411,8 +425,15 @@ int64_t gfxgpu_frame_scene(void *handle, const double *verts, int64_t nfloats,
                            const unsigned char *overlay, int64_t overlay_len,
                            int64_t w, int64_t h) {
     Gpu *g = (Gpu *)handle;
-    if (!g || g->offscreen || !g->pipeline || !g->hud_pipeline) return -1;
+    if (!g || g->offscreen) return -1;
     if (nfloats < 0 || nfloats % 6 != 0) return -1;
+    if (g->sim) {
+        if (nfloats > 0 && !verts) return -2;
+        if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return -1;
+        if (overlay_len < 0) return -1;
+        return 0;
+    }
+    if (!g->pipeline || !g->hud_pipeline) return -1;
     if (gpu_upload_mesh(g, verts, nfloats) != 0) return -2;
     SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(g->device);
     if (!cb) return -3;
@@ -515,6 +536,10 @@ int64_t gfxgpu_frame_scene(void *handle, const double *verts, int64_t nfloats,
 int64_t gfxgpu_close(void *handle) {
     Gpu *g = (Gpu *)handle;
     if (!g) return 0;
+    if (g->sim) {
+        free(g);
+        return 0;
+    }
     SDL_WaitForGPUIdle(g->device);
     if (g->pipeline) SDL_ReleaseGPUGraphicsPipeline(g->device, g->pipeline);
     if (g->vertices) SDL_ReleaseGPUBuffer(g->device, g->vertices);
@@ -540,6 +565,15 @@ int64_t gfxgpu_close(void *handle) {
 
 void *gfxgpu_open_offscreen(int64_t w, int64_t h) {
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return NULL;
+    if (gpu_sim_on()) {
+        Gpu *g = (Gpu *)calloc(1, sizeof(*g));
+        if (!g) return NULL;
+        g->sim = 1;
+        g->offscreen = 1;
+        g->w = (uint32_t)w;
+        g->h = (uint32_t)h;
+        return g;
+    }
     if (!SDL_ShaderCross_Init()) {
         fprintf(stderr, "gfxgpu: shadercross init: %s\n", SDL_GetError());
         return NULL;
@@ -695,11 +729,14 @@ static int gpu_upload_mesh(Gpu *g, const double *verts, int64_t nfloats) {
 void gfxgpu_render_mesh(void *handle, const double *verts, int64_t nfloats,
                          const double *mvp, int64_t nmvp,
                          unsigned char **out, int64_t *outlen) {
+    if (!out || !outlen) return;
     *out = NULL;
     *outlen = 0;
     Gpu *g = (Gpu *)handle;
     if (!g || !g->offscreen) return;
     if (nfloats < 0 || nfloats % 6 != 0) return;
+    if (nfloats > 0 && !verts) return;
+    if (g->sim) return;
     if (gpu_upload_mesh(g, verts, nfloats) != 0) return;
     SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(g->device);
     if (!cb) return;

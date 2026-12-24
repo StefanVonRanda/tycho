@@ -90,6 +90,10 @@ expression-bodied; pass a named function where you need a multi-line body.
   a host without SDL_shadercross. The public function is `gfxgpu_close`; the
   handle-returning open and frame entry points are declared by the caller, the
   same affine-opener pattern as `core:gfx`.
+  For hermetic tests, `TYCHO_GPU_SIM=1` substitutes lightweight handles and
+  no-op frame/render calls with no display, window or GPU device (see
+  [`docs/debugging.md`](../debugging.md#deterministic-test-substitutions-tycho_memfs-tycho_fixed_clock_ns-tycho_net_sim-tycho_gpu_sim));
+  default unset behaviour is unchanged real SDL_GPU rendering.
 - **`char`** — byte/char classification & conversion over int byte values (what
   `s[i]`/`chr` use): `is_digit`, `is_alpha`, `is_alnum`, `is_upper`, `is_lower`,
   `is_space`, `is_hex`, `to_upper`/`to_lower` (one byte), `digit_val` (−1 if not a
@@ -1054,7 +1058,7 @@ expression-bodied; pass a named function where you need a multi-line body.
   `user_name()` is the account login name where the OS exposes one. Under
   `TYCHO_MEMFS=1` the `core:os` file/process-location calls (`chmod`, temp
   creation, `cwd`/`chdir`, env mutations) use the virtual filesystem instead
-  (see [debugging](../debugging.md#deterministic-test-substitutions-tycho_memfs-tycho_fixed_clock_ns-tycho_net_sim));
+  (see [debugging](../debugging.md#deterministic-test-substitutions-tycho_memfs-tycho_fixed_clock_ns-tycho_net_sim-tycho_gpu_sim));
   `TYCHO_FIXED_PID`/`PPID`/`UID`/`EUID`/`GID`/`EGID` optionally fix identity
   answers.
   `exit(code)` and `die(msg)` are language builtins, not `core:os` members; see
@@ -1129,7 +1133,7 @@ expression-bodied; pass a named function where you need a multi-line body.
   IPv4/port, fixed numeric/`localhost` resolve and fixed `lo|127.0.0.1`
   interfaces, bounded buffers, no OS sockets/DNS). Default unset behaviour is
   unchanged real sockets; full semantics and limits are in
-  [`docs/debugging.md`](../debugging.md#deterministic-test-substitutions-tycho_memfs-tycho_fixed_clock_ns-tycho_net_sim).
+  [`docs/debugging.md`](../debugging.md#deterministic-test-substitutions-tycho_memfs-tycho_fixed_clock_ns-tycho_net_sim-tycho_gpu_sim).
 - **`nbio`** — readiness polling and completion loops. `poll(fds, events,
   timeout_ms) -> Result([Ready], NbioErr)` waits on each fd with an event mask
   of `READ`/`WRITE` (`Ready{fd, events}` carries the revents mask; a negative
