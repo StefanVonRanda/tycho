@@ -282,6 +282,18 @@ fn _vec_lane(g: inout G, t0: string) -> string:
         return a[1]
     return ""
 
+fn _soa_struct(g: inout G, t0: string) -> int:
+    t := _base_ty(&g, t0, 0)
+    if _head(t) != "soa":
+        return -1
+    a := _targs(t)
+    if len(a) < 1:
+        return -1
+    et := _base_ty(&g, a[0], 0)
+    if len(et) > 0 and et[0] == 64 and et[1:] in g.sidx:
+        return g.sidx[et[1:]]
+    return -1
+
 fn _lane_ll(l: string) -> string:
     if l == "int" or l == "i64" or l == "u64" or l == "char":
         return "i64"
@@ -327,6 +339,11 @@ fn _ty_ll(g: inout G, t0: string) -> string:
         return "%tycho_arr"
     if h == "vec":
         return _vec_ll(&g, t)
+    if h == "soa":
+        si := _soa_struct(&g, t)
+        if si >= 0:
+            return "%Soa_" + str(si)
+        return ""
     if h == "tup":
         if t in g.tupidx:
             return "%T_" + str(g.tupidx[t])
@@ -407,6 +424,11 @@ fn _sizeof(g: inout G, t0: string) -> int:
             n := _atoi(a[0])
             return _up8(n * _sizeof(&g, a[1]))
         return 8
+    if h == "soa":
+        si := _soa_struct(&g, t)
+        if si >= 0:
+            return 8 * (len(g.m.structs[si].fields) + 2)
+        return 24
     if h == "tup":
         sz, _offs := _tuple_layout(&g, t)
         return sz
@@ -756,6 +778,11 @@ fn _emit_structs(g: inout G) -> string:
         if first:
             body = "i8"
         out = out + "%S_" + str(si) + " = type <{ " + body + " }>\n"
+    for si := 0; si < len(g.m.structs); si += 1:
+        sb := "i64, i64"
+        for _f in g.m.structs[si].fields:
+            sb = "ptr, " + sb
+        out = out + "%Soa_" + str(si) + " = type { " + sb + " }\n"
     for ei := 0; ei < len(g.m.enums); ei += 1:
         et := "@" + g.m.enums[ei].name
         if _enum_inline(&g, et):
@@ -857,6 +884,11 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_bnd_push(ptr, ptr, i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_pop(ptr, ptr, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_clone(ptr, ptr, i64)\n" +
+        "declare noalias ptr @ty_ll_buf_copy(ptr, i64)\n" +
+        "declare noalias ptr @ty_ll_buf_grow(ptr, i64, i64, i64)\n" +
+        "declare noalias ptr @ty_ll_buf_slice(ptr, i64, i64, i64)\n" +
+        "declare void @ty_ll_soa_slice_bounds(i64, i64, i64, ptr, i64)\n" +
+        "declare void @ty_ll_soa_pop_empty()\n" +
         "declare void @ty_ll_fn_null_die() noreturn\n" +
         "declare void @ty_ll_vec_oob(i64, i64)\n"
 
@@ -1014,6 +1046,39 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
             ", i32 0, i32 " + str(li))
         return t
     if n.op == tir.FIELD:
+        k0 := n.kids[0]
+        if k0.op == tir.INDEX and len(k0.kids) >= 2:
+            sbt := _base_ty(&g, k0.kids[0].ty, 0)
+            if _head(sbt) == "soa":
+                si := _soa_struct(&g, sbt)
+                if si < 0:
+                    _err(&g, "llvm: field read on unsupported type '" + k0.kids[0].ty + "' (" +
+                        g.file + ":" + str(n.line) + ")")
+                    return "null"
+                s := g.m.structs[si]
+                if n.i < 0 or n.i >= len(s.fields):
+                    _err(&g, "llvm: field index " + str(n.i) + " out of range for '" +
+                        s.name + "' (" + g.file + ":" + str(n.line) + ")")
+                    return "null"
+                desc := _base_addr(&g, k0.kids[0])
+                iv := _expr(&g, k0.kids[1])
+                nf := len(s.fields)
+                lenp := _newtmp(&g)
+                _line(&g, lenp + " = getelementptr inbounds i8, ptr " + desc +
+                    ", i64 " + str(nf * 8))
+                ln := _newtmp(&g)
+                _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+                _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " + ln + ")")
+                bp := _newtmp(&g)
+                _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
+                    ", i64 " + str(n.i * 8))
+                buf := _newtmp(&g)
+                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+                off := _newtmp(&g)
+                _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, s.fields[n.i].ty)))
+                p := _newtmp(&g)
+                _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
+                return p
         bt := _base_ty(&g, n.kids[0].ty, 0)
         nm := _nm(bt)
         if not (nm in g.sidx):
@@ -1049,6 +1114,10 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
             p := _newtmp(&g)
             _line(&g, p + " = getelementptr inbounds i8, ptr " + base + ", i64 " + off)
             return p
+        if h == "soa":
+            _err(&g, "llvm: whole-element SoA address is not in the LLVM backend subset (" +
+                g.file + ":" + str(n.line) + ")")
+            return "null"
         if h != "arr" and h != "fix" and h != "bnd":
             _err(&g, "llvm: indexed store on type '" + n.kids[0].ty + "' is not supported (" +
                 g.file + ":" + str(n.line) + ")")
@@ -1454,6 +1523,8 @@ fn _eq_i1(g: inout G, t0: string, a: string, b: string) -> string:
         return c
     if h == "vec":
         return _vec_eq_i1(&g, bt, a, b)
+    if h == "soa":
+        return _eq_soa_i1(&g, bt, a, b)
     if h == "arr" or h == "fix" or h == "bnd":
         return _eq_arr_i1(&g, bt, a, b)
     if _is_enum_t(&g, t):
@@ -1681,6 +1752,82 @@ fn _vec_bin(g: inout G, op: string, a: string, b: string, vt0: string, line: int
         g.file + ":" + str(line) + ")")
     return "zeroinitializer"
 
+fn _eq_soa_i1(g: inout G, t0: string, a: string, b: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    si := _soa_struct(&g, t)
+    if si < 0:
+        _err(&g, "llvm: equality on type '" + t0 + "' is not in the LLVM backend subset (" +
+            g.file + ":" + str(g.line) + ")")
+        return "false"
+    s := g.m.structs[si]
+    nf := len(s.fields)
+    st := "%Soa_" + str(si)
+    la := _newtmp(&g)
+    _line(&g, la + " = extractvalue " + st + " " + a + ", " + str(nf))
+    lb := _newtmp(&g)
+    _line(&g, lb + " = extractvalue " + st + " " + b + ", " + str(nf))
+    eq0 := _newtmp(&g)
+    _line(&g, eq0 + " = icmp eq i64 " + la + ", " + lb)
+    ip := _newtmp(&g)
+    _line(&g, ip + " = alloca i64, align 8")
+    _line(&g, "store i64 0, ptr " + ip + ", align 8")
+    lh := _newlbl(&g)
+    lbody := _newlbl(&g)
+    ltail := _newlbl(&g)
+    lnext := _newlbl(&g)
+    lf := _newlbl(&g)
+    le := _newlbl(&g)
+    _term(&g, "br i1 " + eq0 + ", label %" + lh + ", label %" + lf)
+    _start(&g, lh)
+    iv := _newtmp(&g)
+    _line(&g, iv + " = load i64, ptr " + ip + ", align 8")
+    cmp := _newtmp(&g)
+    _line(&g, cmp + " = icmp slt i64 " + iv + ", " + la)
+    _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ltail)
+    _start(&g, lbody)
+    acc := ""
+    for k := 0; k < nf; k += 1:
+        ft := s.fields[k].ty
+        fsz := _sizeof(&g, ft)
+        p0 := _newtmp(&g)
+        _line(&g, p0 + " = extractvalue " + st + " " + a + ", " + str(k))
+        p1 := _newtmp(&g)
+        _line(&g, p1 + " = extractvalue " + st + " " + b + ", " + str(k))
+        off := _newtmp(&g)
+        _line(&g, off + " = mul i64 " + iv + ", " + str(fsz))
+        pa := _newtmp(&g)
+        _line(&g, pa + " = getelementptr inbounds i8, ptr " + p0 + ", i64 " + off)
+        pb := _newtmp(&g)
+        _line(&g, pb + " = getelementptr inbounds i8, ptr " + p1 + ", i64 " + off)
+        lt := _lty(&g, ft)
+        va := _newtmp(&g)
+        _line(&g, va + " = load " + lt + ", ptr " + pa + ", align 1" + _bool_rng(&g, ft))
+        vb := _newtmp(&g)
+        _line(&g, vb + " = load " + lt + ", ptr " + pb + ", align 1" + _bool_rng(&g, ft))
+        c := _eq_i1(&g, ft, va, vb)
+        if len(acc) == 0:
+            acc = c
+        else:
+            nx := _newtmp(&g)
+            _line(&g, nx + " = and i1 " + acc + ", " + c)
+            acc = nx
+    if len(acc) == 0:
+        acc = "true"
+    _term(&g, "br i1 " + acc + ", label %" + lnext + ", label %" + lf)
+    _start(&g, lnext)
+    inc := _newtmp(&g)
+    _line(&g, inc + " = add i64 " + iv + ", 1")
+    _line(&g, "store i64 " + inc + ", ptr " + ip + ", align 8")
+    _term(&g, "br label %" + lh)
+    _start(&g, ltail)
+    _term(&g, "br label %" + le)
+    _start(&g, lf)
+    _term(&g, "br label %" + le)
+    _start(&g, le)
+    r := _newtmp(&g)
+    _line(&g, r + " = phi i1 [ true, %" + ltail + " ], [ false, %" + lf + " ]")
+    return r
+
 fn _eq_arr_i1(g: inout G, t0: string, a: string, b: string) -> string:
     t := _base_ty(&g, t0, 0)
     h := _head(t)
@@ -1903,7 +2050,7 @@ fn _compare(g: inout G, op: string, a: string, b: string, ty: string) -> string:
     if op == "==" or op == "!=":
         ch := _head(bt)
         if _is_enum_t(&g, ty) or ch == "tup" or ch == "vec" or ch == "arr" or
-                ch == "fix" or ch == "bnd" or
+                ch == "fix" or ch == "bnd" or ch == "soa" or
                 (len(bt) > 0 and bt[0] == 64 and _nm(bt) in g.sidx):
             c := _eq_i1(&g, ty, a, b)
             z := _newtmp(&g)
@@ -2161,6 +2308,12 @@ fn _expr_array(g: inout G, n: tir.Node) -> string:
     h := _head(bt)
     if h == "vec":
         return _expr_vec_lit(&g, n, bt)
+    if h == "soa":
+        if len(n.kids) == 0:
+            return "zeroinitializer"
+        _err(&g, "llvm: SoA array literal with elements is not in the LLVM backend subset (" +
+            g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
     if h != "arr" and h != "fix" and h != "bnd":
         _err(&g, "llvm: array literal type '" + n.ty + "' is not supported (" +
             g.file + ":" + str(n.line) + ")")
@@ -2393,6 +2546,44 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         t := _newtmp(&g)
         _line(&g, t + " = extractelement " + vll + " " + sv + ", i64 " + iv)
         return t
+    if h == "soa":
+        si := _soa_struct(&g, bt)
+        if si < 0:
+            _err(&g, "llvm: indexing '" + n.kids[0].ty + "' is not supported (" +
+                g.file + ":" + str(n.line) + ")")
+            return "zeroinitializer"
+        s := g.m.structs[si]
+        nf := len(s.fields)
+        st := "%S_" + str(si)
+        desc := _base_addr(&g, n.kids[0])
+        iv := _expr(&g, n.kids[1])
+        lenp := _newtmp(&g)
+        _line(&g, lenp + " = getelementptr inbounds i8, ptr " + desc +
+            ", i64 " + str(nf * 8))
+        ln := _newtmp(&g)
+        _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+        _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " + ln + ")")
+        cur := "zeroinitializer"
+        for k := 0; k < nf; k += 1:
+            ft := s.fields[k].ty
+            bp := _newtmp(&g)
+            _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
+                ", i64 " + str(k * 8))
+            buf := _newtmp(&g)
+            _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+            off := _newtmp(&g)
+            _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, ft)))
+            p := _newtmp(&g)
+            _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
+            lt := _lty(&g, ft)
+            fv := _newtmp(&g)
+            _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft))
+            li := _field_llidx(&g, si, k)
+            nx := _newtmp(&g)
+            _line(&g, nx + " = insertvalue " + st + " " + cur + ", " + lt + " " + fv +
+                ", " + str(li))
+            cur = nx
+        return cur
     if h == "arr" or h == "fix" or h == "bnd":
         p := _addr(&g, n)
         lt := _lty(&g, n.ty)
@@ -2472,7 +2663,9 @@ fn _needs_clone(g: inout G, t0: string) -> bool:
         return true
     if h == "vec":
         return false
-    if h == "fun" or h == "map" or h == "soa" or h == "chan" or h == "task":
+    if h == "soa":
+        return true
+    if h == "fun" or h == "map" or h == "chan" or h == "task":
         return false
     if _enum_shape(t) or h == "opt" or h == "res":
         return true
@@ -2514,6 +2707,10 @@ fn _clone_val(g: inout G, ty: string, v: string) -> string:
     r := _newtmp(&g)
     if h == "arr" or h == "fix" or h == "bnd":
         _line(&g, r + " = call %tycho_arr @clone_" + str(idx) + "(%tycho_arr " + v + ")")
+        return r
+    if h == "soa":
+        lt := _lty(&g, t)
+        _line(&g, r + " = call " + lt + " @clone_" + str(idx) + "(" + lt + " " + v + ")")
         return r
     if _is_enum_t(&g, t):
         _line(&g, r + " = call ptr @clone_" + str(idx) + "(ptr " + v + ")")
@@ -2565,7 +2762,7 @@ fn _cap_rec(g: inout G, t0: string, d: int) -> bool:
         return false
     t := _base_ty(&g, t0, 0)
     h := _head(t)
-    if h == "map" or h == "soa" or h == "chan" or h == "task":
+    if h == "map" or h == "chan" or h == "task":
         return false
     if h == "arr" or h == "fix" or h == "bnd":
         et := _arr_elt(t)
@@ -2673,6 +2870,36 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
             _line(&g, rl + " = insertvalue %tycho_arr " + r + ", i64 " + ln + ", 1")
             _term(&g, "ret %tycho_arr " + rl)
         return "define %tycho_arr @clone_" + str(idx) + "(%tycho_arr %arg0) {\n" + g.code + "}\n"
+    if h == "soa":
+        si := _soa_struct(&g, t)
+        if si < 0:
+            _err(&g, "llvm: clone helper for '" + t + "' is not in the LLVM backend subset")
+            _term(&g, "ret zeroinitializer")
+            return ""
+        s := g.m.structs[si]
+        nf := len(s.fields)
+        st := "%Soa_" + str(si)
+        ln := _newtmp(&g)
+        _line(&g, ln + " = extractvalue " + st + " %arg0, " + str(nf))
+        cur := "zeroinitializer"
+        for k := 0; k < nf; k += 1:
+            srcp := _newtmp(&g)
+            _line(&g, srcp + " = extractvalue " + st + " %arg0, " + str(k))
+            nbytes := _newtmp(&g)
+            _line(&g, nbytes + " = mul i64 " + ln + ", " + str(_sizeof(&g, s.fields[k].ty)))
+            dstp := _newtmp(&g)
+            _line(&g, dstp + " = call ptr @ty_ll_buf_copy(ptr " + srcp + ", i64 " + nbytes + ")")
+            nx := _newtmp(&g)
+            _line(&g, nx + " = insertvalue " + st + " " + cur + ", ptr " + dstp + ", " + str(k))
+            cur = nx
+        nx := _newtmp(&g)
+        _line(&g, nx + " = insertvalue " + st + " " + cur + ", i64 " + ln + ", " + str(nf))
+        cur = nx
+        nx2 := _newtmp(&g)
+        _line(&g, nx2 + " = insertvalue " + st + " " + cur + ", i64 " + ln + ", " + str(nf + 1))
+        cur = nx2
+        _term(&g, "ret " + st + " " + cur)
+        return "define " + st + " @clone_" + str(idx) + "(" + st + " %arg0) {\n" + g.code + "}\n"
     if _is_enum_t(&g, t):
         boff := _enum_base_off(&g, t)
         csz := boff + _enum_maxpay(&g, t)
@@ -3099,6 +3326,12 @@ fn _to_str(g: inout G, v: string, ty: string, line: int) -> string:
         return _arr_to_str(&g, v, bt, line)
     if h == "vec":
         return _vec_to_str(&g, v, bt, line)
+    if h == "soa":
+        a := _targs(bt)
+        et := ""
+        if len(a) > 0:
+            et = _nm(_base_ty(&g, a[0], 0))
+        return _str_const(&g, "<soa [" + et + "]>")
     if _is_enum_t(&g, ty):
         idx := _str_reg(&g, bt)
         cell := _enum_cell_ptr(&g, bt, v)
@@ -3148,6 +3381,17 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         if h == "vec":
             _expr(&g, kid)
             return str(_vec_n(&g, bt))
+        if h == "soa":
+            si := _soa_struct(&g, bt)
+            if si < 0:
+                _err(&g, "llvm: len() of type '" + kid.ty + "' is not in the LLVM backend subset (" +
+                    g.file + ":" + str(n.line) + ")")
+                return "0"
+            v := _expr(&g, kid)
+            nf := len(g.m.structs[si].fields)
+            t := _newtmp(&g)
+            _line(&g, t + " = extractvalue %Soa_" + str(si) + " " + v + ", " + str(nf))
+            return t
         _err(&g, "llvm: len() of type '" + kid.ty + "' is not in the LLVM backend subset (" +
             g.file + ":" + str(n.line) + ")")
         return "0"
@@ -3181,6 +3425,71 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             return ""
         bt := _base_ty(&g, target.ty, 0)
         h := _head(bt)
+        if h == "soa":
+            si := _soa_struct(&g, bt)
+            if si < 0:
+                _err(&g, "llvm: push on type '" + target.ty + "' is not supported (" +
+                    g.file + ":" + str(n.line) + ")")
+                return ""
+            s := g.m.structs[si]
+            nf := len(s.fields)
+            est := "%S_" + str(si)
+            ap := _addr(&g, target)
+            v := _expr(&g, n.kids[1])
+            lenp := _newtmp(&g)
+            _line(&g, lenp + " = getelementptr inbounds i8, ptr " + ap +
+                ", i64 " + str(nf * 8))
+            ln := _newtmp(&g)
+            _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+            capp := _newtmp(&g)
+            _line(&g, capp + " = getelementptr inbounds i8, ptr " + ap +
+                ", i64 " + str((nf + 1) * 8))
+            cp := _newtmp(&g)
+            _line(&g, cp + " = load i64, ptr " + capp + ", align 8")
+            need := _newtmp(&g)
+            _line(&g, need + " = icmp eq i64 " + ln + ", " + cp)
+            lslow := _newlbl(&g)
+            lstore := _newlbl(&g)
+            _term(&g, "br i1 " + need + ", label %" + lslow + ", label %" + lstore)
+            _start(&g, lslow)
+            z := _newtmp(&g)
+            _line(&g, z + " = icmp eq i64 " + cp + ", 0")
+            dbl := _newtmp(&g)
+            _line(&g, dbl + " = mul i64 " + cp + ", 2")
+            nc := _newtmp(&g)
+            _line(&g, nc + " = select i1 " + z + ", i64 4, i64 " + dbl)
+            _line(&g, "store i64 " + nc + ", ptr " + capp + ", align 8")
+            for k := 0; k < nf; k += 1:
+                bp := _newtmp(&g)
+                _line(&g, bp + " = getelementptr inbounds i8, ptr " + ap +
+                    ", i64 " + str(k * 8))
+                old := _newtmp(&g)
+                _line(&g, old + " = load ptr, ptr " + bp + ", align 8")
+                nbuf := _newtmp(&g)
+                _line(&g, nbuf + " = call ptr @ty_ll_buf_grow(ptr " + old + ", i64 " +
+                    ln + ", i64 " + nc + ", i64 " + str(_sizeof(&g, s.fields[k].ty)) + ")")
+                _line(&g, "store ptr " + nbuf + ", ptr " + bp + ", align 8")
+            _term(&g, "br label %" + lstore)
+            _start(&g, lstore)
+            for k := 0; k < nf; k += 1:
+                ft := s.fields[k].ty
+                li := _field_llidx(&g, si, k)
+                fv := _newtmp(&g)
+                _line(&g, fv + " = extractvalue " + est + " " + v + ", " + str(li))
+                bp := _newtmp(&g)
+                _line(&g, bp + " = getelementptr inbounds i8, ptr " + ap +
+                    ", i64 " + str(k * 8))
+                buf := _newtmp(&g)
+                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+                off := _newtmp(&g)
+                _line(&g, off + " = mul i64 " + ln + ", " + str(_sizeof(&g, ft)))
+                p := _newtmp(&g)
+                _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
+                _line(&g, "store " + _lty(&g, ft) + " " + fv + ", ptr " + p + ", align 1")
+            ln2 := _newtmp(&g)
+            _line(&g, ln2 + " = add i64 " + ln + ", 1")
+            _line(&g, "store i64 " + ln2 + ", ptr " + lenp + ", align 8")
+            return ""
         args := _targs(bt)
         et := ""
         is_bnd := false
@@ -3218,6 +3527,54 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             return "0"
         bt := _base_ty(&g, target.ty, 0)
         h := _head(bt)
+        if h == "soa":
+            si := _soa_struct(&g, bt)
+            if si < 0:
+                _err(&g, "llvm: pop on type '" + target.ty + "' is not supported (" +
+                    g.file + ":" + str(n.line) + ")")
+                return "0"
+            s := g.m.structs[si]
+            nf := len(s.fields)
+            est := "%S_" + str(si)
+            ap := _addr(&g, target)
+            lenp := _newtmp(&g)
+            _line(&g, lenp + " = getelementptr inbounds i8, ptr " + ap +
+                ", i64 " + str(nf * 8))
+            ln := _newtmp(&g)
+            _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+            z := _newtmp(&g)
+            _line(&g, z + " = icmp eq i64 " + ln + ", 0")
+            lbad := _newlbl(&g)
+            lgood := _newlbl(&g)
+            _term(&g, "br i1 " + z + ", label %" + lbad + ", label %" + lgood)
+            _start(&g, lbad)
+            _line(&g, "call void @ty_ll_soa_pop_empty()")
+            _term(&g, "unreachable")
+            _start(&g, lgood)
+            nl := _newtmp(&g)
+            _line(&g, nl + " = sub i64 " + ln + ", 1")
+            _line(&g, "store i64 " + nl + ", ptr " + lenp + ", align 8")
+            cur := "zeroinitializer"
+            for k := 0; k < nf; k += 1:
+                ft := s.fields[k].ty
+                bp := _newtmp(&g)
+                _line(&g, bp + " = getelementptr inbounds i8, ptr " + ap +
+                    ", i64 " + str(k * 8))
+                buf := _newtmp(&g)
+                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+                off := _newtmp(&g)
+                _line(&g, off + " = mul i64 " + nl + ", " + str(_sizeof(&g, ft)))
+                p := _newtmp(&g)
+                _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
+                lt := _lty(&g, ft)
+                fv := _newtmp(&g)
+                _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft))
+                li := _field_llidx(&g, si, k)
+                nx := _newtmp(&g)
+                _line(&g, nx + " = insertvalue " + est + " " + cur + ", " + lt + " " + fv +
+                    ", " + str(li))
+                cur = nx
+            return cur
         args := _targs(bt)
         et := ""
         if h == "arr" and len(args) >= 1:
@@ -3374,6 +3731,71 @@ fn _slice(g: inout G, n: tir.Node) -> string:
             ", i64 " + sv + ", i64 " + str(has_e) + ", i64 " + ev + ")")
         return t
     h := _head(bt)
+    if h == "soa":
+        si := _soa_struct(&g, bt)
+        if si < 0:
+            _err(&g, "llvm: slice of '" + subj.ty + "' is not in the LLVM backend subset (" +
+                g.file + ":" + str(n.line) + ")")
+            return "null"
+        s := g.m.structs[si]
+        nf := len(s.fields)
+        st := "%Soa_" + str(si)
+        sv := _expr(&g, subj)
+        slot := _newtmp(&g)
+        _line(&g, slot + " = alloca " + st + ", align 8")
+        _line(&g, "store " + st + " " + sv + ", ptr " + slot + ", align 8")
+        has_s := 0
+        has_e := 0
+        spos := "0"
+        epos := "0"
+        pos := 1
+        if n.i & 1 != 0:
+            has_s = 1
+            if pos < len(n.kids):
+                spos = _expr(&g, n.kids[pos])
+            pos += 1
+        if n.i & 2 != 0:
+            has_e = 1
+            if pos < len(n.kids):
+                epos = _expr(&g, n.kids[pos])
+        lenp := _newtmp(&g)
+        _line(&g, lenp + " = getelementptr inbounds i8, ptr " + slot +
+            ", i64 " + str(nf * 8))
+        ln := _newtmp(&g)
+        _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+        lo := spos
+        if has_s == 0:
+            lo = "0"
+        hi := epos
+        if has_e == 0:
+            hi = ln
+        fp := _fileptr(&g)
+        _line(&g, "call void @ty_ll_soa_slice_bounds(i64 " + ln + ", i64 " + lo +
+            ", i64 " + hi + ", ptr " + fp + ", i64 " + str(n.line) + ")")
+        cnt := _newtmp(&g)
+        _line(&g, cnt + " = sub i64 " + hi + ", " + lo)
+        cur := "zeroinitializer"
+        for k := 0; k < nf; k += 1:
+            bp := _newtmp(&g)
+            _line(&g, bp + " = getelementptr inbounds i8, ptr " + slot +
+                ", i64 " + str(k * 8))
+            sp := _newtmp(&g)
+            _line(&g, sp + " = load ptr, ptr " + bp + ", align 8")
+            np := _newtmp(&g)
+            _line(&g, np + " = call ptr @ty_ll_buf_slice(ptr " + sp + ", i64 " + lo +
+                ", i64 " + cnt + ", i64 " + str(_sizeof(&g, s.fields[k].ty)) + ")")
+            nx := _newtmp(&g)
+            _line(&g, nx + " = insertvalue " + st + " " + cur + ", ptr " + np +
+                ", " + str(k))
+            cur = nx
+        nx1 := _newtmp(&g)
+        _line(&g, nx1 + " = insertvalue " + st + " " + cur + ", i64 " + cnt +
+            ", " + str(nf))
+        cur = nx1
+        nx2 := _newtmp(&g)
+        _line(&g, nx2 + " = insertvalue " + st + " " + cur + ", i64 " + cnt +
+            ", " + str(nf + 1))
+        return nx2
     if h == "arr" or h == "bnd":
         args := _targs(bt)
         et := ""
@@ -3847,6 +4269,46 @@ fn _stmt0(g: inout G, n: tir.Node):
         if len(n.kids) < 2:
             _err(&g, "llvm: set without place/value (" + g.file + ":" + str(n.line) + ")")
             return
+        if n.kids[0].op == tir.INDEX and len(n.kids[0].kids) >= 2:
+            sbt := _base_ty(&g, n.kids[0].kids[0].ty, 0)
+            if _head(sbt) == "soa":
+                si := _soa_struct(&g, sbt)
+                if si < 0:
+                    _err(&g, "llvm: soa scatter on unsupported type '" + n.kids[0].kids[0].ty + "' (" +
+                        g.file + ":" + str(n.line) + ")")
+                    return
+                if not _is_place_op(n.kids[0].kids[0].op):
+                    _err(&g, "llvm: soa scatter target is not a place (" + g.file + ":" + str(n.line) + ")")
+                    return
+                s := g.m.structs[si]
+                nf := len(s.fields)
+                est := "%S_" + str(si)
+                desc := _addr(&g, n.kids[0].kids[0])
+                iv := _expr(&g, n.kids[0].kids[1])
+                v := _expr(&g, n.kids[1])
+                lenp := _newtmp(&g)
+                _line(&g, lenp + " = getelementptr inbounds i8, ptr " + desc +
+                    ", i64 " + str(nf * 8))
+                ln := _newtmp(&g)
+                _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+                _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " + ln + ")")
+                for k := 0; k < nf; k += 1:
+                    ft := s.fields[k].ty
+                    li := _field_llidx(&g, si, k)
+                    fv := _newtmp(&g)
+                    _line(&g, fv + " = extractvalue " + est + " " + v + ", " + str(li))
+                    cv := _clone_val(&g, ft, fv)
+                    bp := _newtmp(&g)
+                    _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
+                        ", i64 " + str(k * 8))
+                    buf := _newtmp(&g)
+                    _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+                    off := _newtmp(&g)
+                    _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, ft)))
+                    p := _newtmp(&g)
+                    _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
+                    _line(&g, "store " + _lty(&g, ft) + " " + cv + ", ptr " + p + ", align 1")
+                return
         p := _addr(&g, n.kids[0])
         v := _expr(&g, n.kids[1])
         ty := n.kids[0].ty

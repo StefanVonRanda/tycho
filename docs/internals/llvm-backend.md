@@ -28,7 +28,9 @@ default C build of the same program still works.
 
 Types: `int`, `char`, `i8..i64`, `u8..u64`, `bool`, `float`, `f32`,
 `string`, `bytes`, `[T]`, `[N]T`, `bounded[N]T`, `vector[N]T` (lanes of `int`,
-`float` or `f32`, widths 2..64), structs (`struct`, `packed`, `align(N)`),
+`float` or `f32`, widths 2..64), `soa [S]` over a struct element (including
+generic struct instances and structs with heap fields), structs (`struct`,
+`packed`, `align(N)`),
 user enums (fieldless, scalar payloads, multi-payload and heap/string/tuple/
 vector payloads, recursive and generic instances), `Option($T)` / `Result($T,$E)`
 (including `Result(void, $E)` and `main() -> Result(void, string)`), tuples
@@ -42,7 +44,10 @@ captured function values, function-typed struct fields and array elements,
 escaping closures and chained calls), field reads/writes, vector lane reads/writes by index or
 `.x/.y/.z/.w` and `.r/.g/.b/.a`, named swizzles (`v.zyxw`, `v.xy`, `v.rgba`),
 vector literal/arithmetic/equality, array/fixed-array/bounded-array literals and
-indexing/stores, `len`/`push` on bounded arrays with the C full-capacity trap,
+indexing/stores, `len`/`push`/`pop` and element projection/scatter on `soa [S]`
+(empty literal, `push` buffering, `len`, `xs[i]` gather, `xs[i].f`
+projection read/write, whole-element `xs[i] = v` scatter, slices, equality),
+`len`/`push` on bounded arrays with the C full-capacity trap,
 struct construction, tuple construction, `.N` indexing and destructuring, enum
 construction, `TAG`/`PAYLOAD` pattern tests (all `match` forms the checker
 lowers: payload binds, nested patterns, wildcard and literal arms, `x is V`,
@@ -73,6 +78,27 @@ are in the subset pass through because the checker monomorphises them.
   capacity = its element count like C's `with_cap`; `push` checks against the
   type's `N` and calls the runtime's full-bounded trap before appending, while
   `len`/index/`for` read the header like an array.
+- `soa [S]` is `%Soa_<si> = { ptr, ptr, ..., i64, i64 }`, one growable
+  pointer per field of the element struct `S` followed by shared `len` and
+  `cap`; size is `8 * (fields(S) + 2)`, alignment 8, matching C's stamped
+  `SoaK` struct. The empty literal is `zeroinitializer`. `push` grows every
+  buffer to `cap ? cap * 2 : 4` and shallow-copies old elements with the C
+  full policy, then stores the evaluated struct's fields (raw field values,
+  matching C `SoaK_push`, which does not deep-copy on append); bounds checks
+  trap with `tycho: index %lld out of bounds (len %lld)` and no source line,
+  matching `SoaK_bound`. `xs[i]` gathers a struct value from the field buffers
+  (`xs[i].f` projects one buffer directly, so writes scatter one field);
+  `xs[i] = v` scatters by deep-cloning each field like C `SoaK_set`, then
+  stores; `pop` traps `tycho: pop from an empty array` with no line. A SoA
+  copy (bind, argument, return, struct field) copies every field buffer
+  shallowly into fresh storage with `cap = len`, matching C `SoaK_copy`;
+  slices bounds-check like arrays (with source file/line on
+  `tycho: slice [lo:hi] out of bounds (len N)`) and copy the subrange per
+  field into fresh buffers. Equality compares `len` and every field of every
+  element recursively through the same field-equality path as C `SoaK_eq`.
+  Runtime helpers `@ty_ll_buf_copy`, `@ty_ll_buf_grow`, `@ty_ll_buf_slice`,
+  `@ty_ll_soa_slice_bounds` and `@ty_ll_soa_pop_empty` are the malloc-without-
+  free counterparts of the C arena helpers.
 - Vectors use LLVM `<N x T>` with lane type `i64`/`double`/`float`; size is
   `align8(N * sizeof(lane))` and alignment 8, matching the packed/aligned-8 C
   `TychoVecV*` structs. Lane reads/writes use `extractelement` or a GEP into
@@ -195,7 +221,9 @@ helpers allocate a fresh buffer of `len` elements through `ty_ll_arr_new` (or
 `ty_ll_arr_clone` when the element type is plain) and clone nested elements;
 struct/tuple helpers rebuild the value cloning heap-bearing fields; heap-enum
 helpers allocate a new cell and clone the active variant's payloads (fieldless
-and inline enums copy by value). `inout` and place writes still address the
+and inline enums copy by value); SoA helpers copy each field buffer shallowly
+through `ty_ll_buf_copy` (C `SoaK_copy` semantics, also used for SoA closure
+captures). `inout` and place writes still address the
 original storage; reads/binds clone, so mutating a `match` payload binding,
 struct/tuple field or `inout` parameter cannot alias another value. Strings
 and bytes are shared because they are immutable in this runtime, and closure
@@ -214,7 +242,7 @@ larger.
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (42 differential cases: basics, control flow,
+exit status byte-for-byte (51 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -229,15 +257,22 @@ package-prefixed enum `str()` case, plus deep value-semantics cases covering
 `match` payload mutation on arrays for user enums/Option/Result, copy
 independence for arrays/fixed/bounded arrays/nested arrays/structs/tuples and
 closures over those captures, assignment versus `inout`, swaps, returns and
-nested slices, plus fourteen trap cases including full bounded push, slice
-bounds and vector lane bounds). It then checks fail-closed diagnostics and the
-C fallback for map, enum-`str()` over a map payload, SoA, a channel program and
+nested slices, plus nineteen trap cases including full bounded push, slice
+bounds and vector lane bounds; and four SoA suites (basic construction/push/
+len/projection/scatter/gather/pop/equality/for-in, heap-field scatter/copy
+semantics, nested struct fields/generic element/`inout`/closure-capture copies,
+slices with omitted/full/empty bounds) plus five SoA trap cases (index
+projection, gather, slice bounds, scatter set and empty pop)). It then checks
+fail-closed diagnostics and the
+C fallback for map, enum-`str()` over a map payload, SoA over a struct with a
+map field, a channel program and
 a recursive-aggregate closure capture, `--emit-llvm`/`-o`, invalid
 `--backend`, `--emit-c`/`--emit-llvm` exclusion, `--backend=llvm -g`, emitted
 IR metadata (`!llvm.loop`, `!range`, debug line/file nodes, `noalias`), closure
 IR contracts (`%tycho_fn`, `%Env_` allocation, `@fnref_` adapters, capture
 clone and null-call guard), the null-function runtime trap helper, and new IR
-contracts (`strH` helpers, `ty_ll_arr_slice` calls, canonical `sret`/`byval`
+contracts (`%Soa_<si>` layout, `ty_ll_buf_copy`/`ty_ll_buf_grow`, `strH`
+helpers, `ty_ll_arr_slice` calls, canonical `sret`/`byval`
 extern declarations). It skips loudly if `clang` is absent.
 
 ## Remaining Phase 3 work
@@ -246,7 +281,7 @@ The narrower FFI breadth outside the TIR-lowered surface (`bytes`, `ptr`,
 sized ints, arrays, `inout`, callbacks and handles — extending lowering plus
 the runtime boundary would be a separate phase), maps (also the only source of
 a null function value, so the null-call trap has no source-level differential
-case yet), `soa`, channels/tasks/parallel, closure captures of recursive
+case yet), channels/tasks/parallel, closure captures of recursive
 aggregate types, and generic breadth beyond the exercised instances remain
 outside the subset. Also open: arena/ownership parity (move-on-last-use,
 recycling and string/env ownership rather than malloc-without-free), aggregate

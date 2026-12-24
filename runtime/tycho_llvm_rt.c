@@ -396,6 +396,50 @@ void ty_ll_arr_clone(TyArr *out, const TyArr *src, long long esz) {
         memcpy(out->data, src->data, (size_t)n * (size_t)esz);
 }
 
+/* SoA field-buffer helpers: fresh malloc'd storage, copied bytes, and no
+ * free (the prototype's malloc-without-free ownership model, like arr_clone). */
+void *ty_ll_buf_copy(const void *src, long long bytes) {
+    if (bytes <= 0) return NULL;
+    void *p = malloc((size_t)bytes);
+    if (!p) ty_ll_oom();
+    if (src) memcpy(p, src, (size_t)bytes);
+    return p;
+}
+
+void *ty_ll_buf_grow(const void *old, long long len, long long nc,
+                     long long esz) {
+    if (nc < 1) nc = 1;
+    if (esz < 1) esz = 1;
+    void *p = malloc((size_t)nc * (size_t)esz);
+    if (!p) ty_ll_oom();
+    if (len > 0 && old) memcpy(p, old, (size_t)len * (size_t)esz);
+    return p;
+}
+
+void *ty_ll_buf_slice(const void *src, long long lo, long long n,
+                      long long esz) {
+    if (n <= 0 || esz < 1) return NULL;
+    void *p = malloc((size_t)n * (size_t)esz);
+    if (!p) ty_ll_oom();
+    if (src) memcpy(p, (const char *)src + lo * esz, (size_t)n * (size_t)esz);
+    return p;
+}
+
+void ty_ll_soa_slice_bounds(long long len, long long lo, long long hi,
+                            const char *file, long long line) {
+    if (lo < 0 || hi > len || lo > hi) {
+        fprintf(stderr, "tycho: slice [%lld:%lld] out of bounds (len %lld)\n",
+                lo, hi, len);
+        ty_ll_at(file, line);
+        exit(1);
+    }
+}
+
+void ty_ll_soa_pop_empty(void) {
+    fprintf(stderr, "tycho: pop from an empty array\n");
+    exit(1);
+}
+
 void ty_ll_fn_null_die(void) {
     fprintf(stderr, "tycho: call of a null function value\n");
     exit(1);

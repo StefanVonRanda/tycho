@@ -1212,7 +1212,205 @@ fn main():
     println("captup " + str(ctf()))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy; do
+mk soa_basic <<'TY'
+struct P:
+    x: int
+    y: int
+
+fn main():
+    ps := soa []P
+    println("len0=" + str(len(ps)))
+    i := 0
+    for i < 4:
+        push(ps, P(i, i * 10))
+        i += 1
+    println("len=" + str(len(ps)))
+    ps[2].x = 99
+    ps[2].y = ps[2].y + 1
+    g := ps[3]
+    ps[1] = g
+    ps[0] = ps[2]
+    println("a=" + str(ps[0].x) + "," + str(ps[0].y))
+    println("b=" + str(ps[1].x) + "," + str(ps[1].y))
+    println("c=" + str(ps[2].x) + "," + str(ps[2].y))
+    p := pop(ps)
+    println("pop=" + str(p.x) + "," + str(p.y) + " len=" + str(len(ps)))
+    q := soa []P
+    push(q, P(99, 41))
+    push(q, P(3, 30))
+    println("eq=" + str(ps == q) + " ne=" + str(ps != q))
+    for e in ps:
+        println(str(e.x) + ":" + str(e.y))
+TY
+
+mk soa_heap <<'TY'
+struct E:
+    xs: [int]
+    tag: string
+
+fn main():
+    ps := soa []E
+    push(ps, E([1, 2], "a"))
+    push(ps, E([3, 4], "b"))
+    ps[1] = E([5, 6], "c")
+    g := ps[0]
+    ps[2] = g
+    push(ps, g)
+    g.xs[0] = 70
+    ps[1].xs[0] = 80
+    println(str(ps[0].xs[0]) + " " + str(ps[2].xs[0]) + " " + str(ps[3].xs[0]))
+    println(ps[1].tag + " " + ps[2].tag + " " + ps[3].tag)
+    src := E([9], "s")
+    push(ps, src)
+    src.xs[0] = 91
+    src.tag = "t"
+    println(str(ps[4].xs[0]) + " " + ps[4].tag)
+    r := ps
+    r[0].tag = "r"
+    println(ps[0].tag + " " + r[0].tag)
+    sl := ps[0:2]
+    sl[0].xs[1] = 500
+    println(str(ps[0].xs[1]) + " " + str(sl[0].xs[1]) + " " + str(sl == ps[0:2]))
+TY
+
+mk soa_nested <<'TY'
+struct Box($T):
+    v: T
+
+struct P:
+    x: int
+    y: int
+
+struct Bag:
+    items: soa [P]
+    label: int
+
+fn count(s: soa [Box($T)]) -> int:
+    return len(s)
+
+fn first(s: soa [Box($T)]) -> T:
+    return s[0].v
+
+fn fill() -> soa [Box(string)]:
+    out: soa [Box(string)] = soa []Box(string)
+    push(out, Box("s" + str(1)))
+    push(out, Box("s" + str(2)))
+    return out
+
+fn make_soa(n: int) -> soa [P]:
+    r := soa []P
+    i := 0
+    for i < n:
+        push(r, P(i, i * 2))
+        i += 1
+    return r
+
+fn bump(ps: inout soa [P]):
+    push(ps, P(7, 8))
+
+fn main():
+    ints: soa [Box(int)] = soa []Box(int)
+    push(ints, Box(7))
+    push(ints, Box(8))
+    println(str(count(ints)) + " " + str(first(ints)))
+    strs := fill()
+    println(str(count(strs)) + " " + first(strs))
+    bag := Bag(make_soa(3), 5)
+    b2 := bag
+    b2.items[1].x = 42
+    println(str(bag.items[1].x) + " " + str(b2.items[1].x) + " " + str(bag.label))
+    l := make_soa(2)
+    bump(&l)
+    println(str(len(l)) + " " + str(l[2].x))
+    cap := make_soa(2)
+    f := fn() -> int: len(cap) + cap[1].x
+    cap[0].x = 9
+    println(str(f()))
+TY
+
+mk soa_slice <<'TY'
+struct P:
+    x: int
+    y: string
+
+fn main():
+    ps := soa []P
+    i := 0
+    for i < 5:
+        push(ps, P(i, "v" + str(i)))
+        i += 1
+    a := ps[1:4]
+    b := ps[:2]
+    c := ps[3:]
+    d := ps[2:2]
+    e := ps[0:5]
+    println(str(len(a)) + " " + a[0].y + " " + a[2].y)
+    println(str(len(b)) + " " + str(b[1].x) + " " + str(len(c)) + " " + str(c[1].x) + " " + str(len(d)))
+    d2 := ps[2:2]
+    println(str(a == ps[1:4]) + " " + str(e == ps) + " " + str(d == d2))
+    a[0].x = 77
+    a[0].y = "z"
+    println(str(ps[1].x) + " " + ps[1].y + " " + str(a[0].x) + " " + a[0].y)
+TY
+
+mk soa_traps_index <<'TY'
+struct P:
+    x: int
+    y: int
+
+fn main():
+    ps := soa []P
+    push(ps, P(1, 2))
+    println(str(len(ps)))
+    println(str(ps[3].x))
+TY
+
+mk soa_traps_gather <<'TY'
+struct P:
+    x: int
+    y: int
+
+fn main():
+    ps := soa []P
+    push(ps, P(1, 2))
+    q := ps[2]
+    println(str(q.x))
+TY
+
+mk soa_traps_slice <<'TY'
+struct P:
+    x: int
+    y: int
+
+fn main():
+    ps := soa []P
+    push(ps, P(1, 2))
+    print(str(len(ps[0:5])))
+TY
+
+mk soa_traps_set <<'TY'
+struct P:
+    x: int
+    y: int
+
+fn main():
+    ps := soa []P
+    ps[0] = P(1, 2)
+    println(str(len(ps)))
+TY
+
+mk soa_traps_pop <<'TY'
+struct P:
+    x: int
+    y: int
+
+fn main():
+    ps := soa []P
+    p := pop(ps)
+    println(str(p.x))
+TY
+
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -1350,6 +1548,16 @@ fi
 
 diff_pass=$pass
 
+if "$TY" --emit-llvm "$T/soa_nested.ty" >"$T/soa.ll" 2>/dev/null &&
+        grep -qF '%Soa_0 = type { ptr, ptr, i64, i64 }' "$T/soa.ll" &&
+        grep -qF '@ty_ll_buf_copy' "$T/soa.ll" &&
+        grep -qF 'call ptr @ty_ll_buf_grow' "$T/soa.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-backend: SoA IR contract missing" >&2
+    bad=1
+fi
+
 # IR contract for the added features: enum/aggregate str helpers, array-slice
 # runtime calls, and canonical C ABI declarations (sret/byval and scalar
 # coercion) for externs.
@@ -1431,30 +1639,31 @@ else
     pass=$((pass + 1))
 fi
 
-# SoA and recursive-aggregate closure captures stay outside the LLVM subset: fail
-# closed, C still runs.
-mk unsupported_soa <<'TY'
-struct P:
-    x: int
-    y: int
+# A SoA over a struct whose field type stays outside the LLVM subset still fails
+# closed, and the C fallback runs.
+mk unsupported_soa_map <<'TY'
+struct M:
+    m: [string: int]
+
+fn probe(ps: soa [M]) -> int:
+    return len(ps[0].m)
+
 fn main():
-    ps := soa []P
-    push(ps, P(1, 2))
-    println(str(len(ps)) + " " + str(ps[0].x))
+    println(str(1))
 TY
-if "$TY" --emit-llvm "$T/unsupported_soa.ty" >"$T/us.out" 2>"$T/us.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a soa program" >&2
+if "$TY" --emit-llvm "$T/unsupported_soa_map.ty" >"$T/us.out" 2>"$T/us.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted a soa with a map field" >&2
     bad=1
 elif ! grep -q "not in the LLVM backend subset" "$T/us.err"; then
-    echo "FAIL llvm-backend: soa refusal diagnostic did not name the subset" >&2
+    echo "FAIL llvm-backend: soa map-field refusal diagnostic did not name the subset" >&2
     cat "$T/us.err" >&2
     bad=1
 else
     pass=$((pass + 1))
 fi
-if ! "$TY" "$T/unsupported_soa.ty" -o "$T/us_c" >"$T/us_c.build" 2>&1 ||
-        [ "$("$T/us_c")" != "1 1" ]; then
-    echo "FAIL llvm-backend: C fallback for soa did not run" >&2
+if ! "$TY" "$T/unsupported_soa_map.ty" -o "$T/us_c" >"$T/us_c.build" 2>&1 ||
+        [ "$("$T/us_c")" != "1" ]; then
+    echo "FAIL llvm-backend: C fallback for soa map field did not run" >&2
     bad=1
 else
     pass=$((pass + 1))
