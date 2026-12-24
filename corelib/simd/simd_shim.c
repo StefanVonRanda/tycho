@@ -68,7 +68,7 @@ tycho_int simdx_count_byte(const unsigned char *p, tycho_int len, tycho_int need
     const uint8x16_t pat = vdupq_n_u8(nd);
     while (rem >= 16) {
         const uint8x16_t v = vld1q_u8(q);
-        const uint8x16_t eq = vceqq_u8(v, pat);
+        const uint8x16_t eq = vshrq_n_u8(vceqq_u8(v, pat), 7); /* 0xFF -> 0x01 */
         const uint16x8_t a = vpaddlq_u8(eq);
         const uint32x4_t b = vpaddlq_u16(a);
         n += (tycho_int)(vgetq_lane_u32(b, 0) + vgetq_lane_u32(b, 1) +

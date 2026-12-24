@@ -32,6 +32,13 @@ MSVC is not a supported C target and is not planned. Native Windows means MSYS2
 `scripts/release.sh` compiles a program from the extracted tarball before
 publishing it.
 
+Two Darwin/arm64 portability details are load-bearing there. `core:os`'s
+memfs externs are `weak_import` on Apple (`weak` otherwise), and ld64 still
+rejects undefined weak imports from a main executable, so the bootstrap link
+passes `-Wl,-undefined,dynamic_lookup` on Darwin only; emitted binaries define
+the symbols strongly. `core:simd`'s NEON `count_byte` shifts `vceqq_u8`'s 0xFF
+lanes to 1 before summing.
+
 It carries **12 skips over 7 causes**, each printing its reason: gdb,
 `-Wl,--wrap`, the glibc symbol floor, `ilp32`, `resource.prlimit`, an x86-64
 `--target` leg, and LeakSanitizer.

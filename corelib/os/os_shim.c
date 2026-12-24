@@ -22,7 +22,9 @@
  * every emitted binary beside this shim. The os entry points added after the
  * checked-in bootstrap's runtime are weak so that bootstrap still links and
  * falls back to the real OS path; every emitted binary has the strong symbols. */
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__APPLE__)
+#define TY_OS_MEMFS_WEAK __attribute__((weak_import)) /* ld64: undefined weak import */
+#elif defined(__GNUC__) || defined(__clang__)
 #define TY_OS_MEMFS_WEAK __attribute__((weak))
 #else
 #define TY_OS_MEMFS_WEAK

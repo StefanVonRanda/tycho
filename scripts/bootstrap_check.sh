@@ -8,7 +8,11 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT INT TERM
 SRC=compiler/main.ty
 
 shims="corelib/os/os_shim.c corelib/io/io_shim.c"
-$CC -O2 -fwrapv -std=c11 -pthread -Icorelib -o "$T/bootstrap" \
+# ld64 rejects undefined weak_import references from a main executable unless
+# allowed; see BOOTSTRAP_LDFLAGS in the Makefile.
+ldflags=""
+[ "$(uname -s)" = Darwin ] && ldflags="-Wl,-undefined,dynamic_lookup"
+$CC -O2 -fwrapv -std=c11 -pthread -Icorelib $ldflags -o "$T/bootstrap" \
     bootstrap/tycho_compiler.c $shims -lm \
     || { echo "bootstrap-check: checked-in C does not build"; exit 1; }
 

@@ -50,9 +50,18 @@ build:
 # fast. Stage 2 is the compiler that ships and keeps the optimized flags below.
 # The bootstrap is a generated artifact, not a second compiler source. It needs
 # the same three corelib shims the compiler imports.
+# Darwin scarce-memfs externs in os_shim.c are weak_import, but ld64 still
+# rejects undefined weak references from a main executable unless told to
+# allow them (measured: ld-27200, macOS 27). Emitted binaries define the
+# symbols strongly and never need this; only the bootstrap link does.
+ifeq ($(shell uname -s),Darwin)
+BOOTSTRAP_LDFLAGS ?= -Wl,-undefined,dynamic_lookup
+endif
+BOOTSTRAP_LDFLAGS ?=
+
 bootstrap-tychoc: $(BOOTSTRAP_C) $(BOOTSTRAP_SHIMS)
 	@t=bootstrap-tychoc.$$$$; trap 'rm -f "$$t"' EXIT; \
-	$(CC) -O0 -fwrapv -std=c11 -pthread -Icorelib -o "$$t" \
+	$(CC) -O0 -fwrapv -std=c11 -pthread -Icorelib $(BOOTSTRAP_LDFLAGS) -o "$$t" \
 		$(BOOTSTRAP_C) $(BOOTSTRAP_SHIMS) -lm && mv "$$t" bootstrap-tychoc
 
 # The self-hosted compiler reads runtime/tycho_rt.c at emit time rather than
