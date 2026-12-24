@@ -131,6 +131,70 @@ allocation failure, a channel misuse inside the runtime).
 Set `TYCHO_BACKTRACE=1` to add the C frames. They are addresses and symbols;
 resolve them against the binary with `addr2line -e ./program <address>`.
 
+## Incremental cache: `--cache` and `--cache-explain`
+
+`tychoc --cache DIR file.ty -o out` caches emitted per-package C, object files,
+the runtime/support units and C shims under `DIR`. `DIR/build.manifest` is
+schema `tycho-cache-manifest/v2`: per Tycho source file it stores the exact
+content hash, a normalized token fingerprint (token kind, spelling and order;
+structural `NEWLINE`/`INDENT`/`DEDENT` tokens; attached `# deprecated:` notes —
+the only comments that reach diagnostics) and a source-location digest (the
+line of every non-structural token). It also records exact-only inputs
+(`runtime/tycho_rt.c`, `tycho_rt_split.h`, C shims, every package `deps` file),
+directory listings of loaded package directories, cached artifact paths, and
+whether the successful build printed warnings. Flags/target/PGO/env/cc are in
+the flag key; failures never write the manifest.
+
+`--cache-explain` (or `TYCHO_CACHE_EXPLAIN=1`, `--cache` required) prints
+deterministic lines with schema `tycho-cache-explain/v1`:
+
+```text
+cache-explain: schema=tycho-cache-explain/v1
+cache-explain: result=hit          # or miss
+cache-explain: match=semantic      # exact | semantic | none
+cache-explain: reason=token-and-location-equal
+cache-explain: changed=/path/main.ty
+cache-explain: reused-object=/cache/pkg_3_main.o
+cache-explain: reused-objects=4
+cache-explain: built-objects=0
+```
+
+An **exact hit** (`match=exact`, `reason=all-inputs-match`) skips the
+frontend, emitter, C compiler and linker. A **semantic hit** (`match=semantic`)
+also skips all four stages when every changed source file has the same token
+fingerprint and the same token line numbers, and the previous build had no
+warnings; the manifest then refreshes their exact hashes so the following
+build is an exact hit. Comments, trailing whitespace, horizontal spacing and
+trailing blank/comment-only lines therefore cost only the manifest read/hash.
+
+Soundness conditions that still rebuild:
+
+- **Token changes:** identifiers, literals, operators, indentation or line
+  breaks that change the token stream (`reason=source-token-changed`);
+  interface and import changes are token changes.
+- **Moved lines:** emitted C carries `#line` and runtime traps name
+  `file:line` in every build, so a blank/comment line that shifts a statement
+  changes the location digest (`source-location-changed`). Columns affect only
+  error carets; errors are never cached.
+- **Debug/warnings/errors:** `-g` builds are keyed by flags and same-line edits
+  behave like release builds; a line shift rebuilds and updates debug info.
+  A build that printed warnings records `warned` and reruns the frontend on
+  the next invocation (`reason=warnings-recorded`) so warnings and their line
+  numbers are always re-emitted. A failed parse/typecheck/cc build writes no
+  manifest; the last successful cache entry stays valid.
+- **Inputs and files:** flag/target/PGO/`TYCHO_*` changes (`flags-changed`), a
+  changed runtime/shim/`deps` file (`input-changed`), added/removed package
+  files or shims (`dir-changed`), a missing/replaced output binary
+  (`base-missing`/`base-changed`), missing cached objects (`artifact-missing`)
+  and a removed cache directory (`no-manifest`) all force a rebuild. Old or
+  malformed manifests fail safely (`manifest-version`/`manifest-malformed`).
+
+Limits of this slice: the store is per-file, not per declaration; any token or
+location change in the loaded program still reruns parse, resolve, typecheck
+and emit for the whole program before per-package object caching cuts in. The
+`--emit-c` inspection path does not use the cache, and there is no persistent
+daemon/query mode or native comptime cache yet.
+
 ## Which bounds checks survive: `--bounds-report`
 
 `tychoc --bounds-report file.ty` type-checks and emits the program exactly as a

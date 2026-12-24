@@ -149,6 +149,44 @@ stripped from the C, those pipelines run no faster than with every check kept
 `window int` costs nothing measurable at 200M iterations. `--bounds-report`
 lists the index sites a build keeps.
 
+## Incremental builds (`--cache`)
+
+`tychoc --cache DIR` splits emitted C into a shared header, one support/runtime
+unit, one C unit per Tycho package and cached shim objects, then compiles only
+units whose content hash changed (in parallel) and skips the link when the
+objects and link line are unchanged. Since the v2 manifest, a source edit that
+only changes comments, trailing whitespace or horizontal spacing while keeping
+the normalized token stream and token line numbers identical is a **semantic
+hit**: parse, resolve, typecheck, emit and cc are all skipped and the cached
+objects/binary are reused (`--cache-explain` reports `result=hit`,
+`match=semantic`, `changed=<file>`, `reused-objects=N`, `built-objects=0`).
+Line-shifting edits still rebuild because emitted C embeds `#line` and runtime
+trap line numbers; warning builds rerun the frontend so warnings are
+re-emitted. See [debugging.md](debugging.md)
+for the full soundness rules and manifest format.
+
+Measured on a copy of `compiler/` (32 `.ty` files, the full compiler import
+graph) built with `--fast` against `corelib/`, GCC on this host with a warm
+page cache (cold n=3, others n=4–5; medians in seconds; ±0.02–0.1 s noise):
+
+| scenario | before v2 | after v2 |
+|----------|-----------|----------|
+| cold cache build | 7.21 | 7.27 |
+| warm exact hit | 0.003 | 0.004 |
+| comment-only edit (EOF comment) | 0.473 | 0.004 |
+| whitespace-only edit (trailing spaces/blank EOF lines) | 0.478 | 0.004 |
+| comment line shifting statement lines | 0.476 | 0.530 |
+| token edit in `main.ty` (VERSION literal) | 0.608 | 0.634 |
+| one-file body edit in `driver.ty` | 1.230 | 1.249 |
+
+Cold and token/body rows are dominated by the host cc and stay within noise;
+the semantic rows skip the whole frontend/emit (~0.47 s here) plus all C
+compilation. The line-shifting row correctly still pays the frontend because
+emitted C embeds `#line`/trap lines, and only the affected package object is
+recompiled. The new manifest-write fingerprint pass adds ~0.06 s to a cold
+build of this tree. Cold and warm totals are reported, not claimed as
+language-level ratios.
+
 ## Where it costs
 
 Pointer-shaped data (graphs, doubly-linked lists) costs more unless you use the
