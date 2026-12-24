@@ -315,13 +315,30 @@ precondition is attributed to source `precondition` in every category
 bounds/field-path/safe-load and slice `proved` site into `kept`; `--prove` and
 `--bounds-report` stay in agreement, and `requires` entry checks are never
 disabled. `tests/prove_report.sh` and `tests/requires.sh` pin slice/requires
-elision, counts, JSON/text determinism and runtime trap parity. Limits: this is a report over the
-emitter's existing proof sites, not an SMT solver; maps, vectors, negation
-wrap and array element-wise/lane arithmetic are not yet tracked as individual
-scalar obligations, slice bases must be a plain/field path rather than a
-computed slice expression, and `requires` facts only feed bounds, slice,
-divisor/nonzero and shift proofs. Slice guards are elided for arrays and `soa`;
-string/bytes slices always clamp by language semantics.
+elision, counts, JSON/text determinism and runtime trap parity.
+
+The deterministic fact set also covers: scalar lower/upper/nonzero bounds on
+field and element places (`b.n`, nested `o.b.n`, `a[i]`) for div/mod and array
+index proofs; local array-literal minimum lengths; `n := len(A)` aliases kept
+while `n` and `A` stay unchanged (feeding monotone loops and `A[0:n]` slices);
+package integer constants (`pkg.K`) in divisors, loop bounds, steps, offsets
+and index ranges; additive range terms (`c + 12 + j`) over monotone-loop
+margins; and the true condition of a `for cond:` loop inside its body,
+including monotone counter loops whose counter declaration is not immediately
+adjacent. Every fact follows the invalidation rules above: mutation, rebind or
+shadow of the root or an index variable, passing a place or its ancestor to a
+call, taking an address, aliasing/escape, lambda/spawn, or a length-changing
+array operation keeps the runtime check. `len(x)` is a pure length read and
+does not invalidate a length fact, and reading the exact scalar field path does
+not invalidate a scalar bound on that field.
+
+Limits: this is a report over the emitter's existing proof sites, not an SMT
+solver; maps, vectors, negation wrap and array element-wise/lane arithmetic
+are not yet tracked as individual scalar obligations, slice bases must be a
+plain/field path rather than a computed slice expression, and `requires` facts
+only feed bounds, slice, divisor/nonzero and shift proofs. Slice guards are
+elided for arrays and `soa`; string/bytes slices always clamp by language
+semantics.
 
 ## Invocation budgets (`budget(...)`)
 

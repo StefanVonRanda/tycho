@@ -826,7 +826,11 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             push(cs.lpost, -1)
             push(cs.lmark, _mark(&cs))
             cs.arena = "&" + idw
+            wmk := _fact_mark(&cs)
+            if len(c) == 1:
+                _ := _push_cond_facts(&cs, c[0], true, b)
             bdw := _block(&cs, b, ind + "        ")
+            _fact_pop(&cs, wmk)
             pop(cs.lpost)
             pop(cs.lmark)
             pop(cs.ascope)
@@ -896,7 +900,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             push(cs.lmark, _mark(&cs))
             cs.arena = "&" + id3
             # Push static range (for const-[N]T proofs) and monotone len(A)-K proof.
-            erv, erlo, erhi := _for3_static_range(ip, c, b)
+            erv, erlo, erhi := _for3_static_range(&cs, ip, c, b)
             if len(erv) > 0:
                 push(cs.elr_v, erv)
                 push(cs.elr_lo, erlo)

@@ -408,7 +408,7 @@ fn _while_presize(cs: inout C, arr: ast.Stmt, ctr: ast.Stmt, w: ast.Stmt) -> str
         _: return ""
     return ""
 
-fn _last_inc_step(b: [ast.Stmt], iv: string) -> int:
+fn _last_inc_step(cs: inout C, b: [ast.Stmt], iv: string) -> int:
     if len(b) == 0:
         return 0
     match b[len(b) - 1]:
@@ -424,11 +424,7 @@ fn _last_inc_step(b: [ast.Stmt], iv: string) -> int:
                             if n3 != iv:
                                 return 0
                         _: return 0
-                    match k[1]:
-                        ast.IntLit(l4, step):
-                            if step >= 1 and step <= 65536:
-                                return step
-                        _: return 0
+                    return _for3_step_val(&cs, k[1])
                 _: return 0
         _: return 0
     return 0
@@ -444,7 +440,7 @@ fn _while_bounds(cs: inout C, ctr: ast.Stmt, w: ast.Stmt) -> (string, string, in
         return ("", "", 0)
     match w:
         ast.WhileS(l2, c, b, _):
-            if _last_inc_step(b, iv) <= 0:
+            if _last_inc_step(&cs, b, iv) <= 0:
                 return ("", "", 0)
             arr := ""
             mg := 0
@@ -973,21 +969,32 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
         # while, and both are already registered here.
         wb := ""
         wmg := 0
-        if i >= 2:
+        if i >= 1:
             match s:
                 ast.WhileS(lw9, cw9, bw9, _):
-                    wpr := _while_presize(&cs, body[i - 2], body[i - 1], s)
-                    if len(wpr) > 0:
-                        out = out + ind + wpr + "\n"
-                        if _proof_direct(body[i - 2], s, body[i - 1]):
-                            pc := _decl_cname(&cs, body[i - 2])
-                            if len(pc) > 0:
-                                push(cs.pcap, pc)
-                                pcap_active = true
+                    if i >= 2:
+                        wpr := _while_presize(&cs, body[i - 2], body[i - 1], s)
+                        if len(wpr) > 0:
+                            out = out + ind + wpr + "\n"
+                            if _proof_direct(body[i - 2], s, body[i - 1]):
+                                pc := _decl_cname(&cs, body[i - 2])
+                                if len(pc) > 0:
+                                    push(cs.pcap, pc)
+                                    pcap_active = true
                     wiv, war, wmg2 := _while_bounds(&cs, body[i - 1], s)
                     if len(war) > 0:
                         wb = wiv + "|" + war
                         wmg = wmg2
+                    else:
+                        for j := i - 2; j >= 0; j -= 1:
+                            match body[j]:
+                                ast.Decl(lj, nj, aj, rj, vj):
+                                    civ, car, cmg := _while_bounds(&cs, body[j], s)
+                                    if len(car) > 0 and not _uns_var_scope(body[j + 1:i], civ):
+                                        wb = civ + "|" + car
+                                        wmg = cmg
+                                        break
+                                _: pass
                 _: pass
         if len(wb) > 0:
             wparts := split(wb, "|")
@@ -1077,6 +1084,33 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
                                         push(el_pend_cn, _vcname(&cs, nm_dr))
                                         push(el_pend_ty, avt)
                                         push(el_pend_pos, len(out))
+                            ast.ArrLit(l_rl, ks_rl):
+                                n_el := len(ks_rl)
+                                avt := _vtype(&cs, nm_dr)
+                                spread := false
+                                for ek in ks_rl:
+                                    match ek:
+                                        ast.Spread(_, _): spread = true
+                                        _: pass
+                                if not spread and n_el > 0 and _is_arr(avt) and not _uns_b(body[i + 1:], "", nm_dr):
+                                    push(cs.el_min_a, nm_dr)
+                                    push(cs.el_min_n, n_el)
+                            ast.Call(l_lc, q_lc, n_lc, ts_lc, args_lc):
+                                if len(q_lc) == 0 and len(ts_lc) == 0 and n_lc == "len" and len(args_lc) == 1:
+                                    ln := _len_key_of(&cs, rhs_dr[0])
+                                    rt := _vtype(&cs, nm_dr)
+                                    if len(ln) > 0 and rt == "int" and ln != nm_dr and not _bkey_has_var(ln, nm_dr) and
+                                            not _uns_var_scope(body[i + 1:], nm_dr) and
+                                            not _uns_bkey(body[i + 1:], "", ln):
+                                        push(cs.elr_v, nm_dr)
+                                        push(cs.elr_lo, 0)
+                                        push(cs.elr_hi, 2147483647)
+                                        push(cs.sl_v, nm_dr)
+                                        push(cs.sl_a, ln)
+                                        push(cs.sl_m, 0)
+                                        push(cs.el_bn, nm_dr)
+                                        push(cs.el_bs, 1)
+                                        push(cs.el_ba, ln)
                             _: pass
                 ast.IfS(l_ml, arms_ml, els_ml):
                     if len(arms_ml) == 1 and len(els_ml) == 0 and len(arms_ml[0].cond) == 1 and _always_exits_b(arms_ml[0].body) and not _has_impure_call_e(arms_ml[0].cond[0]):
