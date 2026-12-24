@@ -591,7 +591,9 @@ Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
 `strings` 1.99 MiB (C) vs 4.13 MiB (LLVM), down from 308.9 MiB before the
 loop region (previously ~302 MiB in the table below); `arrays_vectors`
 9.62 vs 12.32 MiB; `map_string` 1.91 vs 3.82 MiB; the other workloads sit at
-~1.9 MiB C vs ~3.8-4.1 MiB LLVM (the 8 MiB mmap block floor). `tests/llvm_own.sh`
+~1.9 MiB C vs ~3.8-4.1 MiB LLVM (the 8 MiB mmap block floor). On macOS
+arm64 (`time -l`), `strings` measured 1.87 MiB C vs 1.76 MiB LLVM, and the
+`tests/llvm_mem.sh` bound holds. `tests/llvm_own.sh`
 and `tests/llvm_mem.sh` lock the differential behavior and the bounded-RSS
 result (limit C + 64 MiB; the old path leaked ~300 MiB).
 
@@ -799,15 +801,15 @@ than the x86-64 box, so the default run is clean):
 
 | workload | C median | LLVM median | LLVM/C | delta | C min | LLVM min |
 |---|---:|---:|---:|---:|---:|---:|
-| arith | 102.42 ms | 102.23 ms | 1.00x | -0.2% | 102.24 | 102.06 |
-| recursion | 68.40 ms | 64.13 ms | 0.94x | -6.2% | 66.64 | 62.90 |
-| arrays_vectors | 68.30 ms | 67.95 ms | 0.99x | -0.5% | 68.19 | 67.64 |
-| enums_match | 62.06 ms | 54.89 ms | 0.88x | -11.6% | 55.75 | 52.45 |
-| map_int | 48.46 ms | 41.93 ms | 0.87x | -13.5% | 48.10 | 41.30 |
-| map_string | 81.80 ms | 47.52 ms | 0.58x | -41.9% | 78.19 | 46.33 |
-| closures | 58.39 ms | 55.29 ms | 0.95x | -5.3% | 57.12 | 54.81 |
-| soa | 56.48 ms | 56.30 ms | 1.00x | -0.3% | 56.23 | 56.02 |
-| strings | 39.67 ms | 36.75 ms | 0.93x | -7.4% | 38.66 | 36.42 |
+| arith | 102.44 ms | 102.23 ms | 1.00x | -0.2% | 102.24 | 102.06 |
+| recursion | 68.46 ms | 63.74 ms | 0.93x | -6.9% | 66.62 | 62.84 |
+| arrays_vectors | 68.32 ms | 68.05 ms | 1.00x | -0.4% | 67.73 | 67.76 |
+| enums_match | 61.86 ms | 54.88 ms | 0.89x | -11.3% | 56.31 | 52.00 |
+| map_int | 48.47 ms | 39.61 ms | 0.82x | -18.3% | 47.93 | 39.31 |
+| map_string | 85.53 ms | 46.95 ms | 0.55x | -45.1% | 78.15 | 46.30 |
+| closures | 59.22 ms | 55.35 ms | 0.93x | -6.5% | 57.16 | 54.79 |
+| soa | 56.42 ms | 56.31 ms | 1.00x | -0.2% | 56.21 | 56.19 |
+| strings | 39.81 ms | 33.32 ms | 0.84x | -16.3% | 39.02 | 31.62 |
 
 Parity passed 9/9 on both platforms (stdout, stderr and exit status identical
 before timing). Before this slice the x86-64 table was near parity but the
