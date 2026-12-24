@@ -282,6 +282,93 @@ char *ty_ll_bytes_from_i64(const long long *p, long long n) {
     return r;
 }
 
+char *ty_ll_bytes_new(long long n) {
+    if (n < 0) n = 0;
+    return ty_ll_str_alloc(n);
+}
+
+void ty_ll_put_le(char *dst, long long v, long long n) {
+    if (!dst || n < 1) return;
+    unsigned long long u = (unsigned long long)v;
+    for (long long i = 0; i < n && i < 8; i++)
+        ((unsigned char *)dst)[i] = (unsigned char)((u >> (i * 8)) & 0xFFu);
+}
+
+long long ty_ll_get_le(const char *src, long long n) {
+    unsigned long long u = 0;
+    if (!src || n < 1) return 0;
+    for (long long i = 0; i < n && i < 8; i++)
+        u |= ((unsigned long long)((const unsigned char *)src)[i]) << (i * 8);
+    return (long long)u;
+}
+
+void ty_ll_unpack_expect(const char *b, long long size, const char *tname) {
+    long long n = ty_ll_str_len(b);
+    if (n != size) {
+        fprintf(stderr, "from_bytes$(%s): expected %lld bytes, got %lld\n",
+                tname ? tname : "?", size, n);
+        exit(1);
+    }
+}
+
+void ty_ll_unpack_arr_expect(const char *b, long long esz, const char *tname) {
+    long long n = ty_ll_str_len(b);
+    if (esz <= 0 || n % esz != 0) {
+        fprintf(stderr, "from_bytes$(%s): length %lld is not a multiple of %lld\n",
+                tname ? tname : "?", n, esz);
+        exit(1);
+    }
+}
+
+/* push([int], bytes): each byte widens to one element; push([u8], bytes):
+ * each byte as itself. Both grow geometrically and copy existing elements. */
+void ty_ll_arr_int_append_bytes(TyArr *a, const char *b) {
+    long long n = ty_ll_str_len(b);
+    if (n <= 0) return;
+    long long need = a->len + n;
+    if (need < a->len) {
+        fprintf(stderr, "tycho: array length overflow\n");
+        exit(1);
+    }
+    if (need > a->cap) {
+        long long nc = a->cap > 0 ? a->cap : 4;
+        while (nc < need) {
+            if (nc > 1152921504606846976LL) { nc = need; break; }
+            nc *= 2;
+        }
+        long long *nd = (long long *)ty_bump((size_t)nc * sizeof(long long));
+        if (a->len > 0 && a->data)
+            memcpy(nd, a->data, (size_t)a->len * sizeof(long long));
+        a->data = nd;
+        a->cap = nc;
+    }
+    long long *d = (long long *)a->data;
+    for (long long i = 0; i < n; i++)
+        d[a->len + i] = (unsigned char)b[i];
+    a->len = need;
+}
+
+void ty_ll_arr_u8_append_bytes(TyArr *a, const char *b) {
+    long long n = ty_ll_str_len(b);
+    if (n <= 0) return;
+    long long need = a->len + n;
+    if (need < a->len) {
+        fprintf(stderr, "tycho: array length overflow\n");
+        exit(1);
+    }
+    if (need > a->cap) {
+        long long nc = a->cap * 2;
+        if (nc < need) nc = need;
+        char *nd = (char *)ty_bump((size_t)nc);
+        if (a->len > 0 && a->data)
+            memcpy(nd, a->data, (size_t)a->len);
+        a->data = nd;
+        a->cap = nc;
+    }
+    memcpy((char *)a->data + a->len, b, (size_t)n);
+    a->len = need;
+}
+
 int ty_ll_str_eq(const char *a, const char *b) {
     long long la = ty_ll_str_len(a), lb = ty_ll_str_len(b);
     if (la != lb) return 0;
@@ -400,9 +487,43 @@ static int ty_ll_fmt_shortest(char *b, size_t bs, double x) {
     return m;
 }
 
+#ifndef _WIN32
+static locale_t       ty_ll_c_numeric;
+static pthread_once_t ty_ll_c_numeric_once = PTHREAD_ONCE_INIT;
+
+static void ty_ll_c_numeric_init(void) {
+    ty_ll_c_numeric = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+}
+#endif
+
+static int ty_ll_fix_decimal_point(char *s, int n) {
+    struct lconv *lc = localeconv();
+    const char *dp = (lc && lc->decimal_point && lc->decimal_point[0])
+                         ? lc->decimal_point : ".";
+    size_t dplen = strlen(dp);
+    if (dplen == 1 && dp[0] == '.') return n;
+    char *at = strstr(s, dp);
+    if (!at) return n;
+    *at = '.';
+    memmove(at + 1, at + dplen, (size_t)((s + n) - (at + dplen)) + 1);
+    return n - (int)dplen + 1;
+}
+
 char *ty_ll_float_to_str(double x) {
     char tmp[64];
-    int m = ty_ll_fmt_shortest(tmp, sizeof tmp, x);
+    int m;
+#ifndef _WIN32
+    pthread_once(&ty_ll_c_numeric_once, ty_ll_c_numeric_init);
+    if (ty_ll_c_numeric) {
+        locale_t prev = uselocale(ty_ll_c_numeric);
+        m = ty_ll_fmt_shortest(tmp, sizeof tmp, x);
+        uselocale(prev);
+    } else
+#endif
+    {
+        m = ty_ll_fmt_shortest(tmp, sizeof tmp, x);
+        m = ty_ll_fix_decimal_point(tmp, m);
+    }
     int floaty = 0;
     for (int i = 0; i < m; i++) {
         char c = tmp[i];
@@ -413,6 +534,107 @@ char *ty_ll_float_to_str(double x) {
         tmp[m++] = '.'; tmp[m++] = '0'; tmp[m] = '\0';
     }
     return ty_ll_str_new(tmp, m);
+}
+
+long long tycho_test_make_locale_hostile(void) {
+    static const char *cands[] = { "", "da_DK.UTF-8", "da_DK.utf8", "da_DK",
+                                   "de_DE.UTF-8", "fr_FR.UTF-8",
+                                   "Danish_Denmark.1252", "German_Germany.1252",
+                                   "French_France.1252", NULL };
+    for (int i = 0; cands[i]; i++) {
+        if (!setlocale(LC_NUMERIC, cands[i])) continue;
+        struct lconv *lc = localeconv();
+        if (lc && lc->decimal_point && strcmp(lc->decimal_point, ".") != 0) return 1;
+    }
+    setlocale(LC_NUMERIC, "C");
+    return 0;
+}
+
+long long tycho_test_float_roundtrip_prec(double x, long long prec) {
+#ifndef _WIN32
+    pthread_once(&ty_ll_c_numeric_once, ty_ll_c_numeric_init);
+    if (!ty_ll_c_numeric) return -1;
+    char tmp[64];
+    locale_t prev = uselocale(ty_ll_c_numeric);
+    snprintf(tmp, sizeof tmp, "%.*g", (int)prec, x);
+    double back = strtod(tmp, NULL);
+    uselocale(prev);
+    return (back == x && signbit(back) == signbit(x)) ? 1 : 0;
+#else
+    (void)prec;
+    return -1;
+#endif
+}
+
+long long tycho_test_float_roundtrip(double x) {
+#ifndef _WIN32
+    pthread_once(&ty_ll_c_numeric_once, ty_ll_c_numeric_init);
+    if (!ty_ll_c_numeric) return -1;
+    char *s = ty_ll_float_to_str(x);
+    locale_t prev = uselocale(ty_ll_c_numeric);
+    double back = strtod(s, NULL);
+    uselocale(prev);
+    return (back == x && signbit(back) == signbit(x)) ? 1
+           : (x != x && back != back) ? 1 : 0;
+#else
+    return -1;
+#endif
+}
+
+/* -------- deterministic hashes for the `hash(x)` builtin ---------------- */
+static uint64_t ty_ll_hash_i64_det_raw(long long k) {
+    uint64_t x = ((uint64_t)k ^ UINT64_C(0x9e3779b97f4a7c15)) + UINT64_C(0x9e3779b97f4a7c15);
+    x = (x ^ (x >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)) * UINT64_C(0x94d049bb133111eb);
+    return x ^ (x >> 31);
+}
+
+long long ty_ll_hash_i64_det(long long k) {
+    return (long long)ty_ll_hash_i64_det_raw(k);
+}
+
+long long ty_ll_hash_f64_det(double x) {
+    uint64_t bits;
+    if (x == 0.0) x = 0.0;
+    memcpy(&bits, &x, sizeof bits);
+    return (long long)ty_ll_hash_i64_det_raw((long long)bits);
+}
+
+#define TY_LL_SIPROUND(v0, v1, v2, v3) do { \
+    v0 += v1; v1 = (v1 << 13) | (v1 >> 51); v1 ^= v0; v0 = (v0 << 32) | (v0 >> 32); \
+    v2 += v3; v3 = (v3 << 16) | (v3 >> 48); v3 ^= v2; \
+    v0 += v3; v3 = (v3 << 21) | (v3 >> 43); v3 ^= v0; \
+    v2 += v1; v1 = (v1 << 17) | (v1 >> 47); v1 ^= v2; v2 = (v2 << 32) | (v2 >> 32); \
+} while (0)
+
+static uint64_t ty_ll_siphash13(const unsigned char *in, uint64_t inlen,
+                                uint64_t k0, uint64_t k1) {
+    uint64_t v0 = UINT64_C(0x736f6d6570736575) ^ k0;
+    uint64_t v1 = UINT64_C(0x646f72616e646f6d) ^ k1;
+    uint64_t v2 = UINT64_C(0x6c7967656e657261) ^ k0;
+    uint64_t v3 = UINT64_C(0x7465646279746573) ^ k1;
+    uint64_t b = inlen << 56;
+    uint64_t whole = inlen - (inlen % 8);
+    const unsigned char *end = in + whole;
+    for (; in != end; in += 8) {
+        uint64_t m = 0;
+        for (int i = 0; i < 8; i++) m |= (uint64_t)in[i] << (8 * i);
+        v3 ^= m; TY_LL_SIPROUND(v0, v1, v2, v3); v0 ^= m;
+    }
+    uint64_t left = inlen & 7;
+    for (uint64_t i = 0; i < left; i++) b |= (uint64_t)in[i] << (8 * i);
+    v3 ^= b; TY_LL_SIPROUND(v0, v1, v2, v3); v0 ^= b;
+    v2 ^= 0xff;
+    TY_LL_SIPROUND(v0, v1, v2, v3);
+    TY_LL_SIPROUND(v0, v1, v2, v3);
+    TY_LL_SIPROUND(v0, v1, v2, v3);
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+
+long long ty_ll_hash_str_det(const char *s) {
+    long long n = ty_ll_str_len(s);
+    return (long long)ty_ll_siphash13((const unsigned char *)(s ? s : ""),
+        (uint64_t)n, UINT64_C(0x736f6d6570736575), UINT64_C(0x646f72616e646f6d));
 }
 
 long long ty_ll_idiv(long long a, long long b, const char *file, long long line) {

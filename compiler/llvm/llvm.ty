@@ -981,6 +981,16 @@ fn _runtime_decls() -> string:
         "declare ptr @ty_ll_str_from_c(ptr)\n" +
         "declare ptr @ty_ll_str_cstr(ptr)\n" +
         "declare ptr @ty_ll_bytes_mutable(ptr)\n" +
+        "declare noalias nonnull ptr @ty_ll_bytes_new(i64)\n" +
+        "declare void @ty_ll_put_le(ptr, i64, i64)\n" +
+        "declare i64 @ty_ll_get_le(ptr, i64)\n" +
+        "declare void @ty_ll_unpack_expect(ptr, i64, ptr)\n" +
+        "declare void @ty_ll_unpack_arr_expect(ptr, i64, ptr)\n" +
+        "declare void @ty_ll_arr_int_append_bytes(ptr, ptr)\n" +
+        "declare void @ty_ll_arr_u8_append_bytes(ptr, ptr)\n" +
+        "declare i64 @ty_ll_hash_i64_det(i64)\n" +
+        "declare i64 @ty_ll_hash_str_det(ptr)\n" +
+        "declare i64 @ty_ll_hash_f64_det(double)\n" +
         "declare void @ty_ll_bytes_commit(ptr, ptr, ptr, i64)\n" +
         "declare ptr @ty_ll_bytes_from_c(ptr, i64)\n" +
         "declare ptr @ty_ll_arr_take(ptr, ptr, i64)\n" +
@@ -4154,12 +4164,63 @@ fn _cap_ok(g: inout G, t: string) -> bool:
         return false
     return true
 
+fn _map_enum_fieldless(g: inout G, k0: string) -> bool:
+    k := _base_ty(&g, k0, 0)
+    if len(k) == 0 or k[0] != 64:
+        return false
+    nm := _nm(k)
+    if not (nm in g.eidx):
+        return false
+    e := g.m.enums[g.eidx[nm]]
+    for v in e.variants:
+        if len(v.payload) > 0:
+            return false
+    return true
+
+fn _map_hashable(g: inout G, t0: string, d: int) -> bool:
+    if d > 32:
+        return false
+    t := _base_ty(&g, t0, 0)
+    if t == "string" or t == "bytes" or t == "bool" or t == "float" or
+            t == "int" or t == "char":
+        return true
+    h := _head(t)
+    if h == "tup" or h == "arr":
+        for a in _targs(t):
+            if not _map_hashable(&g, a, d + 1):
+                return false
+        return true
+    if h == "fix" or h == "vec" or h == "bnd":
+        a := _targs(t)
+        if len(a) == 0:
+            return false
+        return _map_hashable(&g, a[len(a) - 1], d + 1)
+    if len(t) > 0 and t[0] == 64:
+        nm := _nm(t)
+        if nm in g.sidx:
+            for f in g.m.structs[g.sidx[nm]].fields:
+                if not _map_hashable(&g, f.ty, d + 1):
+                    return false
+            return true
+    return false
+
 fn _map_key_kind(g: inout G, k0: string) -> string:
     k := _base_ty(&g, k0, 0)
     if k == "string":
         return "str"
     if _is_int(k) or k == "bool":
         return "int"
+    if _map_enum_fieldless(&g, k):
+        return "comp"
+    h := _head(k)
+    if h == "tup" or h == "arr" or h == "fix" or h == "vec" or h == "bnd":
+        if _map_hashable(&g, k, 0):
+            return "comp"
+        return ""
+    if len(k) > 0 and k[0] == 64 and _nm(k) in g.sidx:
+        if _map_hashable(&g, k, 0):
+            return "comp"
+        return ""
     return ""
 
 fn _map_reg(g: inout G, t0: string) -> int:
@@ -4187,30 +4248,44 @@ fn _map_reg(g: inout G, t0: string) -> int:
     return idx
 
 fn _map_key_ll(g: inout G, k: string) -> string:
-    if _map_key_kind(&g, k) == "str":
+    kd := _map_key_kind(&g, k)
+    if kd == "str":
         return "ptr"
-    return "i64"
+    if kd == "int":
+        return "i64"
+    return _lty(&g, k)
+
+fn _map_ksz(g: inout G, k: string) -> int:
+    kd := _map_key_kind(&g, k)
+    if kd == "str" or kd == "int":
+        return 8
+    return _sizeof(&g, k)
 
 fn _map_key_in(g: inout G, k: string, v: string) -> string:
-    if _map_key_kind(&g, k) == "str":
+    kd := _map_key_kind(&g, k)
+    if kd == "str" or kd == "comp":
         return v
     return _int_to_i64(&g, v, k)
 
 fn _map_key_from(g: inout G, k: string, v: string) -> string:
-    if _map_key_kind(&g, k) == "str":
+    kd := _map_key_kind(&g, k)
+    if kd == "str" or kd == "comp":
         return v
     return _i64_to_type(&g, v, k)
 
 fn _map_key_eq(g: inout G, k: string, a: string, b: string) -> string:
-    if _map_key_kind(&g, k) == "str":
+    kd := _map_key_kind(&g, k)
+    if kd == "str":
         r := _newtmp(&g)
         _line(&g, r + " = call i32 @ty_ll_str_eq(ptr " + a + ", ptr " + b + ")")
         c := _newtmp(&g)
         _line(&g, c + " = icmp ne i32 " + r + ", 0")
         return c
-    c := _newtmp(&g)
-    _line(&g, c + " = icmp eq i64 " + a + ", " + b)
-    return c
+    if kd == "int":
+        c := _newtmp(&g)
+        _line(&g, c + " = icmp eq i64 " + a + ", " + b)
+        return c
+    return _eq_i1(&g, k, a, b)
 
 fn _map_beg(g: inout G):
     g.tmp = 0
@@ -4252,6 +4327,7 @@ fn _zero_ll(g: inout G, ty: string) -> string:
 fn _map_find_fn(g: inout G, mi: int, k: string) -> string:
     tname := "@map_" + str(mi) + "_find"
     kll := _map_key_ll(&g, k)
+    ksz := _map_ksz(&g, k)
     if _map_key_kind(&g, k) == "int":
         _map_beg(&g)
         r := _newtmp(&g)
@@ -4289,7 +4365,7 @@ fn _map_find_fn(g: inout G, mi: int, k: string) -> string:
     _term(&g, "ret i64 -1")
     _start(&g, lgo)
     kp := _newtmp(&g)
-    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr %d, i64 " + i + ", i64 8)")
+    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr %d, i64 " + i + ", i64 " + str(ksz) + ")")
     kv := _newtmp(&g)
     _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1")
     eq := _map_key_eq(&g, k, kv, "%k")
@@ -4308,6 +4384,7 @@ fn _map_find_fn(g: inout G, mi: int, k: string) -> string:
 fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     tname := "@map_" + str(mi) + "_slot"
     kll := _map_key_ll(&g, k)
+    ksz := _map_ksz(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
     if _map_key_kind(&g, k) == "int":
@@ -4331,7 +4408,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _term(&g, "br i1 " + nul + ", label %" + lmk + ", label %" + lcont)
     _start(&g, lmk)
     nd := _newtmp(&g)
-    _line(&g, nd + " = call noalias ptr @ty_ll_map_new(i64 0, i64 8, i64 " + str(vsz) + ")")
+    _line(&g, nd + " = call noalias ptr @ty_ll_map_new(i64 0, i64 " + str(ksz) + ", i64 " + str(vsz) + ")")
     _line(&g, "store ptr " + nd + ", ptr %mvp, align 8")
     _term(&g, "br label %" + lcont)
     _start(&g, lcont)
@@ -4349,12 +4426,15 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _line(&g, pe + " = call ptr @ty_ll_map_valptr(ptr " + d + ", i64 " + idx + ", i64 " + str(vsz) + ")")
     _term(&g, "ret ptr " + pe)
     _start(&g, lins)
-    _line(&g, "call void @ty_ll_map_ensure(ptr " + d + ", i64 8, i64 " + str(vsz) + ")")
+    _line(&g, "call void @ty_ll_map_ensure(ptr " + d + ", i64 " + str(ksz) + ", i64 " + str(vsz) + ")")
     ln := _newtmp(&g)
     _line(&g, ln + " = call i64 @ty_ll_map_len(ptr " + d + ")")
     kp := _newtmp(&g)
-    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + d + ", i64 " + ln + ", i64 8)")
-    _line(&g, "store " + kll + " %k, ptr " + kp + ", align 1")
+    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + d + ", i64 " + ln + ", i64 " + str(ksz) + ")")
+    stk := "%k"
+    if _map_key_kind(&g, k) == "comp":
+        stk = _clone_val(&g, k, "%k")
+    _line(&g, "store " + kll + " " + stk + ", ptr " + kp + ", align 1")
     vp := _newtmp(&g)
     _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr " + d + ", i64 " + ln + ", i64 " + str(vsz) + ")")
     zv := _zero_ll(&g, v)
@@ -4422,6 +4502,7 @@ fn _map_has_fn(g: inout G, mi: int, k: string) -> string:
 fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     tname := "@map_" + str(mi) + "_del"
     kll := _map_key_ll(&g, k)
+    ksz := _map_ksz(&g, k)
     vsz := _sizeof(&g, v)
     _map_beg(&g)
     d := _newtmp(&g)
@@ -4437,7 +4518,7 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     dfn := "@ty_ll_map_del_at"
     if _map_key_kind(&g, k) == "int":
         dfn = "@ty_ll_map_del_i"
-    _line(&g, "call void " + dfn + "(ptr " + d + ", i64 " + idx + ", i64 8, i64 " + str(vsz) + ")")
+    _line(&g, "call void " + dfn + "(ptr " + d + ", i64 " + idx + ", i64 " + str(ksz) + ", i64 " + str(vsz) + ")")
     ln := _newtmp(&g)
     _line(&g, ln + " = call i64 @ty_ll_map_len(ptr " + d + ")")
     ln32 := _newtmp(&g)
@@ -4453,6 +4534,7 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
 fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     tname := "@map_" + str(mi) + "_keys"
     kll := _map_key_ll(&g, k)
+    kslot := _map_ksz(&g, k)
     kll_arr := _lty(&g, k)
     ksz := _sizeof(&g, k)
     _map_beg(&g)
@@ -4478,7 +4560,7 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
     _start(&g, lbody)
     kp := _newtmp(&g)
-    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + d + ", i64 " + i + ", i64 8)")
+    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + d + ", i64 " + i + ", i64 " + str(kslot) + ")")
     kv := _newtmp(&g)
     _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1")
     kc := _map_key_from(&g, k, kv)
@@ -4512,6 +4594,7 @@ fn _emit_map_eq(g: inout G, mi: int, t: string) -> string:
     k := g.mapk[mi]
     v := g.mapv[mi]
     kll := _map_key_ll(&g, k)
+    ksz := _map_ksz(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
     _map_beg(&g)
@@ -4548,7 +4631,7 @@ fn _emit_map_eq(g: inout G, mi: int, t: string) -> string:
     _term(&g, "ret i1 true")
     _start(&g, lbody)
     kp := _newtmp(&g)
-    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + xd + ", i64 " + i + ", i64 8)")
+    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + xd + ", i64 " + i + ", i64 " + str(ksz) + ")")
     kv := _newtmp(&g)
     _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1")
     j := _newtmp(&g)
@@ -4580,6 +4663,7 @@ fn _emit_map_str(g: inout G, mi: int, t: string) -> string:
     k := g.mapk[mi]
     v := g.mapv[mi]
     kll := _map_key_ll(&g, k)
+    ksz := _map_ksz(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
     _map_beg(&g)
@@ -4621,7 +4705,7 @@ fn _emit_map_str(g: inout G, mi: int, t: string) -> string:
     acc1 := _newtmp(&g)
     _line(&g, acc1 + " = call ptr @ty_ll_str_concat(ptr " + acc0 + ", ptr " + sep + ")")
     kp := _newtmp(&g)
-    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + d + ", i64 " + i + ", i64 8)")
+    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + d + ", i64 " + i + ", i64 " + str(ksz) + ")")
     kv := _newtmp(&g)
     _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1")
     kc := _map_key_from(&g, k, kv)
@@ -4673,6 +4757,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         k := g.mapk[mi]
         v := g.mapv[mi]
         kll := _map_key_ll(&g, k)
+        ksz := _map_ksz(&g, k)
         vll := _lty(&g, v)
         vsz := _sizeof(&g, v)
         sd := _newtmp(&g)
@@ -4680,7 +4765,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         ln := _newtmp(&g)
         _line(&g, ln + " = call i64 @ty_ll_map_len(ptr " + sd + ")")
         nd := _newtmp(&g)
-        _line(&g, nd + " = call noalias ptr @ty_ll_map_new(i64 " + ln + ", i64 8, i64 " + str(vsz) + ")")
+        _line(&g, nd + " = call noalias ptr @ty_ll_map_new(i64 " + ln + ", i64 " + str(ksz) + ", i64 " + str(vsz) + ")")
         m0 := _newtmp(&g)
         _line(&g, m0 + " = insertvalue %tycho_map zeroinitializer, ptr " + nd + ", 0")
         slot := _newtmp(&g)
@@ -4701,7 +4786,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
         _start(&g, lbody)
         kp := _newtmp(&g)
-        _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + sd + ", i64 " + i + ", i64 8)")
+        _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + sd + ", i64 " + i + ", i64 " + str(ksz) + ")")
         kv := _newtmp(&g)
         _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1")
         vp := _newtmp(&g)
@@ -5397,6 +5482,547 @@ fn _to_str(g: inout G, v: string, ty: string, line: int) -> string:
         g.file + ":" + str(line) + ")")
     return "null"
 
+fn _hash_i64(g: inout G, v: string) -> string:
+    t := _newtmp(&g)
+    _line(&g, t + " = call i64 @ty_ll_hash_i64_det(i64 " + v + ")")
+    return t
+
+fn _hash_enum_tag(g: inout G, t: string, v: string) -> string:
+    cell := _enum_cell_ptr(&g, t, v)
+    tag := _cell_tag_i32(&g, t, cell)
+    r := _newtmp(&g)
+    _line(&g, r + " = zext i32 " + tag + " to i64")
+    return r
+
+fn _hash_arr_val(g: inout G, t: string, v: string, pf: bool) -> string:
+    htype := _head(t)
+    args := _targs(t)
+    et := ""
+    if htype == "fix" or htype == "bnd":
+        if len(args) >= 2:
+            et = args[1]
+    else:
+        if len(args) >= 1:
+            et = args[0]
+    if len(et) == 0:
+        _err(&g, "llvm: hash of malformed array type '" + t + "' (" +
+            g.file + ":" + str(g.line) + ")")
+        return "0"
+    seed := "-7046029254386353131"
+    special := ""
+    if not pf and (htype == "arr" or htype == "fix" or htype == "bnd"):
+        be := _base_ty(&g, et, 0)
+        if be == "int":
+            special = "int"
+        elif be == "float":
+            special = "float"
+        elif be == "string":
+            special = "str"
+        if special != "":
+            seed = "8317987319222330741"
+    data := _newtmp(&g)
+    _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
+    ln := _newtmp(&g)
+    _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
+    ip := _newtmp(&g)
+    _alloca(&g, ip + " = alloca i64, align 8")
+    _line(&g, "store i64 0, ptr " + ip + ", align 8")
+    hp := _newtmp(&g)
+    _alloca(&g, hp + " = alloca i64, align 8")
+    _line(&g, "store i64 " + seed + ", ptr " + hp + ", align 8")
+    lh := _newlbl(&g)
+    lbody := _newlbl(&g)
+    ldone := _newlbl(&g)
+    _term(&g, "br label %" + lh)
+    _start(&g, lh)
+    iv := _newtmp(&g)
+    _line(&g, iv + " = load i64, ptr " + ip + ", align 8")
+    cmp := _newtmp(&g)
+    _line(&g, cmp + " = icmp slt i64 " + iv + ", " + ln)
+    _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
+    _start(&g, lbody)
+    off := _newtmp(&g)
+    _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, et)))
+    ep := _newtmp(&g)
+    _line(&g, ep + " = getelementptr inbounds i8, ptr " + data + ", i64 " + off)
+    elt := _lty(&g, et)
+    ev := _newtmp(&g)
+    _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1" + _bool_rng(&g, et))
+    child := ""
+    if special == "int":
+        z := _int_to_i64(&g, ev, et)
+        child = _hash_i64(&g, z)
+    elif special == "float":
+        child = _hash_val(&g, "float", ev)
+    elif special == "str":
+        child = _hash_val(&g, "string", ev)
+    else:
+        child = _hash_val_ctx(&g, et, ev, pf)
+    hcur := _newtmp(&g)
+    _line(&g, hcur + " = load i64, ptr " + hp + ", align 8")
+    hm := _newtmp(&g)
+    _line(&g, hm + " = mul i64 " + hcur + ", 1099511628211")
+    hx := _newtmp(&g)
+    _line(&g, hx + " = xor i64 " + hm + ", " + child)
+    _line(&g, "store i64 " + hx + ", ptr " + hp + ", align 8")
+    inc := _newtmp(&g)
+    _line(&g, inc + " = add i64 " + iv + ", 1")
+    _line(&g, "store i64 " + inc + ", ptr " + ip + ", align 8")
+    _term(&g, "br label %" + lh)
+    _start(&g, ldone)
+    r := _newtmp(&g)
+    _line(&g, r + " = load i64, ptr " + hp + ", align 8")
+    return r
+
+fn _hash_fold(g: inout G, acc: string, child: string) -> string:
+    hm := _newtmp(&g)
+    _line(&g, hm + " = mul i64 " + acc + ", 1099511628211")
+    hx := _newtmp(&g)
+    _line(&g, hx + " = xor i64 " + hm + ", " + child)
+    return hx
+
+fn _hash_val(g: inout G, ty0: string, v: string) -> string:
+    return _hash_val_ctx(&g, ty0, v, false)
+
+fn _hash_val_ctx(g: inout G, ty0: string, v: string, pf: bool) -> string:
+    t := _base_ty(&g, ty0, 0)
+    if t == "string" or t == "bytes":
+        r := _newtmp(&g)
+        _line(&g, r + " = call i64 @ty_ll_hash_str_det(ptr " + v + ")")
+        return r
+    if t == "float":
+        r := _newtmp(&g)
+        _line(&g, r + " = call i64 @ty_ll_hash_f64_det(double " + v + ")")
+        return r
+    if t == "f32":
+        z := _newtmp(&g)
+        _line(&g, z + " = fptosi float " + v + " to i64")
+        return _hash_i64(&g, z)
+    if _is_int(t) or t == "bool":
+        return _hash_i64(&g, _int_to_i64(&g, v, t))
+    h := _head(t)
+    if h == "tup":
+        ti := _tup_idx(&g, t)
+        if ti < 0:
+            return "0"
+        st := "%T_" + str(ti)
+        args := _targs(t)
+        acc := "-7046029254386353131"
+        for k := 0; k < len(args); k += 1:
+            li := _tuple_field_llidx(&g, t, k)
+            fv := _newtmp(&g)
+            _line(&g, fv + " = extractvalue " + st + " " + v + ", " + str(li))
+            child := _hash_val_ctx(&g, args[k], fv, pf)
+            acc = _hash_fold(&g, acc, child)
+        return acc
+    if h == "vec":
+        n := _vec_n(&g, t)
+        vll := _vec_ll(&g, t)
+        lane := _vec_lane(&g, t)
+        if n < 1 or len(vll) == 0:
+            _err(&g, "llvm: hash of malformed vector type '" + ty0 + "' (" +
+                g.file + ":" + str(g.line) + ")")
+            return "0"
+        acc := "-7046029254386353131"
+        for i := 0; i < n; i += 1:
+            lv := _newtmp(&g)
+            _line(&g, lv + " = extractelement " + vll + " " + v + ", i64 " + str(i))
+            child := _hash_val_ctx(&g, lane, lv, false)
+            acc = _hash_fold(&g, acc, child)
+        return acc
+    if h == "arr" or h == "fix" or h == "bnd":
+        return _hash_arr_val(&g, t, v, pf)
+    if len(t) > 0 and t[0] == 64:
+        nm := _nm(t)
+        if nm in g.sidx:
+            si := g.sidx[nm]
+            s := g.m.structs[si]
+            st := "%S_" + str(si)
+            acc := "-7046029254386353131"
+            for k := 0; k < len(s.fields); k += 1:
+                li := _field_llidx(&g, si, k)
+                fv := _newtmp(&g)
+                _line(&g, fv + " = extractvalue " + st + " " + v + ", " + str(li))
+                child := _hash_val_ctx(&g, s.fields[k].ty, fv, s.packed)
+                acc = _hash_fold(&g, acc, child)
+            return acc
+    if _is_enum_t(&g, t):
+        return _hash_i64(&g, _hash_enum_tag(&g, t, v))
+    _err(&g, "llvm: hash() on type '" + ty0 + "' is not in the LLVM backend subset (" +
+        g.file + ":" + str(g.line) + ")")
+    return "0"
+
+fn _pk_disp(s: string) -> string:
+    out := ""
+    i := 0
+    for i < len(s):
+        if i + 1 < len(s) and s[i] == 95 and s[i + 1] == 95:
+            out = out + "."
+            i += 2
+        else:
+            out = out + s[i:i + 1]
+            i += 1
+    return out
+
+fn _pk_scalar_ok(g: inout G, t0: string) -> bool:
+    t := _base_ty(&g, t0, 0)
+    return t == "u8" or t == "u16" or t == "u32" or t == "u64" or
+        t == "i8" or t == "i16" or t == "i32" or t == "i64" or
+        t == "f32" or t == "float"
+
+fn _pk_width(g: inout G, t0: string) -> int:
+    t := _base_ty(&g, t0, 0)
+    if _is_int(t) or t == "bool" or t == "float" or t == "f32":
+        return _sizeof(&g, t)
+    h := _head(t)
+    if h == "vec":
+        n := _vec_n(&g, t)
+        lane := _vec_lane(&g, t)
+        if n < 1 or len(lane) == 0:
+            return -1
+        return n * _sizeof(&g, lane)
+    if h == "fix":
+        a := _targs(t)
+        if len(a) < 2:
+            return -1
+        ew := _pk_width(&g, a[1])
+        if ew < 0:
+            return -1
+        return _atoi(a[0]) * ew
+    if len(t) > 0 and t[0] == 64 and _nm(t) in g.sidx:
+        return g.m.structs[g.sidx[_nm(t)]].size
+    return -1
+
+fn _pk_field_ok(g: inout G, t0: string, d: int) -> bool:
+    if d > 32:
+        return false
+    t := _base_ty(&g, t0, 0)
+    if _is_int(t) or t == "bool" or t == "float" or t == "f32":
+        return true
+    h := _head(t)
+    if h == "vec":
+        if len(_vec_ll(&g, t)) == 0:
+            return false
+        lane := _vec_lane(&g, t)
+        if len(_lane_ll(lane)) == 0:
+            return false
+        return _pk_field_ok(&g, lane, d + 1)
+    if h == "fix":
+        a := _targs(t)
+        if len(a) < 2:
+            return false
+        return _pk_field_ok(&g, a[1], d + 1)
+    if len(t) > 0 and t[0] == 64 and _nm(t) in g.sidx:
+        s := g.m.structs[g.sidx[_nm(t)]]
+        if not s.packed:
+            return false
+        total := 0
+        for f in s.fields:
+            if f.offset != total:
+                return false
+            if not _pk_field_ok(&g, f.ty, d + 1):
+                return false
+            w := _pk_width(&g, f.ty)
+            if w < 0:
+                return false
+            total += w
+        return total == s.size
+    return false
+
+fn _bits_of(g: inout G, t0: string, v: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    if t == "int" or t == "char" or t == "i64" or t == "u64":
+        return v
+    if t == "bool":
+        r := _newtmp(&g)
+        _line(&g, r + " = zext i32 " + v + " to i64")
+        return r
+    if t == "float":
+        r := _newtmp(&g)
+        _line(&g, r + " = bitcast double " + v + " to i64")
+        return r
+    if t == "f32":
+        b := _newtmp(&g)
+        _line(&g, b + " = bitcast float " + v + " to i32")
+        r := _newtmp(&g)
+        _line(&g, r + " = zext i32 " + b + " to i64")
+        return r
+    if _is_int(t):
+        fl := _lty(&g, t)
+        r := _newtmp(&g)
+        op := "sext"
+        if _is_uint(t):
+            op = "zext"
+        _line(&g, r + " = " + op + " " + fl + " " + v + " to i64")
+        return r
+    _err(&g, "llvm: packed field type '" + t0 + "' is not in the LLVM backend subset (" +
+        g.file + ":" + str(g.line) + ")")
+    return "0"
+
+fn _from_bits(g: inout G, t0: string, raw: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    if t == "float":
+        r := _newtmp(&g)
+        _line(&g, r + " = bitcast i64 " + raw + " to double")
+        return r
+    if t == "f32":
+        b := _newtmp(&g)
+        _line(&g, b + " = trunc i64 " + raw + " to i32")
+        r := _newtmp(&g)
+        _line(&g, r + " = bitcast i32 " + b + " to float")
+        return r
+    if t == "bool":
+        r := _newtmp(&g)
+        _line(&g, r + " = trunc i64 " + raw + " to i32")
+        return r
+    if _is_int(t):
+        tl := _lty(&g, t)
+        if tl == "i64":
+            return raw
+        r := _newtmp(&g)
+        _line(&g, r + " = trunc i64 " + raw + " to " + tl)
+        return r
+    _err(&g, "llvm: packed field type '" + t0 + "' is not in the LLVM backend subset (" +
+        g.file + ":" + str(g.line) + ")")
+    return "0"
+
+fn _emit_pack(g: inout G, t0: string, val: string, dp: string):
+    t := _base_ty(&g, t0, 0)
+    if _is_int(t) or t == "bool" or t == "float" or t == "f32":
+        bits := _bits_of(&g, t, val)
+        _line(&g, "call void @ty_ll_put_le(ptr " + dp + ", i64 " + bits +
+            ", i64 " + str(_sizeof(&g, t)) + ")")
+        return
+    h := _head(t)
+    if h == "vec":
+        n := _vec_n(&g, t)
+        vll := _vec_ll(&g, t)
+        lane := _vec_lane(&g, t)
+        lw := _sizeof(&g, lane)
+        for i := 0; i < n; i += 1:
+            lv := _newtmp(&g)
+            _line(&g, lv + " = extractelement " + vll + " " + val + ", i64 " + str(i))
+            ep := _newtmp(&g)
+            _line(&g, ep + " = getelementptr inbounds i8, ptr " + dp + ", i64 " + str(i * lw))
+            _emit_pack(&g, lane, lv, ep)
+        return
+    if h == "fix":
+        a := _targs(t)
+        if len(a) < 2:
+            _err(&g, "llvm: malformed fixed array in to_bytes (" + g.file + ":" + str(g.line) + ")")
+            return
+        n := _atoi(a[0])
+        et := a[1]
+        esz := _pk_width(&g, et)
+        data := _newtmp(&g)
+        _line(&g, data + " = extractvalue %tycho_arr " + val + ", 0")
+        elt := _lty(&g, et)
+        for i := 0; i < n; i += 1:
+            sp := _newtmp(&g)
+            _line(&g, sp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + str(i * esz))
+            ev := _newtmp(&g)
+            _line(&g, ev + " = load " + elt + ", ptr " + sp + ", align 1" + _bool_rng(&g, et))
+            dp2 := _newtmp(&g)
+            _line(&g, dp2 + " = getelementptr inbounds i8, ptr " + dp + ", i64 " + str(i * esz))
+            _emit_pack(&g, et, ev, dp2)
+        return
+    if len(t) > 0 and t[0] == 64 and _nm(t) in g.sidx:
+        si := g.sidx[_nm(t)]
+        s := g.m.structs[si]
+        st := "%S_" + str(si)
+        for k := 0; k < len(s.fields); k += 1:
+            f := s.fields[k]
+            li := _field_llidx(&g, si, k)
+            fv := _newtmp(&g)
+            _line(&g, fv + " = extractvalue " + st + " " + val + ", " + str(li))
+            fp := _newtmp(&g)
+            _line(&g, fp + " = getelementptr inbounds i8, ptr " + dp + ", i64 " + str(f.offset))
+            _emit_pack(&g, f.ty, fv, fp)
+        return
+    _err(&g, "llvm: packed field type '" + t0 + "' is not in the LLVM backend subset (" +
+        g.file + ":" + str(g.line) + ")")
+
+fn _emit_unpack(g: inout G, t0: string, bp: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    if _is_int(t) or t == "bool" or t == "float" or t == "f32":
+        raw := _newtmp(&g)
+        _line(&g, raw + " = call i64 @ty_ll_get_le(ptr " + bp + ", i64 " + str(_sizeof(&g, t)) + ")")
+        return _from_bits(&g, t, raw)
+    h := _head(t)
+    if h == "vec":
+        n := _vec_n(&g, t)
+        vll := _vec_ll(&g, t)
+        lane := _vec_lane(&g, t)
+        lw := _sizeof(&g, lane)
+        llan := _lty(&g, lane)
+        cur := "zeroinitializer"
+        for i := 0; i < n; i += 1:
+            ep := _newtmp(&g)
+            _line(&g, ep + " = getelementptr inbounds i8, ptr " + bp + ", i64 " + str(i * lw))
+            lv := _emit_unpack(&g, lane, ep)
+            nx := _newtmp(&g)
+            _line(&g, nx + " = insertelement " + vll + " " + cur + ", " + llan + " " + lv +
+                ", i64 " + str(i))
+            cur = nx
+        return cur
+    if h == "fix":
+        a := _targs(t)
+        if len(a) < 2:
+            _err(&g, "llvm: malformed fixed array in from_bytes$ (" + g.file + ":" + str(g.line) + ")")
+            return "zeroinitializer"
+        n := _atoi(a[0])
+        et := a[1]
+        esz := _pk_width(&g, et)
+        data := _newtmp(&g)
+        _line(&g, data + " = call ptr @ty_ll_alloc(i64 " + str(n * esz) + ")")
+        elt := _lty(&g, et)
+        for i := 0; i < n; i += 1:
+            ep := _newtmp(&g)
+            _line(&g, ep + " = getelementptr inbounds i8, ptr " + bp + ", i64 " + str(i * esz))
+            ev := _emit_unpack(&g, et, ep)
+            dp := _newtmp(&g)
+            _line(&g, dp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + str(i * esz))
+            _line(&g, "store " + elt + " " + ev + ", ptr " + dp + ", align 1" + _bool_rng(&g, et))
+        r0 := _newtmp(&g)
+        _line(&g, r0 + " = insertvalue %tycho_arr zeroinitializer, ptr " + data + ", 0")
+        r1 := _newtmp(&g)
+        _line(&g, r1 + " = insertvalue %tycho_arr " + r0 + ", i64 " + str(n) + ", 1")
+        r2 := _newtmp(&g)
+        _line(&g, r2 + " = insertvalue %tycho_arr " + r1 + ", i64 " + str(n) + ", 2")
+        return r2
+    if len(t) > 0 and t[0] == 64 and _nm(t) in g.sidx:
+        si := g.sidx[_nm(t)]
+        s := g.m.structs[si]
+        st := "%S_" + str(si)
+        cur := "zeroinitializer"
+        for k := 0; k < len(s.fields); k += 1:
+            f := s.fields[k]
+            fp := _newtmp(&g)
+            _line(&g, fp + " = getelementptr inbounds i8, ptr " + bp + ", i64 " + str(f.offset))
+            fv := _emit_unpack(&g, f.ty, fp)
+            li := _field_llidx(&g, si, k)
+            nx := _newtmp(&g)
+            _line(&g, nx + " = insertvalue " + st + " " + cur + ", " + _lty(&g, f.ty) + " " +
+                fv + ", " + str(li))
+            cur = nx
+        return cur
+    _err(&g, "llvm: packed field type '" + t0 + "' is not in the LLVM backend subset (" +
+        g.file + ":" + str(g.line) + ")")
+    return "zeroinitializer"
+
+fn _pk_elem_name(g: inout G, et0: string) -> string:
+    et := _base_ty(&g, et0, 0)
+    if _pk_scalar_ok(&g, et):
+        return et
+    return _pk_disp(_nm(et))
+
+fn _pk_bridge_elem_ok(g: inout G, et0: string) -> bool:
+    et := _base_ty(&g, et0, 0)
+    if _pk_scalar_ok(&g, et):
+        return true
+    if len(et) > 0 and et[0] == 64 and _nm(et) in g.sidx:
+        return _pk_field_ok(&g, et, 0)
+    return false
+
+fn _pack_elem_size(g: inout G, et0: string) -> int:
+    et := _base_ty(&g, et0, 0)
+    if _pk_scalar_ok(&g, et):
+        return _sizeof(&g, et)
+    if len(et) > 0 and et[0] == 64 and _nm(et) in g.sidx:
+        return g.m.structs[g.sidx[_nm(et)]].size
+    return -1
+
+fn _pack_array_val(g: inout G, et: string, av: string) -> string:
+    esz := _pack_elem_size(&g, et)
+    data := _newtmp(&g)
+    _line(&g, data + " = extractvalue %tycho_arr " + av + ", 0")
+    ln := _newtmp(&g)
+    _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
+    total := _newtmp(&g)
+    _line(&g, total + " = mul i64 " + ln + ", " + str(esz))
+    buf := _newtmp(&g)
+    _line(&g, buf + " = call ptr @ty_ll_bytes_new(i64 " + total + ")")
+    ip := _newtmp(&g)
+    _alloca(&g, ip + " = alloca i64, align 8")
+    _line(&g, "store i64 0, ptr " + ip + ", align 8")
+    lh := _newlbl(&g)
+    lbody := _newlbl(&g)
+    ldone := _newlbl(&g)
+    _term(&g, "br label %" + lh)
+    _start(&g, lh)
+    iv := _newtmp(&g)
+    _line(&g, iv + " = load i64, ptr " + ip + ", align 8")
+    cmp := _newtmp(&g)
+    _line(&g, cmp + " = icmp slt i64 " + iv + ", " + ln)
+    _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
+    _start(&g, lbody)
+    off := _newtmp(&g)
+    _line(&g, off + " = mul i64 " + iv + ", " + str(esz))
+    sp := _newtmp(&g)
+    _line(&g, sp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + off)
+    elt := _lty(&g, et)
+    ev := _newtmp(&g)
+    _line(&g, ev + " = load " + elt + ", ptr " + sp + ", align 1" + _bool_rng(&g, et))
+    dst := _newtmp(&g)
+    _line(&g, dst + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
+    _emit_pack(&g, et, ev, dst)
+    inc := _newtmp(&g)
+    _line(&g, inc + " = add i64 " + iv + ", 1")
+    _line(&g, "store i64 " + inc + ", ptr " + ip + ", align 8")
+    _term(&g, "br label %" + lh)
+    _start(&g, ldone)
+    return buf
+
+fn _unpack_array_val(g: inout G, et: string, b: string, bty: string) -> string:
+    esz := _pack_elem_size(&g, et)
+    nm := "[" + _pk_elem_name(&g, et) + "]"
+    tn := _str_const(&g, nm)
+    _line(&g, "call void @ty_ll_unpack_arr_expect(ptr " + b + ", i64 " + str(esz) +
+        ", ptr " + tn + ")")
+    blen := _newtmp(&g)
+    _line(&g, blen + " = call i64 @ty_ll_str_len(ptr " + b + ")")
+    n := _newtmp(&g)
+    _line(&g, n + " = udiv i64 " + blen + ", " + str(esz))
+    total := _newtmp(&g)
+    _line(&g, total + " = mul i64 " + n + ", " + str(esz))
+    data := _newtmp(&g)
+    _line(&g, data + " = call ptr @ty_ll_alloc(i64 " + total + ")")
+    ip := _newtmp(&g)
+    _alloca(&g, ip + " = alloca i64, align 8")
+    _line(&g, "store i64 0, ptr " + ip + ", align 8")
+    lh := _newlbl(&g)
+    lbody := _newlbl(&g)
+    ldone := _newlbl(&g)
+    _term(&g, "br label %" + lh)
+    _start(&g, lh)
+    iv := _newtmp(&g)
+    _line(&g, iv + " = load i64, ptr " + ip + ", align 8")
+    cmp := _newtmp(&g)
+    _line(&g, cmp + " = icmp slt i64 " + iv + ", " + n)
+    _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
+    _start(&g, lbody)
+    off := _newtmp(&g)
+    _line(&g, off + " = mul i64 " + iv + ", " + str(esz))
+    sp := _newtmp(&g)
+    _line(&g, sp + " = getelementptr inbounds i8, ptr " + b + ", i64 " + off)
+    ev := _emit_unpack(&g, et, sp)
+    dp := _newtmp(&g)
+    _line(&g, dp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + off)
+    elt := _lty(&g, et)
+    _line(&g, "store " + elt + " " + ev + ", ptr " + dp + ", align 1" + _bool_rng(&g, et))
+    inc := _newtmp(&g)
+    _line(&g, inc + " = add i64 " + iv + ", 1")
+    _line(&g, "store i64 " + inc + ", ptr " + ip + ", align 8")
+    _term(&g, "br label %" + lh)
+    _start(&g, ldone)
+    r0 := _newtmp(&g)
+    _line(&g, r0 + " = insertvalue %tycho_arr zeroinitializer, ptr " + data + ", 0")
+    r1 := _newtmp(&g)
+    _line(&g, r1 + " = insertvalue %tycho_arr " + r0 + ", i64 " + n + ", 1")
+    r2 := _newtmp(&g)
+    _line(&g, r2 + " = insertvalue %tycho_arr " + r1 + ", i64 " + n + ", 2")
+    return r2
+
 fn _is_place_op(op: int) -> bool:
     return op == tir.LOCAL or op == tir.FIELD or op == tir.INDEX or op == tir.TUPIDX
 
@@ -5535,6 +6161,10 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         t := _newtmp(&g)
         _line(&g, t + " = call i64 @ty_ll_ncpu()")
         return t
+    if nm == "hash" and len(n.kids) == 1:
+        kid := n.kids[0]
+        hv := _expr(&g, kid)
+        return _hash_val(&g, kid.ty, hv)
     if nm == "len" and len(n.kids) == 1:
         kid := n.kids[0]
         bt := _base_ty(&g, kid.ty, 0)
@@ -5700,6 +6330,15 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 g.file + ":" + str(n.line) + ")")
             return ""
         ap := _addr(&g, target)
+        kid1 := n.kids[1]
+        if (et == "int" or et == "u8") and kid1.op == tir.CONV and
+                len(kid1.kids) >= 1 and _base_ty(&g, kid1.kids[0].ty, 0) == "bytes":
+            bv := _expr(&g, kid1.kids[0])
+            if et == "int":
+                _line(&g, "call void @ty_ll_arr_int_append_bytes(ptr " + ap + ", ptr " + bv + ")")
+            else:
+                _line(&g, "call void @ty_ll_arr_u8_append_bytes(ptr " + ap + ", ptr " + bv + ")")
+            return ""
         v := _expr(&g, n.kids[1])
         v = _clone_val(&g, et, v)
         elt := _lty(&g, et)
@@ -5928,7 +6567,42 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             t := _newtmp(&g)
             _line(&g, t + " = call ptr @ty_ll_bytes_from_i64(ptr " + dp + ", i64 " + ln + ")")
             return t
+        if len(bt) > 0 and bt[0] == 64 and _nm(bt) in g.sidx:
+            si := g.sidx[_nm(bt)]
+            if _pk_field_ok(&g, bt, 0):
+                v := _expr(&g, kid)
+                buf := _newtmp(&g)
+                _line(&g, buf + " = call ptr @ty_ll_bytes_new(i64 " +
+                    str(g.m.structs[si].size) + ")")
+                _emit_pack(&g, bt, v, buf)
+                return buf
+        hb := _head(bt)
+        if hb == "arr" or hb == "fix":
+            et := _arr_elt(bt)
+            if _pk_bridge_elem_ok(&g, et):
+                av := _expr(&g, kid)
+                return _pack_array_val(&g, et, av)
         _err(&g, "llvm: to_bytes() on '" + kid.ty + "' is not in the LLVM backend subset (" +
+            g.file + ":" + str(n.line) + ")")
+        return "null"
+    if _has_prefix(nm, "from_bytes$") and len(n.kids) == 1:
+        typ := nm[11:]
+        bt := _base_ty(&g, typ, 0)
+        b := _expr(&g, n.kids[0])
+        if len(bt) > 0 and bt[0] == 64 and _nm(bt) in g.sidx:
+            si := g.sidx[_nm(bt)]
+            if _pk_field_ok(&g, bt, 0):
+                nm2 := _pk_disp(_nm(bt))
+                tn := _str_const(&g, nm2)
+                _line(&g, "call void @ty_ll_unpack_expect(ptr " + b + ", i64 " +
+                    str(g.m.structs[si].size) + ", ptr " + tn + ")")
+                return _emit_unpack(&g, bt, b)
+        hb := _head(bt)
+        if hb == "arr" or hb == "fix":
+            et := _arr_elt(bt)
+            if _pk_bridge_elem_ok(&g, et):
+                return _unpack_array_val(&g, et, b, bt)
+        _err(&g, "llvm: from_bytes$ on '" + typ + "' is not in the LLVM backend subset (" +
             g.file + ":" + str(n.line) + ")")
         return "null"
     if nm == "to_ptr" and len(n.kids) == 1:
@@ -6707,12 +7381,13 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         k := g.mapk[mi]
         v := g.mapv[mi]
         kll := _map_key_ll(&g, k)
+        ksz := _map_ksz(&g, k)
         vll := _lty(&g, v)
         vsz := _sizeof(&g, v)
         cap := len(n.kids) / 2
         d := _newtmp(&g)
         _line(&g, d + " = call noalias ptr @ty_ll_map_new(i64 " + str(cap) +
-            ", i64 8, i64 " + str(vsz) + ")")
+            ", i64 " + str(ksz) + ", i64 " + str(vsz) + ")")
         m0 := _newtmp(&g)
         _line(&g, m0 + " = insertvalue %tycho_map zeroinitializer, ptr " + d + ", 0")
         slot := _newtmp(&g)

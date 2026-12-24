@@ -38,11 +38,13 @@ user enums (fieldless, scalar payloads, multi-payload and heap/string/tuple/
 vector payloads, recursive and generic instances), `Option($T)` / `Result($T,$E)`
 (including `Result(void, $E)` and `main() -> Result(void, string)`), tuples
 (`tup(A, B, ...)`), function types (`fn(P...) -> R`), maps over `string` or
-integer-like keys (`int`, `char`, `bool`, sized ints and newtypes over them) and
-any supported value type (scalars, strings/bytes, arrays, fixed/bounded arrays,
-structs, tuples, enums/`Option`/`Result`, vectors, SoA, function values, maps),
-`Channel(T)`/`chan(T)` bounded channels and `Task(R)` handles, and newtypes over
-those.
+integer-like keys (`int`, `char`, `bool`, sized ints and newtypes over them),
+fieldless enums, and hashable composite keys (structs, tuples, growable/fixed/
+bounded arrays and vectors whose leaves are the checker's hashable key types,
+plus newtypes over them), with any supported value type (scalars, strings/
+bytes, arrays, fixed/bounded arrays, structs, tuples, enums/`Option`/`Result`,
+vectors, SoA, function values, maps), `Channel(T)`/`chan(T)` bounded channels
+and `Task(R)` handles, and newtypes over those.
 Expressions: integer/float/bool/string/char literals, `null`, locals,
 arithmetic, comparison, short-circuit `and`/`or`, unary operators (including
 lane-wise vector `-`), bit ops and shifts, explicit `CONV` (including
@@ -76,10 +78,17 @@ arrays), `print`, `println`, `eprint`, `eprintln`, `push`, `pop`, `to_bytes`,
 `pow`, `sqrt`, `floor`, `fabs`, `substr`, `split`, `find`, `die`, `exit`,
 `reserve` (capacity hint; evaluated but a no-op on the bump runtime),
 `clock`, `now`, `read_file`, `write_file`, `getenv`, `list_dir`, `args`,
-`input`, `read_all`, `to_bytes` for `string`/`bytes`/`[int]` (other element
-types still fail closed), and `hash`/packed-`to_bytes` still fail closed,
-plus concurrency builtins `channel(T, cap)`, `send(ch, v)`, `recv(ch)`
-(yielding `Option(T)`), `close(ch)`, `ncpu()`, and `wait(t)`.
+`input`, `read_all`, `to_bytes` for `string`/`bytes`/`[int]`/packed structs
+and arrays of packed structs or sized numbers, `from_bytes$` for a packed
+struct or such an array (exact-length / whole-record checks and little-endian
+field packing matching C), `push(arr, bytes)` for `[int]` (each byte widens to
+an element) and `[u8]` (raw bytes), and the deterministic `hash` builtin
+(scalars, strings/bytes, fieldless enums, structs, tuples, arrays, vectors and
+recursive field folds), plus concurrency builtins `channel(T, cap)`,
+`send(ch, v)`, `recv(ch)` (yielding `Option(T)`), `close(ch)`, `ncpu()`, and
+`wait(t)`. Unsupported shapes still fail closed clearly (for example `str()`
+of a `ptr` enum payload or ptr-valued map, closure captures of recursive
+aggregates, callback/handle externs).
 Statements: blocks, `let`/assignment, expression statements, `if`/`elif`/`else`,
 `for cond`, three-clause `for`, `for x in` over arrays, fixed/bounded arrays,
 vectors, strings and bytes (all lowered as TIR `LOOP`), `break`, `continue`,
@@ -211,16 +220,19 @@ are in the subset pass through because the checker monomorphises them.
   `TyMapData` in `tycho_llvm_rt.c` holding raw key and value arrays at their
   own strides (`_sizeof(K)`, `_sizeof(V)`), a live length and capacity (and,
   for integer-like keys, the hash side index); a NULL data pointer is the
-  zero/empty map. Keys are canonicalized to 8 bytes (a
-  `string` pointer or an `i64` for integer-like keys, widened/narrowed at the
-  boundary, including `char`/`bool`/sized ints and newtypes); `keys(m)`
-  converts every key back to the key type's own array element width. The
-  generated per-map helpers (`@map_<i>_find`, `_slot`, `_put`, `_get`, `_has`,
-  `_del`, `_keys`, soa-style equality `_eq` and `_str`) keep entries in
+  zero/empty map. `string` keys use an 8-byte pointer slot and integer-like
+  keys an 8-byte `i64` slot (widened/narrowed at the boundary, including
+  `char`/`bool`/sized ints and newtypes); fieldless-enum keys store the enum
+  value (`ptr` cell, 8 bytes, compared by tag) and composite keys store the
+  key value at `_sizeof(K)` bytes (`%S_<i>`, tuple struct, `%tycho_arr` or
+  vector layout) with `keys(m)` producing the key type's own array element
+  width. The generated per-map helpers (`@map_<i>_find`, `_slot`, `_put`,
+  `_get`, `_has`, `_del`, `_keys`, equality `_eq` and `_str`) keep entries in
   insertion order: first insertion fixes a key's position, updating a present
   key keeps it, and a delete shifts later entries left so a re-insert appends
-  at the tail. String-keyed maps walk the entry array with a linear key-equality
-  scan (`ty_ll_str_eq`); integer-like keys look up through an
+  at the tail. String-keyed and composite/enum-keyed maps walk the entry
+  array with a linear key-equality scan (`ty_ll_str_eq` / recursive `_eq_i1`
+  over the key type); integer-like keys look up through an
   open-addressed side index in `TyMapData` (`@ty_ll_map_find_i`,
   `@ty_ll_map_slot_i`, `@ty_ll_map_del_i`) holding entry-number + 1, with
   tombstones for deletes and index renumbering after the entry shift, so the
@@ -232,17 +244,52 @@ are in the subset pass through because the checker monomorphises them.
   their values like every other backend value: literals, inserts, reads,
   `.get`, map copies, closure captures and by-value arguments/returns
   deep-clone owning `V` through `@clone_<n>`; string keys share immutable
-  bytes. Equality compares lengths, finds each key in the other map and
+  bytes and composite keys are deep-cloned on insertion (`@clone_<n>`) so
+  later source mutation cannot alter a stored key. Equality compares lengths,
+  finds each key in the other map and
   compares values deeply, independent of insertion order; `str()` prints
   `[k: v, ...]` in insertion order and empty as `[]`, matching C's
   `tycho_str_mapM`. Runtime helpers `@ty_ll_map_new`, `@ty_ll_map_len`,
   `@ty_ll_map_set_len`, `@ty_ll_map_ensure`, `@ty_ll_map_keyptr`,
   `@ty_ll_map_valptr`, `@ty_ll_map_del_at` and the integer-key index helpers
-  are the bump-allocated counterparts of the C arena map helpers.
-  Unsupported key shapes (fieldless
-  enum keys, composite array/struct/tuple/vector keys) fail closed with
-  `llvm: map key type '...' is not in the LLVM backend subset`; `reserve` on
-  a map remains outside the subset.
+  are the bump-allocated counterparts of the C arena map helpers. Map keys
+  outside the checker's hashable surface still fail closed with
+  `llvm: map key type '...' is not in the LLVM backend subset`; `reserve` is
+  an evaluated capacity hint (no-op on the bump runtime), as before.
+- Packed structs and arrays cross the bytes bridge through a generated
+  little-endian field walk, not a raw `memcpy` of the LLVM struct: the LLVM
+  `%S_` layout represents inline fixed-array fields as `%tycho_arr` handles
+  while the TIR/C wire layout places their elements inline at the declared
+  field offsets. `to_bytes(packed S)` allocates `_sizeof(S)` bytes
+  (`@ty_ll_bytes_new`) and writes every scalar leaf (`int`/`char`/`bool`/
+  sized ints/floats/vectors/fixed-array elements/nested packed structs)
+  through `@ty_ll_put_le` at its TIR offset; `from_bytes$(S)` checks the exact
+  length (`from_bytes$(<name>): expected N bytes, got M`), then reconstructs
+  the LLVM value with `@ty_ll_get_le` and rebuilt fixed-array buffers
+  (`@ty_ll_alloc`). Arrays of packed structs or sized numbers pack and unpack
+  in a loop (`N*size` bytes, whole-record length check with `from_bytes$([T]):
+  length N is not a multiple of K`), and empty inputs produce zero-length
+  bytes/arrays; non-packed or heap-containing aggregates fail closed. The
+  same layout rules cover nested packed structs, `vector[N]T` lanes, and
+  `[N]T` fields (including `size_of$`/`offset_of$` from the TIR layout).
+- `push(xs, to_bytes(...))` on `[int]` widens each byte to one element and on
+  `[u8]` appends raw bytes via `@ty_ll_arr_int_append_bytes` /
+  `@ty_ll_arr_u8_append_bytes`: one geometric growth over the full byte run,
+  preserving existing elements and the C overflow/length semantics (TIR marks
+  this form with a `CONV` from `bytes` to the element type).
+- `hash(x)` is deterministic across runs/hosts like the C `_hash_det`:
+  SplitMix64 (`@ty_ll_hash_i64_det`) for integer-like scalars, enum tags and
+  floats after bit canonicalization (including `-0.0 -> 0.0`), SipHash-1-3
+  with the fixed reference key (`@ty_ll_hash_str_det`) for strings/bytes, and
+  the C FNV-style fold (`* 1099511628211 ^ child`) for tuples, structs,
+  vectors, fixed/ordinary arrays and nested aggregates (including the C
+  runtime's `tycho_arr_int/float/str_hash_det` seed for primitive arrays and
+  packed-struct fixed-array field semantics).
+- The LLVM runtime also implements the C runtime's float formatting under a
+  C numeric locale (`newlocale`/`uselocale`, with the decimal-point fallback)
+  and the C-runtime test hooks `tycho_test_make_locale_hostile`,
+  `tycho_test_float_roundtrip` and `tycho_test_float_roundtrip_prec`, so the
+  locale/roundtrip corpus fixtures link and agree byte-for-byte with C.
 - Function values use `%tycho_fn = { ptr, i64, i64 }` (24 bytes, align 8),
   matching the C emitter's `FnC` descriptor size/layout (`call`, `c0`, `c1`).
   The call pointer has the internal thunk signature `R (ptr env, P...)`:
@@ -467,7 +514,7 @@ elisions, just larger.
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (81 differential cases: basics, control flow,
+exit status byte-for-byte (87 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -499,7 +546,16 @@ map params/returns, closure captures, array-of-map copy and map of closures;
 struct field map; `map_null_fn` map-miss null function trap; `map_int_hash`
 200-key growth, collision-heavy/strided keys, update-in-place order, deletes,
 repeated delete, delete+reinsert at tail, negative and extreme keys, copy
-independence and owning-array values), plus `enum_payload_place` (inline-enum
+independence and owning-array values; `map_composite_keys` struct/enum/tuple/
+array/fixed-array/vector keys, insertion order, deep key cloning, map
+equality/copy and reserve), `hash_builtin` (deterministic hashes over ints,
+strings, enums, structs, tuples, arrays, vectors, fixed arrays and float-zero
+normalization), `packed_bytes` (packed struct/array/nested layouts,
+little-endian bytes, sized-number arrays, `vector`/fixed-array fields, empty
+inputs, `push([int]/[u8], bytes)` growth and bulk loops), two
+`traps_from_bytes_len`/`traps_from_bytes_arr_len` byte-length trap cases and
+`float_hooks` (locale-hostile float formatting and round-trip hooks), plus
+`enum_payload_place` (inline-enum
 `match` payload reads through a struct field, array element and tuple element;
 payload bind mutation isolated from the original; non-exhaustive wildcard
 arms) and `string_bytes_nul` (concat chains, aliasing reads, slices of
@@ -526,10 +582,9 @@ reductions), and six trap cases (`conc_chan_zero`,
 `conc_chan_send_closed`, `conc_chan_close_twice`, `conc_double_wait`,
 `conc_parfor_bad_width`, `conc_parfor_bad_width65`). It then checks
 fail-closed diagnostics and the
-C fallback for composite-key maps, enum-`str()` over an unsupported map
-payload, SoA over a struct with an unsupported map field, a channel with an
-unsupported composite-key map element, a callback extern, a handle extern and
-a recursive-aggregate closure capture, plus a `TYCHO_MAX_TASKS=1` deferred-join
+C fallback for a ptr-valued map's `str()`, enum-`str()` over a `ptr` payload,
+a callback extern, a handle extern and a recursive-aggregate closure capture,
+plus a `TYCHO_MAX_TASKS=1` deferred-join
 trapping case and concurrency IR contract checks (`ty_ll_chan_*`, `ty_ll_task_*`,
 `@ty_spawn_` thunks, select pause and width check/NCPU calls),
 `--emit-llvm`/`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion,
@@ -550,13 +605,13 @@ is absent.
 
 ## Corpus differential lane
 
-`tests/llvm_corpus.sh` (also `make llvm-corpus`, standalone because it takes
-~82 s on the reference host) is a bounded differential lane over real corpus
-programs: it reads the curated manifest `tests/llvm_corpus.list` (102 of the
-355 flat `tests/*.ty` files), builds each selected program with the C backend
-and `--backend=llvm` using the same clang flags (`--fast`, i.e. `-O1` without
-LTO on both sides), runs both with a 10 s timeout and compares stdout, stderr
-and exit status byte-for-byte. Per-program status is `pass`, `fallback` (LLVM
+`tests/llvm_corpus.sh` (also `make llvm-corpus`, standalone, ~93 s on the
+reference host) is the bounded curated differential lane over real corpus
+programs: it reads the manifest `tests/llvm_corpus.list` (111 of the 355 flat
+`tests/*.ty` files), builds each selected program with the C backend and
+`--backend=llvm` using the same clang flags (`--fast`, i.e. `-O1` without LTO
+on both sides), runs both with a 10 s timeout and compares stdout, stderr and
+exit status byte-for-byte. Per-program status is `pass`, `fallback` (LLVM
 refuses with a subset diagnostic and C remains the reference; not a failure),
 `skip` (unselected, named with its category: stdin fixture, C-runtime test
 hooks, concurrency/time/io/env, fixture/scale/env, or curated subset) and
@@ -565,32 +620,29 @@ timeout).
 
 Selection excludes stdin fixtures (`io_builtins`), concurrency/spawn/channel/
 select/parallel programs (covered by `tests/llvm_backend.sh`), `clock`/`now`/
-env/file/list_dir programs, locale/float-roundtrip fixtures that link the C
-runtime's test hooks, and scale/performance fixtures; coverage is a bounded
-curated slice, not the whole corpus. Measured 2026-12-24: 97 pass, 5 fallback
-(`enum_key`, `mapstructkey`, `packed_struct`, `push_bytes`,
-`shadow_builtin_selection`), 253 skip, 0 fail, wall 82 s.
+env/file/list_dir programs, locale/float-roundtrip hook fixtures, and
+scale/performance fixtures; coverage is a bounded curated slice, not the whole
+corpus. Measured 2026-12-24: 111 pass, 0 fallback, 244 skip, 0 fail, wall 93 s.
 
-The full 355-file flat sweep used to derive the corpus gaps gave 337 pass,
-14 C-only subset refusals, 3 fixture link failures (`float_lit_locale`,
-`float_roundtrip`, `float_str_locale` — they declare C-runtime test hooks not
-present in `runtime/tycho_llvm_rt.c`), and 1 stdin fixture. High-value gaps
-fixed in this slice: Tycho string literals are decoded (`\n`/`\t`/`\r`/`\\`/
-`\"`, raw backtick re-escapes, `\u{...}`, f-string braces);
-generic struct `str()` uses the C instance names (`Box__int_2` collision
-suffix); tagged-char arithmetic masks to `0..255`; element-wise array
-arithmetic and scalar broadcast (growable/fixed/bounded, sized ints, chars,
-floats, fresh result, differing-length trap); unsigned shift counts above
-`INT64_MAX` are clamped instead of treated as negative; memory stores capture
-place indices before evaluating the RHS and form container/map addresses after
-it; and the builtins `pow`/`sqrt`/`floor`/`fabs`, `substr`/`split`/`find`,
-`die`/`exit`, `reserve` (hint), `clock`/`now`, `read_file`/`write_file`/
-`getenv`/`list_dir`/`args`/`input`/`read_all`, and `to_bytes` for `[int]`
-now lower instead of refusing. Remaining corpus refusals are composite/enum/
-vector map keys (9 files), packed-struct/array `to_bytes` and `push(bytes)`
-(4 files), and `hash` (1 file). The checked-in `bootstrap/tycho_compiler.c`
-is regenerated from the updated compiler for `bootstrap-check`, and
-`docs/architecture.md` tracks the compiler line count.
+`tests/llvm_corpus.sh --all` runs the entire 355-file flat sweep with bounded
+per-program timeouts and classifies every file as `pass`, `refused` (LLVM
+subset diagnostic; C stays the reference), `special-input` (has a
+`tests/*.in` fixture), `hooks` (links the C-runtime `tycho_test_*` fixtures;
+built, run and compared, shown separately), `skip` (C run timeout) or `fail`.
+Measured 2026-12-24: 351 pass, 0 refused, 1 special-input (`io_builtins`),
+3 hooks (all three locale/roundtrip fixtures agree byte-for-byte with C), 0
+skip, 0 fail, wall 290 s. High-value gaps fixed across this and the previous
+slice: Tycho string literals are decoded; high-value parity fixes included
+generic struct `str()` instance names (`Box__int_2` collision suffix),
+tagged-char masking to `0..255`, element-wise array arithmetic and scalar
+broadcast, unsigned shifts clamped above `INT64_MAX`, place-index/RHS
+evaluation order, the builtins `pow`/`sqrt`/`floor`/`fabs`/`substr`/`split`/
+`find`/`die`/`exit`/`reserve`/`clock`/`now`/`read_file`/`write_file`/`getenv`/
+`list_dir`/`args`/`input`/`read_all`, `to_bytes` for `[int]`, composite/enum/
+vector map keys, packed-struct/array `to_bytes`/`from_bytes$`, `push(bytes)`,
+the `hash` builtin, and the C-runtime locale/roundtrip hooks. The checked-in
+`bootstrap/tycho_compiler.c` is regenerated from the updated compiler for
+`bootstrap-check`, and `docs/architecture.md` tracks the compiler line count.
 
 ## Preliminary performance benchmark
 
@@ -600,9 +652,9 @@ that both backends support: integer/bit loop arithmetic, recursion, dynamic
 array + fixed array + `vector[4]f32`, structs/tuples/enum `match`, int-keyed
 maps, string-keyed maps, named/indirect calls and scalar closure captures, SoA
 field updates/gathers, and string concatenation/slicing. It is not a full
-language or Urani measurement: concurrency, FFI, composite map keys, maps
-outside the supported key subset and the rest of the LLVM subset exclusions are
-absent. Each fixture prints a deterministic digest; both binaries must agree on
+language or Urani measurement: concurrency, FFI, composite map keys, packed
+bytes, `hash`, maps outside the supported key subset and the rest of the LLVM
+subset exclusions are absent. Each fixture prints a deterministic digest; both binaries must agree on
 stdout, stderr and exit status byte-for-byte before any timing. The script then
 warms each binary once and runs 8 ABBA-interleaved whole-process reps, reporting
 medians and min/p95/max (nearest-rank p95; with 8 samples p95 is the maximum).
@@ -628,15 +680,15 @@ indicative only):
 
 | workload | C median | LLVM median | LLVM/C | delta |
 |---|---:|---:|---:|---:|
-| arith | 64.35 ms | 62.31 ms | 0.97x | -3.2% |
-| recursion | 75.90 ms | 74.41 ms | 0.98x | -2.0% |
-| arrays_vectors | 76.39 ms | 73.89 ms | 0.97x | -3.3% |
-| enums_match | 49.46 ms | 44.98 ms | 0.91x | -9.1% |
-| map_int | 53.95 ms | 46.89 ms | 0.87x | -13.1% |
-| map_string | 116.00 ms | 55.65 ms | 0.48x | -52.0% |
-| closures | 59.55 ms | 52.97 ms | 0.89x | -11.1% |
-| soa | 55.86 ms | 55.08 ms | 0.99x | -1.4% |
-| strings | 51.17 ms | 50.86 ms | 0.99x | -0.6% |
+| arith | 62.08 ms | 62.13 ms | 1.00x | +0.1% |
+| recursion | 70.23 ms | 72.17 ms | 1.03x | +2.8% |
+| arrays_vectors | 75.95 ms | 75.08 ms | 0.99x | -1.1% |
+| enums_match | 50.38 ms | 49.48 ms | 0.98x | -1.8% |
+| map_int | 54.16 ms | 45.18 ms | 0.83x | -16.6% |
+| map_string | 120.15 ms | 56.91 ms | 0.47x | -52.6% |
+| closures | 57.78 ms | 53.61 ms | 0.93x | -7.2% |
+| soa | 53.86 ms | 55.71 ms | 1.03x | +3.4% |
+| strings | 52.80 ms | 52.32 ms | 0.99x | -0.9% |
 
 Parity passed 9/9 (stdout, stderr and exit status identical before timing).
 This is the optimized table after the Phase 3 hot-overhead slice: the
@@ -655,7 +707,7 @@ temporary string and allocated each intermediate in a concat chain — now all
 prototype allocations bump through zero-page blocks (mmap + `MADV_HUGEPAGE`
 on Linux) and chains up to six operands call one `ty_ll_str_concat3..6`.
 No workload-specific shortcuts: the changes apply to the general constructs
-(copy semantics, maps, string ops); all 81 differential cases including the
+(copy semantics, maps, string ops); all 87 differential cases including the
 map/string/enum and concurrency edge cases stay byte-identical. This is still a
 preliminary sanity table, not a claim of LLVM superiority or parity on the
 whole language; memory is not measured and LLVM prototype memory use is still
@@ -667,29 +719,23 @@ previous malloc-without-free runtime).
 The remaining FFI shapes outside the TIR-lowered surface (callbacks, typed
 handles and direct `Option(string)` extern returns without `err=null` — a
 callback trampoline or handle-ownership lowering boundary would be a separate
-phase), maps beyond the string/int
-key subset (fieldless-enum, composite struct/tuple/array/vector keys),
-closure captures of recursive
-aggregate types, packed-struct/array `to_bytes` and `push(bytes)`, the `hash`
-builtin, and generic breadth beyond the exercised instances remain
-outside the subset. `reserve` now lowers as an evaluated capacity-hint no-op;
-the runtime owns no capacity introspection. Concurrency supports bounded channels, spawn/wait,
-`select` and a deterministic single-worker `parallel for` (the concurrency
-differential cases match C byte-for-byte); still open are a true
-multi-worker parallel-for scheduler in LLVM IR (per-worker capture copies and
-chunk reduction outlines, which the single-worker schedule deliberately avoids;
-float or non-associative reductions can therefore round differently than C's
-multi-chunk schedule), the channel-form `parallel(n) for x in ch` width range
-check (TIR lowers that form's width as a plain expression before the sequential
-drain loop), and finer select fairness/blocking (the C retry ladder is
-mirrored).
-Also open: a corpus-wide differential beyond the 102-program manifest, Urani
-and macOS differential runs, arena/ownership parity (move-on-last-use,
-recycling and string/env ownership rather than the bump, never-freed
-allocator), the C-runtime `tycho_test_*` locale/roundtrip hooks in the LLVM
-runtime, source loop attributes (`unroll(N)`/`unroll(never)` are not carried
-by TIR), aggregate
-`str()` of types outside the subset (fails closed per payload), exact vector
+phase), closure captures of recursive aggregate types, and generic breadth
+beyond the exercised instances remain outside the subset. `reserve` lowers as
+an evaluated capacity-hint no-op; the runtime owns no capacity introspection.
+Concurrency supports bounded channels, spawn/wait, `select` and a deterministic
+single-worker `parallel for` (the concurrency differential cases match C
+byte-for-byte); still open are a true multi-worker parallel-for scheduler in
+LLVM IR (per-worker capture copies and chunk reduction outlines, which the
+single-worker schedule deliberately avoids; float or non-associative reductions
+can therefore round differently than C's multi-chunk schedule), the channel-form
+`parallel(n) for x in ch` width range check (TIR lowers that form's width as a
+plain expression before the sequential drain loop), and finer select
+fairness/blocking (the C retry ladder is mirrored).
+Also open: Urani and macOS differential runs, arena/ownership parity
+(move-on-last-use, recycling and string/env ownership rather than the bump,
+never-freed allocator), source loop attributes (`unroll(N)`/`unroll(never)` are
+not carried by TIR), aggregate `str()` of types outside the subset (for
+example a `ptr` enum payload or ptr-valued map fails closed), exact vector
 integer-division trap line parity noted above, debug scopes/lines for
 synthesised helpers and `dbg.value` lifecycle/parameter lines, per-function
 target features/multiversioning, IR-level PGO metadata, differential runs over
