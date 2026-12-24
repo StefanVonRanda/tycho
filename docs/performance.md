@@ -19,6 +19,9 @@ absolute times move with machine and toolchain.
 - `make bench-backends` — the same sources under GCC and clang. Tycho emits C,
   so a Tycho-vs-C number means something only when both use the same backend;
   report the backend with every number.
+- `make bench-llvm` — preliminary C-backend vs LLVM-backend benchmark over the
+  shared subset; method, flags and limits are in
+  [internals/llvm-backend.md](internals/llvm-backend.md#preliminary-performance-benchmark).
 - `make bench-floor` — the empty-process floor. Rows within a few ms of it
   (`window int`, for one) measure process startup, not throughput.
 - `bench/transpile/run.sh` — how long `tychoc` takes to turn one `.ty` file

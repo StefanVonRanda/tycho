@@ -325,6 +325,63 @@ helpers, `ty_ll_arr_slice` calls, canonical `sret`/`byval`
 extern declarations, `%tycho_map` layout and map runtime/helper calls). It
 skips loudly if `clang` is absent.
 
+## Preliminary performance benchmark
+
+`tests/llvm_perf.sh` (`make bench-llvm`, standalone, ~27 s on the reference
+x86-64 host) is an exploratory apples-to-apples benchmark over nine programs
+that both backends support: integer/bit loop arithmetic, recursion, dynamic
+array + fixed array + `vector[4]f32`, structs/tuples/enum `match`, int-keyed
+maps, string-keyed maps, named/indirect calls and scalar closure captures, SoA
+field updates/gathers, and string concatenation/slicing. It is not a full
+language or Urani measurement: concurrency, FFI, composite map keys, maps
+outside the supported key subset and the rest of the LLVM subset exclusions are
+absent. Each fixture prints a deterministic digest; both binaries must agree on
+stdout, stderr and exit status byte-for-byte before any timing. The script then
+warms each binary once and runs 8 ABBA-interleaved whole-process reps, reporting
+medians and min/p95/max (nearest-rank p95; with 8 samples p95 is the maximum).
+
+Both sides use the same clang toolchain, target and default optimized flags.
+The driver's LLVM build originally passed only `-O2` while the C backend used
+`-O3` plus LTO and `-fwrapv -ffp-contract=off`; `driver.build_llvm` now matches
+the C path: `-O3 -fwrapv -ffp-contract=off -flto` (LTO probed with
+`cc_has_flto_auto`, no `--native`/`--target`). Commands:
+
+```text
+./tychoc --cc clang FILE.ty -o OUT          # C backend, default arena runtime
+./tychoc --backend=llvm --cc clang FILE.ty -o OUT  # LLVM IR + minimal runtime
+```
+
+The comparison is of the whole backend pipelines, not isolated codegen: the C
+backend emits C and uses the arena/CoW runtime, while the prototype LLVM
+backend emits IR directly and links the malloc-without-free runtime
+(`runtime/tycho_llvm_rt.c`). Measured 2026-12-24 on clang 23.1.6
+(x86_64-redhat-linux-gnu), 8 ABBA reps after parity and warmup, process wall
+time in ms (includes ~1-2 ms startup; shared-host noise makes small deltas
+indicative only):
+
+| workload | C median | LLVM median | LLVM/C | delta |
+|---|---:|---:|---:|---:|
+| arith | 61.81 ms | 65.89 ms | 1.07x | +6.6% |
+| recursion | 69.99 ms | 71.56 ms | 1.02x | +2.2% |
+| arrays_vectors | 74.66 ms | 80.78 ms | 1.08x | +8.2% |
+| enums_match | 55.09 ms | 530.41 ms | 9.63x | +862.8% |
+| map_int | 52.42 ms | 290.70 ms | 5.55x | +454.5% |
+| map_string | 112.15 ms | 58.09 ms | 0.52x | -48.2% |
+| closures | 56.60 ms | 59.15 ms | 1.05x | +4.5% |
+| soa | 55.97 ms | 59.77 ms | 1.07x | +6.8% |
+| strings | 54.36 ms | 195.66 ms | 3.60x | +260.0% |
+
+Parity passed 9/9 (stdout, stderr and exit status identical before timing).
+The plain scalar/loop/recursion/closure rows are within noise or single-digit
+percent. The large gaps are where the prototype's model differs: `enums_match`
+and `map_int` pay for per-value copies and generic map helpers; `strings` pays
+for malloc-without-free concatenation/slicing while the C side reclaims in its
+arena; `map_string` is faster on LLVM because its small insertion-ordered map
+linear scan avoids the C runtime's map machinery at 8 keys. This is a
+preliminary sanity table, not a claim of LLVM superiority or parity on the
+whole language; memory is not measured and LLVM prototype memory use is
+strictly larger on allocation-heavy rows.
+
 ## Remaining Phase 3 work
 
 The narrower FFI breadth outside the TIR-lowered surface (`bytes`, `ptr`,
