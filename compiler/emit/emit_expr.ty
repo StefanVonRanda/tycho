@@ -1807,6 +1807,20 @@ fn _flat_int_add(cs: inout C, ea: ast.Expr, eb: ast.Expr) -> (string, string):
     return ("(" + ls + " + " + es + ")", "int")
 
 fn _binop(cs: inout C, lnum: int, op: string, ea: ast.Expr, eb: ast.Expr) -> (string, string):
+    if op == "and" or op == "or":
+        savebin := cs.arena
+        if len(cs.concat_scratch) > 0:
+            cs.arena = cs.concat_scratch
+        a, at := _ex(&cs, ea)
+        mk := _fact_mark(&cs)
+        if not _has_impure_call_e(ea):
+            _ := _push_cond_facts(&cs, ea, op == "and", [ast.ExprStmt(ast.line_of(eb), [eb])])
+        b, bt := _ex(&cs, eb)
+        _fact_pop(&cs, mk)
+        cs.arena = savebin
+        if op == "and":
+            return ("(" + a + " && " + b + ")", "bool")
+        return ("(" + a + " || " + b + ")", "bool")
     if op == "+":
         # Gate before calling: _flat_int_add opens a child arena and re-emits
         # both operands, and this runs for every `+` in the program while almost
@@ -2068,7 +2082,7 @@ fn _binop(cs: inout C, lnum: int, op: string, ea: ast.Expr, eb: ast.Expr) -> (st
                     return ("((tycho_int)((uint64_t)(" + a + ") << " + str(sh_lit) + "))", "int")
                 return ("((" + a + ") >> " + str(sh_lit) + ")", "int")
         else:
-            ok_sh, sh_lo, sh_hi := _expr_range(&cs, eb)
+            ok_sh, sh_lo, sh_hi := _expr_range_lin(&cs, eb)
             if ok_sh and sh_lo >= 0:
                 sh_src := "range-guard"
                 if _range_pre(&cs, eb):

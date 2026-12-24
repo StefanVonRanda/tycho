@@ -570,6 +570,8 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     sellea := cs.le_a
     selleb := cs.le_b
     selles := cs.le_s
+    slin := cs.lin_k
+    slinh := cs.lin_hi
     spre_min := cs.pre_min
     spre_r := cs.pre_r
     spre_v := cs.pre_v
@@ -579,6 +581,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     spre_le := cs.pre_le
     spre_nz := cs.pre_nz
     spre_nm1 := cs.pre_nm1
+    spre_lin := cs.pre_lin
     svf := cs.vfast_on
     cs.elv = []string
     cs.elv_g = []bool
@@ -606,6 +609,8 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.le_a = []string
     cs.le_b = []string
     cs.le_s = []bool
+    cs.lin_k = []string
+    cs.lin_hi = []int
     cs.pre_min = 0
     cs.pre_r = 0
     cs.pre_v = 0
@@ -615,6 +620,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.pre_le = 0
     cs.pre_nz = 0
     cs.pre_nm1 = 0
+    cs.pre_lin = 0
     cs.vfast_on = false
     pm := len(cs.pk)
     cs.pname = nm
@@ -636,6 +642,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.pre_le = len(cs.le_a)
     cs.pre_nz = len(cs.el_nz)
     cs.pre_nm1 = len(cs.el_nm1)
+    cs.pre_lin = len(cs.lin_k)
     reqph := ""
     if len(reqs) > 0:
         reqc := _requires_code(&cs, reqs, cs.fds[fi].reqsrc, "    ")
@@ -672,6 +679,8 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.le_a = sellea
     cs.le_b = selleb
     cs.le_s = selles
+    cs.lin_k = slin
+    cs.lin_hi = slinh
     cs.pre_min = spre_min
     cs.pre_r = spre_r
     cs.pre_v = spre_v
@@ -681,6 +690,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.pre_le = spre_le
     cs.pre_nz = spre_nz
     cs.pre_nm1 = spre_nm1
+    cs.pre_lin = spre_lin
     cs.vfast_on = svf
     # Replace the greatest placeholders first. `_PT1` is a prefix of `_PT10`
     # and `_PE1` of `_PE10`; replacing in allocation order corrupts the latter
@@ -1284,6 +1294,7 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
     for i := 0; i < len(program.files); i += 1:
         cs.cf = i
         _collect2(&cs, program.files[i].unit)
+    _build_retlen(&cs, program)
     cs.cf = -1
     _own_find(&cs, program)
     for fd0 in cs.fds:

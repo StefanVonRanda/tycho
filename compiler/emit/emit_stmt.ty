@@ -923,6 +923,8 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 push(cs.el_mg, emg3)
                 push(cs.elv_g, false)
             f3mk := _for3_elide_extra(&cs, ip, c, b)
+            cmk := _fact_mark(&cs)
+            _lin_cond_facts(&cs, c[0], true, b)
             projected_loop := cs.ret_store and cs.ret_loop_inner >= 0
             # Sound preheader loop versioning for leaf For3 loops with runtime-bounded affine accesses.
             vp := _LoopVerPlan(false, "", "", "", []string, []string, []int, []int, []string, []int, []int, []string)
@@ -973,6 +975,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 bd_slow := _block(&cs, b, ind + "                ")
                 post_slow := _stmt(&cs, ip[1], ind + "            ")
                 _restore(&cs, bm_ver)
+                _fact_pop(&cs, cmk)
                 _fact_pop(&cs, f3mk)
                 if len(ea3) > 0:
                     pop(cs.elv)
@@ -1051,6 +1054,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 pop(cs.el_data_c)
                 if not _hassub(bd3, ed3_id):
                     ed3 = ""
+            _fact_pop(&cs, cmk)
             _fact_pop(&cs, f3mk)
             if len(ea3) > 0:
                 pop(cs.elv)

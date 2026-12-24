@@ -444,20 +444,26 @@ fn _while_bounds(cs: inout C, ctr: ast.Stmt, w: ast.Stmt) -> (string, string, in
                 return ("", "", 0)
             arr := ""
             mg := 0
-            if len(c) == 1:
-                match c[0]:
+            terms := _cond_and_terms(c)
+            for ti := 0; ti < len(terms); ti += 1:
+                match terms[ti]:
                     ast.Binop(lc, op, k):
-                        if len(k) == 2 and (op == "<" or op == "<="):
-                            ok_s, sv, sc, soff := _parse_strided(&cs, k[0])
-                            if ok_s and sv == iv and sc == 1:
-                                rr, rsub := _parse_len_minus(&cs, k[1])
-                                if len(rr) > 0:
-                                    arr = rr
-                                    mg = soff + rsub
-                                    if op == "<=":
-                                        mg = mg - 1
-                                    if mg < 0:
-                                        arr = ""
+                        if len(k) != 2 or (op != "<" and op != "<="):
+                            continue
+                        ok_s, sv, sc, soff := _parse_strided(&cs, k[0])
+                        if not ok_s or sv != iv or sc != 1:
+                            continue
+                        rr, rsub := _parse_len_minus(&cs, k[1])
+                        if len(rr) == 0:
+                            continue
+                        tm := soff + rsub
+                        if op == "<=":
+                            tm = tm - 1
+                        if tm < 0:
+                            continue
+                        arr = rr
+                        mg = tm
+                        break
                     _: pass
             if len(arr) == 0 or len(b) < 2:
                 return ("", "", 0)
@@ -1037,6 +1043,7 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
         oldline := cs.cline
         cs.cline = ast.sline_of(s)
         out = out + _stmt(&cs, s, ind)
+        _post_call_facts(&cs, s, body[i + 1:])
         cs.cline = oldline
         cs.arena = oldarena
         if enumdst:
@@ -1106,7 +1113,7 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
                                     ln := _len_key_of(&cs, rhs_dr[0])
                                     rt := _vtype(&cs, nm_dr)
                                     if len(ln) > 0 and rt == "int" and ln != nm_dr and not _bkey_has_var(ln, nm_dr) and
-                                            not _uns_var_scope(body[i + 1:], nm_dr) and
+                                            _alias_ok_b(&cs, body[i + 1:], nm_dr) and
                                             not _uns_bkey(body[i + 1:], "", ln):
                                         push(cs.elr_v, nm_dr)
                                         push(cs.elr_lo, 0)
@@ -1117,7 +1124,14 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
                                         push(cs.el_bn, nm_dr)
                                         push(cs.el_bs, 1)
                                         push(cs.el_ba, ln)
+                                        _lin_store_alias(&cs, nm_dr, ln)
+                                _call_len_alias_facts(&cs, nm_dr, rhs_dr[0], body[i + 1:])
+                                _lin_assign_facts(&cs, nm_dr, rhs_dr[0], body[i + 1:])
                             _: pass
+                ast.Assign(l_as, n_as, r_as):
+                    if len(r_as) == 1:
+                        _call_len_alias_facts(&cs, n_as, r_as[0], body[i + 1:])
+                        _lin_assign_facts(&cs, n_as, r_as[0], body[i + 1:])
                 ast.IfS(l_ml, arms_ml, els_ml):
                     if len(arms_ml) == 1 and len(els_ml) == 0 and len(arms_ml[0].cond) == 1 and _always_exits_b(arms_ml[0].body) and not _has_impure_call_e(arms_ml[0].cond[0]):
                         tail := body[i + 1:]
