@@ -2091,6 +2091,105 @@ fn main():
         println(str(i))
 TY
 
+mk str_escapes <<'TY'
+fn main():
+    print("a\nb\tc\r\\ \" \u{e9}\n")
+    r := `raw\nline`
+    println(r + " " + str(len(r)))
+    println(f"{{{str(2)}}} " + "\u{41}")
+    println(str(to_int('a' + 300)) + " " + str(to_int('a' - 100)))
+TY
+
+mk array_ops <<'TY'
+fn main():
+    a := [1, 2, 3]
+    b := [4, 5, 6]
+    println(str(a + b) + " " + str(a * b) + " " + str(10 - a) + " " + str(a / 2) + " " + str(7 % a))
+    u := []u8
+    push(u, to_u8(200))
+    push(u, to_u8(100))
+    println(str(u + to_u8(100)) + " " + str(to_u8(100) - u) + " " + str(u * 3))
+    s := []i8
+    push(s, to_i8(100))
+    push(s, to_i8(-9))
+    println(str(s + to_i8(100)) + " " + str(s % to_i8(7)))
+    cs := ['a', 'b']
+    println(str(cs + '\t') + " " + str('z' - ['\t', '\n']))
+    f := [1.5, 2.5]
+    g := [2.0, 4.0]
+    println(str(f * g) + " " + str(2 - f) + " " + str(f / 2))
+    p: [3]int = [10, 20, 30]
+    q := p * 2
+    p[0] = 77
+    println(str(q[0]) + " " + str(q[1]) + " " + str(p[0]))
+    c := a * b
+    a[0] = 99
+    println(str(c) + " " + str(a))
+    println(str(len([]int * 5)) + " " + str([]int + []int))
+TY
+
+mk traps_aw_len <<'TY'
+fn main():
+    a := [1, 2]
+    b := [1, 2, 3]
+    println(str(a + b))
+TY
+
+mk place_order <<'TY'
+fn grow(a: inout [int], i: inout int) -> int:
+    push(a, 0)
+    i = 1
+    return 9
+
+fn growm(m: inout [string: int], v: int) -> int:
+    for i := 0; i < 20; i += 1:
+        m["k" + str(i)] = i
+    return v
+
+fn main():
+    xs := [1, 2, 3]
+    i := 0
+    xs[i] = grow(&xs, &i)
+    println(str(xs[0]) + "," + str(xs[1]) + " i=" + str(i) + " len=" + str(len(xs)))
+    m: [string: int] = ["x": 1]
+    m["x"] = growm(&m, 7)
+    println(str(m["x"]) + " " + str(len(m)))
+    n: [string: int] = ["x": 1]
+    n["x"] += growm(&n, 4)
+    println(str(n["x"]) + " " + str(len(n)))
+TY
+
+mk builtins_ext <<'TY'
+struct Box__int:
+    other: int
+
+struct Box($T):
+    value: T
+
+fn main():
+    println(str(pow(2.0, 10.0)) + " " + str(floor(-2.1)) + " " + str(fabs(0.0 - 3.5)) + " " + str(sqrt(16.0)))
+    s := "alpha,beta,,gamma"
+    parts := split(s, ",")
+    println(str(len(parts)) + " " + parts[0] + " " + parts[3])
+    println(str(find(s, "beta")) + " " + substr(s, 6, 10) + " " + str(find(s, "zz")))
+    println(str("a,b".split(",").len()))
+    m := []int: int
+    reserve(m, 100)
+    m[1] = 5
+    reserve(m, 200)
+    m[2] = 6
+    println(str(len(m)) + " " + str(m.get(2, -1)))
+    b := Box(7)
+    n := Box__int(2)
+    println(str(b) + " / " + str(n))
+    println(str(args().len()))
+    println(str(getenv("NO_SUCH_TYCHO_ENV_XYZ")))
+    println(str(clock() > 0))
+    if false:
+        die("never")
+        exit(3)
+TY
+
 # Concurrency cases complete quickly and deterministically; bound each run
 # with a wall-clock timeout where the host has one so a scheduler bug cannot
 # hang the suite (conc_stream's cap-1 channel and select retry would block).
@@ -2101,7 +2200,7 @@ elif command -v gtimeout >/dev/null 2>&1; then
     RUN="gtimeout 30"
 fi
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65; do
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2

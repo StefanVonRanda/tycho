@@ -1021,6 +1021,25 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_soa_pop_empty()\n" +
         "declare void @ty_ll_fn_null_die() noreturn\n" +
         "declare void @ty_ll_vec_oob(i64, i64)\n" +
+        "declare void @ty_ll_aw_len(i64, i64, ptr, i64)\n" +
+        "declare ptr @ty_ll_str_substr(ptr, i64, i64)\n" +
+        "declare i64 @ty_ll_str_find(ptr, ptr)\n" +
+        "declare ptr @ty_ll_bytes_from_i64(ptr, i64)\n" +
+        "declare void @ty_ll_str_split(ptr, ptr, ptr)\n" +
+        "declare ptr @ty_ll_read_file(ptr)\n" +
+        "declare i32 @ty_ll_write_file(ptr, ptr)\n" +
+        "declare ptr @ty_ll_getenv(ptr)\n" +
+        "declare void @ty_ll_list_dir(ptr, ptr)\n" +
+        "declare double @ty_ll_pow(double, double)\n" +
+        "declare double @ty_ll_sqrt(double)\n" +
+        "declare double @ty_ll_floor(double)\n" +
+        "declare double @ty_ll_fabs(double)\n" +
+        "declare ptr @ty_ll_input()\n" +
+        "declare ptr @ty_ll_read_all()\n" +
+        "declare void @ty_ll_args(ptr)\n" +
+        "declare i64 @ty_ll_clock()\n" +
+        "declare i64 @ty_ll_now()\n" +
+        "declare void @ty_ll_exit(i64)\n" +
         "declare noalias nonnull ptr @ty_ll_map_new(i64, i64, i64)\n" +
         "declare i64 @ty_ll_map_len(ptr)\n" +
         "declare void @ty_ll_map_set_len(ptr, i64)\n" +
@@ -1051,7 +1070,39 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_par_width_check(i64)\n" +
         "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n"
 
-fn _new_string_global(g: inout G, s: string) -> string:
+fn _tstr_decode(s: string) -> string:
+    has := false
+    for j := 0; j < len(s); j += 1:
+        if s[j] == 92:
+            has = true
+    if not has:
+        return s
+    out := ""
+    i := 0
+    for i < len(s):
+        c := s[i]
+        if c == 92 and i + 1 < len(s):
+            e := s[i + 1]
+            if e == 110:
+                out = out + chr(10)
+            elif e == 116:
+                out = out + chr(9)
+            elif e == 114:
+                out = out + chr(13)
+            elif e == 92:
+                out = out + chr(92)
+            elif e == 34:
+                out = out + chr(34)
+            else:
+                out = out + chr(92) + chr(e)
+            i += 2
+        else:
+            out = out + chr(c)
+            i += 1
+    return out
+
+fn _new_string_global(g: inout G, s0: string) -> string:
+    s := _tstr_decode(s0)
     n := len(s)
     bs := ""
     u := to_u64(0) - to_u64(n) - to_u64(1)
@@ -1644,6 +1695,165 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
         g.file + ":" + str(n.line) + ")")
     return "null"
 
+fn _place_indices(g: inout G, n: tir.Node, ivs: inout [string]):
+    ol := g.line
+    g.line = n.line
+    if n.op == tir.INDEX and len(n.kids) >= 2:
+        _place_indices(&g, n.kids[0], &ivs)
+        push(ivs, _expr(&g, n.kids[1]))
+    elif n.op == tir.FIELD or n.op == tir.TUPIDX:
+        if len(n.kids) >= 1:
+            _place_indices(&g, n.kids[0], &ivs)
+    g.line = ol
+
+fn _late_addr(g: inout G, n: tir.Node, ivs: [string], pos: inout int) -> string:
+    ol := g.line
+    g.line = n.line
+    op := n.op
+    if op == tir.LOCAL:
+        a := _local_addr(&g, n.i)
+        g.line = ol
+        return a
+    if op == tir.TUPIDX:
+        if len(n.kids) < 1:
+            g.line = ol
+            return "null"
+        bt := _base_ty(&g, n.kids[0].ty, 0)
+        ti := _tup_idx(&g, bt)
+        if _head(bt) != "tup" or ti < 0:
+            g.line = ol
+            return "null"
+        base := _late_addr(&g, n.kids[0], ivs, &pos)
+        li := _tuple_field_llidx(&g, bt, n.i)
+        t := _newtmp(&g)
+        _line(&g, t + " = getelementptr inbounds %T_" + str(ti) + ", ptr " + base +
+            ", i32 0, i32 " + str(li))
+        g.line = ol
+        return t
+    if op == tir.FIELD:
+        k0 := n.kids[0]
+        if k0.op == tir.INDEX and len(k0.kids) >= 2:
+            sbt := _base_ty(&g, k0.kids[0].ty, 0)
+            if _head(sbt) == "soa":
+                si := _soa_struct(&g, sbt)
+                if si < 0:
+                    g.line = ol
+                    return "null"
+                s := g.m.structs[si]
+                desc := _late_addr(&g, k0.kids[0], ivs, &pos)
+                iv := "0"
+                if pos < len(ivs):
+                    iv = ivs[pos]
+                    pos += 1
+                nf := len(s.fields)
+                lenp := _newtmp(&g)
+                _line(&g, lenp + " = getelementptr inbounds i8, ptr " + desc +
+                    ", i64 " + str(nf * 8))
+                ln := _newtmp(&g)
+                _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+                _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " + ln + ")")
+                bp := _newtmp(&g)
+                _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
+                    ", i64 " + str(n.i * 8))
+                buf := _newtmp(&g)
+                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+                off := _newtmp(&g)
+                _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, s.fields[n.i].ty)))
+                p := _newtmp(&g)
+                _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
+                g.line = ol
+                return p
+        bt := _base_ty(&g, n.kids[0].ty, 0)
+        nm := _nm(bt)
+        if not (nm in g.sidx):
+            _err(&g, "llvm: field read on unsupported type '" + n.kids[0].ty + "' (" +
+                g.file + ":" + str(n.line) + ")")
+            g.line = ol
+            return "null"
+        si := g.sidx[nm]
+        base := _late_addr(&g, n.kids[0], ivs, &pos)
+        t := _newtmp(&g)
+        _line(&g, t + " = getelementptr inbounds %S_" + str(si) + ", ptr " + base +
+            ", i32 0, i32 " + str(_field_llidx(&g, si, n.i)))
+        g.line = ol
+        return t
+    if op == tir.INDEX:
+        if len(n.kids) < 2:
+            g.line = ol
+            return "null"
+        bt := _base_ty(&g, n.kids[0].ty, 0)
+        h := _head(bt)
+        if h == "map":
+            mi := _map_reg(&g, bt)
+            if mi < 0:
+                g.line = ol
+                return "null"
+            ap := ""
+            if _is_place_op(n.kids[0].op):
+                ap = _late_addr(&g, n.kids[0], ivs, &pos)
+            else:
+                ap = _base_addr(&g, n.kids[0])
+            raw := "0"
+            if pos < len(ivs):
+                raw = ivs[pos]
+                pos += 1
+            kk := _map_key_in(&g, g.mapk[mi], raw)
+            kll := _map_key_ll(&g, g.mapk[mi])
+            p := _newtmp(&g)
+            _line(&g, p + " = call ptr @map_" + str(mi) + "_slot(ptr " + ap + ", " +
+                kll + " " + kk + ")")
+            g.line = ol
+            return p
+        if h == "vec":
+            base := _late_addr(&g, n.kids[0], ivs, &pos)
+            iv := "0"
+            if pos < len(ivs):
+                iv = ivs[pos]
+                pos += 1
+            _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " +
+                str(_vec_n(&g, bt)) + ")")
+            off := _newtmp(&g)
+            _line(&g, off + " = mul i64 " + iv + ", " +
+                str(_sizeof(&g, _vec_lane(&g, bt))))
+            p := _newtmp(&g)
+            _line(&g, p + " = getelementptr inbounds i8, ptr " + base + ", i64 " + off)
+            g.line = ol
+            return p
+        if h != "arr" and h != "fix" and h != "bnd":
+            _err(&g, "llvm: indexed store on type '" + n.kids[0].ty + "' is not supported (" +
+                g.file + ":" + str(n.line) + ")")
+            g.line = ol
+            return "null"
+        et := _arr_elt(bt)
+        elt := _lty(&g, et)
+        av := ""
+        if _is_place_op(n.kids[0].op):
+            sp := _late_addr(&g, n.kids[0], ivs, &pos)
+            av = _newtmp(&g)
+            _line(&g, av + " = load %tycho_arr, ptr " + sp + ", align 1")
+        else:
+            av = _expr(&g, n.kids[0])
+        data := _newtmp(&g)
+        _line(&g, data + " = extractvalue %tycho_arr " + av + ", 0")
+        ln := _newtmp(&g)
+        _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
+        iv := "0"
+        if pos < len(ivs):
+            iv = ivs[pos]
+            pos += 1
+        fp := _fileptr(&g)
+        _line(&g, "call void @ty_ll_arr_oob(i64 " + iv + ", i64 " + ln +
+            ", ptr " + fp + ", i64 " + str(n.line) + ")")
+        p := _newtmp(&g)
+        _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
+            ", i64 " + iv)
+        g.line = ol
+        return p
+    _err(&g, "llvm: '" + tir.op_name(n.op) + "' is not a place (" +
+        g.file + ":" + str(n.line) + ")")
+    g.line = ol
+    return "null"
+
 fn _addr(g: inout G, n: tir.Node) -> string:
     ol := g.line
     g.line = n.line
@@ -1950,11 +2160,18 @@ fn _divmod(g: inout G, op: string, a: string, b: string, ty: string, line: int) 
         ", ptr " + fp + ", i64 " + str(line) + ")")
     return _i64_to_type(&g, t, ty)
 
-fn _shift(g: inout G, op: string, a: string, b: string, ty: string, line: int) -> string:
+fn _shift(g: inout G, op: string, a: string, b: string, aty: string, bty: string,
+          ty: string, line: int) -> string:
     bt := _base_ty(&g, ty, 0)
     uns := _is_uint(bt)
-    aw := _int_to_i64(&g, a, bt)
-    bw := _int_to_i64(&g, b, bt)
+    aw := _int_to_i64(&g, a, _base_ty(&g, aty, 0))
+    bw := _int_to_i64(&g, b, _base_ty(&g, bty, 0))
+    if _is_uint(_base_ty(&g, bty, 0)):
+        neg := _newtmp(&g)
+        _line(&g, neg + " = icmp slt i64 " + bw + ", 0")
+        cl := _newtmp(&g)
+        _line(&g, cl + " = select i1 " + neg + ", i64 9223372036854775807, i64 " + bw)
+        bw = cl
     fp := _fileptr(&g)
     w := _int_width(bt)
     t := _newtmp(&g)
@@ -1968,6 +2185,177 @@ fn _shift(g: inout G, op: string, a: string, b: string, ty: string, line: int) -
         _line(&g, t + " = call i64 @ty_ll_shr(i64 " + aw + ", i64 " + bw + ", i64 " + str(w) +
             ", i64 " + str(sgn) + ", ptr " + fp + ", i64 " + str(line) + ")")
     return _i64_to_type(&g, t, ty)
+
+fn _char_mask(g: inout G, v: string, bt: string) -> string:
+    if bt != "char":
+        return v
+    t := _newtmp(&g)
+    _line(&g, t + " = and i64 " + v + ", 255")
+    return t
+
+fn _arr_elem_bin(g: inout G, op: string, a: string, b: string, et0: string, line: int) -> string:
+    et := _base_ty(&g, et0, 0)
+    lt := _lty(&g, et0)
+    if et == "float" or et == "f32":
+        if op == "%":
+            if et == "f32":
+                ae := _newtmp(&g)
+                _line(&g, ae + " = fpext float " + a + " to double")
+                be := _newtmp(&g)
+                _line(&g, be + " = fpext float " + b + " to double")
+                rr := _newtmp(&g)
+                _line(&g, rr + " = call double @ty_ll_fmod(double " + ae + ", double " + be + ")")
+                r2 := _newtmp(&g)
+                _line(&g, r2 + " = fptrunc double " + rr + " to float")
+                return r2
+            rr := _newtmp(&g)
+            _line(&g, rr + " = call double @ty_ll_fmod(double " + a + ", double " + b + ")")
+            return rr
+        ins := "fadd"
+        if op == "-":
+            ins = "fsub"
+        elif op == "*":
+            ins = "fmul"
+        elif op == "/":
+            ins = "fdiv"
+        t := _newtmp(&g)
+        _line(&g, t + " = " + ins + " " + lt + " " + a + ", " + b)
+        return t
+    if et == "char":
+        ins := "add"
+        if op == "-":
+            ins = "sub"
+        elif op == "*":
+            ins = "mul"
+        elif op == "/":
+            ins = "sdiv"
+        elif op == "%":
+            ins = "srem"
+        t := _newtmp(&g)
+        _line(&g, t + " = " + ins + " " + lt + " " + a + ", " + b)
+        return _char_mask(&g, t, "char")
+    if op == "/" or op == "%":
+        return _divmod(&g, op, a, b, et0, line)
+    ins := "add"
+    if op == "-":
+        ins = "sub"
+    elif op == "*":
+        ins = "mul"
+    t := _newtmp(&g)
+    _line(&g, t + " = " + ins + " " + lt + " " + a + ", " + b)
+    return t
+
+fn _arr_op_is_arr(g: inout G, k: tir.Node) -> bool:
+    h := _head(_base_ty(&g, k.ty, 0))
+    if h != "arr" and h != "fix" and h != "bnd":
+        return false
+    if k.op == tir.CONV and len(k.kids) >= 1 and k.kids[0].ty != k.ty:
+        return false
+    return true
+
+fn _arr_bin(g: inout G, n: tir.Node) -> string:
+    op := n.s
+    rty := n.ty
+    et := _arr_elt(_base_ty(&g, rty, 0))
+    if len(et) == 0:
+        _err(&g, "llvm: array arithmetic on malformed type '" + rty + "' (" +
+            g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    k0 := n.kids[0]
+    k1 := n.kids[1]
+    is0 := _arr_op_is_arr(&g, k0)
+    is1 := _arr_op_is_arr(&g, k1)
+    av0 := ""
+    ad0 := ""
+    al0 := ""
+    if is0:
+        av0 = _expr(&g, k0)
+        ad0 = _newtmp(&g)
+        _line(&g, ad0 + " = extractvalue %tycho_arr " + av0 + ", 0")
+        al0 = _newtmp(&g)
+        _line(&g, al0 + " = extractvalue %tycho_arr " + av0 + ", 1")
+    else:
+        ik := k0
+        if k0.op == tir.CONV and len(k0.kids) >= 1:
+            ik = k0.kids[0]
+        sv := _expr(&g, ik)
+        av0 = _conv(&g, sv, ik.ty, et)
+    av1 := ""
+    ad1 := ""
+    al1 := ""
+    if is1:
+        av1 = _expr(&g, k1)
+        ad1 = _newtmp(&g)
+        _line(&g, ad1 + " = extractvalue %tycho_arr " + av1 + ", 0")
+        al1 = _newtmp(&g)
+        _line(&g, al1 + " = extractvalue %tycho_arr " + av1 + ", 1")
+    else:
+        ik2 := k1
+        if k1.op == tir.CONV and len(k1.kids) >= 1:
+            ik2 = k1.kids[0]
+        sv2 := _expr(&g, ik2)
+        av1 = _conv(&g, sv2, ik2.ty, et)
+    if not is0 and not is1:
+        _err(&g, "llvm: array arithmetic needs an array operand (" +
+            g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    rlen := al0
+    if not is0:
+        rlen = al1
+    if is0 and is1:
+        fp := _fileptr(&g)
+        # The C emitter's multi-line element-wise expression puts the
+        # tycho_ew_len call on the next physical line after the #line, so its
+        # __LINE__ reports source+1; match that oracle exactly.
+        _line(&g, "call void @ty_ll_aw_len(i64 " + al0 + ", i64 " + al1 +
+            ", ptr " + fp + ", i64 " + str(n.line + 1) + ")")
+    ap := _newtmp(&g)
+    _alloca(&g, ap + " = alloca %tycho_arr, align 8")
+    _line(&g, "call void @ty_ll_arr_new(ptr " + ap + ", i64 " + rlen + ", i64 " +
+        str(_sizeof(&g, et)) + ")")
+    r0 := _newtmp(&g)
+    _line(&g, r0 + " = load %tycho_arr, ptr " + ap + ", align 1")
+    rd := _newtmp(&g)
+    _line(&g, rd + " = extractvalue %tycho_arr " + r0 + ", 0")
+    elt := _lty(&g, et)
+    ip := _newtmp(&g)
+    _alloca(&g, ip + " = alloca i64, align 8")
+    _line(&g, "store i64 0, ptr " + ip + ", align 8")
+    lcond := _newlbl(&g)
+    lbody := _newlbl(&g)
+    lexit := _newlbl(&g)
+    _term(&g, "br label %" + lcond)
+    _start(&g, lcond)
+    cur := _newtmp(&g)
+    _line(&g, cur + " = load i64, ptr " + ip + ", align 8")
+    cmp := _newtmp(&g)
+    _line(&g, cmp + " = icmp slt i64 " + cur + ", " + rlen)
+    _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + lexit)
+    _start(&g, lbody)
+    lv := av0
+    if is0:
+        lp := _newtmp(&g)
+        _line(&g, lp + " = getelementptr inbounds " + elt + ", ptr " + ad0 + ", i64 " + cur)
+        lv = _newtmp(&g)
+        _line(&g, lv + " = load " + elt + ", ptr " + lp + ", align 1" + _bool_rng(&g, et))
+    rv := av1
+    if is1:
+        rp := _newtmp(&g)
+        _line(&g, rp + " = getelementptr inbounds " + elt + ", ptr " + ad1 + ", i64 " + cur)
+        rv = _newtmp(&g)
+        _line(&g, rv + " = load " + elt + ", ptr " + rp + ", align 1" + _bool_rng(&g, et))
+    res := _arr_elem_bin(&g, op, lv, rv, et, n.line)
+    dp := _newtmp(&g)
+    _line(&g, dp + " = getelementptr inbounds " + elt + ", ptr " + rd + ", i64 " + cur)
+    _line(&g, "store " + elt + " " + res + ", ptr " + dp + ", align 1")
+    nx := _newtmp(&g)
+    _line(&g, nx + " = add i64 " + cur + ", 1")
+    _line(&g, "store i64 " + nx + ", ptr " + ip + ", align 8")
+    _term(&g, "br label %" + lcond)
+    _start(&g, lexit)
+    out := _newtmp(&g)
+    _line(&g, out + " = insertvalue %tycho_arr " + r0 + ", i64 " + rlen + ", 1")
+    return out
 
 fn _is_enum_t(g: inout G, t0: string) -> bool:
     t := _base_ty(&g, t0, 0)
@@ -2739,6 +3127,10 @@ fn _bin(g: inout G, n: tir.Node) -> string:
         else:
             _line(&g, t + " = call ptr @ty_ll_str_concat(ptr " + a + ", ptr " + b + ")")
         return t
+    rh := _head(_base_ty(&g, n.ty, 0))
+    if (op == "+" or op == "-" or op == "*" or op == "/" or op == "%") and
+            (rh == "arr" or rh == "fix" or rh == "bnd"):
+        return _arr_bin(&g, n)
     if op == "in":
         mt := _base_ty(&g, rt0, 0)
         if _head(mt) != "map":
@@ -2824,17 +3216,17 @@ fn _bin(g: inout G, n: tir.Node) -> string:
     if op == "+":
         t := _newtmp(&g)
         _line(&g, t + " = add " + lt + " " + a + ", " + b)
-        return t
+        return _char_mask(&g, t, bt)
     if op == "-":
         t := _newtmp(&g)
         _line(&g, t + " = sub " + lt + " " + a + ", " + b)
-        return t
+        return _char_mask(&g, t, bt)
     if op == "*":
         t := _newtmp(&g)
         _line(&g, t + " = mul " + lt + " " + a + ", " + b)
-        return t
+        return _char_mask(&g, t, bt)
     if op == "/" or op == "%":
-        return _divmod(&g, op, a, b, rty, n.line)
+        return _char_mask(&g, _divmod(&g, op, a, b, rty, n.line), bt)
     if op == "&":
         t := _newtmp(&g)
         _line(&g, t + " = and " + lt + " " + a + ", " + b)
@@ -2848,7 +3240,7 @@ fn _bin(g: inout G, n: tir.Node) -> string:
         _line(&g, t + " = xor " + lt + " " + a + ", " + b)
         return t
     if op == "<<" or op == ">>":
-        return _shift(&g, op, a, b, rty, n.line)
+        return _shift(&g, op, a, b, lt0, rt0, rty, n.line)
     _err(&g, "llvm: operator '" + op + "' on '" + lt0 + "' is not supported (" +
         g.file + ":" + str(n.line) + ")")
     return "0"
@@ -4650,6 +5042,119 @@ fn _emit_fnref(g: inout G, fi: int) -> string:
     return "define " + rt + " @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  %r = call " + rt +
         " @fn_" + str(fi) + "(" + args + ")\n  ret " + rt + " %r\n}\n"
 
+fn _arr_has(xs: [string], s: string) -> bool:
+    for x in xs:
+        if x == s:
+            return true
+    return false
+
+fn _dollar_pos(s: string) -> int:
+    for i := 0; i < len(s); i += 1:
+        if s[i] == 36:
+            return i
+    return -1
+
+fn _split_commas(s: string) -> [string]:
+    out := []string
+    depth := 0
+    start := 0
+    for i := 0; i < len(s); i += 1:
+        c := s[i]
+        if c == 40:
+            depth += 1
+        elif c == 41:
+            depth -= 1
+        elif c == 44 and depth == 0:
+            push(out, s[start:i])
+            start = i + 1
+    push(out, s[start:])
+    return out
+
+fn _tir_mang(g: inout G, t0: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    if t == "int" or t == "float" or t == "string" or t == "bool" or t == "char" or t == "void":
+        return t
+    h := _head(t)
+    a := _targs(t)
+    if h == "arr" and len(a) >= 1:
+        return "arr_" + _tir_mang(&g, a[0])
+    if h == "fix" and len(a) >= 2:
+        return "fix" + a[0] + "_" + _tir_mang(&g, a[1])
+    if h == "bnd" and len(a) >= 2:
+        return "bnd" + a[0] + "_" + _tir_mang(&g, a[1])
+    if h == "vec" and len(a) >= 2:
+        return "vec" + a[0] + "_" + _tir_mang(&g, a[1])
+    if h == "map" and len(a) >= 2:
+        return "map_" + _tir_mang(&g, a[0]) + "_" + _tir_mang(&g, a[1])
+    if h == "opt" and len(a) >= 1:
+        return "opt_" + _tir_mang(&g, a[0])
+    if h == "res" and len(a) >= 2:
+        return "res_" + _tir_mang(&g, a[0]) + "_" + _tir_mang(&g, a[1])
+    if h == "chan" and len(a) >= 1:
+        return "chan_" + _tir_mang(&g, a[0])
+    if h == "soa" and len(a) >= 1:
+        return "soa_" + _tir_mang(&g, a[0])
+    if h == "tup" and len(a) >= 1:
+        out := "tup"
+        for x in a:
+            out = out + "_" + _tir_mang(&g, x)
+        return out
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if _dollar_pos(nm) >= 0:
+            return _struct_disp(&g, t)
+        return nm
+    return ""
+
+fn _inst_base(g: inout G, key: string) -> string:
+    di := _dollar_pos(key)
+    if di < 0:
+        return key
+    base := key[0:di]
+    args := _split_commas(key[di + 1:])
+    for a in args:
+        m := _tir_mang(&g, a)
+        if len(m) == 0:
+            m = a
+        base = base + "__" + m
+    return base
+
+fn _struct_disp(g: inout G, t0: string) -> string:
+    key := _nm(t0)
+    if _dollar_pos(key) < 0:
+        return key
+    used := []string
+    for i := 0; i < len(g.m.structs); i += 1:
+        nm := _nm(g.m.structs[i].name)
+        if _dollar_pos(nm) < 0:
+            push(used, nm)
+    for i := 0; i < len(g.m.enums); i += 1:
+        nm := _nm(g.m.enums[i].name)
+        if _dollar_pos(nm) < 0:
+            push(used, nm)
+    for phase := 0; phase < 2; phase += 1:
+        cnt := len(g.m.structs)
+        if phase == 1:
+            cnt = len(g.m.enums)
+        for i := 0; i < cnt; i += 1:
+            nm0 := ""
+            if phase == 0:
+                nm0 = _nm(g.m.structs[i].name)
+            else:
+                nm0 = _nm(g.m.enums[i].name)
+            if _dollar_pos(nm0) < 0:
+                continue
+            b := _inst_base(&g, nm0)
+            out := b
+            sfx := 2
+            for _arr_has(used, out):
+                out = b + "_" + str(sfx)
+                sfx += 1
+            push(used, out)
+            if nm0 == key:
+                return out
+    return _inst_base(&g, key)
+
 fn _str_reg(g: inout G, t: string) -> int:
     if t in g.stridx:
         return g.stridx[t]
@@ -4738,7 +5243,7 @@ fn _emit_str_helper(g: inout G, idx: int, t: string) -> string:
         si := g.sidx[t[1:]]
         s := g.m.structs[si]
         st := "%S_" + str(si)
-        acc := _str_const(&g, t[1:] + "(")
+        acc := _str_const(&g, _struct_disp(&g, t) + "(")
         for k := 0; k < len(s.fields); k += 1:
             if k > 0:
                 sep := _str_const(&g, ", ")
@@ -5285,11 +5790,144 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         r := _newtmp(&g)
         _line(&g, r + " = load " + elt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et))
         return r
+    if nm == "die" and len(n.kids) == 1:
+        kid := n.kids[0]
+        msg := _expr(&g, kid)
+        if _base_ty(&g, kid.ty, 0) != "string" and _base_ty(&g, kid.ty, 0) != "bytes":
+            _err(&g, "llvm: die() expects a string (" + g.file + ":" + str(n.line) + ")")
+            return ""
+        _line(&g, "call void @ty_ll_die(ptr " + msg + ", ptr null, i64 0)")
+        return ""
+    if nm == "exit" and len(n.kids) == 1:
+        kid := n.kids[0]
+        v := _expr(&g, kid)
+        cv := _conv(&g, v, kid.ty, "int")
+        _line(&g, "call void @ty_ll_exit(i64 " + cv + ")")
+        return ""
+    if nm == "sqrt" and len(n.kids) == 1:
+        kid := n.kids[0]
+        v := _expr(&g, kid)
+        dv := _conv(&g, v, kid.ty, "float")
+        t := _newtmp(&g)
+        _line(&g, t + " = call double @ty_ll_sqrt(double " + dv + ")")
+        return t
+    if nm == "pow" and len(n.kids) == 2:
+        k0 := n.kids[0]
+        k1 := n.kids[1]
+        v0 := _expr(&g, k0)
+        d0 := _conv(&g, v0, k0.ty, "float")
+        v1 := _expr(&g, k1)
+        d1 := _conv(&g, v1, k1.ty, "float")
+        t := _newtmp(&g)
+        _line(&g, t + " = call double @ty_ll_pow(double " + d0 + ", double " + d1 + ")")
+        return t
+    if nm == "floor" and len(n.kids) == 1:
+        kid := n.kids[0]
+        v := _expr(&g, kid)
+        dv := _conv(&g, v, kid.ty, "float")
+        t := _newtmp(&g)
+        _line(&g, t + " = call double @ty_ll_floor(double " + dv + ")")
+        return t
+    if nm == "fabs" and len(n.kids) == 1:
+        kid := n.kids[0]
+        v := _expr(&g, kid)
+        dv := _conv(&g, v, kid.ty, "float")
+        t := _newtmp(&g)
+        _line(&g, t + " = call double @ty_ll_fabs(double " + dv + ")")
+        return t
+    if nm == "input" and len(n.kids) == 0:
+        t := _newtmp(&g)
+        _line(&g, t + " = call ptr @ty_ll_input()")
+        return t
+    if nm == "read_all" and len(n.kids) == 0:
+        t := _newtmp(&g)
+        _line(&g, t + " = call ptr @ty_ll_read_all()")
+        return t
+    if nm == "args" and len(n.kids) == 0:
+        ap := _newtmp(&g)
+        _alloca(&g, ap + " = alloca %tycho_arr, align 8")
+        _line(&g, "call void @ty_ll_args(ptr " + ap + ")")
+        r := _newtmp(&g)
+        _line(&g, r + " = load %tycho_arr, ptr " + ap + ", align 1")
+        return r
+    if nm == "read_file" and len(n.kids) == 1:
+        p := _expr(&g, n.kids[0])
+        t := _newtmp(&g)
+        _line(&g, t + " = call ptr @ty_ll_read_file(ptr " + p + ")")
+        return t
+    if nm == "write_file" and len(n.kids) == 2:
+        p := _expr(&g, n.kids[0])
+        d := _expr(&g, n.kids[1])
+        t := _newtmp(&g)
+        _line(&g, t + " = call i32 @ty_ll_write_file(ptr " + p + ", ptr " + d + ")")
+        return t
+    if nm == "getenv" and len(n.kids) == 1:
+        p := _expr(&g, n.kids[0])
+        t := _newtmp(&g)
+        _line(&g, t + " = call ptr @ty_ll_getenv(ptr " + p + ")")
+        return t
+    if nm == "list_dir" and len(n.kids) == 1:
+        p := _expr(&g, n.kids[0])
+        ap := _newtmp(&g)
+        _alloca(&g, ap + " = alloca %tycho_arr, align 8")
+        _line(&g, "call void @ty_ll_list_dir(ptr " + ap + ", ptr " + p + ")")
+        r := _newtmp(&g)
+        _line(&g, r + " = load %tycho_arr, ptr " + ap + ", align 1")
+        return r
+    if nm == "substr" and len(n.kids) == 3:
+        sv := _expr(&g, n.kids[0])
+        av := _expr(&g, n.kids[1])
+        a := _conv(&g, av, n.kids[1].ty, "int")
+        bv := _expr(&g, n.kids[2])
+        b := _conv(&g, bv, n.kids[2].ty, "int")
+        t := _newtmp(&g)
+        _line(&g, t + " = call ptr @ty_ll_str_substr(ptr " + sv + ", i64 " + a + ", i64 " + b + ")")
+        return t
+    if nm == "find" and len(n.kids) == 2:
+        sv := _expr(&g, n.kids[0])
+        sub := _expr(&g, n.kids[1])
+        t := _newtmp(&g)
+        _line(&g, t + " = call i64 @ty_ll_str_find(ptr " + sv + ", ptr " + sub + ")")
+        return t
+    if nm == "split" and len(n.kids) == 2:
+        sv := _expr(&g, n.kids[0])
+        sep := _expr(&g, n.kids[1])
+        ap := _newtmp(&g)
+        _alloca(&g, ap + " = alloca %tycho_arr, align 8")
+        _line(&g, "call void @ty_ll_str_split(ptr " + ap + ", ptr " + sv + ", ptr " + sep + ")")
+        r := _newtmp(&g)
+        _line(&g, r + " = load %tycho_arr, ptr " + ap + ", align 1")
+        return r
+    if nm == "reserve" and len(n.kids) == 2:
+        k0 := n.kids[0]
+        _expr(&g, n.kids[1])
+        if _is_place_op(k0.op):
+            _addr(&g, k0)
+        else:
+            _expr(&g, k0)
+        return ""
+    if nm == "clock" and len(n.kids) == 0:
+        t := _newtmp(&g)
+        _line(&g, t + " = call i64 @ty_ll_clock()")
+        return t
+    if nm == "now" and len(n.kids) == 0:
+        t := _newtmp(&g)
+        _line(&g, t + " = call i64 @ty_ll_now()")
+        return t
     if nm == "to_bytes" and len(n.kids) == 1:
         kid := n.kids[0]
         bt := _base_ty(&g, kid.ty, 0)
         if bt == "string" or bt == "bytes":
             return _expr(&g, kid)
+        if _head(bt) == "arr" and _base_ty(&g, _arr_elt(bt), 0) == "int":
+            av := _expr(&g, kid)
+            dp := _newtmp(&g)
+            _line(&g, dp + " = extractvalue %tycho_arr " + av + ", 0")
+            ln := _newtmp(&g)
+            _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
+            t := _newtmp(&g)
+            _line(&g, t + " = call ptr @ty_ll_bytes_from_i64(ptr " + dp + ", i64 " + ln + ")")
+            return t
         _err(&g, "llvm: to_bytes() on '" + kid.ty + "' is not in the LLVM backend subset (" +
             g.file + ":" + str(n.line) + ")")
         return "null"
@@ -6264,12 +6902,15 @@ fn _stmt0(g: inout G, n: tir.Node):
                     _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
                     _line(&g, "store " + _lty(&g, ft) + " " + cv + ", ptr " + p + ", align 1")
                 return
-        p := _addr(&g, n.kids[0])
+        ivs := []string
+        _place_indices(&g, n.kids[0], &ivs)
         v := _expr(&g, n.kids[1])
         ty := n.kids[0].ty
         if len(ty) == 0:
             ty = n.kids[1].ty
         v = _clone_val(&g, ty, v)
+        pos := 0
+        p := _late_addr(&g, n.kids[0], ivs, &pos)
         lt := _lty(&g, ty)
         _line(&g, "store " + lt + " " + v + ", ptr " + p + ", align " +
             str(_place_align(&g, n.kids[0])) + _tbaa(&g, ty))

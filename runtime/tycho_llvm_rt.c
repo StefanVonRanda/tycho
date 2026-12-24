@@ -26,6 +26,7 @@
 #include <sched.h>
 #include <time.h>
 #include <unistd.h>
+#include <dirent.h>
 #if defined(__linux__)
 #include <sys/mman.h>
 #endif
@@ -252,6 +253,35 @@ char *ty_ll_str_slice(const char *s, long long has_start, long long start,
     return ty_ll_str_new(s + start, end - start);
 }
 
+char *ty_ll_str_substr(const char *s, long long start, long long end) {
+    long long n = ty_ll_str_len(s);
+    if (!s) s = "";
+    if (start < 0) start = 0;
+    if (end > n) end = n;
+    if (end < start) end = start;
+    return ty_ll_str_new(s + start, end - start);
+}
+
+long long ty_ll_str_find(const char *s, const char *sub) {
+    long long ls = ty_ll_str_len(s), lsub = ty_ll_str_len(sub);
+    const char *sd = s ? s : "", *pd = sub ? sub : "";
+    if (lsub == 0) return 0;
+    if (lsub > ls) return -1;
+    for (long long i = 0; i + lsub <= ls; i++) {
+        if (sd[i] == pd[0] && memcmp(sd + i + 1, pd + 1, (size_t)(lsub - 1)) == 0)
+            return i;
+    }
+    return -1;
+}
+
+char *ty_ll_bytes_from_i64(const long long *p, long long n) {
+    if (n < 0) n = 0;
+    char *r = ty_ll_str_alloc(n);
+    for (long long i = 0; i < n; i++)
+        r[i] = (char)(p ? (p[i] & 0xFF) : 0);
+    return r;
+}
+
 int ty_ll_str_eq(const char *a, const char *b) {
     long long la = ty_ll_str_len(a), lb = ty_ll_str_len(b);
     if (la != lb) return 0;
@@ -290,6 +320,13 @@ void ty_ll_arr_oob(long long i, long long n, const char *file, long long line) {
 void ty_ll_vec_oob(long long i, long long n) {
     if (i >= 0 && i < n) return;
     fprintf(stderr, "tycho: index %lld out of bounds (len %lld)\n", i, n);
+    exit(1);
+}
+
+void ty_ll_aw_len(long long a, long long b, const char *file, long long line) {
+    if (a == b) return;
+    fprintf(stderr, "tycho: element-wise arithmetic on arrays of different lengths (%lld and %lld)\n", a, b);
+    ty_ll_at(file, line);
     exit(1);
 }
 
@@ -540,6 +577,185 @@ void ty_ll_arr_clone(TyArr *out, const TyArr *src, long long esz) {
     if (n > 0 && src->data)
         memcpy(out->data, src->data, (size_t)n * (size_t)esz);
 }
+
+char *ty_ll_read_file(const char *path) {
+    if (!path) return ty_ll_str_new("", 0);
+    FILE *f = fopen(path, "rb");
+    if (!f) return ty_ll_str_new("", 0);
+    size_t cap = 4096, n = 0;
+    char *b = (char *)malloc(cap);
+    if (!b) { fclose(f); ty_ll_oom(); }
+    size_t r;
+    while ((r = fread(b + n, 1, cap - n, f)) > 0) {
+        n += r;
+        if (n == cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(b, cap);
+            if (!nb) { free(b); fclose(f); ty_ll_oom(); }
+            b = nb;
+        }
+    }
+    fclose(f);
+    char *out = ty_ll_str_new(b, (long long)n);
+    free(b);
+    return out;
+}
+
+int ty_ll_write_file(const char *path, const char *data) {
+    if (!path) return 0;
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    long long n = ty_ll_str_len(data);
+    size_t w = 0;
+    if (n > 0) w = fwrite(data ? data : "", 1, (size_t)n, f);
+    int cerr = fclose(f);
+    return (cerr == 0 && (n <= 0 || w == (size_t)n)) ? 1 : 0;
+}
+
+char *ty_ll_getenv(const char *name) {
+    const char *v = getenv(name ? name : "");
+    if (!v) return ty_ll_str_new("", 0);
+    return ty_ll_str_new(v, (long long)strlen(v));
+}
+
+void ty_ll_list_dir(TyArr *out, const char *path) {
+    ty_ll_arr_new(out, 4, (long long)sizeof(char *));
+    DIR *d = opendir(path ? path : "");
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.' &&
+            (de->d_name[1] == '\0' || (de->d_name[1] == '.' && de->d_name[2] == '\0')))
+            continue;
+        char *e = ty_ll_str_new(de->d_name, (long long)strlen(de->d_name));
+        ty_ll_arr_push(out, &e, (long long)sizeof(char *));
+    }
+    closedir(d);
+}
+
+void ty_ll_str_split(TyArr *out, const char *s, const char *sep) {
+    long long sl = ty_ll_str_len(s), pl = ty_ll_str_len(sep);
+    const char *sd = s ? s : "", *pd = sep ? sep : "";
+    if (pl == 0) {
+        fprintf(stderr, "tycho: split with an empty separator\n");
+        exit(1);
+    }
+    ty_ll_arr_new(out, 4, (long long)sizeof(char *));
+    long long start = 0, i = 0;
+    while (i + pl <= sl) {
+        if (memcmp(sd + i, pd, (size_t)pl) == 0) {
+            char *field = ty_ll_str_new(sd + start, i - start);
+            ty_ll_arr_push(out, &field, (long long)sizeof(char *));
+            i += pl;
+            start = i;
+        } else {
+            i++;
+        }
+    }
+    char *tail = ty_ll_str_new(sd + start, sl - start);
+    ty_ll_arr_push(out, &tail, (long long)sizeof(char *));
+}
+
+double ty_ll_pow(double a, double b) { return pow(a, b); }
+double ty_ll_sqrt(double a) { return sqrt(a); }
+double ty_ll_floor(double a) { return floor(a); }
+double ty_ll_fabs(double a) { return fabs(a); }
+
+char *ty_ll_input(void) {
+    size_t cap = 128, n = 0;
+    char *b = (char *)malloc(cap);
+    if (!b) ty_ll_oom();
+    fflush(stdout);
+    int c;
+    while ((c = getchar()) != EOF && c != '\n') {
+        if (n + 1 >= cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(b, cap);
+            if (!nb) { free(b); ty_ll_oom(); }
+            b = nb;
+        }
+        b[n++] = (char)c;
+    }
+    char *r = ty_ll_str_new(b, (long long)n);
+    free(b);
+    return r;
+}
+
+char *ty_ll_read_all(void) {
+    size_t cap = 4096, n = 0;
+    char *b = (char *)malloc(cap);
+    if (!b) ty_ll_oom();
+    int c;
+    while ((c = getchar()) != EOF) {
+        if (n + 1 >= cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(b, cap);
+            if (!nb) { free(b); ty_ll_oom(); }
+            b = nb;
+        }
+        b[n++] = (char)c;
+    }
+    char *r = ty_ll_str_new(b, (long long)n);
+    free(b);
+    return r;
+}
+
+void ty_ll_args(TyArr *out) {
+    ty_ll_arr_new(out, 4, (long long)sizeof(char *));
+    FILE *f = fopen("/proc/self/cmdline", "rb");
+    if (!f) {
+        char *e = ty_ll_str_new("", 0);
+        ty_ll_arr_push(out, &e, (long long)sizeof(char *));
+        return;
+    }
+    size_t cap = 256, n = 0;
+    char *b = (char *)malloc(cap);
+    if (!b) { fclose(f); ty_ll_oom(); }
+    int c;
+    while ((c = fgetc(f)) != EOF) {
+        if (n + 1 >= cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(b, cap);
+            if (!nb) { free(b); fclose(f); ty_ll_oom(); }
+            b = nb;
+        }
+        b[n++] = (char)c;
+    }
+    fclose(f);
+    size_t start = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (b[i] == '\0') {
+            char *e = ty_ll_str_new(b + start, (long long)(i - start));
+            ty_ll_arr_push(out, &e, (long long)sizeof(char *));
+            start = i + 1;
+        }
+    }
+    if (start < n) {
+        char *e = ty_ll_str_new(b + start, (long long)(n - start));
+        ty_ll_arr_push(out, &e, (long long)sizeof(char *));
+    }
+    free(b);
+    if (out->len == 0) {
+        char *e = ty_ll_str_new("", 0);
+        ty_ll_arr_push(out, &e, (long long)sizeof(char *));
+    }
+}
+
+long long ty_ll_clock(void) {
+    const char *e = getenv("TYCHO_FIXED_CLOCK_NS");
+    if (e && *e) return strtoll(e, NULL, 10);
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000000LL + (long long)ts.tv_nsec;
+}
+
+long long ty_ll_now(void) {
+    const char *e = getenv("TYCHO_FIXED_CLOCK_NS");
+    if (e && *e) return strtoll(e, NULL, 10) / 1000000000LL;
+    return (long long)time(NULL);
+}
+
+void ty_ll_exit(long long code) { exit((int)code); }
 
 /* SoA field-buffer helpers: fresh bump storage, copied bytes, and no
  * free (the prototype's malloc-without-free ownership model, like arr_clone). */

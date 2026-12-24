@@ -1,0 +1,130 @@
+# Curated deterministic corpus for the LLVM-vs-C differential lane
+# (tests/llvm_corpus.sh). One program name per line (tests/<name>.ty).
+#
+# Selection: standalone, deterministic, single-threaded flat programs under
+# tests/*.ty that compile and run with no fixture stdin, no corelib imports, no
+# host I/O/env/time dependence and no multi-second workloads. Coverage spans
+# scalars/widths, strings/escapes, arrays/fixed/bounded/vectors/SoA, structs/
+# tuples/enums/Option/Result, generics/newtypes, closures/function values,
+# maps, match/control flow, value semantics/copy edges, place evaluation order,
+# traps, and the builtins/conversions/errors the backend supports.
+#
+# Excluded on purpose: tests/*.in stdin fixtures, concurrency/spawn/channel/
+# select/parallel programs (covered by tests/llvm_backend.sh), clock/now/env/
+# file/list_dir programs, locale/float-roundtrip fixtures that need the C
+# runtime's test hooks, *_scale/large-loop performance fixtures, and the rest
+# of the 355-file flat corpus (a bounded curated slice, not the whole corpus).
+# `skipped` lines name the category per unselected file. Known out-of-subset
+# programs at the end exercise the FALLBACK path (C remains the reference).
+
+# --- LLVM-backend fixes covered by this corpus slice
+array_arith
+array_arith_fresh
+array_bcast
+array_bcast_fresh
+char_at
+char_byte
+char_elem_ops
+crlf_adjacent
+fstring_braces
+generic_sig_realloc
+place_store_order
+rawstring
+sized_ints
+str_u_escape
+type_double_underscore
+shift_edge
+emit_pow_soa_iter
+float_floor
+sized_float_total
+combinator
+split_view
+string_nul
+to_bytes_escape
+ufcs_builtins
+die
+if_expr_die
+map_reserve
+map_reserve_map
+indexed_place_hoist
+reservecomposite
+forin_bytes
+
+# --- core language, control flow, scalars/widths, conversions
+aggregates
+align_struct
+bitops
+boundary_arith
+boundary_i2s
+break_continue
+compound_index_eval
+compound_subscript_eval
+const_fold_width
+eval_order
+floats
+int64_width
+int_hex
+int_overflow
+logic
+nan_str
+sized_family
+multiline_literals
+fstring_eval_order
+offset_of
+newtypes
+newtype_agg
+match_payload_mut
+match_scalar_char
+matchwild
+nested_pattern
+options
+or_else
+or_return
+recursive_structs
+tuples
+value_semantics
+enum_calc
+inline_enum_ref
+destructure_scope
+
+# --- arrays, slices, bounded/fixed/vectors/SoA
+array_of_maps
+bounded
+bounded_elems
+fixarr_aggregate
+fixed_array
+for_range
+slice_clamp
+slices
+soa_basic
+soa_scatter
+soa_scatter_heap
+swizzle
+vector_ergonomics
+vector_type
+lane_names
+
+# --- generics, closures, function values, methods, maps, builtins
+closures
+closure_fncap
+funcvalues
+generic_enum_tree
+generic_map
+generic_structs
+generic_where
+methods
+maps
+map_delete
+map_eq
+map_insorder
+inout_string
+variadic
+trie
+while_loop
+
+# --- known out-of-subset fixtures: must report FALLBACK, never fail
+enum_key
+mapstructkey
+packed_struct
+push_bytes
+shadow_builtin_selection
