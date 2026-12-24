@@ -126,6 +126,7 @@ NO_GOLDEN = {
     "bench/run.sh": "driver: dispatches the per-bench runners, asserts a time/rss limit",
     "bench/cli/run.sh": "comparison: the Tycho and Go reports must match byte-for-byte, then it prints best time/RSS",
     "bench/conc/run.sh": "self-consistency: the three builds' checksums must agree with each other",
+    "bench/corelib_fast/run.sh": "comparison: baseline-vs-current parity on digest and workload checksums, then median timings; no recorded stdout",
     "bench/dbquery/run.sh": "self-consistency checksum, as bench/conc/run.sh",
     "bench/dijkstra/run.sh": "self-consistency checksum, as bench/conc/run.sh",
     "bench/flat-state/run.sh": "timing/rss only: the flat and nested builds must agree on a checksum, then it records min..max timings and peak RSS",
