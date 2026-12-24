@@ -519,7 +519,161 @@ fn main() -> Result(void, string):
     return Ok()
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok; do
+mk bounded_arrays <<'TY'
+struct Pool:
+    slots: bounded[4]int
+    name: string
+
+fn fill(p: inout bounded[4]int, add: int):
+    push(p, add)
+
+fn sum(p: bounded[4]int) -> int:
+    t := 0
+    for x in p:
+        t += x
+    return t
+
+fn main():
+    p := Pool([], "pool")
+    push(p.slots, 10)
+    push(p.slots, 20)
+    fill(&p.slots, 30)
+    p.slots[1] = 99
+    println(str(p.slots))
+    println(str(len(p.slots)) + " " + str(sum(p.slots)) + " " + p.name)
+    b: bounded[4]int = [10, 99, 30]
+    c: bounded[4]int = [10, 99, 31]
+    println(str(p.slots == b) + " " + str(p.slots == c) + " " + str(b != c))
+    ws: bounded[4]string = ["a", "bc"]
+    vs: bounded[4]string = ["a", "bc"]
+    println(str(ws) + " " + str(ws == vs))
+    fs: bounded[3]float = [1.5, 2.5]
+    println(str(fs) + " " + str(fs[1]))
+    es: bounded[5]int = []
+    println(str(es) + " " + str(len(es)))
+    for x in ws:
+        print(x + ";")
+    println("")
+    x := 0
+    for i := 0; i < len(b); i += 1:
+        x += b[i] * (i + 1)
+    println(str(x))
+TY
+
+mk traps_bnd_push <<'TY'
+fn main():
+    xs: bounded[2]int = [1, 2]
+    push(xs, 3)
+    println(str(xs[0]))
+TY
+
+mk vectors <<'TY'
+struct P:
+    pos: vector[4]f32
+    tag: int
+
+fn add(a: vector[4]f32, b: vector[4]f32) -> vector[4]f32:
+    return a + b
+
+fn scale(p: inout P, k: f32):
+    p.pos = p.pos * k
+    p.tag += 1
+
+fn bump(x: inout f32):
+    x += 0.5
+
+fn main():
+    a: vector[4]f32 = [1.0, 2.0, 3.0, 4.0]
+    b := add(a, a * 2.0)
+    println(str(b))
+    c := 2.0 - a
+    println(str(c) + " " + str(-c))
+    println(str(a / 2.0) + " " + str(a + 1.0) + " " + str(3.0 * a))
+    sw := b.zyxw
+    rg := b.rg
+    println(str(sw) + " " + str(rg) + " " + str(b.x) + str(b.y) + str(b.z) + str(b.w))
+    println(str(a == a) + " " + str(a == b) + " " + str(a != b))
+    p := P(a, 7)
+    scale(&p, 2.0)
+    p.pos.y += 1.0
+    p.pos[2] = p.pos[0] + 5.0
+    bump(&p.pos[3])
+    println(str(p.pos) + " " + str(p.tag))
+    q := p.pos
+    q[0] = 0.0
+    println(str(p.pos) + " | " + str(q))
+    for lane in b.xy:
+        print(str(lane) + ",")
+    println(str(len(a)) + " " + str(len(sw)))
+    d: vector[4]float = [1.5, 2.5, 3.5, 4.5]
+    println(str(d + 0.5) + " " + str(d[2]))
+TY
+
+mk vectors_agg <<'TY'
+enum Box:
+    Empty
+    Full(vector[2]int)
+
+fn sum_vec(v: vector[2]int) -> int:
+    t := 0
+    for lane in v:
+        t += lane
+    return t
+
+fn main():
+    v: vector[2]int = [7, 2]
+    w: vector[2]int = [2, 3]
+    println(str(v + w) + " " + str(v - w) + " " + str(v * w))
+    println(str(v / w) + " " + str(v % w))
+    n: vector[2]int = [0 - 7, 7]
+    d: vector[2]int = [2, 0 - 2]
+    println(str(n / d) + " " + str(n % d))
+    s := to_f32(2.5)
+    b: vector[2]f32 = s
+    println(str(b) + " " + str(b * b) + " " + str(b / 2.0))
+    t := (b, 3, "x")
+    println(str(t.0) + " " + str(t.1) + t.2)
+    println(str(t == (b, 3, "x")) + " " + str(t != (b, 3, "y")))
+    bx: Box = Full(v)
+    match bx:
+        Full(p): println(str(p) + " " + str(p == v))
+        Empty: println("empty")
+    q: vector[4]f32 = [1.0, 2.0, 3.0, 4.0]
+    println(str(len(q)) + " " + str(q.w) + " " + str(q.a) + " " + str(sum_vec(v)))
+TY
+
+mk aggregate_edges <<'TY'
+fn main():
+    a: vector[2]int = [1, 2]
+    xs := [a, a + a]
+    println(str(xs) + " " + str(xs == [a, a + a]))
+    ys := [1, 2, 3]
+    zs := [1, 2, 3]
+    println(str(ys == zs) + " " + str(ys != [1, 2, 4]))
+    f: [3]int = [4, 5, 6]
+    g: [3]int = [4, 5, 6]
+    println(str(f == g) + " " + str(f))
+    e: [int] = []
+    d: [int] = []
+    println(str(e) + " " + str(e == d) + " " + str(len(e)))
+TY
+
+mk traps_vec_oob <<'TY'
+fn main():
+    a: vector[2]f32 = [1.0, 2.0]
+    i := 5
+    println(str(a[i]))
+TY
+
+mk traps_vec_store_oob <<'TY'
+fn main():
+    a: vector[2]int = [1, 2]
+    i := 3
+    a[i] = 9
+    println(str(a[0]))
+TY
+
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges traps_vec_oob traps_vec_store_oob; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -605,6 +759,57 @@ fi
 if ! "$TY" "$T/unsupported_enum_str.ty" -o "$T/ue_c" >"$T/ue_c.build" 2>&1 ||
         [ "$("$T/ue_c")" != "Red" ]; then
     echo "FAIL llvm-backend: C fallback for enum str() did not run" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+
+# SoA and closures stay outside the LLVM subset: fail closed, C still runs.
+mk unsupported_soa <<'TY'
+struct P:
+    x: int
+    y: int
+fn main():
+    ps := soa []P
+    push(ps, P(1, 2))
+    println(str(len(ps)) + " " + str(ps[0].x))
+TY
+if "$TY" --emit-llvm "$T/unsupported_soa.ty" >"$T/us.out" 2>"$T/us.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted a soa program" >&2
+    bad=1
+elif ! grep -q "not in the LLVM backend subset" "$T/us.err"; then
+    echo "FAIL llvm-backend: soa refusal diagnostic did not name the subset" >&2
+    cat "$T/us.err" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+if ! "$TY" "$T/unsupported_soa.ty" -o "$T/us_c" >"$T/us_c.build" 2>&1 ||
+        [ "$("$T/us_c")" != "1 1" ]; then
+    echo "FAIL llvm-backend: C fallback for soa did not run" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+
+mk unsupported_closure <<'TY'
+fn main():
+    f := fn(x: int) -> int: x + 1
+    println(str(f(2)))
+TY
+if "$TY" --emit-llvm "$T/unsupported_closure.ty" >"$T/uc.out" 2>"$T/uc.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted a closure program" >&2
+    bad=1
+elif ! grep -q "not in the LLVM backend subset" "$T/uc.err"; then
+    echo "FAIL llvm-backend: closure refusal diagnostic did not name the subset" >&2
+    cat "$T/uc.err" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+if ! "$TY" "$T/unsupported_closure.ty" -o "$T/uc_c" >"$T/uc_c.build" 2>&1 ||
+        [ "$("$T/uc_c")" != "3" ]; then
+    echo "FAIL llvm-backend: C fallback for closure did not run" >&2
     bad=1
 else
     pass=$((pass + 1))

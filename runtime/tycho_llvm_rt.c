@@ -134,6 +134,12 @@ void ty_ll_arr_oob(long long i, long long n, const char *file, long long line) {
     exit(1);
 }
 
+void ty_ll_vec_oob(long long i, long long n) {
+    if (i >= 0 && i < n) return;
+    fprintf(stderr, "tycho: index %lld out of bounds (len %lld)\n", i, n);
+    exit(1);
+}
+
 void ty_ll_die(const char *msg, const char *file, long long line) {
     fprintf(stderr, "%s\n", msg ? msg : "");
     ty_ll_at(file, line);
@@ -327,6 +333,16 @@ void ty_ll_arr_push(TyArr *a, const void *elem, long long esz) {
     }
     memcpy((char *)a->data + a->len * esz, elem, (size_t)esz);
     a->len += 1;
+}
+
+void ty_ll_bnd_push(TyArr *a, const void *elem, long long esz, long long capn,
+                    const char *file, long long line) {
+    if (a->len >= capn) {
+        fprintf(stderr, "tycho: push to a full bounded[%lld]\n", capn);
+        ty_ll_at(file, line);
+        exit(1);
+    }
+    ty_ll_arr_push(a, elem, esz);
 }
 
 void ty_ll_arr_pop(TyArr *a, void *out, long long esz,

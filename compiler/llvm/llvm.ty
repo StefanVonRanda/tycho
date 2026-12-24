@@ -261,6 +261,38 @@ fn _base_ty(g: inout G, t0: string, d: int) -> string:
             return _base_ty(&g, g.newtypes[nm], d + 1)
     return t0
 
+fn _vec_n(g: inout G, t0: string) -> int:
+    a := _targs(_base_ty(&g, t0, 0))
+    if len(a) >= 2:
+        return _atoi(a[0])
+    return 0
+
+fn _vec_lane(g: inout G, t0: string) -> string:
+    a := _targs(_base_ty(&g, t0, 0))
+    if len(a) >= 2:
+        return a[1]
+    return ""
+
+fn _lane_ll(l: string) -> string:
+    if l == "int" or l == "i64" or l == "u64" or l == "char":
+        return "i64"
+    if l == "float":
+        return "double"
+    if l == "f32":
+        return "float"
+    return ""
+
+fn _vec_lane_ll(g: inout G, t0: string) -> string:
+    return _lane_ll(_base_ty(&g, _vec_lane(&g, t0), 0))
+
+fn _vec_ll(g: inout G, t0: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    n := _vec_n(&g, t)
+    ll := _vec_lane_ll(&g, t)
+    if n < 1 or len(ll) == 0:
+        return ""
+    return "<" + str(n) + " x " + ll + ">"
+
 fn _ty_ll(g: inout G, t0: string) -> string:
     t := _base_ty(&g, t0, 0)
     if t == "void":
@@ -282,8 +314,10 @@ fn _ty_ll(g: inout G, t0: string) -> string:
     if t == "string" or t == "bytes" or t == "ptr":
         return "ptr"
     h := _head(t)
-    if h == "arr" or h == "fix":
+    if h == "arr" or h == "fix" or h == "bnd":
         return "%tycho_arr"
+    if h == "vec":
+        return _vec_ll(&g, t)
     if h == "tup":
         if t in g.tupidx:
             return "%T_" + str(g.tupidx[t])
@@ -704,7 +738,9 @@ fn _runtime_decls() -> string:
         "declare i64 @ty_ll_f2u64(double)\n" +
         "declare void @ty_ll_arr_new(ptr, i64, i64)\n" +
         "declare void @ty_ll_arr_push(ptr, ptr, i64)\n" +
-        "declare void @ty_ll_arr_pop(ptr, ptr, i64, ptr, i64)\n"
+        "declare void @ty_ll_bnd_push(ptr, ptr, i64, i64, ptr, i64)\n" +
+        "declare void @ty_ll_arr_pop(ptr, ptr, i64, ptr, i64)\n" +
+        "declare void @ty_ll_vec_oob(i64, i64)\n"
 
 fn _new_string_global(g: inout G, s: string) -> string:
     n := len(s)
@@ -880,7 +916,22 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
             return "null"
         bt := _base_ty(&g, n.kids[0].ty, 0)
         h := _head(bt)
-        if h != "arr" and h != "fix":
+        if h == "vec":
+            if not _is_place_op(n.kids[0].op):
+                _err(&g, "llvm: vector lane address needs a place subject (" +
+                    g.file + ":" + str(n.line) + ")")
+                return "null"
+            base := _addr(&g, n.kids[0])
+            iv := _expr(&g, n.kids[1])
+            _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " +
+                str(_vec_n(&g, bt)) + ")")
+            off := _newtmp(&g)
+            _line(&g, off + " = mul i64 " + iv + ", " +
+                str(_sizeof(&g, _vec_lane(&g, bt))))
+            p := _newtmp(&g)
+            _line(&g, p + " = getelementptr inbounds i8, ptr " + base + ", i64 " + off)
+            return p
+        if h != "arr" and h != "fix" and h != "bnd":
             _err(&g, "llvm: indexed store on type '" + n.kids[0].ty + "' is not supported (" +
                 g.file + ":" + str(n.line) + ")")
             return "null"
@@ -889,7 +940,7 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
             _err(&g, "llvm: malformed array type '" + bt + "'")
             return "null"
         et := args[0]
-        if h == "fix":
+        if h == "fix" or h == "bnd":
             if len(args) >= 2:
                 et = args[1]
             else:
@@ -1053,6 +1104,13 @@ fn _conv(g: inout G, v: string, from0: string, to0: string) -> string:
     tt := _base_ty(&g, to0, 0)
     if ft == tt:
         return v
+    if _head(tt) == "vec":
+        if _head(ft) == "vec" or len(_vec_ll(&g, to0)) == 0:
+            _err(&g, "llvm: conversion '" + from0 + "' -> '" + to0 + "' is not supported (" +
+                g.file + ":" + str(g.line) + ")")
+            return v
+        lv := _conv(&g, v, from0, _vec_lane(&g, to0))
+        return _vec_splat(&g, lv, to0)
     fl := _ty_ll(&g, ft)
     tl := _ty_ll(&g, tt)
     if len(fl) == 0 or len(tl) == 0:
@@ -1264,6 +1322,10 @@ fn _eq_i1(g: inout G, t0: string, a: string, b: string) -> string:
         c := _newtmp(&g)
         _line(&g, c + " = icmp eq ptr " + a + ", " + b)
         return c
+    if h == "vec":
+        return _vec_eq_i1(&g, bt, a, b)
+    if h == "arr" or h == "fix" or h == "bnd":
+        return _eq_arr_i1(&g, bt, a, b)
     if _is_enum_t(&g, t):
         tt := _base_ty(&g, t, 0)
         if not (tt in g.eqidx):
@@ -1397,10 +1459,321 @@ fn _emit_eq_enum(g: inout G, idx: int, t: string) -> string:
                 _term(&g, "ret i1 " + acc)
     return "define i1 @eqE_" + str(idx) + "(ptr %arg0, ptr %arg1) {\n" + g.code + "}\n"
 
+fn _vec_splat(g: inout G, v: string, vt0: string) -> string:
+    t := _base_ty(&g, vt0, 0)
+    n := _vec_n(&g, t)
+    vll := _vec_ll(&g, t)
+    lll := _vec_lane_ll(&g, t)
+    if n < 1 or len(vll) == 0 or len(lll) == 0:
+        _err(&g, "llvm: malformed vector type '" + vt0 + "' (" + g.file + ":" + str(g.line) + ")")
+        return "zeroinitializer"
+    x := _newtmp(&g)
+    _line(&g, x + " = insertelement " + vll + " undef, " + lll + " " + v + ", i64 0")
+    r := _newtmp(&g)
+    _line(&g, r + " = shufflevector " + vll + " " + x + ", " + vll +
+        " undef, <" + str(n) + " x i32> zeroinitializer")
+    return r
+
+fn _vec_eq_i1(g: inout G, t0: string, a: string, b: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    n := _vec_n(&g, t)
+    vll := _vec_ll(&g, t)
+    lane := _vec_lane(&g, t)
+    if n < 1 or len(vll) == 0:
+        _err(&g, "llvm: malformed vector type '" + t0 + "' (" + g.file + ":" + str(g.line) + ")")
+        return "false"
+    acc := ""
+    for i := 0; i < n; i += 1:
+        ea := _newtmp(&g)
+        _line(&g, ea + " = extractelement " + vll + " " + a + ", i64 " + str(i))
+        eb := _newtmp(&g)
+        _line(&g, eb + " = extractelement " + vll + " " + b + ", i64 " + str(i))
+        c := _eq_i1(&g, lane, ea, eb)
+        if len(acc) == 0:
+            acc = c
+        else:
+            nx := _newtmp(&g)
+            _line(&g, nx + " = and i1 " + acc + ", " + c)
+            acc = nx
+    if len(acc) == 0:
+        return "true"
+    return acc
+
+fn _vec_bin(g: inout G, op: string, a: string, b: string, vt0: string, line: int) -> string:
+    t := _base_ty(&g, vt0, 0)
+    n := _vec_n(&g, t)
+    vll := _vec_ll(&g, t)
+    lll := _vec_lane_ll(&g, t)
+    lane := _vec_lane(&g, t)
+    if n < 1 or len(vll) == 0 or len(lll) == 0:
+        _err(&g, "llvm: malformed vector type '" + vt0 + "' (" + g.file + ":" + str(line) + ")")
+        return "zeroinitializer"
+    if lll == "double" or lll == "float":
+        ins := ""
+        if op == "+":
+            ins = "fadd"
+        elif op == "-":
+            ins = "fsub"
+        elif op == "*":
+            ins = "fmul"
+        elif op == "/":
+            ins = "fdiv"
+        else:
+            _err(&g, "llvm: operator '" + op + "' on vector of '" + lane +
+                "' is not supported (" + g.file + ":" + str(line) + ")")
+            return "zeroinitializer"
+        r := _newtmp(&g)
+        _line(&g, r + " = " + ins + " " + vll + " " + a + ", " + b)
+        return r
+    if op == "+" or op == "-" or op == "*":
+        ins := "add"
+        if op == "-":
+            ins = "sub"
+        elif op == "*":
+            ins = "mul"
+        r := _newtmp(&g)
+        _line(&g, r + " = " + ins + " " + vll + " " + a + ", " + b)
+        return r
+    if op == "/" or op == "%":
+        cur := "zeroinitializer"
+        for i := 0; i < n; i += 1:
+            ea := _newtmp(&g)
+            _line(&g, ea + " = extractelement " + vll + " " + a + ", i64 " + str(i))
+            eb := _newtmp(&g)
+            _line(&g, eb + " = extractelement " + vll + " " + b + ", i64 " + str(i))
+            lv := _divmod(&g, op, ea, eb, lane, line)
+            nx := _newtmp(&g)
+            _line(&g, nx + " = insertelement " + vll + " " + cur + ", " + lll +
+                " " + lv + ", i64 " + str(i))
+            cur = nx
+        return cur
+    _err(&g, "llvm: operator '" + op + "' on vector is not supported (" +
+        g.file + ":" + str(line) + ")")
+    return "zeroinitializer"
+
+fn _eq_arr_i1(g: inout G, t0: string, a: string, b: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    h := _head(t)
+    args := _targs(t)
+    et := ""
+    if h == "fix" or h == "bnd":
+        if len(args) >= 2:
+            et = args[1]
+    else:
+        if len(args) >= 1:
+            et = args[0]
+    if len(et) == 0:
+        _err(&g, "llvm: equality on malformed array type '" + t0 + "' (" +
+            g.file + ":" + str(g.line) + ")")
+        return "false"
+    la := _newtmp(&g)
+    _line(&g, la + " = extractvalue %tycho_arr " + a + ", 1")
+    lb := _newtmp(&g)
+    _line(&g, lb + " = extractvalue %tycho_arr " + b + ", 1")
+    eq0 := _newtmp(&g)
+    _line(&g, eq0 + " = icmp eq i64 " + la + ", " + lb)
+    b0 := g.cur
+    lh := _newlbl(&g)
+    lf := _newlbl(&g)
+    ltrue := _newlbl(&g)
+    le := _newlbl(&g)
+    lbody := _newlbl(&g)
+    nxt := _newlbl(&g)
+    idx := _newtmp(&g)
+    inc := _newtmp(&g)
+    _term(&g, "br i1 " + eq0 + ", label %" + lh + ", label %" + lf)
+    _start(&g, lh)
+    _line(&g, idx + " = phi i64 [ 0, %" + b0 + " ], [ " + inc + ", %" + nxt + " ]")
+    cmp := _newtmp(&g)
+    _line(&g, cmp + " = icmp slt i64 " + idx + ", " + la)
+    _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ltrue)
+    _start(&g, lbody)
+    da := _newtmp(&g)
+    _line(&g, da + " = extractvalue %tycho_arr " + a + ", 0")
+    db := _newtmp(&g)
+    _line(&g, db + " = extractvalue %tycho_arr " + b + ", 0")
+    off := _newtmp(&g)
+    _line(&g, off + " = mul i64 " + idx + ", " + str(_sizeof(&g, et)))
+    pa := _newtmp(&g)
+    _line(&g, pa + " = getelementptr inbounds i8, ptr " + da + ", i64 " + off)
+    pb := _newtmp(&g)
+    _line(&g, pb + " = getelementptr inbounds i8, ptr " + db + ", i64 " + off)
+    etl := _lty(&g, et)
+    va := _newtmp(&g)
+    _line(&g, va + " = load " + etl + ", ptr " + pa + ", align 1" + _bool_rng(&g, et))
+    vb := _newtmp(&g)
+    _line(&g, vb + " = load " + etl + ", ptr " + pb + ", align 1" + _bool_rng(&g, et))
+    eq := _eq_i1(&g, et, va, vb)
+    _term(&g, "br i1 " + eq + ", label %" + nxt + ", label %" + lf)
+    _start(&g, nxt)
+    _line(&g, inc + " = add i64 " + idx + ", 1")
+    _term(&g, "br label %" + lh)
+    _start(&g, ltrue)
+    _term(&g, "br label %" + le)
+    _start(&g, lf)
+    _term(&g, "br label %" + le)
+    _start(&g, le)
+    r := _newtmp(&g)
+    _line(&g, r + " = phi i1 [ true, %" + ltrue + " ], [ false, %" + lf + " ]")
+    return r
+
+fn _str_const(g: inout G, s: string) -> string:
+    gn := _new_string_global(&g, s)
+    t := _newtmp(&g)
+    _line(&g, t + " = getelementptr inbounds i8, ptr " + gn + ", i64 8")
+    return t
+
+fn _lane_letter_idx(c: int) -> int:
+    if c == 120 or c == 114:
+        return 0
+    if c == 121 or c == 103:
+        return 1
+    if c == 122 or c == 98:
+        return 2
+    if c == 119 or c == 97:
+        return 3
+    return -1
+
+fn _expr_swizzle(g: inout G, n: tir.Node) -> string:
+    if len(n.kids) < 1:
+        _err(&g, "llvm: swizzle without subject (" + g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    rt := _base_ty(&g, n.ty, 0)
+    st := _base_ty(&g, n.kids[0].ty, 0)
+    rn := _vec_n(&g, rt)
+    rll := _vec_ll(&g, rt)
+    rlane := _vec_lane_ll(&g, rt)
+    sv := _expr(&g, n.kids[0])
+    if rn < 1 or len(rll) == 0 or len(n.s) != rn:
+        _err(&g, "llvm: malformed swizzle '" + n.s + "' on '" + n.kids[0].ty + "' (" +
+            g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    sll := _vec_ll(&g, st)
+    slane := _vec_lane_ll(&g, st)
+    if len(sll) == 0 or slane != rlane:
+        _err(&g, "llvm: swizzle lane types differ (" + g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    cur := "zeroinitializer"
+    for i := 0; i < rn; i += 1:
+        k := _lane_letter_idx(n.s[i])
+        if k < 0:
+            _err(&g, "llvm: bad swizzle lane '" + n.s[i:i + 1] + "' (" +
+                g.file + ":" + str(n.line) + ")")
+            return "zeroinitializer"
+        lv := _newtmp(&g)
+        _line(&g, lv + " = extractelement " + sll + " " + sv + ", i64 " + str(k))
+        nx := _newtmp(&g)
+        _line(&g, nx + " = insertelement " + rll + " " + cur + ", " + rlane + " " +
+            lv + ", i64 " + str(i))
+        cur = nx
+    return cur
+
+fn _vec_to_str(g: inout G, v: string, vt0: string, line: int) -> string:
+    t := _base_ty(&g, vt0, 0)
+    n := _vec_n(&g, t)
+    vll := _vec_ll(&g, t)
+    lane := _vec_lane(&g, t)
+    if n < 1 or len(vll) == 0:
+        _err(&g, "llvm: malformed vector type '" + vt0 + "' (" + g.file + ":" + str(line) + ")")
+        return "null"
+    acc := _str_const(&g, "[")
+    for i := 0; i < n; i += 1:
+        if i > 0:
+            sep := _str_const(&g, ", ")
+            nx := _newtmp(&g)
+            _line(&g, nx + " = call ptr @ty_ll_str_concat(ptr " + acc + ", ptr " + sep + ")")
+            acc = nx
+        lv := _newtmp(&g)
+        _line(&g, lv + " = extractelement " + vll + " " + v + ", i64 " + str(i))
+        ls := _to_str(&g, lv, lane, line)
+        nx2 := _newtmp(&g)
+        _line(&g, nx2 + " = call ptr @ty_ll_str_concat(ptr " + acc + ", ptr " + ls + ")")
+        acc = nx2
+    close := _str_const(&g, "]")
+    r := _newtmp(&g)
+    _line(&g, r + " = call ptr @ty_ll_str_concat(ptr " + acc + ", ptr " + close + ")")
+    return r
+
+fn _arr_to_str(g: inout G, v: string, vt0: string, line: int) -> string:
+    t := _base_ty(&g, vt0, 0)
+    h := _head(t)
+    args := _targs(t)
+    et := ""
+    if h == "fix" or h == "bnd":
+        if len(args) >= 2:
+            et = args[1]
+    else:
+        if len(args) >= 1:
+            et = args[0]
+    if len(et) == 0:
+        _err(&g, "llvm: str() on malformed array type '" + vt0 + "' (" +
+            g.file + ":" + str(line) + ")")
+        return "null"
+    ln := _newtmp(&g)
+    _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
+    data := _newtmp(&g)
+    _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
+    acc0 := _str_const(&g, "[")
+    b0 := g.cur
+    lh := _newlbl(&g)
+    lbody := _newlbl(&g)
+    lsep := _newlbl(&g)
+    ljoin := _newlbl(&g)
+    nxt := _newlbl(&g)
+    ltail := _newlbl(&g)
+    le := _newlbl(&g)
+    idx := _newtmp(&g)
+    inc := _newtmp(&g)
+    accn := _newtmp(&g)
+    accj := _newtmp(&g)
+    accr := _newtmp(&g)
+    _term(&g, "br label %" + lh)
+    _start(&g, lh)
+    _line(&g, idx + " = phi i64 [ 0, %" + b0 + " ], [ " + inc + ", %" + nxt + " ]")
+    _line(&g, accn + " = phi ptr [ " + acc0 + ", %" + b0 + " ], [ " + accr + ", %" + nxt + " ]")
+    cmp := _newtmp(&g)
+    _line(&g, cmp + " = icmp slt i64 " + idx + ", " + ln)
+    _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ltail)
+    _start(&g, lbody)
+    nz := _newtmp(&g)
+    _line(&g, nz + " = icmp sgt i64 " + idx + ", 0")
+    _term(&g, "br i1 " + nz + ", label %" + lsep + ", label %" + ljoin)
+    _start(&g, lsep)
+    sep := _str_const(&g, ", ")
+    accs := _newtmp(&g)
+    _line(&g, accs + " = call ptr @ty_ll_str_concat(ptr " + accn + ", ptr " + sep + ")")
+    _term(&g, "br label %" + ljoin)
+    _start(&g, ljoin)
+    _line(&g, accj + " = phi ptr [ " + accn + ", %" + lbody + " ], [ " + accs + ", %" + lsep + " ]")
+    off := _newtmp(&g)
+    _line(&g, off + " = mul i64 " + idx + ", " + str(_sizeof(&g, et)))
+    p := _newtmp(&g)
+    _line(&g, p + " = getelementptr inbounds i8, ptr " + data + ", i64 " + off)
+    etl := _lty(&g, et)
+    ev := _newtmp(&g)
+    _line(&g, ev + " = load " + etl + ", ptr " + p + ", align 1" + _bool_rng(&g, et))
+    es := _to_str(&g, ev, et, line)
+    _line(&g, accr + " = call ptr @ty_ll_str_concat(ptr " + accj + ", ptr " + es + ")")
+    _term(&g, "br label %" + nxt)
+    _start(&g, nxt)
+    _line(&g, inc + " = add i64 " + idx + ", 1")
+    _term(&g, "br label %" + lh)
+    _start(&g, ltail)
+    close := _str_const(&g, "]")
+    res := _newtmp(&g)
+    _line(&g, res + " = call ptr @ty_ll_str_concat(ptr " + accn + ", ptr " + close + ")")
+    _term(&g, "br label %" + le)
+    _start(&g, le)
+    r := _newtmp(&g)
+    _line(&g, r + " = phi ptr [ " + res + ", %" + ltail + " ]")
+    return r
+
 fn _compare(g: inout G, op: string, a: string, b: string, ty: string) -> string:
     bt := _base_ty(&g, ty, 0)
     if op == "==" or op == "!=":
-        if _is_enum_t(&g, ty) or _head(bt) == "tup" or
+        ch := _head(bt)
+        if _is_enum_t(&g, ty) or ch == "tup" or ch == "vec" or ch == "arr" or
+                ch == "fix" or ch == "bnd" or
                 (len(bt) > 0 and bt[0] == 64 and _nm(bt) in g.sidx):
             c := _eq_i1(&g, ty, a, b)
             z := _newtmp(&g)
@@ -1525,6 +1898,12 @@ fn _bin(g: inout G, n: tir.Node) -> string:
             b = _conv(&g, b, rt0, cty)
         return _compare(&g, op, a, b, cty)
     rty := n.ty
+    if _head(_base_ty(&g, rty, 0)) == "vec":
+        if _head(_base_ty(&g, lt0, 0)) != "vec":
+            a = _conv(&g, a, lt0, rty)
+        if _head(_base_ty(&g, rt0, 0)) != "vec":
+            b = _conv(&g, b, rt0, rty)
+        return _vec_bin(&g, op, a, b, _base_ty(&g, rty, 0), n.line)
     if _base_ty(&g, rty, 0) == "float" or _base_ty(&g, rty, 0) == "f32":
         a = _conv(&g, a, lt0, rty)
         b = _conv(&g, b, rt0, rty)
@@ -1601,6 +1980,13 @@ fn _un(g: inout G, n: tir.Node) -> string:
     lt := _lty(&g, n.ty)
     if n.s == "-":
         t := _newtmp(&g)
+        if _head(bt) == "vec":
+            lll := _vec_lane_ll(&g, bt)
+            if lll == "double" or lll == "float":
+                _line(&g, t + " = fneg " + lt + " " + v)
+            else:
+                _line(&g, t + " = sub " + lt + " zeroinitializer, " + v)
+            return t
         if bt == "float" or bt == "f32":
             _line(&g, t + " = fneg " + lt + " " + v)
         else:
@@ -1618,16 +2004,40 @@ fn _un(g: inout G, n: tir.Node) -> string:
         g.file + ":" + str(n.line) + ")")
     return v
 
+fn _expr_vec_lit(g: inout G, n: tir.Node, bt: string) -> string:
+    nlanes := _vec_n(&g, bt)
+    lane := _vec_lane(&g, bt)
+    vll := _vec_ll(&g, bt)
+    lll := _vec_lane_ll(&g, bt)
+    if nlanes < 1 or len(vll) == 0:
+        _err(&g, "llvm: malformed vector type '" + bt + "' (" + g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    if len(n.kids) != nlanes:
+        _err(&g, "llvm: vector literal of type '" + bt + "' needs " + str(nlanes) +
+            " lanes, got " + str(len(n.kids)) + " (" + g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    cur := "zeroinitializer"
+    for i := 0; i < nlanes; i += 1:
+        kv := _expr(&g, n.kids[i])
+        lv := _conv(&g, kv, n.kids[i].ty, lane)
+        t := _newtmp(&g)
+        _line(&g, t + " = insertelement " + vll + " " + cur + ", " + lll + " " +
+            lv + ", i64 " + str(i))
+        cur = t
+    return cur
+
 fn _expr_array(g: inout G, n: tir.Node) -> string:
     bt := _base_ty(&g, n.ty, 0)
     h := _head(bt)
-    if h != "arr" and h != "fix":
+    if h == "vec":
+        return _expr_vec_lit(&g, n, bt)
+    if h != "arr" and h != "fix" and h != "bnd":
         _err(&g, "llvm: array literal type '" + n.ty + "' is not supported (" +
             g.file + ":" + str(n.line) + ")")
         return "zeroinitializer"
     args := _targs(bt)
     et := ""
-    if h == "fix":
+    if h == "fix" or h == "bnd":
         if len(args) >= 2:
             et = args[1]
     else:
@@ -1839,7 +2249,16 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         r := _emit_str_index(&g, sp, ip, n.line)
         return _conv(&g, r, "int", n.ty)
     h := _head(bt)
-    if h == "arr" or h == "fix":
+    if h == "vec":
+        sv := _expr(&g, n.kids[0])
+        iv := _expr(&g, n.kids[1])
+        vll := _vec_ll(&g, bt)
+        _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " +
+            str(_vec_n(&g, bt)) + ")")
+        t := _newtmp(&g)
+        _line(&g, t + " = extractelement " + vll + " " + sv + ", i64 " + iv)
+        return t
+    if h == "arr" or h == "fix" or h == "bnd":
         p := _addr(&g, n)
         lt := _lty(&g, n.ty)
         t := _newtmp(&g)
@@ -1932,6 +2351,11 @@ fn _to_str(g: inout G, v: string, ty: string, line: int) -> string:
             _line(&g, z + " = sext " + fl + " " + v + " to i64")
             _line(&g, t + " = call ptr @ty_ll_int_to_str(i64 " + z + ")")
         return t
+    h := _head(bt)
+    if h == "arr" or h == "fix" or h == "bnd":
+        return _arr_to_str(&g, v, bt, line)
+    if h == "vec":
+        return _vec_to_str(&g, v, bt, line)
     _err(&g, "llvm: str() of type '" + ty + "' is not in the LLVM backend subset (" +
         g.file + ":" + str(line) + ")")
     return "null"
@@ -1950,11 +2374,14 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, t + " = call i64 @ty_ll_str_len(ptr " + v + ")")
             return t
         h := _head(bt)
-        if h == "arr" or h == "fix":
+        if h == "arr" or h == "fix" or h == "bnd":
             v := _expr(&g, kid)
             t := _newtmp(&g)
             _line(&g, t + " = extractvalue %tycho_arr " + v + ", 1")
             return t
+        if h == "vec":
+            _expr(&g, kid)
+            return str(_vec_n(&g, bt))
         _err(&g, "llvm: len() of type '" + kid.ty + "' is not in the LLVM backend subset (" +
             g.file + ":" + str(n.line) + ")")
         return "0"
@@ -1990,10 +2417,14 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         h := _head(bt)
         args := _targs(bt)
         et := ""
+        is_bnd := false
         if h == "arr" and len(args) >= 1:
             et = args[0]
         elif h == "fix" and len(args) >= 2:
             et = args[1]
+        elif h == "bnd" and len(args) >= 2:
+            et = args[1]
+            is_bnd = true
         else:
             _err(&g, "llvm: push on type '" + target.ty + "' is not supported (" +
                 g.file + ":" + str(n.line) + ")")
@@ -2004,8 +2435,14 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         tmp := _newtmp(&g)
         _line(&g, tmp + " = alloca " + elt + ", align 8")
         _line(&g, "store " + elt + " " + v + ", ptr " + tmp + ", align 1")
-        _line(&g, "call void @ty_ll_arr_push(ptr " + ap + ", ptr " + tmp +
-            ", i64 " + str(_sizeof(&g, et)) + ")")
+        if is_bnd:
+            fp := _fileptr(&g)
+            _line(&g, "call void @ty_ll_bnd_push(ptr " + ap + ", ptr " + tmp +
+                ", i64 " + str(_sizeof(&g, et)) + ", i64 " + str(_atoi(args[0])) +
+                ", ptr " + fp + ", i64 " + str(n.line) + ")")
+        else:
+            _line(&g, "call void @ty_ll_arr_push(ptr " + ap + ", ptr " + tmp +
+                ", i64 " + str(_sizeof(&g, et)) + ")")
         return ""
     if nm == "pop" and len(n.kids) == 1:
         target := n.kids[0]
@@ -2242,6 +2679,8 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         return _expr_payload(&g, n)
     if op == tir.SLICE:
         return _slice(&g, n)
+    if op == tir.SWIZZLE:
+        return _expr_swizzle(&g, n)
     if op == tir.ADDR:
         _err(&g, "llvm: address-of is only supported as an inout call argument (" +
             g.file + ":" + str(n.line) + ")")

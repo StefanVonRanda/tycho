@@ -23,28 +23,34 @@ of the same program still works.
 ## Supported subset
 
 Types: `int`, `char`, `i8..i64`, `u8..u64`, `bool`, `float`, `f32`,
-`string`, `bytes`, `[T]`, `[N]T`, structs (`struct`, `packed`, `align(N)`),
-user enums (fieldless, scalar payloads, multi-payload and heap/string/tuple
-payloads, recursive and generic instances), `Option($T)` / `Result($T,$E)`
+`string`, `bytes`, `[T]`, `[N]T`, `bounded[N]T`, `vector[N]T` (lanes of `int`,
+`float` or `f32`, widths 2..64), structs (`struct`, `packed`, `align(N)`),
+user enums (fieldless, scalar payloads, multi-payload and heap/string/tuple/
+vector payloads, recursive and generic instances), `Option($T)` / `Result($T,$E)`
 (including `Result(void, $E)` and `main() -> Result(void, string)`), tuples
 (`tup(A, B, ...)`), and newtypes over those. Expressions: integer/float/bool/
 string/char literals, locals, arithmetic, comparison, short-circuit `and`/`or`,
-unary operators, bit ops and shifts, explicit `CONV`, calls including recursion
-and `inout` parameters, field reads/writes, array/fixed-array literals and
-indexing/stores, struct construction, tuple construction, `.N` indexing and
-destructuring, enum construction, `TAG`/`PAYLOAD` pattern tests (all `match`
-forms the checker lowers: payload binds, nested patterns, wildcard and literal
-arms, `x is V`, `or_return` / `or_else`), structural equality on enums,
-structs and tuples, string/bytes slices, and the builtins `len`, `str`, `print`,
-`println`, `eprint`, `eprintln`, `push`, `pop`, `to_bytes`, `to_str`,
-`to_int`, `to_float`, `to_bool`, `to_f32`, `to_under`, `to_u8..to_i64`, `chr`,
-`char_at`, `is_null`, `likely`, `unlikely`, `size_of$`, `offset_of$`,
-`f32_to_bits`, `f64_to_bits`, `bits_to_f32`, `bits_to_f64`. Statements: blocks,
-`let`/assignment, expression statements, `if`/`elif`/`else`, `for cond`,
-three-clause `for`, `for x in` over arrays, strings and bytes (all lowered as
-TIR `LOOP`), `break`, `continue`, `return`. Generic function, struct and enum
-instances whose field/payload types are in the subset pass through because the
-checker monomorphises them.
+unary operators (including lane-wise vector `-`), bit ops and shifts, explicit
+`CONV` (including scalar-to-vector broadcast), calls including recursion and
+`inout` parameters, field reads/writes, vector lane reads/writes by index or
+`.x/.y/.z/.w` and `.r/.g/.b/.a`, named swizzles (`v.zyxw`, `v.xy`, `v.rgba`),
+vector literal/arithmetic/equality, array/fixed-array/bounded-array literals and
+indexing/stores, `len`/`push` on bounded arrays with the C full-capacity trap,
+struct construction, tuple construction, `.N` indexing and destructuring, enum
+construction, `TAG`/`PAYLOAD` pattern tests (all `match` forms the checker
+lowers: payload binds, nested patterns, wildcard and literal arms, `x is V`,
+`or_return` / `or_else`), structural equality on enums, structs, tuples,
+vectors, arrays, fixed arrays and bounded arrays, string/bytes slices, and the
+builtins `len`, `str` (scalars, vectors, arrays, fixed arrays and bounded
+arrays), `print`, `println`, `eprint`, `eprintln`, `push`, `pop`, `to_bytes`,
+`to_str`, `to_int`, `to_float`, `to_bool`, `to_f32`, `to_under`,
+`to_u8..to_i64`, `chr`, `char_at`, `is_null`, `likely`, `unlikely`, `size_of$`,
+`offset_of$`, `f32_to_bits`, `f64_to_bits`, `bits_to_f32`, `bits_to_f64`.
+Statements: blocks, `let`/assignment, expression statements, `if`/`elif`/`else`,
+`for cond`, three-clause `for`, `for x in` over arrays, fixed/bounded arrays,
+vectors, strings and bytes (all lowered as TIR `LOOP`), `break`, `continue`,
+`return`. Generic function, struct and enum instances whose field/payload types
+are in the subset pass through because the checker monomorphises them.
 
 ## ABI, layout and runtime
 
@@ -55,8 +61,19 @@ checker monomorphises them.
   `ptr - 8`, the Tycho string layout. String literals are static constants with
   the same header; concatenation, slicing and conversions allocate through the
   minimal runtime.
-- Arrays and fixed arrays use `{ ptr, i64, i64 }` (24 bytes, alignment 8),
-  matching `TychoArr*`. Structs and tuples use packed LLVM structs with explicit
+- Arrays, fixed arrays and bounded arrays use `{ ptr, i64, i64 }` (24 bytes,
+  alignment 8), matching `TychoArr*`/`tycho_arr_*`. A bounded literal has
+  capacity = its element count like C's `with_cap`; `push` checks against the
+  type's `N` and calls the runtime's full-bounded trap before appending, while
+  `len`/index/`for` read the header like an array.
+- Vectors use LLVM `<N x T>` with lane type `i64`/`double`/`float`; size is
+  `align8(N * sizeof(lane))` and alignment 8, matching the packed/aligned-8 C
+  `TychoVecV*` structs. Lane reads/writes use `extractelement` or a GEP into
+  the memory-backed vector value, swizzles build the target cast from selected
+  lanes, arithmetic is lane-wise LLVM vector/fp ops (integer `/` and `%`
+  unrolled through the trapping runtime helpers), scalar operands broadcast with
+  `insertelement`+`shufflevector`, and `==`/`!=` compare every lane.
+- Structs and tuples use packed LLVM structs with explicit
   padding fields placed from the TIR `offset`/`size` metadata (tuples use
   natural C struct alignment/tail padding), so layouts agree with the C struct
   even for `packed` and `align(N)` declarations.
@@ -74,9 +91,14 @@ checker monomorphises them.
   Structural equality compares tags and the matching variant's payloads
   recursively through an `@eqE_<n>` helper emitted only for compared enums.
 - `inout` parameters cross as `ptr`. Trapping helpers take the source file and
-  line so array/string bounds, division/modulo by zero, empty `pop`, negative
-  shifts, `chr` range and float-to-int range diagnostics match the C runtime
-  byte-for-byte.
+  line so array/string bounds, bounded `push` capacity, division/modulo by zero,
+  empty `pop`, negative shifts, `chr` range and float-to-int range diagnostics
+  match the C runtime byte-for-byte. Vector lane bounds traps (`@ty_ll_vec_oob`)
+  print the same `tycho: index ... out of bounds (len N)` text with no source
+  line, matching the C runtime's `TYCHO_EXIT()` path. Vector integer `/` and
+  `%` lane traps use the TIR node line; the C emitter reports the generated
+  continuation line, so that diagnostic's `at file:line` can differ when such an
+  expression is not a standalone statement.
 
 ## Metadata and attributes
 
@@ -115,21 +137,24 @@ difference), so heap-payload value parity remains Phase 3 work.
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (22 differential cases: basics, control flow,
+exit status byte-for-byte (29 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
-enums/tuples, `main() -> Result(void, string)` success and error exit, stderr
-and eight trap cases), then checks fail-closed diagnostics and the C fallback for
-map and enum-`str()` programs, `--emit-llvm`/`-o`, invalid `--backend`,
-`--emit-c`/`--emit-llvm` exclusion, `--backend=llvm -g`, and emitted IR
-metadata (`!llvm.loop`, `!range`, debug line/file nodes, `noalias`). It skips
-loudly if `clang` is absent.
+enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
+bounded arrays, two vector suites, aggregate edges, and ten trap cases including
+full bounded push and vector lane bounds), then checks fail-closed diagnostics and the C
+fallback for map, enum-`str()`, SoA and closure programs, `--emit-llvm`/`-o`,
+invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion, `--backend=llvm -g`,
+and emitted IR metadata (`!llvm.loop`, `!range`, debug line/file nodes,
+`noalias`). It skips loudly if `clang` is absent.
 
 ## Remaining Phase 3 work
 
-Full language coverage (maps, closures, `bounded`/`vec`/`soa`, channels/tasks/
-parallel, `extern` FFI, array slices, `str()`/printing of enum values, generic
-breadth beyond the exercised instances), deep value semantics and arena/ownership
-parity (including heap enum payloads), debug variable/type info and exact
+Full language coverage (maps, closures, `soa`, channels/tasks/parallel,
+`extern` FFI, array slices, `str()`/printing of enum values and of aggregates
+with element types whose `str` is outside the subset, generic breadth beyond
+the exercised instances), deep value semantics and arena/ownership parity for
+arrays/bounded arrays (including heap enum payloads), exact vector
+integer-division trap line parity noted above, debug variable/type info and exact
 synthesised-function lines, LLVM target-feature/PGO/LTO hooks rather than clang
 pass-through, differential runs over the whole corpus/fuzz/Urani, bootstrapping
 the compiler with this backend, and only then switching the default and
