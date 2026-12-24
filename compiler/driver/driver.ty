@@ -74,14 +74,18 @@ fn emit_to(p: types.Program, sigs: [types.FSig], runtime_path: string, argv0: st
 # Refuse what the front end refuses, before emitting anything. Until Phase 7d
 # this ran lex -> parse -> emit and never called resolve or check, so 120 of the
 # 337 reject fixtures compiled to C in silence while `--typecheck` refused them.
-fn check_into(src_path: string, argv0: string, p: inout types.Program, tgt: string) -> [types.FSig]:
+fn check_into(src_path: string, argv0: string, p: inout types.Program, tgt: string, warned: inout bool) -> [types.FSig]:
+    warned = false
     types.load_into(src_path, argv0, &p)
     rs := types.resolve(p)
     # Warnings come FIRST, even on a build that dies: ./tychoc writes each one
     # to stderr as it is raised, so `fn die(...)` in tests/diag prints the
     # collision warning and then the hard error.
     wl := ""
-    for w in types.warn_lines(rs):
+    wls := types.warn_lines(rs)
+    if len(wls) > 0:
+        warned = true
+    for w in wls:
         wl = wl + w + "\n"
     eprint(wl)
     if len(rs.errs) > 0:
@@ -92,7 +96,10 @@ fn check_into(src_path: string, argv0: string, p: inout types.Program, tgt: stri
         exit(1)
     cs := types.check_tgt(p, tgt)
     cwl := ""
-    for w in types.check_warns(cs):
+    cwls := types.check_warns(cs)
+    if len(cwls) > 0:
+        warned = true
+    for w in cwls:
         cwl = cwl + w + "\n"
     eprint(cwl)
     errs := types.check_errs(cs)
@@ -386,7 +393,8 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
     c_path := base + ".c"
     _guard_c(c_path)
     p := types.Program([]types.File, "", "", "", "")
-    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    _w := false
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &_w)
     # -g: a non-empty marker turns on #line; the emitter names the file that
     # owns each statement from cs.fpath[cs.cf].
     dbgf := ""
@@ -495,19 +503,41 @@ fn build(src_path: string, runtime_path: string, base: string, argv0: string,
         Err(e): pass
     print("built " + base + "\n")
 
-fn _fnv64_hex(s: string) -> string:
-    h := (to_u64(0xCBF29CE4) << 32) | to_u64(0x84222325)
+fn _fnv64_init() -> u64:
+    return (to_u64(0xCBF29CE4) << 32) | to_u64(0x84222325)
+
+fn _fnv64_step(h0: u64, s: string) -> u64:
+    h := h0
     prime := to_u64(0x100000001B3)
     for i := 0; i < len(s); i += 1:
         h = (h ^ to_u64(s[i])) * prime
+    return h
+
+fn _fnv64_hex_state(h0: u64) -> string:
     hx := "0123456789abcdef"
     out := ""
     sh := 60
+    h := h0
     for sh >= 0:
         nib := to_int((h >> sh) & to_u64(15))
         out = out + hx[nib:nib + 1]
         sh -= 4
     return out
+
+fn _fnv64_hex(s: string) -> string:
+    return _fnv64_hex_state(_fnv64_step(_fnv64_init(), s))
+
+# Length-prefixed and integer mixed with delimiters so token streams and source
+# lines cannot collide by concatenation (e.g. "1"+"23" vs "12"+"3").
+fn _fnv_mix_s(h: u64, s: string) -> u64:
+    h2 := _fnv64_step(h, str(len(s)))
+    h2 = _fnv64_step(h2, ":")
+    h2 = _fnv64_step(h2, s)
+    return _fnv64_step(h2, ";")
+
+fn _fnv_mix_i(h: u64, n: int) -> u64:
+    h2 := _fnv64_step(h, str(n))
+    return _fnv64_step(h2, ",")
 
 fn _find_rt_path(path: string, argv0: string) -> string:
     for c in _runtime_candidates(path, argv0):
@@ -617,47 +647,382 @@ fn _build_flags_key(src_path: string, base: string, argv0: string, cc9: string,
         s = s + "|PS:" + _stat_sig(pgo.use)
     return _fnv64_hex(s)
 
-fn _manifest_up_to_date(mpath: string, fkey: string, base: string) -> bool:
-    if not io.exists(base):
-        return false
+# --- cache manifest v2 (semantic source early cutoff) -------------------------
+# v2 stores, per Tycho source file, the exact content hash alongside two
+# normalized hashes:
+#   tok: token kinds + spellings in order (comments and horizontal whitespace
+#        gone; structural NEWLINE/INDENT/DEDENT kept, plus adjacent deprecated
+#        notes -- the only comment shape that reaches codegen/warnings)
+#   loc: the line number of every token. Emitted C embeds statement lines via
+#        `#line` and runtime trap locations, so moved lines must rebuild even
+#        when the token stream is identical.
+# Exact-only inputs (runtime C, split header, C shims, package `deps` files) and
+# package directory listings are hashed separately; cached artifact paths are
+# recorded so pruning any of them forces a rebuild. Warnings recorded in the
+# previous build disable the shortcut so warning line numbers are re-emitted.
+
+struct _ManSrc:
+    path: string
+    exact: string
+    tok: string
+    loc: string
+
+struct _ManExact:
+    path: string
+    hash: string
+
+struct _ManDir:
+    dir: string
+    digest: string
+
+struct _Manifest:
+    ok: bool
+    reason: string
+    fkey: string
+    bsig: string
+    warned: bool
+    srcs: [_ManSrc]
+    exacts: [_ManExact]
+    dirs: [_ManDir]
+    artifacts: [string]
+
+struct _Probe:
+    hit: int              # 0 miss, 1 exact hash hit, 2 semantic source hit
+    reason: string
+    changed: [string]
+    reused: [string]
+
+const _CACHE_MANIFEST_HEADER = "tycho-cache-manifest/v2"
+
+fn _take_field(s: string, pos: inout int) -> string:
+    st := pos
+    for pos < len(s) and s[pos] != 124:
+        pos += 1
+    out := s[st:pos]
+    if pos < len(s):
+        pos += 1
+    return out
+
+fn _is_o_path(path: string) -> bool:
+    return len(path) >= 2 and path[len(path) - 2:len(path)] == ".o"
+
+fn _parse_manifest(mpath: string) -> _Manifest:
+    m := _Manifest(false, "no-manifest", "", "", false, []_ManSrc, []_ManExact, []_ManDir, []string)
     txt := ""
     match io.read_text(mpath):
         Ok(s): txt = s
-        Err(_): return false
+        Err(_): return m
     lines := split(txt, "\n")
-    if len(lines) < 3 or lines[0] != fkey:
-        return false
-    bsig := _stat_sig(base)
-    if len(bsig) == 0 or lines[1] != bsig:
-        return false
-    for i := 2; i < len(lines); i += 1:
+    if len(lines) == 0:
+        m.reason = "manifest-malformed"
+        return m
+    if lines[0] != _CACHE_MANIFEST_HEADER:
+        m.reason = "manifest-version"
+        return m
+    has_k := false
+    has_b := false
+    has_w := false
+    for i := 1; i < len(lines); i += 1:
         ln := lines[i]
         if len(ln) == 0:
             continue
-        sep := find(ln, "|")
-        if sep <= 0:
-            return false
-        want_h := ln[0:sep]
-        fp := ln[sep + 1:]
-        match io.read_text(fp):
-            Ok(ft):
-                if _fnv64_hex(ft) != want_h:
-                    return false
-            Err(_):
-                return false
-    return true
+        if len(ln) < 3 or ln[1] != 124:
+            m.reason = "manifest-malformed"
+            return m
+        tag := ln[0:1]
+        body := ln[2:len(ln)]
+        if tag == "K":
+            m.fkey = body
+            has_k = true
+        elif tag == "B":
+            m.bsig = body
+            has_b = true
+        elif tag == "W":
+            if body == "1":
+                m.warned = true
+            elif body == "0":
+                m.warned = false
+            else:
+                m.reason = "manifest-malformed"
+                return m
+            has_w = true
+        elif tag == "D":
+            pos := 0
+            dg := _take_field(body, &pos)
+            dirp := body[pos:len(body)]
+            if len(dg) == 0 or len(dirp) == 0:
+                m.reason = "manifest-malformed"
+                return m
+            push(m.dirs, _ManDir(dirp, dg))
+        elif tag == "S":
+            pos := 0
+            ex := _take_field(body, &pos)
+            tk := _take_field(body, &pos)
+            lc := _take_field(body, &pos)
+            path := body[pos:len(body)]
+            if len(ex) == 0 or len(tk) == 0 or len(lc) == 0 or len(path) == 0:
+                m.reason = "manifest-malformed"
+                return m
+            push(m.srcs, _ManSrc(path, ex, tk, lc))
+        elif tag == "X":
+            pos := 0
+            h := _take_field(body, &pos)
+            path := body[pos:len(body)]
+            if len(h) == 0 or len(path) == 0:
+                m.reason = "manifest-malformed"
+                return m
+            push(m.exacts, _ManExact(path, h))
+        elif tag == "O":
+            if len(body) == 0:
+                m.reason = "manifest-malformed"
+                return m
+            push(m.artifacts, body)
+        else:
+            m.reason = "manifest-malformed"
+            return m
+    if not (has_k and has_b and has_w):
+        m.reason = "manifest-malformed"
+        return m
+    m.ok = true
+    m.reason = ""
+    return m
 
-fn _write_manifest(mpath: string, fkey: string, base: string,
-                   files: [string], hashes: [string]):
+fn _token_sigs(src: string, path: string) -> (string, string):
+    toks, notes := lex.tokenize_file(src, false, path)
+    hs := _fnv64_init()
+    hl := _fnv64_init()
+    tl := []int
+    ts := []string
+    for i := 0; i < len(toks); i += 1:
+        t := toks[i]
+        if t.k == lex.K_EOF:
+            continue
+        sp := lex.spell(t)
+        hs = _fnv_mix_i(hs, t.k)
+        hs = _fnv_mix_s(hs, sp)
+        # Structural NEWLINE/INDENT/DEDENT carry no source statement position;
+        # blank or comment-only lines at a block end move only those, never
+        # emitted `#line` numbers, so their line is not in the location hash.
+        if t.k != lex.K_NEWLINE and t.k != lex.K_INDENT and t.k != lex.K_DEDENT:
+            hl = _fnv_mix_i(hl, t.line)
+            push(tl, t.line)
+            push(ts, sp)
+    # `# deprecated:` notes are the one comment shape that reaches semantic
+    # warnings. Only a note immediately above a `fn` line is attached.
+    for ni := 0; ni < len(notes); ni += 1:
+        n := notes[ni]
+        j := 0
+        for j < len(tl) and tl[j] <= n.line:
+            j += 1
+        if j < len(tl) and tl[j] == n.line + 1 and ts[j] == "fn":
+            hs = _fnv_mix_s(hs, "deprecated")
+            hs = _fnv_mix_i(hs, j)
+            hs = _fnv_mix_s(hs, n.msg)
+    return (_fnv64_hex_state(hs), _fnv64_hex_state(hl))
+
+fn _read_hash(path: string) -> string:
+    match io.read_text(path):
+        Ok(s): return _fnv64_hex(s)
+        Err(_): return "-"
+
+fn _dir_digest(dir: string) -> string:
+    names := sort.asc(list_dir(dir))
+    h := _fnv64_init()
+    for nm in names:
+        h = _fnv_mix_s(h, nm)
+    return _fnv64_hex_state(h)
+
+fn _old_src_sig(m: _Manifest, path: string, exact: string) -> (string, string):
+    if not m.ok:
+        return ("", "")
+    for s in m.srcs:
+        if s.path == path and s.exact == exact:
+            return (s.tok, s.loc)
+    return ("", "")
+
+fn _reused_artifacts(m: _Manifest) -> [string]:
+    out := []string
+    for a in m.artifacts:
+        if _is_o_path(a):
+            push(out, a)
+    return out
+
+fn _probe_manifest(m: _Manifest, fkey: string, base: string) -> _Probe:
+    pr := _Probe(0, m.reason, []string, []string)
+    if not m.ok:
+        return pr
+    if m.fkey != fkey:
+        pr.reason = "flags-changed"
+        return pr
+    if not io.exists(base):
+        pr.reason = "base-missing"
+        return pr
+    bsig := _stat_sig(base)
+    if len(bsig) == 0 or bsig != m.bsig:
+        pr.reason = "base-changed"
+        return pr
+    for a in m.artifacts:
+        if not io.exists(a):
+            pr.reason = "artifact-missing"
+            push(pr.changed, a)
+            return pr
+    for x in m.exacts:
+        cur := _read_hash(x.path)
+        if cur != x.hash:
+            pr.reason = "input-changed"
+            push(pr.changed, x.path)
+            return pr
+    tchg := []string
+    lchg := []string
+    schg := []string
+    for s in m.srcs:
+        txt := ""
+        match io.read_text(s.path):
+            Ok(t): txt = t
+            Err(_):
+                pr.reason = "source-missing"
+                push(pr.changed, s.path)
+                return pr
+        ex := _fnv64_hex(txt)
+        if ex == s.exact:
+            continue
+        tk, lc := _token_sigs(txt, s.path)
+        if tk != s.tok:
+            push(tchg, s.path)
+        elif lc != s.loc:
+            push(lchg, s.path)
+        else:
+            push(schg, s.path)
+    if len(tchg) > 0:
+        pr.reason = "source-token-changed"
+        pr.changed = tchg
+        for x in lchg:
+            push(pr.changed, x)
+        for x in schg:
+            push(pr.changed, x)
+        return pr
+    if len(lchg) > 0:
+        pr.reason = "source-location-changed"
+        pr.changed = lchg
+        for x in schg:
+            push(pr.changed, x)
+        return pr
+    for d in m.dirs:
+        if _dir_digest(d.dir) != d.digest:
+            pr.reason = "dir-changed"
+            push(pr.changed, d.dir)
+            return pr
+    if m.warned:
+        pr.reason = "warnings-recorded"
+        return pr
+    pr.reused = _reused_artifacts(m)
+    if len(schg) == 0:
+        pr.hit = 1
+        pr.reason = "all-inputs-match"
+    else:
+        pr.hit = 2
+        pr.reason = "token-and-location-equal"
+        pr.changed = schg
+    return pr
+
+fn _write_manifest(mpath: string, fkey: string, base: string, warned: bool,
+                   p: types.Program, rt_src: string, rth_src: string,
+                   rt_h: string, rth_h: string, shims: [string], dirs: [string],
+                   pkg_dirs: [string], artifacts: [string], old: _Manifest):
     bsig := _stat_sig(base)
     if len(bsig) == 0:
         return
-    out := fkey + "\n" + bsig + "\n"
-    for i := 0; i < len(files); i += 1:
-        out = out + hashes[i] + "|" + files[i] + "\n"
+    out := _CACHE_MANIFEST_HEADER + "\n"
+    out = out + "K|" + fkey + "\n"
+    out = out + "B|" + bsig + "\n"
+    if warned:
+        out = out + "W|1\n"
+    else:
+        out = out + "W|0\n"
+    sd := sort.asc(pkg_dirs)
+    for d in sd:
+        out = out + "D|" + _dir_digest(d) + "|" + d + "\n"
+    # Exact-only inputs: runtime C, split header, C shims, every package deps
+    # file (present or missing, recorded as "-").
+    out = out + "X|" + rt_h + "|" + rt_src + "\n"
+    out = out + "X|" + rth_h + "|" + rth_src + "\n"
+    for sh in shims:
+        out = out + "X|" + _read_hash(sh) + "|" + sh + "\n"
+    for d in dirs:
+        dp := d + "/deps"
+        out = out + "X|" + _read_hash(dp) + "|" + dp + "\n"
+    # Semantic source records, reusing prior hashes for unchanged content.
+    for f in p.files:
+        ex := _fnv64_hex(f.src)
+        tk, lc := _old_src_sig(old, f.path, ex)
+        if len(tk) == 0 or len(lc) == 0:
+            tk, lc = _token_sigs(f.src, f.path)
+        out = out + "S|" + ex + "|" + tk + "|" + lc + "|" + f.path + "\n"
+    sa := sort.asc(artifacts)
+    for a in sa:
+        out = out + "O|" + a + "\n"
     match io.write_text(mpath, out):
         Ok: pass
         Err(_): pass
+
+# A semantic hit means the exact source changed only in trivia. Rewrite the
+# manifest with the new exact hashes (all semantic/loc hashes unchanged) so the
+# next identical build is an exact hit and --cache-explain converges.
+fn _refresh_manifest_exact(mpath: string, m: _Manifest, changed: [string]):
+    if not m.ok:
+        return
+    out := _CACHE_MANIFEST_HEADER + "\n"
+    out = out + "K|" + m.fkey + "\n"
+    out = out + "B|" + m.bsig + "\n"
+    if m.warned:
+        out = out + "W|1\n"
+    else:
+        out = out + "W|0\n"
+    for d in m.dirs:
+        out = out + "D|" + d.digest + "|" + d.dir + "\n"
+    for x in m.exacts:
+        out = out + "X|" + x.hash + "|" + x.path + "\n"
+    cm := []string: bool
+    for c in changed:
+        cm[c] = true
+    for s in m.srcs:
+        ex := s.exact
+        if s.path in cm:
+            nh := _read_hash(s.path)
+            if nh != "-":
+                ex = nh
+        out = out + "S|" + ex + "|" + s.tok + "|" + s.loc + "|" + s.path + "\n"
+    for a in m.artifacts:
+        out = out + "O|" + a + "\n"
+    match io.write_text(mpath, out):
+        Ok: pass
+        Err(_): pass
+
+fn _print_explain(hit: int, reason: string, changed: [string], reused: [string], built: [string]):
+    out := "cache-explain: schema=tycho-cache-explain/v1\n"
+    if hit > 0:
+        out = out + "cache-explain: result=hit\n"
+    else:
+        out = out + "cache-explain: result=miss\n"
+    if hit == 2:
+        out = out + "cache-explain: match=semantic\n"
+    elif hit == 1:
+        out = out + "cache-explain: match=exact\n"
+    else:
+        out = out + "cache-explain: match=none\n"
+    out = out + "cache-explain: reason=" + reason + "\n"
+    cs := sort.asc(changed)
+    for c in cs:
+        out = out + "cache-explain: changed=" + c + "\n"
+    rs := sort.asc(reused)
+    for r in rs:
+        out = out + "cache-explain: reused-object=" + r + "\n"
+    out = out + "cache-explain: reused-objects=" + str(len(reused)) + "\n"
+    bs := sort.asc(built)
+    for b in bs:
+        out = out + "cache-explain: built-object=" + b + "\n"
+    out = out + "cache-explain: built-objects=" + str(len(built)) + "\n"
+    print(out)
 
 fn _cached_pkg_config(cache_dir: string, flag: string, pkg: string) -> string:
     cf := cache_dir + "/pkgcfg_" + _fnv64_hex(flag + "|" + pkg) + ".txt"
@@ -707,14 +1072,22 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         Err(_): die("tychoc: cannot create cache directory '" + cache_dir + "'")
     rt_src := _find_rt_path(runtime_path, argv0)
     rth_src := _find_split_hdr(rt_src, argv0)
+    explain := len(getenv("TYCHO_CACHE_EXPLAIN")) > 0
     mpath := cache_dir + "/build.manifest"
     fkey := _build_flags_key(src_path, base, argv0, cc9, xtra, shim9, nat, dbg, tgt, freest, entry, esec, fast, rt_src, rth_src, pgo)
-    if _manifest_up_to_date(mpath, fkey, base):
+    old := _parse_manifest(mpath)
+    pr := _probe_manifest(old, fkey, base)
+    if pr.hit > 0:
+        if pr.hit == 2:
+            _refresh_manifest_exact(mpath, old, pr.changed)
+        if explain:
+            _print_explain(pr.hit, pr.reason, pr.changed, pr.reused, []string)
         print("built " + base + "\n")
         return
 
     p := types.Program([]types.File, "", "", "", "")
-    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    warned := false
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &warned)
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
@@ -731,12 +1104,10 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
     rth_h := _fnv64_hex(rth_txt)
     _write_if_changed(cache_dir + "/tycho_rt.c", rt_txt, rt_h)
     _write_if_changed(cache_dir + "/tycho_rt_split.h", rth_txt, rth_h)
-
-    man_files := [rt_src, rth_src]
-    man_hashes := [rt_h, rth_h]
-    for f in p.files:
-        push(man_files, f.path)
-        push(man_hashes, _fnv64_hex(f.src))
+    artifacts := [cache_dir + "/tycho_rt.c", cache_dir + "/tycho_rt.c.hash",
+        cache_dir + "/tycho_rt_split.h", cache_dir + "/tycho_rt_split.h.hash"]
+    reused_objs := []string
+    built_objs := []string
 
     use_lto := false
     if not dbg and not fast:
@@ -792,6 +1163,8 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
     hdr_txt := "#ifndef TYCHO_SKIP_RT_HEADER\n#include \"tycho_rt_split.h\"\n#endif\n" + sp.hdr
     hdr_key := _fnv64_hex(rt_h + "|" + rth_h + "|" + hdr_txt + "|" + cc_base)
     _write_if_changed(cache_dir + "/hdr.h", hdr_txt, hdr_key)
+    push(artifacts, cache_dir + "/hdr.h")
+    push(artifacts, cache_dir + "/hdr.h.hash")
 
     jobs := []_ObjJob
     objs := []string
@@ -806,15 +1179,21 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
     sup_dirty := true
     match io.read_text(sup_o + ".hash"):
         Ok(old):
-            if old == sup_key and io.exists(sup_o):
+            if old == sup_key and io.exists(sup_o) and io.exists(sup_c):
                 sup_dirty = false
         Err(_): pass
+    push(artifacts, sup_c)
+    push(artifacts, sup_o)
+    push(artifacts, sup_o + ".hash")
     if sup_dirty:
         match io.write_text(sup_c, sup_txt):
             Ok: pass
             Err(_): die("tychoc: cannot write '" + sup_c + "'")
         push(jobs, _ObjJob(sup_c, sup_o, sup_o + ".hash", sup_key,
             cc_base + " -c " + _shq(sup_c) + " -o " + _shq(sup_o)))
+        push(built_objs, sup_o)
+    else:
+        push(reused_objs, sup_o)
 
     for pi := 0; pi < len(sp.pkg_names); pi += 1:
         unm := "pkg_" + str(pi) + "_" + sp.pkg_names[pi]
@@ -827,15 +1206,21 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         dirty := true
         match io.read_text(po + ".hash"):
             Ok(old):
-                if old == pkey and io.exists(po):
+                if old == pkey and io.exists(po) and io.exists(pc):
                     dirty = false
             Err(_): pass
+        push(artifacts, pc)
+        push(artifacts, po)
+        push(artifacts, po + ".hash")
         if dirty:
             match io.write_text(pc, ptxt):
                 Ok: pass
                 Err(_): die("tychoc: cannot write '" + pc + "'")
             push(jobs, _ObjJob(pc, po, po + ".hash", pkey,
                 cc_base + " -c " + _shq(pc) + " -o " + _shq(po)))
+            push(built_objs, po)
+        else:
+            push(reused_objs, po)
 
     all_shims := _shims(p)
     for sh9 in shim9:
@@ -844,24 +1229,26 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         sh := all_shims[si]
         stxt := ""
         match io.read_text(sh):
-            Ok(s):
-                stxt = s
-                push(man_files, sh)
-                push(man_hashes, _fnv64_hex(s))
+            Ok(s): stxt = s
             Err(_): stxt = sh
         skey := _fnv64_hex(cc_base + "|" + sh + "|" + stxt)
         so := cache_dir + "/shim_" + str(si) + "_" + _fnv64_hex(sh) + ".o"
         push(objs, so)
         push(okeys, skey)
+        push(artifacts, so)
+        push(artifacts, so + ".hash")
         sdirty := true
         match io.read_text(so + ".hash"):
-            Ok(old):
-                if old == skey and io.exists(so):
+            Ok(oldh):
+                if oldh == skey and io.exists(so):
                     sdirty = false
             Err(_): pass
         if sdirty:
             push(jobs, _ObjJob(sh, so, so + ".hash", skey,
                 cc_base + " -c " + _shq(sh) + " -o " + _shq(so)))
+            push(built_objs, so)
+        else:
+            push(reused_objs, so)
 
     if len(jobs) > 0:
         nj := len(jobs)
@@ -976,7 +1363,21 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         match io.write_text(lh_path, lkey + "|" + _stat_sig(base)):
             Ok: pass
             Err(_): pass
-    _write_manifest(mpath, fkey, base, man_files, man_hashes)
+    push(artifacts, lh_path)
+
+    all_dirs := []string
+    dir_seen := []string: bool
+    for f in p.files:
+        if not (f.dir in dir_seen):
+            dir_seen[f.dir] = true
+            push(all_dirs, f.dir)
+    pkg_dirs := []string
+    if len(p.entry_pkg) > 0:
+        pkg_dirs = all_dirs
+    _write_manifest(mpath, fkey, base, warned, p, rt_src, rth_src, rt_h, rth_h,
+        all_shims, all_dirs, pkg_dirs, artifacts, old)
+    if explain:
+        _print_explain(0, pr.reason, pr.changed, reused_objs, built_objs)
     print("built " + base + "\n")
 
 # --- --bundle ------------------------------------------------------------------
@@ -1048,7 +1449,8 @@ fn compile(src_path: string, runtime_path: string, out_c: string, argv0: string,
     _check_entry(entry)
     _check_esec(esec)
     p := types.Program([]types.File, "", "", "", "")
-    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    _w := false
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &_w)
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
@@ -1058,7 +1460,8 @@ fn compile(src_path: string, runtime_path: string, out_c: string, argv0: string,
 # array index sites kept their bounds check and which the emitter elided.
 fn bounds_report(src_path: string, argv0: string, tgt: string, nat: bool, json_out: bool):
     p := types.Program([]types.File, "", "", "", "")
-    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    _w := false
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &_w)
     if json_out:
         print(emit.bounds_report_json(p, sigs))
     else:
@@ -1068,7 +1471,8 @@ fn bounds_report(src_path: string, argv0: string, tgt: string, nat: bool, json_o
 # (bounds/index, field-path, safe-load, slice, div, mod, shift, nonzero).
 fn prove_report(src_path: string, argv0: string, tgt: string, nat: bool, json_out: bool):
     p := types.Program([]types.File, "", "", "", "")
-    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    _w := false
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &_w)
     if json_out:
         print(emit.prove_report_json(p, sigs))
     else:
@@ -1078,7 +1482,8 @@ fn prove_report(src_path: string, argv0: string, tgt: string, nat: bool, json_ou
 # recycle and in-place append decisions per function.
 fn copy_report(src_path: string, argv0: string, tgt: string, nat: bool, json_out: bool):
     p := types.Program([]types.File, "", "", "", "")
-    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    _w := false
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &_w)
     if json_out:
         print(emit.copy_report_json(p, sigs))
     else:
@@ -1087,7 +1492,8 @@ fn copy_report(src_path: string, argv0: string, tgt: string, nat: bool, json_out
 # --copy-lint: same pass and sites, emitted as sorted diagnostics with rules.
 fn copy_lint(src_path: string, argv0: string, tgt: string, nat: bool, json_out: bool):
     p := types.Program([]types.File, "", "", "", "")
-    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat))
+    _w := false
+    sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &_w)
     if json_out:
         print(emit.copy_lint_json(p, sigs))
     else:

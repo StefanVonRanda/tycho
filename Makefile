@@ -297,6 +297,7 @@ test: tychoc
 	@sh tests/place_store_order.sh
 	@sh tests/extern_inout_slice.sh
 	@sh tests/split_cache_build.sh
+	@sh tests/cache_incremental.sh
 	@sh tests/affected_tests.sh
 
 build/prunner: tools/prunner/main.ty tychoc | build

@@ -38,6 +38,8 @@ fn _help() -> string:
         "  -g                 build with debug information\n" +
         "  --fast             build at -O1 without LTO for faster iteration\n" +
         "  --cache <dir>      incremental per-package build with cached .o files in <dir>\n" +
+        "  --cache-explain    with --cache: print deterministic hit/miss, match kind,\n" +
+        "                     changed inputs and reused objects\n" +
         "  --native           tune the build for this machine\n" +
         "  --target <level>   raise the baseline for this build: x86-64-v2, x86-64-v3,\n" +
         "                     x86-64-v4, or baseline (the default -- adds nothing)\n" +
@@ -120,6 +122,7 @@ fn main():
     json_out := false
     prove_flag := false
     cache_dir := ""
+    cache_explain := false
     pgo_gen := ""
     pgo_use := ""
     mode := "compile"
@@ -216,6 +219,8 @@ fn main():
             if i >= len(av):
                 die("tychoc: --cache: missing directory argument")
             cache_dir = av[i]
+        elif a == "--cache-explain":
+            cache_explain = true
         elif a == "--pgo-generate" or strings.starts_with(a, "--pgo-generate="):
             if strings.starts_with(a, "--pgo-generate="):
                 pgo_gen = a[15:]
@@ -296,6 +301,12 @@ fn main():
         usage()
     if out_set and len(out) == 0:
         die("tychoc: -o needs a non-empty output name")
+    if cache_explain and len(cache_dir) == 0:
+        die("tychoc: --cache-explain requires --cache <dir>")
+    if cache_explain:
+        match os.set_env("TYCHO_CACHE_EXPLAIN", "1"):
+            Ok: pass
+            Err(_): die("tychoc: cannot set TYCHO_CACHE_EXPLAIN")
     if mode == "dump":
         driver.dump_tokens(src)
         return
