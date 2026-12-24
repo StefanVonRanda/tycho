@@ -1,5 +1,9 @@
 package comptime
+const NEEDS = "fs os"
 
+import "core:hex"
+import "core:io"
+import "core:strings"
 import "../ast"
 
 # Compile-time pure function evaluation and derive hooks.
@@ -44,6 +48,12 @@ struct Ev:
     names: [string]
     vals: [Val]
     muts: [bool]
+    ctfp: string
+    perf_dir: string
+    memo: [string: Val]
+    hits: int
+    pers: int
+    evals: int
 
 fn _void() -> Val:
     return Val("void", 0, 0.0, false, "", []Val)
@@ -84,8 +94,9 @@ fn _str_budget(ev: inout Ev, line: int, n: int):
     if ev.str_bytes > MAX_STR_BYTES:
         _fail(&ev, line, "string memory limit exceeded (" + str(MAX_STR_BYTES) + " bytes) -- evaluation is bounded")
 
-fn _new_ev(fns: [ast.Fn], file: string) -> Ev:
-    return Ev(fns, []string: Val, file, 0, 0, 0, 0, false, _void(), false, false, []string, []Val, []bool)
+fn _new_ev(fns: [ast.Fn], file: string, ctfp: string, perf_dir: string) -> Ev:
+    return Ev(fns, []string: Val, file, 0, 0, 0, 0, false, _void(), false, false, []string, []Val, []bool,
+        ctfp, perf_dir, []string: Val, 0, 0, 0)
 
 fn _lookup(ev: inout Ev, name: string, line: int) -> Val:
     i := len(ev.names) - 1
@@ -458,6 +469,168 @@ fn _bin(ev: inout Ev, line: int, o: string, a: Val, b: Val) -> Val:
     _fail(&ev, line, "type mismatch: '" + o + "' on " + a.kind + " and " + b.kind)
     return _void()
 
+# --- comptime evaluation cache ----------------------------------------------
+# Pure comptime calls are cached by (function full-AST hash, argument values,
+# unit comptime+const source fingerprint): a change to any reachable comptime
+# function body, signature, constant or argument misses, while unrelated code,
+# comments, line shifts and non-comptime body edits hit. In-process memo plus a
+# persistent store under --cache/comptime. Floats/voids are evaluated but not
+# stored (documented limit); malformed entries fail closed as misses.
+
+const _CT_CACHE_V = "tycho-comptime-cache/v1"
+
+fn _unit_ct_fp(u: ast.Unit) -> string:
+    h := ast.h_init()
+    h = ast.h_s(h, "ct-unit-v1")
+    for fd in u.fns:
+        if fd.comptime:
+            h = ast.h_fn_full(h, fd)
+    for c in u.consts:
+        h = ast.h_const(h, c)
+    return ast.h_hex(h)
+
+fn _enc_val(v: Val) -> string:
+    if v.kind == "int":
+        return "i" + str(v.i) + ";"
+    if v.kind == "bool":
+        if v.b:
+            return "btrue;"
+        return "bfalse;"
+    if v.kind == "char":
+        return "k" + str(v.i) + ";"
+    if v.kind == "string":
+        return "s" + hex.encode(v.s) + ";"
+    if v.kind == "array":
+        out := "a" + str(len(v.arr)) + "["
+        for x in v.arr:
+            e := _enc_val(x)
+            if len(e) == 0:
+                return ""
+            out = out + e
+        return out + "]"
+    return ""
+
+fn _dec_int(s: string, pos: inout int) -> (bool, int):
+    st := pos
+    for pos < len(s) and s[pos] != 59:
+        pos += 1
+    if pos >= len(s):
+        return (false, 0)
+    tok := s[st:pos]
+    pos += 1
+    match strings.parse_int(tok):
+        Ok(v): return (true, v)
+        Err(_): return (false, 0)
+    return (false, 0)
+
+fn _dec_val(s: string, pos: inout int) -> (bool, Val):
+    if pos >= len(s):
+        return (false, _void())
+    k := s[pos]
+    pos += 1
+    if k == 105 or k == 99:
+        ok, n := _dec_int(s, &pos)
+        if not ok:
+            return (false, _void())
+        if k == 105:
+            return (true, _vint(n))
+        return (true, _vchar(n))
+    if k == 98:
+        st := pos
+        for pos < len(s) and s[pos] != 59:
+            pos += 1
+        if pos >= len(s):
+            return (false, _void())
+        tok := s[st:pos]
+        pos += 1
+        if tok == "true":
+            return (true, _vbool(true))
+        if tok == "false":
+            return (true, _vbool(false))
+        return (false, _void())
+    if k == 115:
+        st := pos
+        for pos < len(s) and s[pos] != 59:
+            pos += 1
+        if pos >= len(s):
+            return (false, _void())
+        hx := s[st:pos]
+        pos += 1
+        if not hex.is_valid(hx):
+            return (false, _void())
+        return (true, _vstr(hex.decode(hx)))
+    if k == 97:
+        st := pos
+        for pos < len(s) and s[pos] != 91:
+            pos += 1
+        if pos >= len(s):
+            return (false, _void())
+        nt := s[st:pos]
+        pos += 1
+        match strings.parse_int(nt):
+            Ok(cnt):
+                if cnt < 0 or cnt > 100000:
+                    return (false, _void())
+                xs := []Val
+                for i := 0; i < cnt; i += 1:
+                    ok, x := _dec_val(s, &pos)
+                    if not ok:
+                        return (false, _void())
+                    push(xs, x)
+                if pos >= len(s) or s[pos] != 93:
+                    return (false, _void())
+                pos += 1
+                return (true, _varr(xs))
+            Err(_):
+                return (false, _void())
+    return (false, _void())
+
+fn _call_key(ctfp: string, fd: ast.Fn, av: [Val]) -> string:
+    ae := str(len(av)) + "|"
+    for v in av:
+        e := _enc_val(v)
+        if len(e) == 0:
+            return ""
+        ae = ae + e
+    fh := ast.h_hex(ast.h_fn_full(ast.h_init(), fd))
+    h := ast.h_init()
+    h = ast.h_s(h, "ct-call-v1")
+    h = ast.h_s(h, fh)
+    h = ast.h_s(h, ae)
+    h = ast.h_s(h, ctfp)
+    return ast.h_hex(h)
+
+fn _persist_get(dir: string, key: string) -> (bool, Val):
+    if len(dir) == 0 or len(key) == 0:
+        return (false, _void())
+    p := dir + "/" + key + ".val"
+    txt := ""
+    match io.read_text(p):
+        Ok(s): txt = s
+        Err(_): return (false, _void())
+    lines := split(txt, "\n")
+    if len(lines) < 3:
+        return (false, _void())
+    if lines[0] != _CT_CACHE_V or lines[1] != key:
+        return (false, _void())
+    pos := 0
+    ok, v := _dec_val(lines[2], &pos)
+    if not ok or pos != len(lines[2]):
+        return (false, _void())
+    return (true, v)
+
+fn _persist_put(dir: string, key: string, enc: string):
+    if len(dir) == 0 or len(key) == 0 or len(enc) == 0:
+        return
+    match io.make_dir_all(dir):
+        Ok(_): pass
+        Err(_): pass
+    p := dir + "/" + key + ".val"
+    txt := _CT_CACHE_V + "\n" + key + "\n" + enc + "\n"
+    match io.write_text(p, txt):
+        Ok: pass
+        Err(_): pass
+
 fn _eval_call(ev: inout Ev, line: int, q: string, n: string, args: [ast.Expr]) -> Val:
     if len(q) > 0:
         _fail(&ev, line, "qualified call '" + q + "." + n + "' is not allowed in comptime code")
@@ -503,6 +676,18 @@ fn _eval_call(ev: inout Ev, line: int, q: string, n: string, args: [ast.Expr]) -
         if a is ast.Named:
             _fail(&ev, line, "named arguments are not allowed in comptime code")
         push(av, _eval_expr(&ev, a))
+    mkey := _call_key(ev.ctfp, fd, av)
+    if len(mkey) > 0:
+        if mkey in ev.memo:
+            ev.hits += 1
+            return ev.memo[mkey]
+        got, pv := _persist_get(ev.perf_dir, mkey)
+        if got:
+            ev.hits += 1
+            ev.pers += 1
+            ev.memo[mkey] = pv
+            return pv
+    ev.evals += 1
     ev.depth += 1
     if ev.depth > MAX_DEPTH:
         ev.depth -= 1
@@ -535,6 +720,11 @@ fn _eval_call(ev: inout Ev, line: int, q: string, n: string, args: [ast.Expr]) -
         if len(fd.ret) > 0:
             _fail(&ev, line, "comptime function '" + n + "' fell off the end without returning a value")
         return _void()
+    if len(mkey) > 0:
+        ev.memo[mkey] = rv
+        enc := _enc_val(rv)
+        if len(enc) > 0:
+            _persist_put(ev.perf_dir, mkey, enc)
     return rv
 
 fn _eval_expr(ev: inout Ev, e: ast.Expr) -> Val:
@@ -817,11 +1007,12 @@ fn _touches_comptime(e: ast.Expr, fns: [ast.Fn]) -> bool:
 # deferred a call-containing initialiser; a non-comptime call keeps the legacy
 # `const` diagnostic from the parser.
 fn expand(u: inout ast.Unit, file: string):
+    ctfp := _unit_ct_fp(u)
     fns := u.fns
     for fd in fns:
         if fd.comptime:
             _chk_fn(fd, fns, file)
-    ev := _new_ev(fns, file)
+    ev := _new_ev(fns, file, ctfp, getenv("TYCHO_COMPTIME_CACHE"))
     for k := 0; k < len(u.consts); k += 1:
         c := u.consts[k]
         if len(c.ty) == 1:
@@ -864,6 +1055,9 @@ fn expand(u: inout ast.Unit, file: string):
                 ev.consts[c.name] = rv
             else:
                 ev.consts[c.name] = _val_of_lit(v)
+    u.ct_hits = ev.hits
+    u.ct_pers = ev.pers
+    u.ct_misses = ev.evals
 
 # --------------------------------------------------------------- derive hooks
 

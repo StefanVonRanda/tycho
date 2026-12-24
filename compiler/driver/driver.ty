@@ -667,6 +667,8 @@ struct _ManSrc:
     exact: string
     tok: string
     loc: string
+    iface: string
+    content: string
 
 struct _ManExact:
     path: string
@@ -675,6 +677,43 @@ struct _ManExact:
 struct _ManDir:
     dir: string
     digest: string
+
+struct _ManDecl:
+    file: string
+    kind: string
+    name: string
+    iface: string
+    content: string
+
+struct _ManPkg:
+    iface: string
+    content: string
+    pkg: string
+    dir: string
+
+struct _DeclRec:
+    file: string
+    kind: string
+    name: string
+    iface: string
+    content: string
+
+struct _DeclEv:
+    file: string
+    kind: string
+    name: string
+    change: string
+
+struct _DeclDiff:
+    iface: string
+    changed_pkgs: [string]
+    events: [_DeclEv]
+
+struct _FileFP:
+    path: string
+    iface: string
+    content: string
+    decls: [_DeclRec]
 
 struct _Manifest:
     ok: bool
@@ -685,6 +724,8 @@ struct _Manifest:
     srcs: [_ManSrc]
     exacts: [_ManExact]
     dirs: [_ManDir]
+    decls: [_ManDecl]
+    pkgs: [_ManPkg]
     artifacts: [string]
 
 struct _Probe:
@@ -693,7 +734,7 @@ struct _Probe:
     changed: [string]
     reused: [string]
 
-const _CACHE_MANIFEST_HEADER = "tycho-cache-manifest/v2"
+const _CACHE_MANIFEST_HEADER = "tycho-cache-manifest/v3"
 
 fn _take_field(s: string, pos: inout int) -> string:
     st := pos
@@ -708,7 +749,7 @@ fn _is_o_path(path: string) -> bool:
     return len(path) >= 2 and path[len(path) - 2:len(path)] == ".o"
 
 fn _parse_manifest(mpath: string) -> _Manifest:
-    m := _Manifest(false, "no-manifest", "", "", false, []_ManSrc, []_ManExact, []_ManDir, []string)
+    m := _Manifest(false, "no-manifest", "", "", false, []_ManSrc, []_ManExact, []_ManDir, []_ManDecl, []_ManPkg, []string)
     txt := ""
     match io.read_text(mpath):
         Ok(s): txt = s
@@ -760,11 +801,34 @@ fn _parse_manifest(mpath: string) -> _Manifest:
             ex := _take_field(body, &pos)
             tk := _take_field(body, &pos)
             lc := _take_field(body, &pos)
+            ifc := _take_field(body, &pos)
+            cnt := _take_field(body, &pos)
             path := body[pos:len(body)]
-            if len(ex) == 0 or len(tk) == 0 or len(lc) == 0 or len(path) == 0:
+            if len(ex) == 0 or len(tk) == 0 or len(lc) == 0 or len(ifc) == 0 or len(cnt) == 0 or len(path) == 0:
                 m.reason = "manifest-malformed"
                 return m
-            push(m.srcs, _ManSrc(path, ex, tk, lc))
+            push(m.srcs, _ManSrc(path, ex, tk, lc, ifc, cnt))
+        elif tag == "Q":
+            pos := 0
+            kd := _take_field(body, &pos)
+            nm := _take_field(body, &pos)
+            ifc := _take_field(body, &pos)
+            cnt := _take_field(body, &pos)
+            file := body[pos:len(body)]
+            if len(kd) == 0 or len(nm) == 0 or len(ifc) == 0 or len(cnt) == 0 or len(file) == 0:
+                m.reason = "manifest-malformed"
+                return m
+            push(m.decls, _ManDecl(file, kd, nm, ifc, cnt))
+        elif tag == "G":
+            pos := 0
+            ifc := _take_field(body, &pos)
+            cnt := _take_field(body, &pos)
+            pk := _take_field(body, &pos)
+            dp := body[pos:len(body)]
+            if len(ifc) == 0 or len(cnt) == 0 or len(dp) == 0:
+                m.reason = "manifest-malformed"
+                return m
+            push(m.pkgs, _ManPkg(ifc, cnt, pk, dp))
         elif tag == "X":
             pos := 0
             h := _take_field(body, &pos)
@@ -832,6 +896,209 @@ fn _dir_digest(dir: string) -> string:
     for nm in names:
         h = _fnv_mix_s(h, nm)
     return _fnv64_hex_state(h)
+
+# --- declaration/interface fingerprints (manifest v3) -------------------------
+# Per-file entries cover every top-level declaration with two hashes:
+#   iface   signature/type layout/public interface (bodies excluded)
+#   content full declaration (includes the function body and deprecated note)
+# Import-alias/path hashes ride in the file interface too. All lists are sorted
+# before hashing and before writing so output is independent of map order.
+
+fn _decl_sort(recs: [_DeclRec]) -> [_DeclRec]:
+    keys := []string
+    for r in recs:
+        push(keys, r.file + "|" + r.kind + "|" + r.name + "|" + r.iface + "|" + r.content)
+    ord := sort.argsort(keys)
+    out := []_DeclRec
+    for i := 0; i < len(ord); i += 1:
+        push(out, recs[ord[i]])
+    return out
+
+fn _unit_file_fp(path: string, u: ast.Unit) -> _FileFP:
+    recs := []_DeclRec
+    for fd in u.fns:
+        ih := ast.h_init()
+        ih = ast.h_fn_sig(ih, fd)
+        ifh := _fnv64_hex_state(ih)
+        bh := ast.h_init()
+        bh = ast.h_fn_body(bh, fd)
+        bfh := _fnv64_hex_state(bh)
+        push(recs, _DeclRec(path, "fn", fd.name, ifh, _fnv64_hex(ifh + "|" + bfh)))
+    for sd in u.structs:
+        h := _fnv64_hex_state(ast.h_struct(ast.h_init(), sd))
+        push(recs, _DeclRec(path, "struct", sd.name, h, h))
+    for ed in u.enums:
+        h := _fnv64_hex_state(ast.h_enum(ast.h_init(), ed))
+        push(recs, _DeclRec(path, "enum", ed.name, h, h))
+    for nd in u.newtypes:
+        h := _fnv64_hex_state(ast.h_newtype(ast.h_init(), nd))
+        push(recs, _DeclRec(path, "type", nd.name, h, h))
+    for hd in u.handles:
+        h := _fnv64_hex_state(ast.h_handle(ast.h_init(), hd))
+        push(recs, _DeclRec(path, "handle", hd.name, h, h))
+    for cd in u.consts:
+        h := _fnv64_hex_state(ast.h_const(ast.h_init(), cd))
+        push(recs, _DeclRec(path, "const", cd.name, h, h))
+    for sb in u.subscripts:
+        h := _fnv64_hex_state(ast.h_subscript(ast.h_init(), sb))
+        push(recs, _DeclRec(path, "subscript", sb.name, h, h))
+    recs = _decl_sort(recs)
+    imp_hs := []string
+    for im in u.imports:
+        h := ast.h_init()
+        h = ast.h_s(h, im.alias)
+        h = ast.h_s(h, im.path)
+        push(imp_hs, _fnv64_hex_state(h))
+    imp_hs = sort.asc(imp_hs)
+    iks := []string
+    cks := []string
+    for r in recs:
+        push(iks, r.kind + "|" + r.name + "|" + r.iface)
+        push(cks, r.kind + "|" + r.name + "|" + r.content)
+    iks = sort.asc(iks)
+    cks = sort.asc(cks)
+    hi := _fnv64_init()
+    for s in imp_hs:
+        hi = _fnv_mix_s(hi, s)
+    for s in iks:
+        hi = _fnv_mix_s(hi, s)
+    hc := _fnv64_init()
+    for s in imp_hs:
+        hc = _fnv_mix_s(hc, s)
+    for s in cks:
+        hc = _fnv_mix_s(hc, s)
+    return _FileFP(path, _fnv64_hex_state(hi), _fnv64_hex_state(hc), recs)
+
+fn _old_file_fp(old: _Manifest, path: string, exact: string) -> _FileFP:
+    empty := _FileFP(path, "", "", []_DeclRec)
+    if not old.ok:
+        return empty
+    for s in old.srcs:
+        if s.path == path and s.exact == exact and len(s.iface) > 0 and len(s.content) > 0:
+            decls := []_DeclRec
+            for d in old.decls:
+                if d.file == path:
+                    push(decls, _DeclRec(d.file, d.kind, d.name, d.iface, d.content))
+            return _FileFP(path, s.iface, s.content, _decl_sort(decls))
+    return empty
+
+fn _file_fps(p: types.Program, old: _Manifest) -> [_FileFP]:
+    out := []_FileFP
+    for f in p.files:
+        ex := _fnv64_hex(f.src)
+        ofp := _old_file_fp(old, f.path, ex)
+        if len(ofp.iface) > 0 and len(ofp.content) > 0:
+            push(out, ofp)
+        else:
+            push(out, _unit_file_fp(f.path, f.unit))
+    return out
+
+fn _pkg_fps(p: types.Program, fps: [_FileFP]) -> [_ManPkg]:
+    dirs := []string
+    seen := []string: bool
+    for f in p.files:
+        if f.dir in seen:
+            continue
+        seen[f.dir] = true
+        push(dirs, f.dir)
+    dirs = sort.asc(dirs)
+    out := []_ManPkg
+    for d in dirs:
+        pk := ""
+        ks := []string
+        cs := []string
+        for i := 0; i < len(p.files); i += 1:
+            if p.files[i].dir == d:
+                if len(pk) == 0:
+                    pk = p.files[i].pkg
+                push(ks, fps[i].iface)
+                push(cs, fps[i].content)
+        ks = sort.asc(ks)
+        cs = sort.asc(cs)
+        hi := _fnv64_init()
+        hc := _fnv64_init()
+        for s in ks:
+            hi = _fnv_mix_s(hi, s)
+        for s in cs:
+            hc = _fnv_mix_s(hc, s)
+        push(out, _ManPkg(_fnv64_hex_state(hi), _fnv64_hex_state(hc), pk, d))
+    return out
+
+fn _same_decl_key(a: _ManDecl, b: _DeclRec) -> bool:
+    return a.file == b.file and a.kind == b.kind and a.name == b.name
+
+fn _decl_diff(old: _Manifest, fps: [_FileFP], newpkgs: [_ManPkg]) -> _DeclDiff:
+    if not old.ok:
+        return _DeclDiff("unknown", []string, []_DeclEv)
+    events := []_DeclEv
+    used := []int: bool
+    for f in fps:
+        for nr in f.decls:
+            oi := -1
+            for j := 0; j < len(old.decls); j += 1:
+                if not (j in used) and _same_decl_key(old.decls[j], nr):
+                    oi = j
+                    break
+            if oi < 0:
+                push(events, _DeclEv(nr.file, nr.kind, nr.name, "added"))
+            else:
+                used[oi] = true
+                o := old.decls[oi]
+                if o.iface != nr.iface:
+                    push(events, _DeclEv(nr.file, nr.kind, nr.name, "interface"))
+                elif o.content != nr.content:
+                    push(events, _DeclEv(nr.file, nr.kind, nr.name, "body"))
+    for j := 0; j < len(old.decls); j += 1:
+        if not (j in used):
+            o := old.decls[j]
+            push(events, _DeclEv(o.file, o.kind, o.name, "removed"))
+    ekeys := []string
+    for ev in events:
+        push(ekeys, ev.file + "|" + ev.kind + "|" + ev.name + "|" + ev.change)
+    eord := sort.argsort(ekeys)
+    sevents := []_DeclEv
+    for i := 0; i < len(eord); i += 1:
+        push(sevents, events[eord[i]])
+    cpkg := []string
+    for np in newpkgs:
+        found := false
+        same := false
+        for op in old.pkgs:
+            if op.dir == np.dir:
+                found = true
+                if op.iface == np.iface:
+                    same = true
+                break
+        if not found or not same:
+            push(cpkg, np.dir)
+    for op in old.pkgs:
+        found := false
+        for np in newpkgs:
+            if np.dir == op.dir:
+                found = true
+                break
+        if not found:
+            push(cpkg, op.dir)
+    cpkg = sort.asc(cpkg)
+    if len(cpkg) == 0:
+        return _DeclDiff("unchanged", cpkg, sevents)
+    return _DeclDiff("changed", cpkg, sevents)
+
+fn _early_label(diff: _DeclDiff) -> string:
+    body_only := false
+    other := false
+    for ev in diff.events:
+        if ev.change == "body":
+            body_only = true
+        else:
+            other = true
+    if diff.iface == "unchanged" and body_only and not other:
+        return "body-only"
+    if diff.iface == "unchanged":
+        return "interface-unchanged"
+    if diff.iface == "changed":
+        return "interface-changed"
+    return "unknown"
 
 fn _old_src_sig(m: _Manifest, path: string, exact: string) -> (string, string):
     if not m.ok:
@@ -929,7 +1196,8 @@ fn _probe_manifest(m: _Manifest, fkey: string, base: string) -> _Probe:
 fn _write_manifest(mpath: string, fkey: string, base: string, warned: bool,
                    p: types.Program, rt_src: string, rth_src: string,
                    rt_h: string, rth_h: string, shims: [string], dirs: [string],
-                   pkg_dirs: [string], artifacts: [string], old: _Manifest):
+                   pkg_dirs: [string], artifacts: [string], old: _Manifest,
+                   fps: [_FileFP], pkgs: [_ManPkg]):
     bsig := _stat_sig(base)
     if len(bsig) == 0:
         return
@@ -953,12 +1221,27 @@ fn _write_manifest(mpath: string, fkey: string, base: string, warned: bool,
         dp := d + "/deps"
         out = out + "X|" + _read_hash(dp) + "|" + dp + "\n"
     # Semantic source records, reusing prior hashes for unchanged content.
-    for f in p.files:
+    for i := 0; i < len(p.files); i += 1:
+        f := p.files[i]
         ex := _fnv64_hex(f.src)
         tk, lc := _old_src_sig(old, f.path, ex)
         if len(tk) == 0 or len(lc) == 0:
             tk, lc = _token_sigs(f.src, f.path)
-        out = out + "S|" + ex + "|" + tk + "|" + lc + "|" + f.path + "\n"
+        fp := fps[i]
+        out = out + "S|" + ex + "|" + tk + "|" + lc + "|" + fp.iface + "|" + fp.content + "|" + f.path + "\n"
+    qlines := []string
+    for fp in fps:
+        for d in fp.decls:
+            push(qlines, "Q|" + d.kind + "|" + d.name + "|" + d.iface + "|" + d.content + "|" + d.file)
+    qlines = sort.asc(qlines)
+    for q in qlines:
+        out = out + q + "\n"
+    glines := []string
+    for gp in pkgs:
+        push(glines, "G|" + gp.iface + "|" + gp.content + "|" + gp.pkg + "|" + gp.dir)
+    glines = sort.asc(glines)
+    for g in glines:
+        out = out + g + "\n"
     sa := sort.asc(artifacts)
     for a in sa:
         out = out + "O|" + a + "\n"
@@ -992,14 +1275,86 @@ fn _refresh_manifest_exact(mpath: string, m: _Manifest, changed: [string]):
             nh := _read_hash(s.path)
             if nh != "-":
                 ex = nh
-        out = out + "S|" + ex + "|" + s.tok + "|" + s.loc + "|" + s.path + "\n"
+        out = out + "S|" + ex + "|" + s.tok + "|" + s.loc + "|" + s.iface + "|" + s.content + "|" + s.path + "\n"
+    qlines := []string
+    for d in m.decls:
+        push(qlines, "Q|" + d.kind + "|" + d.name + "|" + d.iface + "|" + d.content + "|" + d.file)
+    qlines = sort.asc(qlines)
+    for q in qlines:
+        out = out + q + "\n"
+    glines := []string
+    for gp in m.pkgs:
+        push(glines, "G|" + gp.iface + "|" + gp.content + "|" + gp.pkg + "|" + gp.dir)
+    glines = sort.asc(glines)
+    for g in glines:
+        out = out + g + "\n"
     for a in m.artifacts:
         out = out + "O|" + a + "\n"
     match io.write_text(mpath, out):
         Ok: pass
         Err(_): pass
 
-fn _print_explain(hit: int, reason: string, changed: [string], reused: [string], built: [string]):
+fn _json_esc(s: string) -> string:
+    out := ""
+    for i := 0; i < len(s); i += 1:
+        c := s[i]
+        if c == 34:
+            out = out + "\\\""
+        elif c == 92:
+            out = out + "\\\\"
+        elif c == 10:
+            out = out + "\\n"
+        elif c == 13:
+            out = out + "\\r"
+        elif c == 9:
+            out = out + "\\t"
+        else:
+            out = out + s[i:i + 1]
+    return out
+
+fn _json_arr(xs: [string]) -> string:
+    out := "["
+    for i := 0; i < len(xs); i += 1:
+        if i > 0:
+            out = out + ","
+        out = out + "\"" + _json_esc(xs[i]) + "\""
+    return out + "]"
+
+fn _print_explain(hit: int, reason: string, changed: [string], reused: [string], built: [string],
+                  diff: _DeclDiff, ct_hits: int, ct_pers: int, ct_misses: int):
+    cs := sort.asc(changed)
+    rs := sort.asc(reused)
+    bs := sort.asc(built)
+    if len(getenv("TYCHO_CACHE_EXPLAIN_JSON")) > 0:
+        res := "miss"
+        if hit > 0:
+            res = "hit"
+        mkind := "none"
+        if hit == 2:
+            mkind = "semantic"
+        elif hit == 1:
+            mkind = "exact"
+        evs := ""
+        for i := 0; i < len(diff.events); i += 1:
+            e := diff.events[i]
+            if i > 0:
+                evs = evs + ","
+            evs = evs + "{\"file\":\"" + _json_esc(e.file) + "\",\"kind\":\"" + _json_esc(e.kind) +
+                "\",\"name\":\"" + _json_esc(e.name) + "\",\"change\":\"" + _json_esc(e.change) + "\"}"
+        j := "{\"schema\":\"tycho-cache-explain-json/v1\"" +
+            ",\"result\":\"" + res + "\",\"match\":\"" + mkind + "\"" +
+            ",\"reason\":\"" + _json_esc(reason) + "\"" +
+            ",\"interface\":\"" + _json_esc(diff.iface) + "\"" +
+            ",\"earlyCutoff\":\"" + _early_label(diff) + "\"" +
+            ",\"changed\":" + _json_arr(cs) +
+            ",\"reusedObjects\":" + _json_arr(rs) +
+            ",\"builtObjects\":" + _json_arr(bs) +
+            ",\"changedPackages\":" + _json_arr(diff.changed_pkgs) +
+            ",\"declChanges\":[" + evs + "]" +
+            ",\"comptimeCache\":{\"hits\":" + str(ct_hits) + ",\"persistentHits\":" + str(ct_pers) +
+            ",\"misses\":" + str(ct_misses) + "}}"
+        print(j + "\n")
+        return
     out := "cache-explain: schema=tycho-cache-explain/v1\n"
     if hit > 0:
         out = out + "cache-explain: result=hit\n"
@@ -1012,17 +1367,31 @@ fn _print_explain(hit: int, reason: string, changed: [string], reused: [string],
     else:
         out = out + "cache-explain: match=none\n"
     out = out + "cache-explain: reason=" + reason + "\n"
-    cs := sort.asc(changed)
     for c in cs:
         out = out + "cache-explain: changed=" + c + "\n"
-    rs := sort.asc(reused)
     for r in rs:
         out = out + "cache-explain: reused-object=" + r + "\n"
     out = out + "cache-explain: reused-objects=" + str(len(reused)) + "\n"
-    bs := sort.asc(built)
     for b in bs:
         out = out + "cache-explain: built-object=" + b + "\n"
     out = out + "cache-explain: built-objects=" + str(len(built)) + "\n"
+    out = out + "cache-explain: interface=" + diff.iface + "\n"
+    for cp in diff.changed_pkgs:
+        out = out + "cache-explain: interface-changed-pkg=" + cp + "\n"
+    for e in diff.events:
+        tag := "decl-body-changed"
+        if e.change == "added":
+            tag = "decl-added"
+        elif e.change == "removed":
+            tag = "decl-removed"
+        elif e.change == "interface":
+            tag = "decl-interface-changed"
+        out = out + "cache-explain: " + tag + "=" + e.file + ":" + e.kind + ":" + e.name + "\n"
+    out = out + "cache-explain: early-cutoff=" + _early_label(diff) + "\n"
+    out = out + "cache-explain: comptime-cache-hits=" + str(ct_hits) + "\n"
+    out = out + "cache-explain: comptime-cache-misses=" + str(ct_misses) + "\n"
+    out = out + "cache-explain: comptime-cache-persistent-hits=" + str(ct_pers) + "\n"
+    out = out + "cache-explain: comptime-cache-inprocess-hits=" + str(ct_hits - ct_pers) + "\n"
     print(out)
 
 fn _cached_pkg_config(cache_dir: string, flag: string, pkg: string) -> string:
@@ -1082,13 +1451,27 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
         if pr.hit == 2:
             _refresh_manifest_exact(mpath, old, pr.changed)
         if explain:
-            _print_explain(pr.hit, pr.reason, pr.changed, pr.reused, []string)
+            _print_explain(pr.hit, pr.reason, pr.changed, pr.reused, []string,
+                _DeclDiff("unchanged", []string, []_DeclEv), 0, 0, 0)
         print("built " + base + "\n")
         return
 
     p := types.Program([]types.File, "", "", "", "")
     warned := false
+    match os.set_env("TYCHO_COMPTIME_CACHE", cache_dir + "/comptime"):
+        Ok: pass
+        Err(_): pass
     sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &warned)
+    fps := _file_fps(p, old)
+    pkgs_n := _pkg_fps(p, fps)
+    diff := _decl_diff(old, fps, pkgs_n)
+    ct_hits := 0
+    ct_pers := 0
+    ct_misses := 0
+    for f in p.files:
+        ct_hits += f.unit.ct_hits
+        ct_pers += f.unit.ct_pers
+        ct_misses += f.unit.ct_misses
     dbgf := ""
     if dbg:
         dbgf = p.files[0].path
@@ -1376,9 +1759,10 @@ fn build_cached(src_path: string, runtime_path: string, base: string, argv0: str
     if len(p.entry_pkg) > 0:
         pkg_dirs = all_dirs
     _write_manifest(mpath, fkey, base, warned, p, rt_src, rth_src, rt_h, rth_h,
-        all_shims, all_dirs, pkg_dirs, artifacts, old)
+        all_shims, all_dirs, pkg_dirs, artifacts, old, fps, pkgs_n)
     if explain:
-        _print_explain(0, pr.reason, pr.changed, reused_objs, built_objs)
+        _print_explain(0, pr.reason, pr.changed, reused_objs, built_objs,
+            diff, ct_hits, ct_pers, ct_misses)
     print("built " + base + "\n")
 
 # --- --bundle ------------------------------------------------------------------

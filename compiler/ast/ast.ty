@@ -280,6 +280,9 @@ struct Unit:
     handles: [HandleD]
     consts: [ConstD]
     subscripts: [SubscriptD]
+    ct_hits: int                       # comptime cache hits (memory + persistent)
+    ct_pers: int                       # comptime persistent cache hits
+    ct_misses: int                     # comptime evaluations executed
 
 # Every sub-expression, for a walker that does not care which node it is in.
 # src/tychoc.c reaches these through lhs/rhs/args on one struct; here the shape
@@ -395,3 +398,462 @@ fn _fp(e: Expr, d: int) -> string:
         ChanE(l, t, k): return "chan"
         Lambda(l, p, r, b): return "lambda"
     return "?"
+
+# --- canonical AST hashing ---------------------------------------------------
+# Deterministic, line- and comment-independent structural hashes over the whole
+# tree. Used by the driver's declaration/interface manifest and by the comptime
+# evaluator cache key. Every value is length/tag framed so concatenation cannot
+# alias two trees.
+
+fn h_init() -> u64:
+    return (to_u64(0xCBF29CE4) << 32) | to_u64(0x84222325)
+
+fn h_s(h0: u64, s: string) -> u64:
+    prime := to_u64(0x100000001B3)
+    h := h0
+    for c in str(len(s)):
+        h = (h ^ to_u64(c)) * prime
+    h = (h ^ to_u64(58)) * prime
+    for i := 0; i < len(s); i += 1:
+        h = (h ^ to_u64(s[i])) * prime
+    h = (h ^ to_u64(59)) * prime
+    return h
+
+fn h_i(h0: u64, n: int) -> u64:
+    return h_s(h0, str(n))
+
+fn h_b(h0: u64, b: bool) -> u64:
+    if b:
+        return h_s(h0, "T")
+    return h_s(h0, "F")
+
+fn h_hex(h0: u64) -> string:
+    hx := "0123456789abcdef"
+    out := ""
+    sh := 60
+    h := h0
+    for sh >= 0:
+        nib := to_int((h >> sh) & to_u64(15))
+        out = out + hx[nib:nib + 1]
+        sh -= 4
+    return out
+
+fn h_tys(h0: u64, ts: [Ty]) -> u64:
+    h := h_i(h0, len(ts))
+    for t in ts:
+        h = h_ty(h, t)
+    return h
+
+fn h_ty(h0: u64, t: Ty) -> u64:
+    h := h0
+    match t:
+        TPrim(n):
+            h = h_s(h, "tp")
+            h = h_s(h, n)
+        TParam(n):
+            h = h_s(h, "tq")
+            h = h_s(h, n)
+        TName(q, n, a):
+            h = h_s(h, "tn")
+            h = h_s(h, q)
+            h = h_s(h, n)
+            h = h_tys(h, a)
+        TArr(a):
+            h = h_s(h, "ta")
+            h = h_tys(h, a)
+        TFix(n, a):
+            h = h_s(h, "tf")
+            h = h_s(h, n)
+            h = h_tys(h, a)
+        TMap(a):
+            h = h_s(h, "tm")
+            h = h_tys(h, a)
+        TTup(a):
+            h = h_s(h, "tt")
+            h = h_tys(h, a)
+        TFn(r, a):
+            h = h_s(h, "tfn")
+            h = h_b(h, r)
+            h = h_tys(h, a)
+        TSoa(a):
+            h = h_s(h, "tsoa")
+            h = h_tys(h, a)
+        TBnd(n, a):
+            h = h_s(h, "tb")
+            h = h_s(h, n)
+            h = h_tys(h, a)
+        TVec(n, a):
+            h = h_s(h, "tv")
+            h = h_s(h, n)
+            h = h_tys(h, a)
+    return h
+
+fn h_exprs(h0: u64, es: [Expr]) -> u64:
+    h := h_i(h0, len(es))
+    for e in es:
+        h = h_expr(h, e)
+    return h
+
+fn h_expr(h0: u64, e: Expr) -> u64:
+    h := h0
+    match e:
+        IntLit(l, v):
+            h = h_s(h, "ei")
+            h = h_i(h, v)
+        FloatLit(l, v):
+            h = h_s(h, "ef")
+            h = h_s(h, str(v))
+        StrLit(l, v):
+            h = h_s(h, "es")
+            h = h_s(h, v)
+        FStrLit(l, v, hs):
+            h = h_s(h, "efs")
+            h = h_s(h, v)
+            h = h_exprs(h, hs)
+        CharLit(l, v):
+            h = h_s(h, "ec")
+            h = h_i(h, v)
+        BoolLit(l, v):
+            h = h_s(h, "eb")
+            h = h_b(h, v)
+        NullLit(l):
+            h = h_s(h, "enull")
+        Name(l, n):
+            h = h_s(h, "en")
+            h = h_s(h, n)
+        Field(l, k, f):
+            h = h_s(h, "efld")
+            h = h_exprs(h, k)
+            h = h_s(h, f)
+        TupIdx(l, k, i):
+            h = h_s(h, "etup")
+            h = h_exprs(h, k)
+            h = h_i(h, i)
+        Index(l, k):
+            h = h_s(h, "eidx")
+            h = h_exprs(h, k)
+        Slice(l, a, b, k):
+            h = h_s(h, "esl")
+            h = h_b(h, a)
+            h = h_b(h, b)
+            h = h_exprs(h, k)
+        Call(l, q, n, ts, a):
+            h = h_s(h, "ecall")
+            h = h_s(h, q)
+            h = h_s(h, n)
+            h = h_tys(h, ts)
+            h = h_exprs(h, a)
+        CallVal(l, k):
+            h = h_s(h, "ecv")
+            h = h_exprs(h, k)
+        Named(l, n, k):
+            h = h_s(h, "enamed")
+            h = h_s(h, n)
+            h = h_exprs(h, k)
+        Binop(l, o, k):
+            h = h_s(h, "ebin")
+            h = h_s(h, o)
+            h = h_exprs(h, k)
+        Unop(l, o, k):
+            h = h_s(h, "eun")
+            h = h_s(h, o)
+            h = h_exprs(h, k)
+        IsVar(l, k, q, n):
+            h = h_s(h, "eis")
+            h = h_exprs(h, k)
+            h = h_s(h, q)
+            h = h_s(h, n)
+        ArrLit(l, k):
+            h = h_s(h, "eaa")
+            h = h_exprs(h, k)
+        ArrRep(l, k):
+            h = h_s(h, "ear")
+            h = h_exprs(h, k)
+        MapLit(l, k):
+            h = h_s(h, "eml")
+            h = h_exprs(h, k)
+        EmptyArr(l, t):
+            h = h_s(h, "eea")
+            h = h_tys(h, t)
+        EmptyMap(l, t):
+            h = h_s(h, "eem")
+            h = h_tys(h, t)
+        SoaLit(l, t):
+            h = h_s(h, "eso")
+            h = h_tys(h, t)
+        Tuple(l, k):
+            h = h_s(h, "etu")
+            h = h_exprs(h, k)
+        SomeE(l, k):
+            h = h_s(h, "esm")
+            h = h_exprs(h, k)
+        OkE(l, k):
+            h = h_s(h, "eok")
+            h = h_exprs(h, k)
+        ErrE(l, k):
+            h = h_s(h, "eer")
+            h = h_exprs(h, k)
+        NoneE(l):
+            h = h_s(h, "eno")
+        SpawnE(l, k):
+            h = h_s(h, "esp")
+            h = h_exprs(h, k)
+        OrRet(l, b, k):
+            h = h_s(h, "eor")
+            h = h_s(h, b)
+            h = h_exprs(h, k)
+        Spread(l, k):
+            h = h_s(h, "espr")
+            h = h_exprs(h, k)
+        Addr(l, k):
+            h = h_s(h, "ead")
+            h = h_exprs(h, k)
+        ChanE(l, t, k):
+            h = h_s(h, "ech")
+            h = h_tys(h, t)
+            h = h_exprs(h, k)
+        Lambda(l, ps, r, b):
+            h = h_s(h, "elam")
+            h = h_params(h, ps)
+            h = h_tys(h, r)
+            h = h_exprs(h, b)
+    return h
+
+fn h_pat(h0: u64, p: Pat) -> u64:
+    h := h0
+    h = h_s(h, p.kind)
+    h = h_i(h, p.lo)
+    h = h_i(h, p.hi)
+    h = h_s(h, p.loname)
+    h = h_s(h, p.hiname)
+    h = h_b(h, p.ranged)
+    return h
+
+fn h_arm(h0: u64, a: Arm) -> u64:
+    h := h0
+    h = h_s(h, a.kind)
+    h = h_s(h, a.qual)
+    h = h_s(h, a.name)
+    h = h_i(h, len(a.binds))
+    for b in a.binds:
+        h = h_s(h, b)
+    h = h_s(h, a.subqual)
+    h = h_s(h, a.sub)
+    h = h_i(h, len(a.subbinds))
+    for b in a.subbinds:
+        h = h_s(h, b)
+    h = h_i(h, len(a.pats))
+    for p in a.pats:
+        h = h_pat(h, p)
+    h = h_exprs(h, a.ch)
+    h = h_stmts(h, a.body)
+    return h
+
+fn h_ifarm(h0: u64, a: IfArm) -> u64:
+    h := h0
+    h = h_exprs(h, a.cond)
+    h = h_stmts(h, a.body)
+    return h
+
+fn h_stmt(h0: u64, s: Stmt) -> u64:
+    h := h0
+    match s:
+        ExprStmt(l, k):
+            h = h_s(h, "xst")
+            h = h_exprs(h, k)
+        Decl(l, n, t, r, v):
+            h = h_s(h, "xdecl")
+            h = h_s(h, n)
+            h = h_tys(h, t)
+            h = h_exprs(h, r)
+            h = h_stmts(h, v)
+        MDecl(l, d, ns, r):
+            h = h_s(h, "xmd")
+            h = h_b(h, d)
+            h = h_i(h, len(ns))
+            for n in ns:
+                h = h_s(h, n)
+            h = h_exprs(h, r)
+        Assign(l, n, r):
+            h = h_s(h, "xas")
+            h = h_s(h, n)
+            h = h_exprs(h, r)
+        PlaceSet(l, k):
+            h = h_s(h, "xps")
+            h = h_exprs(h, k)
+        ConstS(l, n, k):
+            h = h_s(h, "xcs")
+            h = h_s(h, n)
+            h = h_exprs(h, k)
+        PassS(l):
+            h = h_s(h, "xpass")
+        ReturnS(l, k):
+            h = h_s(h, "xret")
+            h = h_exprs(h, k)
+        BreakS(l):
+            h = h_s(h, "xbr")
+        ContinueS(l):
+            h = h_s(h, "xco")
+        IfS(l, arms, e):
+            h = h_s(h, "xif")
+            h = h_i(h, len(arms))
+            for a in arms:
+                h = h_ifarm(h, a)
+            h = h_stmts(h, e)
+        WhileS(l, c, b, u):
+            h = h_s(h, "xwh")
+            h = h_exprs(h, c)
+            h = h_stmts(h, b)
+            h = h_i(h, u)
+        For3(l, ip, c, b, u):
+            h = h_s(h, "xf3")
+            h = h_stmts(h, ip)
+            h = h_exprs(h, c)
+            h = h_stmts(h, b)
+            h = h_i(h, u)
+        ForIn(l, n, c, b, par, u):
+            h = h_s(h, "xfi")
+            h = h_s(h, n)
+            h = h_exprs(h, c)
+            h = h_stmts(h, b)
+            h = h_b(h, par)
+            h = h_i(h, u)
+        ForRange(l, n, c, b):
+            h = h_s(h, "xfr")
+            h = h_s(h, n)
+            h = h_exprs(h, c)
+            h = h_stmts(h, b)
+        ParallelS(l, w, b):
+            h = h_s(h, "xpar")
+            h = h_exprs(h, w)
+            h = h_stmts(h, b)
+        MatchS(l, c, a):
+            h = h_s(h, "xma")
+            h = h_exprs(h, c)
+            h = h_i(h, len(a))
+            for ar in a:
+                h = h_arm(h, ar)
+        SelectS(l, a):
+            h = h_s(h, "xse")
+            h = h_i(h, len(a))
+            for ar in a:
+                h = h_arm(h, ar)
+        DeleteS(l, k):
+            h = h_s(h, "xdel")
+            h = h_exprs(h, k)
+    return h
+
+fn h_stmts(h0: u64, ss: [Stmt]) -> u64:
+    h := h_i(h0, len(ss))
+    for s in ss:
+        h = h_stmt(h, s)
+    return h
+
+fn h_param(h0: u64, p: Param) -> u64:
+    h := h0
+    h = h_s(h, p.name)
+    h = h_tys(h, p.ty)
+    h = h_b(h, p.is_inout)
+    h = h_b(h, p.is_sink)
+    h = h_b(h, p.is_variadic)
+    h = h_b(h, p.is_out)
+    return h
+
+fn h_params(h0: u64, ps: [Param]) -> u64:
+    h := h_i(h0, len(ps))
+    for p in ps:
+        h = h_param(h, p)
+    return h
+
+fn h_fn_sig(h0: u64, fd: Fn) -> u64:
+    h := h0
+    h = h_s(h, "fn")
+    h = h_s(h, fd.name)
+    h = h_params(h, fd.params)
+    h = h_tys(h, fd.ret)
+    h = h_i(h, len(fd.typarams))
+    for t in fd.typarams:
+        h = h_s(h, t)
+    h = h_i(h, len(fd.wheres))
+    for w in fd.wheres:
+        h = h_s(h, w)
+    h = h_b(h, fd.is_extern)
+    h = h_s(h, fd.lib)
+    h = h_s(h, fd.err)
+    h = h_i(h, fd.inl)
+    h = h_b(h, fd.cold)
+    h = h_b(h, fd.comptime)
+    h = h_b(h, fd.ovw)
+    h = h_i(h, fd.bsteps)
+    h = h_i(h, fd.ballocs)
+    h = h_i(h, fd.bcopies)
+    h = h_exprs(h, fd.requires)
+    h = h_i(h, len(fd.reqsrc))
+    for r in fd.reqsrc:
+        h = h_s(h, r)
+    return h
+
+fn h_fn_body(h0: u64, fd: Fn) -> u64:
+    h := h0
+    h = h_s(h, fd.dnote)
+    h = h_stmts(h, fd.body)
+    return h
+
+fn h_fn_full(h0: u64, fd: Fn) -> u64:
+    return h_fn_body(h_fn_sig(h0, fd), fd)
+
+fn h_struct(h0: u64, sd: StructD) -> u64:
+    h := h0
+    h = h_s(h, "struct")
+    h = h_s(h, sd.name)
+    h = h_i(h, len(sd.typarams))
+    for t in sd.typarams:
+        h = h_s(h, t)
+    h = h_b(h, sd.packed)
+    h = h_i(h, sd.aln)
+    h = h_i(h, len(sd.fields))
+    for fd in sd.fields:
+        h = h_s(h, fd.name)
+        h = h_ty(h, fd.ty)
+        h = h_exprs(h, fd.dflt)
+    return h
+
+fn h_enum(h0: u64, ed: EnumD) -> u64:
+    h := h0
+    h = h_s(h, "enum")
+    h = h_s(h, ed.name)
+    h = h_i(h, len(ed.typarams))
+    for t in ed.typarams:
+        h = h_s(h, t)
+    h = h_i(h, len(ed.variants))
+    for v in ed.variants:
+        h = h_s(h, v.name)
+        h = h_tys(h, v.payload)
+    return h
+
+fn h_newtype(h0: u64, nd: NewtypeD) -> u64:
+    h := h_s(h0, "type")
+    h = h_s(h, nd.name)
+    h = h_ty(h, nd.under)
+    return h
+
+fn h_handle(h0: u64, hd: HandleD) -> u64:
+    h := h_s(h0, "handle")
+    h = h_s(h, hd.name)
+    h = h_s(h, hd.free_fn)
+    return h
+
+fn h_const(h0: u64, cd: ConstD) -> u64:
+    h := h_s(h0, "const")
+    h = h_s(h, cd.name)
+    h = h_tys(h, cd.ty)
+    h = h_expr(h, cd.value)
+    return h
+
+fn h_subscript(h0: u64, sd: SubscriptD) -> u64:
+    h := h_s(h0, "subscript")
+    h = h_s(h, sd.name)
+    h = h_params(h, sd.params)
+    h = h_ty(h, sd.ret)
+    h = h_expr(h, sd.place)
+    return h

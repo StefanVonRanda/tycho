@@ -300,6 +300,7 @@ test: tychoc
 	@sh tests/extern_inout_slice.sh
 	@sh tests/split_cache_build.sh
 	@sh tests/cache_incremental.sh
+	@sh tests/cache_decls.sh
 	@sh tests/affected_tests.sh
 
 build/prunner: tools/prunner/main.ty tychoc | build

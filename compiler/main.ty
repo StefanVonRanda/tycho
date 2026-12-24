@@ -40,7 +40,8 @@ fn _help() -> string:
         "  --fast             build at -O1 without LTO for faster iteration\n" +
         "  --cache <dir>      incremental per-package build with cached .o files in <dir>\n" +
         "  --cache-explain    with --cache: print deterministic hit/miss, match kind,\n" +
-        "                     changed inputs and reused objects\n" +
+        "                     changed inputs, declaration/interface changes, comptime\n" +
+        "                     cache counts and reused objects (--json for JSON)\n" +
         "  --native           tune the build for this machine\n" +
         "  --target <level>   raise the baseline for this build: x86-64-v2, x86-64-v3,\n" +
         "                     x86-64-v4, or baseline (the default -- adds nothing)\n" +
@@ -86,7 +87,7 @@ fn _help() -> string:
         "                     loop copies, large aggregates, loop rebuilds, repeats;\n" +
         "                     suppress a line with `# copy-lint: ignore [rule]`\n" +
         "  --json             emit JSON for --prove, --bounds-report, --copy-report,\n" +
-        "                     --copy-lint, --effect-census\n" +
+        "                     --copy-lint, --effect-census and --cache-explain\n" +
         "  --symbols          a symbol index for the language server; no code generated\n" +
         "  --bundle           the whole import graph as one post-order source stream\n" +
         "  --version          print the version and exit\n" +
@@ -308,6 +309,10 @@ fn main():
         match os.set_env("TYCHO_CACHE_EXPLAIN", "1"):
             Ok: pass
             Err(_): die("tychoc: cannot set TYCHO_CACHE_EXPLAIN")
+        if json_out:
+            match os.set_env("TYCHO_CACHE_EXPLAIN_JSON", "1"):
+                Ok: pass
+                Err(_): die("tychoc: cannot set TYCHO_CACHE_EXPLAIN_JSON")
     if mode == "dump":
         driver.dump_tokens(src)
         return

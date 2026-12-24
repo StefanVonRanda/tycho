@@ -252,7 +252,7 @@ fn _pkg_files(dir: string) -> [string]:
 
 fn _empty_unit() -> ast.Unit:
     return ast.Unit("", []ast.ImportD, []ast.Fn, []ast.StructD, []ast.EnumD,
-        []ast.NewtypeD, []ast.HandleD, []ast.ConstD, []ast.SubscriptD)
+        []ast.NewtypeD, []ast.HandleD, []ast.ConstD, []ast.SubscriptD, 0, 0, 0)
 
 fn _merge(ld: inout Loader, dir: string, pkgname: string, prefix: string):
     key := norm(dir)
@@ -330,9 +330,21 @@ fn load_into(entry: string, argv0: string, outp: inout Program):
         fill_defaults(&outp)
         return
     upkg := outp.files[0].unit.pkg
+    # The entry file is parsed above to read its package/imports, then parsed
+    # again in _merge; keep the first parse's comptime cache counters so
+    # --cache-explain reports the real cold miss/evaluation work.
+    e_hits := outp.files[0].unit.ct_hits
+    e_pers := outp.files[0].unit.ct_pers
+    e_misses := outp.files[0].unit.ct_misses
     ld := Loader([]File, []int, []string: bool, []string, root, under_corelib(root, dir))
     _merge(&ld, dir, upkg, "")
     outp = Program([]File, dir, upkg, entry, root)
     for ix in ld.order:
         push(outp.files, ld.files[ix])
+    for i := 0; i < len(outp.files); i += 1:
+        if outp.files[i].path == entry:
+            outp.files[i].unit.ct_hits = outp.files[i].unit.ct_hits + e_hits
+            outp.files[i].unit.ct_pers = outp.files[i].unit.ct_pers + e_pers
+            outp.files[i].unit.ct_misses = outp.files[i].unit.ct_misses + e_misses
+            break
     fill_defaults(&outp)

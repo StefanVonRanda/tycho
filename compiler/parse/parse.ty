@@ -3226,6 +3226,6 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
 # The by-value form, for the two callers that want a fresh tree.
 fn unit(toks: [lex.Tok], notes: [lex.DNote]) -> ast.Unit:
     u := ast.Unit("", []ast.ImportD, []ast.Fn, []ast.StructD, []ast.EnumD,
-        []ast.NewtypeD, []ast.HandleD, []ast.ConstD, []ast.SubscriptD)
+        []ast.NewtypeD, []ast.HandleD, []ast.ConstD, []ast.SubscriptD, 0, 0, 0)
     unit_into(toks, notes, &u)
     return u

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Semantic early cutoff in `tychoc --cache`: normalized token/location manifest
-# (v2), --cache-explain diagnostics, soundness around source positions,
+# (v3), --cache-explain diagnostics, soundness around source positions,
 # warnings/errors, flags/PGO/deps/shims/runtime/file-set changes, malformed and
 # pruned caches, and a deterministic stale-result mutation loop.
 set -eu
@@ -114,7 +114,7 @@ if "$TC" --cache-explain --fast "$fx/main.ty" -o "$T/no-cache-bin" >"$T/no-cache
 fi
 grep -q -- '--cache-explain requires --cache' "$T/no-cache.err" || fail "missing --cache-explain usage error"
 
-# ---- [1] cold build + manifest v2 + exact warm hit determinism ----
+# ---- [1] cold build + manifest v3 + exact warm hit determinism ----
 restore_all
 : >"$CCLOG"
 run "cold" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
@@ -124,12 +124,14 @@ hasx "cache-explain: reason=no-manifest" "$T/last.out" "cold explain"
 hasx "cache-explain: match=none" "$T/last.out" "cold explain"
 grep -q '^cache-explain: built-objects=' "$T/last.out" || fail "cold explain missing built-objects"
 [ -s "$CCLOG" ] || fail "cold build never invoked cc"
-head -1 "$c/build.manifest" | grep -qx 'tycho-cache-manifest/v2' \
-    || fail "manifest is not v2: $(head -1 "$c/build.manifest")"
+head -1 "$c/build.manifest" | grep -qx 'tycho-cache-manifest/v3' \
+    || fail "manifest is not v3: $(head -1 "$c/build.manifest")"
 grep -q '^S|' "$c/build.manifest" || fail "manifest has no semantic source records"
 grep -q '^D|' "$c/build.manifest" || fail "manifest has no directory records"
 grep -q '^X|' "$c/build.manifest" || fail "manifest has no exact-input records"
 grep -q '^O|' "$c/build.manifest" || fail "manifest has no artifact records"
+grep -q '^Q|' "$c/build.manifest" || fail "manifest has no declaration records"
+grep -q '^G|' "$c/build.manifest" || fail "manifest has no package interface records"
 [ "$(out_of "$out")" = "V=15 ok" ] || fail "cold output wrong"
 same_as_clean "$out"
 
@@ -460,12 +462,18 @@ run "man-old" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "
 hasx "cache-explain: result=miss" "$T/last.out" "old manifest"
 hasx "cache-explain: reason=manifest-version" "$T/last.out" "old manifest"
 [ "$(out_of "$out")" = "V=15 ok" ] || fail "old manifest output"
-head -1 "$c/build.manifest" | grep -qx 'tycho-cache-manifest/v2' || fail "old manifest not rewritten"
-printf 'tycho-cache-manifest/v2\nK|x\n' >"$c/build.manifest"
+head -1 "$c/build.manifest" | grep -qx 'tycho-cache-manifest/v3' || fail "old manifest not rewritten"
+# A v2 manifest (previous schema) safely misses and is rewritten to v3.
+printf 'tycho-cache-manifest/v2\nK|x\nB|y\nW|0\n' >"$c/build.manifest"
+run "man-v2" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
+hasx "cache-explain: result=miss" "$T/last.out" "v2 manifest"
+hasx "cache-explain: reason=manifest-version" "$T/last.out" "v2 manifest"
+head -1 "$c/build.manifest" | grep -qx 'tycho-cache-manifest/v3' || fail "v2 manifest not rewritten to v3"
+printf 'tycho-cache-manifest/v3\nK|x\n' >"$c/build.manifest"
 run "man-mal" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
 hasx "cache-explain: reason=manifest-malformed" "$T/last.out" "malformed manifest"
 [ "$(out_of "$out")" = "V=15 ok" ] || fail "malformed manifest output"
-printf 'tycho-cache-manifest/v2\nK|x\nB|y\nW|maybe\n' >"$c/build.manifest"
+printf 'tycho-cache-manifest/v3\nK|x\nB|y\nW|maybe\n' >"$c/build.manifest"
 run "man-badw" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
 hasx "cache-explain: reason=manifest-malformed" "$T/last.out" "bad W manifest"
 printf 'not a manifest at all\n' >"$c/build.manifest"
@@ -548,4 +556,4 @@ run "fuzz-end" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o 
 grep -q '^cache-explain: result=' "$T/last.out" || fail "fuzz end missing explain"
 same_as_clean "$out"
 
-echo "cache-incremental: ok (v2 semantic manifest, --cache-explain, soundness invalidation, pruning, stale-result loop)"
+echo "cache-incremental: ok (v3 semantic+declaration manifest, --cache-explain, soundness invalidation, pruning, stale-result loop)"
