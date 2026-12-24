@@ -32,11 +32,14 @@ Types: `int`, `char`, `i8..i64`, `u8..u64`, `bool`, `float`, `f32`,
 user enums (fieldless, scalar payloads, multi-payload and heap/string/tuple/
 vector payloads, recursive and generic instances), `Option($T)` / `Result($T,$E)`
 (including `Result(void, $E)` and `main() -> Result(void, string)`), tuples
-(`tup(A, B, ...)`), and newtypes over those. Expressions: integer/float/bool/
-string/char literals, locals, arithmetic, comparison, short-circuit `and`/`or`,
-unary operators (including lane-wise vector `-`), bit ops and shifts, explicit
-`CONV` (including scalar-to-vector broadcast), calls including recursion and
-`inout` parameters, field reads/writes, vector lane reads/writes by index or
+(`tup(A, B, ...)`), function types (`fn(P...) -> R`), and newtypes over those.
+Expressions: integer/float/bool/string/char literals, locals, arithmetic,
+comparison, short-circuit `and`/`or`, unary operators (including lane-wise
+vector `-`), bit ops and shifts, explicit `CONV` (including scalar-to-vector
+broadcast), calls including recursion and `inout` parameters, named-function
+values, lambdas/closures, indirect calls through function values (including
+captured function values, function-typed struct fields and array elements,
+escaping closures and chained calls), field reads/writes, vector lane reads/writes by index or
 `.x/.y/.z/.w` and `.r/.g/.b/.a`, named swizzles (`v.zyxw`, `v.xy`, `v.rgba`),
 vector literal/arithmetic/equality, array/fixed-array/bounded-array literals and
 indexing/stores, `len`/`push` on bounded arrays with the C full-capacity trap,
@@ -124,6 +127,31 @@ are in the subset pass through because the checker monomorphises them.
   payload. `PAYLOAD` extracts by variant tag with the same payload order.
   Structural equality compares tags and the matching variant's payloads
   recursively through an `@eqE_<n>` helper emitted only for compared enums.
+- Function values use `%tycho_fn = { ptr, i64, i64 }` (24 bytes, align 8),
+  matching the C emitter's `FnC` descriptor size/layout (`call`, `c0`, `c1`).
+  The call pointer has the internal thunk signature `R (ptr env, P...)`:
+  every named function taken as a value gets an `@fnref_<n>(ptr %env, ...)`
+  adapter that ignores `env` and calls `@fn_<n>`, and every lambda is emitted
+  as `@fn_<n>(ptr %env, ...)` with its `ncaps` leading TIR locals loaded from a
+  per-lambda `%Env_<n>` capture struct. A descriptor carries its capture struct
+  in `c0` (`ptrtoint`/`inttoptr`), allocated with `ty_ll_alloc`; a
+  non-capturing lambda or named-function reference has `c0 = c1 = 0`. An
+  indirect call evaluates the callee once, tests the call pointer against null
+  before evaluating arguments, and traps via `ty_ll_fn_null_die` with the C
+  runtime's exact `tycho: call of a null function value` message and exit 1.
+  Captures are bound by value at closure construction: scalars, strings
+  (immutable in this runtime), pointers, function values, scalar-only
+  structs/tuples and inline/fieldless enums copy by value; arrays, fixed arrays
+  and bounded arrays are cloned with `ty_ll_arr_clone` (fresh buffer, so later
+  mutation of the original is invisible to the closure), and newtypes follow
+  their base. A capture that would need a recursive deep copy of a mutable
+  aggregate (a struct/tuple/enum/array containing an array, or nested arrays)
+  fails closed with `llvm: closure capture of type ... is not in the LLVM
+  backend subset`; C remains the fallback. Environments are malloc'ed and never
+  freed like other prototype storage, so an escaping closure is safe without
+  arena re-homing. A source-level null function value comes only from a map
+  miss today (maps are outside this subset): the emitted null guard is checked
+  in the IR contract and the runtime trap helper is tested directly.
 - `inout` parameters cross as `ptr`. Trapping helpers take the source file and
   line so array/string bounds, bounded `push` capacity, division/modulo by zero,
   empty `pop`, negative shifts, `chr` range and float-to-int range diagnostics
@@ -171,29 +199,39 @@ difference), so heap-payload value parity remains Phase 3 work.
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (36 differential cases: basics, control flow,
+exit status byte-for-byte (39 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
-bounded arrays, two vector suites, aggregate edges, aggregate `str()` over
+three closure/function-value suites (named references, indirect/void/string/
+multi-arg calls, callbacks, value-if function selection, generic wrapper
+instances, capture-by-value scalars/strings/arrays/fixed/bounded arrays/structs,
+container/escaped/chained closures and captured function values), bounded
+arrays, two vector suites, aggregate edges, aggregate `str()` over
 structs/tuples/enums/Option/Result/recursion, array slicing, three array-slice
 trap cases, a shim-linked `extern fn` FFI suite covering scalars, strings,
 bool, small/mixed/large POD structs, `out=`, `err=neg` and `err=null`, and a
 package-prefixed enum `str()` case, plus fourteen trap cases including full
-bounded push, slice bounds and vector lane bounds). It then checks fail-closed diagnostics
-and the C fallback for map, enum-`str()` over a map payload, SoA and closure
-programs, `--emit-llvm`/`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm`
-exclusion, `--backend=llvm -g`, emitted IR metadata (`!llvm.loop`, `!range`,
-debug line/file nodes, `noalias`) and new IR contracts (`strH` helpers,
-`ty_ll_arr_slice` calls, canonical `sret`/`byval` extern declarations). It
-skips loudly if `clang` is absent.
+bounded push, slice bounds and vector lane bounds). It then checks fail-closed
+diagnostics and the C fallback for map, enum-`str()` over a map payload, SoA
+and an uncopyable closure capture (struct containing an array), `--emit-llvm`/
+`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion, `--backend=llvm
+-g`, emitted IR metadata (`!llvm.loop`, `!range`, debug line/file nodes,
+`noalias`), closure IR contracts (`%tycho_fn`, `%Env_` allocation, `@fnref_`
+adapters, capture clone and null-call guard), the null-function runtime trap
+helper, and new IR contracts (`strH` helpers, `ty_ll_arr_slice` calls,
+canonical `sret`/`byval` extern declarations). It skips loudly if `clang` is
+absent.
 
 ## Remaining Phase 3 work
 
 The narrower FFI breadth outside the TIR-lowered surface (`bytes`, `ptr`,
 sized ints, arrays, `inout`, callbacks and handles — extending lowering plus
-the runtime boundary would be a separate phase), maps, closures/function
-values, `soa`, channels/tasks/parallel, and generic breadth beyond the
-exercised instances remain outside the subset. Also open: deep value semantics
+the runtime boundary would be a separate phase), maps (also the only source of
+a null function value, so the null-call trap has no source-level differential
+case yet), `soa`, channels/tasks/parallel, closure captures that need a
+recursive deep copy of mutable aggregates (struct/tuple/enum/nested arrays),
+and generic breadth beyond the exercised instances remain outside the subset.
+Also open: deep value semantics
 and arena/ownership parity for arrays/bounded arrays and their slices
 (including heap enum payloads), aggregate `str()` of types outside the subset
 (fails closed per payload), exact vector integer-division trap line parity

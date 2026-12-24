@@ -384,3 +384,19 @@ void ty_ll_arr_pop(TyArr *a, void *out, long long esz,
     if (esz < 1) esz = 1;
     memcpy(out, (char *)a->data + a->len * esz, (size_t)esz);
 }
+
+void ty_ll_arr_clone(TyArr *out, const TyArr *src, long long esz) {
+    if (esz < 1) esz = 1;
+    long long n = src->len > 0 ? src->len : 0;
+    out->len = n;
+    out->cap = n;
+    out->data = n > 0 ? malloc((size_t)n * (size_t)esz) : NULL;
+    if (n > 0 && !out->data) ty_ll_oom();
+    if (n > 0 && src->data)
+        memcpy(out->data, src->data, (size_t)n * (size_t)esz);
+}
+
+void ty_ll_fn_null_die(void) {
+    fprintf(stderr, "tycho: call of a null function value\n");
+    exit(1);
+}

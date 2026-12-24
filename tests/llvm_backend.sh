@@ -519,6 +519,152 @@ fn main() -> Result(void, string):
     return Ok()
 TY
 
+mk closures_named <<'TY'
+fn add_one(x: int) -> int:
+    return x + 1
+
+fn dbl(x: int) -> int:
+    return x * 2
+
+fn add(a: int, b: int) -> int:
+    return a + b
+
+fn shout(s: string):
+    println(s + "!")
+
+fn wrap(s: string) -> string:
+    return "[" + s + "]"
+
+fn apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+
+fn twice(f: fn(int) -> int, x: int) -> int:
+    return f(f(x))
+
+fn apply_str(g: fn(string) -> string, s: string) -> string:
+    return g(s)
+
+fn map_int(xs: [int], f: fn(int) -> int) -> [int]:
+    out := []int
+    for v in xs:
+        push(out, f(v))
+    return out
+
+fn main():
+    f := add_one
+    println("f5=" + str(f(5)))
+    println("apply=" + str(apply(dbl, 10)) + " " + str(apply(add_one, 41)))
+    h := add
+    println("h=" + str(h(3, 4)))
+    v := shout
+    v("hello")
+    w := wrap
+    println("w=" + w("hi") + " " + apply_str(wrap, "yo"))
+    println("twice=" + str(twice(dbl, 5)))
+    ms := map_int([1, 2, 3, 4], dbl)
+    println("map=" + str(ms))
+    cond := true
+    chosen: fn(int) -> int = if cond:
+        add_one
+    else:
+        dbl
+    println("chosen=" + str(chosen(41)))
+TY
+
+mk closures_capture <<'TY'
+struct Pt:
+    x: int
+    y: int
+
+struct Op:
+    label: string
+    cb: fn(int) -> int
+
+fn make_adder(n: int) -> fn(int) -> int:
+    return fn(x: int) -> int: x + n
+
+fn make_prefixer(p: string) -> fn(string) -> string:
+    return fn(s: string) -> string: p + s
+
+fn compose(f: fn(int) -> int, g: fn(int) -> int) -> fn(int) -> int:
+    return fn(x: int) -> int: g(f(x))
+
+fn main():
+    sq := fn(x: int) -> int: x * x
+    g := sq
+    g = fn(x: int) -> int: 0 - x
+    println(str(g(9)))
+    n := 10
+    addn := fn(x: int) -> int: x + n
+    n = 1000
+    println(str(addn(5)))
+    a := 3
+    b := 4
+    poly := fn(x: int) -> int: x * a + b
+    println(str(poly(10)))
+    h := fn(x: int) -> int: x
+    if true:
+        bonus := 100
+        h = fn(x: int) -> int: x + bonus
+    println(str(h(8)))
+    s := "ada"
+    greet := fn() -> string: "hi " + s
+    println(greet())
+    arr := [10, 20]
+    alen := fn() -> int: len(arr)
+    push(arr, 30)
+    println(str(alen()) + " " + str(len(arr)))
+    vals := [1, 2, 3]
+    vsum := fn() -> int: vals[0] + vals[1] + vals[2]
+    vals[0] = 100
+    println(str(vsum()))
+    fixs: [3]int = [4, 5, 6]
+    bnd: bounded[4]int = [7, 8]
+    fcap := fn() -> int: fixs[0] + fixs[2] + len(bnd)
+    fixs[0] = 100
+    push(bnd, 9)
+    println(str(fcap()))
+    p := Pt(7, 8)
+    pc := fn() -> int: p.x + p.y
+    println(str(pc()))
+    add5 := make_adder(5)
+    add9 := make_adder(9)
+    println("escaped " + str(add5(100)) + " " + str(add9(100)) + " " + str(add5(1)))
+    pre := make_prefixer(">> ")
+    println(pre("done"))
+    println("down=" + str(make_adder(20)(2)))
+    op := Op("square", sq)
+    println(op.label + str(op.cb(6)))
+    ops := [sq, fn(x: int) -> int: x + 1]
+    println(str(ops[0](5)) + " " + str(ops[1](5)))
+    inc := fn(x: int) -> int: x + 1
+    dbl := fn(x: int) -> int: x * 2
+    both := compose(inc, dbl)
+    println(str(both(5)) + " " + str(compose(inc, inc)(5)))
+TY
+
+mk generic_fnval <<'TY'
+fn mymin(a: $T, b: $T) -> $T where comparable(T):
+    if a < b:
+        return a
+    return b
+
+fn addi(a: int, b: int) -> int:
+    return a + b
+
+fn apply2(f: fn(int, int) -> int, x: int, y: int) -> int:
+    return f(x, y)
+
+fn apply_s(f: fn(string, string) -> string, x: string, y: string) -> string:
+    return f(x, y)
+
+fn main():
+    println("plain=" + str(apply2(addi, 2, 3)))
+    println("wrapped=" + str(apply2(fn(a: int, b: int) -> int: mymin(a, b), 2, 3)))
+    println("direct=" + str(mymin(2, 3)))
+    println("strwrap=" + apply_s(fn(a: string, b: string) -> string: mymin(a, b), "pear", "fig"))
+TY
+
 mk bounded_arrays <<'TY'
 struct Pool:
     slots: bounded[4]int
@@ -841,7 +987,7 @@ fn main():
     println(str(a[0]))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob; do
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -1060,7 +1206,8 @@ else
     pass=$((pass + 1))
 fi
 
-# SoA and closures stay outside the LLVM subset: fail closed, C still runs.
+# SoA and uncopyable closure captures stay outside the LLVM subset: fail closed,
+# C still runs.
 mk unsupported_soa <<'TY'
 struct P:
     x: int
@@ -1088,24 +1235,29 @@ else
     pass=$((pass + 1))
 fi
 
-mk unsupported_closure <<'TY'
+mk unsupported_closure_cap <<'TY'
+struct Bag:
+    xs: [int]
+
 fn main():
-    f := fn(x: int) -> int: x + 1
-    println(str(f(2)))
+    b := Bag([1, 2])
+    f := fn() -> int: len(b.xs)
+    println(str(f()))
 TY
-if "$TY" --emit-llvm "$T/unsupported_closure.ty" >"$T/uc.out" 2>"$T/uc.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a closure program" >&2
+if "$TY" --emit-llvm "$T/unsupported_closure_cap.ty" >"$T/uc.out" 2>"$T/uc.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted an uncopyable closure capture" >&2
     bad=1
-elif ! grep -q "not in the LLVM backend subset" "$T/uc.err"; then
-    echo "FAIL llvm-backend: closure refusal diagnostic did not name the subset" >&2
+elif ! grep -q "closure capture of type" "$T/uc.err" ||
+        ! grep -q "not in the LLVM backend subset" "$T/uc.err"; then
+    echo "FAIL llvm-backend: closure capture refusal diagnostic missing" >&2
     cat "$T/uc.err" >&2
     bad=1
 else
     pass=$((pass + 1))
 fi
-if ! "$TY" "$T/unsupported_closure.ty" -o "$T/uc_c" >"$T/uc_c.build" 2>&1 ||
-        [ "$("$T/uc_c")" != "3" ]; then
-    echo "FAIL llvm-backend: C fallback for closure did not run" >&2
+if ! "$TY" "$T/unsupported_closure_cap.ty" -o "$T/uc_c" >"$T/uc_c.build" 2>&1 ||
+        [ "$("$T/uc_c")" != "2" ]; then
+    echo "FAIL llvm-backend: C fallback for closure capture did not run" >&2
     bad=1
 else
     pass=$((pass + 1))
@@ -1151,6 +1303,59 @@ if ! "$TY" --emit-llvm "$T/meta.ty" -o "$T/metaout" >"$T/metaout.log" 2>&1 ||
     bad=1
 else
     pass=$((pass + 1))
+fi
+# Closure / function-value IR contracts: fat descriptor type, per-lambda env
+# types and allocation, named-function adapters, indirect-call null guard and
+# the array-capture deep-clone helper.
+mk fnmeta <<'TY'
+fn inc(x: int) -> int:
+    return x + 1
+
+fn main():
+    n := 3
+    xs := [1, 2]
+    f := fn(x: int) -> int: x + n + len(xs)
+    c := true
+    g: fn(int) -> int = if c:
+        inc
+    else:
+        inc
+    println(str(f(2)) + " " + str(g(4)))
+TY
+if ! "$TY" --emit-llvm "$T/fnmeta.ty" >"$T/fnmeta.ll" 2>"$T/fnmeta.err"; then
+    echo "FAIL llvm-backend: --emit-llvm closure IR failed" >&2
+    cat "$T/fnmeta.err" >&2
+    bad=1
+else
+    for pat in '%tycho_fn = type { ptr, i64, i64 }' 'ptr %env' '%Env_' \
+            '@fnref_' '@ty_ll_arr_clone' '@ty_ll_fn_null_die' \
+            'getelementptr (%Env_'; do
+        if ! grep -qF "$pat" "$T/fnmeta.ll"; then
+            echo "FAIL llvm-backend: closure IR lacks: $pat" >&2
+            bad=1
+        fi
+    done
+    pass=$((pass + 1))
+fi
+# The null-function runtime trap prints the C runtime's exact message and
+# exits non-zero (source programs reach a null fn only through a map miss, which
+# stays outside this backend's map subset; the emitted IR guard is checked above).
+if clang -x c -O0 -o "$T/nullfn_rt" -x c - "$ROOT/runtime/tycho_llvm_rt.c" -lm <<'C' 2>"$T/nullfn_rt.build"
+extern void ty_ll_fn_null_die(void);
+int main(void) { ty_ll_fn_null_die(); return 0; }
+C
+then
+    "$T/nullfn_rt" >"$T/nullfn_rt.out" 2>"$T/nullfn_rt.err"; rc=$?
+    if [ "$rc" != 1 ] || [ "$(cat "$T/nullfn_rt.err")" != "tycho: call of a null function value" ]; then
+        echo "FAIL llvm-backend: null-function trap helper mismatch" >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+else
+    echo "FAIL llvm-backend: could not build null-function trap helper" >&2
+    cat "$T/nullfn_rt.build" >&2
+    bad=1
 fi
 if ! "$TY" "$T/meta.ty" -o "$T/meta_c" >"$T/meta_c.build" 2>&1 ||
         [ "$("$T/meta_c")" != "10" ]; then

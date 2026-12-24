@@ -48,6 +48,7 @@ struct G:
     stridx: [string: int]
     strf: [string: string]
     strl: [string: int]
+    fnrefs: [string]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -58,7 +59,7 @@ fn _newg(m: tir.Module) -> G:
         []string: int, []string: int, []string, []string, []string: int,
         []string: int, []string: string, []string: int,
         0, 0, 0, 0, 0, []string: int, []string: int, []string,
-        []string, []string: int, []string: string, []string: int)
+        []string, []string: int, []string: string, []string: int, []string)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -329,6 +330,8 @@ fn _ty_ll(g: inout G, t0: string) -> string:
         return ""
     if h == "opt" or h == "res":
         return "ptr"
+    if h == "fun":
+        return "%tycho_fn"
     if len(t) > 0 and t[0] == 64:
         nm := t[1:]
         if nm in g.sidx:
@@ -582,8 +585,16 @@ fn _reg_type(g: inout G, t0: string):
         for a in _targs(t):
             _reg_type(&g, a)
 
+fn _add_fnref(g: inout G, s: string):
+    for x in g.fnrefs:
+        if x == s:
+            return
+    push(g.fnrefs, s)
+
 fn _reg_node(g: inout G, n: tir.Node):
     _reg_type(&g, n.ty)
+    if n.op == tir.FNVAL and len(n.s) > 0:
+        _add_fnref(&g, n.s)
     for k in n.kids:
         _reg_node(&g, k)
 
@@ -707,7 +718,8 @@ fn _addf(body: string, fld: string, first: bool) -> string:
     return body + ", " + fld
 
 fn _emit_structs(g: inout G) -> string:
-    out := "%tycho_arr = type { ptr, i64, i64 }\n"
+    out := "%tycho_arr = type { ptr, i64, i64 }\n" +
+        "%tycho_fn = type { ptr, i64, i64 }\n"
     for si := 0; si < len(g.m.structs); si += 1:
         s := g.m.structs[si]
         body := ""
@@ -791,6 +803,17 @@ fn _emit_structs(g: inout G) -> string:
         if cf:
             cb = "i8"
         out = out + "%C_" + str(si) + " = type { " + cb + " }\n"
+    for fi := 0; fi < len(g.m.funcs); fi += 1:
+        f := g.m.funcs[fi]
+        if f.ncaps > 0:
+            body := ""
+            first := true
+            for i := 0; i < f.ncaps; i += 1:
+                body = _addf(body, _lty(&g, f.locals[i].ty), first)
+                first = false
+            if first:
+                body = "i8"
+            out = out + "%Env_" + str(fi) + " = type { " + body + " }\n"
     return out
 
 fn _runtime_decls() -> string:
@@ -830,6 +853,8 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_arr_push(ptr, ptr, i64)\n" +
         "declare void @ty_ll_bnd_push(ptr, ptr, i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_pop(ptr, ptr, i64, ptr, i64)\n" +
+        "declare void @ty_ll_arr_clone(ptr, ptr, i64)\n" +
+        "declare void @ty_ll_fn_null_die() noreturn\n" +
         "declare void @ty_ll_vec_oob(i64, i64)\n"
 
 fn _new_string_global(g: inout G, s: string) -> string:
@@ -1077,10 +1102,6 @@ fn _emit_str_index(g: inout G, sp: string, ip: string, line: int) -> string:
 
 fn _emit_fn(g: inout G, fi: int) -> string:
     f := g.m.funcs[fi]
-    if f.ncaps >= 0:
-        _err(&g, "llvm: lambda/closure '" + f.name + "' is not in the LLVM backend subset (" +
-            f.file + ":" + str(f.line) + ")")
-        return ""
     g.tmp = 0
     g.lbl = 0
     g.term = false
@@ -1098,7 +1119,18 @@ fn _emit_fn(g: inout G, fi: int) -> string:
         if l.ty == "void":
             push(g.addrs, "null")
             continue
-        if i < f.nparams and l.by_ref:
+        if f.ncaps >= 0 and i < f.ncaps:
+            lt := _lty(&g, l.ty)
+            an := "%slot" + str(i)
+            _line(&g, an + " = alloca " + lt + ", align 8")
+            ep := _newtmp(&g)
+            _line(&g, ep + " = getelementptr inbounds %Env_" + str(fi) + ", ptr %env, i32 0, i32 " +
+                str(i))
+            cv := _newtmp(&g)
+            _line(&g, cv + " = load " + lt + ", ptr " + ep + ", align 1" + _bool_rng(&g, l.ty))
+            _line(&g, "store " + lt + " " + cv + ", ptr " + an + ", align 1")
+            push(g.addrs, an)
+        elif i < f.nparams and l.by_ref:
             push(g.addrs, "%arg" + str(i))
         else:
             lt := _lty(&g, l.ty)
@@ -1116,7 +1148,11 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             lt := _lty(&g, f.ret)
             _term(&g, "ret " + lt + " zeroinitializer")
     params := ""
-    for i := 0; i < f.nparams; i += 1:
+    first_arg := 0
+    if f.ncaps >= 0:
+        params = "ptr %env"
+        first_arg = f.ncaps
+    for i := first_arg; i < f.nparams; i += 1:
         l := f.locals[i]
         pt := "ptr"
         if not l.by_ref:
@@ -1126,7 +1162,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
                 pt = "i64"
             else:
                 pt = _lty(&g, l.ty)
-        if i > 0:
+        if len(params) > 0:
             params = params + ", "
         params = params + pt + " %arg" + str(i)
     rt := "void"
@@ -2402,6 +2438,206 @@ fn _call(g: inout G, n: tir.Node) -> string:
     _line(&g, t + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
     return t
 
+fn _arr_elt(bt: string) -> string:
+    h := _head(bt)
+    a := _targs(bt)
+    if h == "fix" or h == "bnd":
+        if len(a) >= 2:
+            return a[1]
+        return ""
+    if h == "arr":
+        if len(a) >= 1:
+            return a[0]
+    return ""
+
+fn _plain_ty(g: inout G, t0: string) -> bool:
+    t := _base_ty(&g, t0, 0)
+    if t == "bool" or t == "float" or t == "f32" or t == "string" or t == "bytes" or
+            t == "ptr" or _is_int(t):
+        return true
+    h := _head(t)
+    if h == "fun":
+        return true
+    if h == "tup":
+        ok := true
+        for a in _targs(t):
+            if not _plain_ty(&g, a):
+                ok = false
+        return ok
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            s := g.m.structs[g.sidx[nm]]
+            ok2 := true
+            for f in s.fields:
+                if not _plain_ty(&g, f.ty):
+                    ok2 = false
+            return ok2
+        if nm in g.eidx:
+            if _enum_inline(&g, t):
+                return true
+            e := g.m.enums[g.eidx[nm]]
+            for v in e.variants:
+                if len(v.payload) > 0:
+                    return false
+            return true
+    return false
+
+fn _cap_ok(g: inout G, t: string) -> bool:
+    bt := _base_ty(&g, t, 0)
+    h := _head(bt)
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(bt)
+        if len(et) == 0:
+            return false
+        return _plain_ty(&g, et)
+    return _plain_ty(&g, t)
+
+fn _copy_capture(g: inout G, v: string, t: string) -> string:
+    bt := _base_ty(&g, t, 0)
+    h := _head(bt)
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(bt)
+        sp := _newtmp(&g)
+        _line(&g, sp + " = alloca %tycho_arr, align 8")
+        _line(&g, "store %tycho_arr " + v + ", ptr " + sp + ", align 1")
+        dp := _newtmp(&g)
+        _line(&g, dp + " = alloca %tycho_arr, align 8")
+        _line(&g, "call void @ty_ll_arr_clone(ptr " + dp + ", ptr " + sp +
+            ", i64 " + str(_sizeof(&g, et)) + ")")
+        r := _newtmp(&g)
+        _line(&g, r + " = load %tycho_arr, ptr " + dp + ", align 1")
+        return r
+    return v
+
+fn _fnval(g: inout G, n: tir.Node) -> string:
+    if len(n.s) == 0:
+        return "zeroinitializer"
+    if not (n.s in g.fmap):
+        _err(&g, "llvm: function value '" + n.s + "' names no function (" +
+            g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    fi := g.fmap[n.s]
+    if g.m.funcs[fi].ncaps >= 0:
+        _err(&g, "llvm: function value references a lambda symbol '" + n.s + "' (" +
+            g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    _add_fnref(&g, n.s)
+    t := _newtmp(&g)
+    _line(&g, t + " = insertvalue %tycho_fn zeroinitializer, ptr @fnref_" + str(fi) + ", 0")
+    return t
+
+fn _closure(g: inout G, n: tir.Node) -> string:
+    if not (n.s in g.fmap):
+        _err(&g, "llvm: closure names unknown lambda '" + n.s + "' (" +
+            g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    fi := g.fmap[n.s]
+    f := g.m.funcs[fi]
+    if f.ncaps < 0 or len(n.kids) != f.ncaps:
+        _err(&g, "llvm: closure '" + n.s + "' does not match its lambda (" +
+            g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    for i := 0; i < f.ncaps and i < len(f.locals); i += 1:
+        if not _cap_ok(&g, f.locals[i].ty):
+            _err(&g, "llvm: closure capture of type '" + f.locals[i].ty +
+                "' is not in the LLVM backend subset (needs a deep-copied aggregate) (" +
+                g.file + ":" + str(n.line) + ")")
+            return "zeroinitializer"
+    if f.ncaps == 0:
+        t := _newtmp(&g)
+        _line(&g, t + " = insertvalue %tycho_fn zeroinitializer, ptr @fn_" + str(fi) + ", 0")
+        return t
+    env := _newtmp(&g)
+    _line(&g, env + " = call noalias ptr @ty_ll_alloc(i64 ptrtoint (ptr getelementptr (%Env_" +
+        str(fi) + ", ptr null, i32 1) to i64))")
+    for i := 0; i < f.ncaps; i += 1:
+        l := f.locals[i]
+        v := _expr(&g, n.kids[i])
+        lt := _lty(&g, l.ty)
+        cv := _copy_capture(&g, v, l.ty)
+        ep := _newtmp(&g)
+        _line(&g, ep + " = getelementptr inbounds %Env_" + str(fi) + ", ptr " + env +
+            ", i32 0, i32 " + str(i))
+        _line(&g, "store " + lt + " " + cv + ", ptr " + ep + ", align 1" + _bool_rng(&g, l.ty))
+    t1 := _newtmp(&g)
+    _line(&g, t1 + " = insertvalue %tycho_fn zeroinitializer, ptr @fn_" + str(fi) + ", 0")
+    ei := _newtmp(&g)
+    _line(&g, ei + " = ptrtoint ptr " + env + " to i64")
+    t2 := _newtmp(&g)
+    _line(&g, t2 + " = insertvalue %tycho_fn " + t1 + ", i64 " + ei + ", 1")
+    return t2
+
+fn _callval(g: inout G, n: tir.Node) -> string:
+    if len(n.kids) < 1:
+        _err(&g, "llvm: callval without a callee (" + g.file + ":" + str(n.line) + ")")
+        return ""
+    callee := n.kids[0]
+    bt := _base_ty(&g, callee.ty, 0)
+    a := _targs(bt)
+    if _head(bt) != "fun" or len(a) < 1:
+        _err(&g, "llvm: call of a non-function value of type '" + callee.ty + "' (" +
+            g.file + ":" + str(n.line) + ")")
+        return ""
+    fv := _expr(&g, callee)
+    callp := _newtmp(&g)
+    _line(&g, callp + " = extractvalue %tycho_fn " + fv + ", 0")
+    c0 := _newtmp(&g)
+    _line(&g, c0 + " = extractvalue %tycho_fn " + fv + ", 1")
+    env := _newtmp(&g)
+    _line(&g, env + " = inttoptr i64 " + c0 + " to ptr")
+    isn := _newtmp(&g)
+    _line(&g, isn + " = icmp eq ptr " + callp + ", null")
+    nl := _newlbl(&g)
+    cl := _newlbl(&g)
+    _term(&g, "br i1 " + isn + ", label %" + nl + ", label %" + cl)
+    _start(&g, nl)
+    _line(&g, "call void @ty_ll_fn_null_die()")
+    _term(&g, "unreachable")
+    _start(&g, cl)
+    args := "ptr " + env
+    for i := 1; i < len(n.kids); i += 1:
+        v := _expr(&g, n.kids[i])
+        lt := _lty(&g, n.kids[i].ty)
+        args = args + ", " + lt + " " + v
+    rt0 := a[0]
+    if rt0 == "void":
+        _line(&g, "call void " + callp + "(" + args + ")")
+        return ""
+    rt := _lty(&g, rt0)
+    r := _newtmp(&g)
+    _line(&g, r + " = call " + rt + " " + callp + "(" + args + ")")
+    return r
+
+fn _emit_fnref(g: inout G, fi: int) -> string:
+    f := g.m.funcs[fi]
+    if f.ncaps >= 0:
+        _err(&g, "llvm: function-value adapter for closure '" + f.name + "' is not supported (" +
+            f.file + ":" + str(f.line) + ")")
+        return ""
+    params := "ptr %env"
+    args := ""
+    for i := 0; i < f.nparams; i += 1:
+        l := f.locals[i]
+        if l.by_ref:
+            _err(&g, "llvm: function '" + f.name +
+                "' with an inout parameter cannot be a function value (" +
+                f.file + ":" + str(f.line) + ")")
+            return ""
+        pt := _lty(&g, l.ty)
+        params = params + ", " + pt + " %a" + str(i)
+        if i > 0:
+            args = args + ", "
+        args = args + pt + " %a" + str(i)
+    rt := "void"
+    if f.ret != "void":
+        rt = _lty(&g, f.ret)
+    if rt == "void":
+        return "define void @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  call void @fn_" +
+            str(fi) + "(" + args + ")\n  ret void\n}\n"
+    return "define " + rt + " @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  %r = call " + rt +
+        " @fn_" + str(fi) + "(" + args + ")\n  ret " + rt + " %r\n}\n"
+
 fn _str_reg(g: inout G, t: string) -> int:
     if t in g.stridx:
         return g.stridx[t]
@@ -3236,6 +3472,12 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         return _conv(&g, v, kid.ty, n.ty)
     if op == tir.CALL:
         return _call(&g, n)
+    if op == tir.FNVAL:
+        return _fnval(&g, n)
+    if op == tir.CLOSURE:
+        return _closure(&g, n)
+    if op == tir.CALLVAL:
+        return _callval(&g, n)
     if op == tir.BUILTIN:
         return _builtin(&g, n)
     if op == tir.FIELD:
@@ -3451,6 +3693,9 @@ fn emit(m: tir.Module) -> (string, [string]):
     defs := ""
     for fi := 0; fi < len(m.funcs); fi += 1:
         defs = defs + _emit_fn(&g, fi)
+    for nm in g.fnrefs:
+        if nm in g.fmap:
+            defs = defs + _emit_fnref(&g, g.fmap[nm])
     mi := -1
     for i := 0; i < len(m.funcs); i += 1:
         if m.funcs[i].name == "main":
