@@ -32,6 +32,13 @@ static void ty_ll_oom(void) {
     exit(1);
 }
 
+void *ty_ll_alloc(long long n) {
+    if (n < 1) n = 1;
+    void *p = calloc(1, (size_t)n);
+    if (!p) ty_ll_oom();
+    return p;
+}
+
 static char *ty_ll_str_alloc(long long n) {
     if (n < 0) {
         fprintf(stderr, "tycho: string length %lld out of range\n", n);

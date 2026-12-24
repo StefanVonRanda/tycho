@@ -249,7 +249,277 @@ fn main():
     println("to stdout")
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift stderr_case; do
+mk traps_chr <<'TY'
+fn main():
+    println(str(chr(0 - 1)))
+TY
+
+mk traps_f2i <<'TY'
+fn main():
+    println(str(to_int(1e30)))
+TY
+
+mk enums_match <<'TY'
+enum Shape:
+    Dot
+    Circle(int)
+    Rect(int, int)
+    Label(string)
+    Pair((int, int))
+
+enum Expr:
+    Lit(int)
+    Add(Expr, Expr)
+    Neg(Expr)
+
+enum Mixed:
+    A(u8, i64)
+    B(bool, u16)
+    C
+
+fn eval(e: Expr) -> int:
+    match e:
+        Lit(v): return v
+        Add(a, b): return eval(a) + eval(b)
+        Neg(x): return 0 - eval(x)
+
+fn area(s: Shape) -> int:
+    match s:
+        Dot: return 0
+        Circle(r): return 3 * r * r
+        Rect(w, h): return w * h
+        Label(_): return -1
+        Pair(p): return p.0 + p.1
+
+fn show_mixed(m: Mixed) -> string:
+    match m:
+        A(x, y): return "A " + str(to_int(x)) + " " + str(y)
+        B(f, u): return "B " + str(f) + " " + str(u)
+        C: return "C"
+
+fn main():
+    ss := [Dot, Circle(2), Rect(3, 4), Label("x"), Pair((5, 6))]
+    total := 0
+    for s in ss:
+        total += area(s)
+    println(str(total))
+    e := Add(Lit(2), Neg(Add(Lit(5), Lit(1))))
+    println(str(eval(e)))
+    a := Circle(3)
+    b := Circle(3)
+    c := Rect(3, 3)
+    println(str(a == b) + " " + str(a == c) + " " + str(a != c))
+    v: Expr = Add(Lit(1), Lit(2))
+    println(str(v is Add) + " " + str(v is Lit) + " " + str(Lit(9) is Lit))
+    match v:
+        Add(x, _):
+            println(str(eval(x)))
+        _:
+            println("other")
+    for m in [A(7, 123456789), B(true, 65000), C]:
+        println(show_mixed(m))
+TY
+
+mk scalar_match <<'TY'
+fn label(x: int) -> string:
+    match x:
+        0: return "zero"
+        1 | 2: return "small"
+        10..20: return "teens"
+        -1: return "neg"
+        _: return "other"
+
+fn b2s(b: bool) -> string:
+    match b:
+        true: return "yes"
+        false: return "no"
+
+fn main():
+    for i := -1; i < 21; i += 1:
+        print(label(i) + " ")
+    println("")
+    println(b2s(true) + " " + b2s(false))
+    match 'a':
+        'a': println("aye")
+        'b'..'d': println("bcd")
+        _: println("other")
+    match 'c':
+        'a': println("aye")
+        'b'..'d': println("bcd")
+        _: println("other")
+    match 'z':
+        'a': println("aye")
+        'b'..'d': println("bcd")
+        _: println("other")
+TY
+
+mk tuples <<'TY'
+struct Holder($T):
+    p: (int, T)
+
+fn second(p: (int, $T)) -> $T:
+    return p.1
+
+fn mk(x: $T) -> (int, T):
+    return (1, x)
+
+fn swap(p: ($A, $B)) -> (B, A):
+    return (p.1, p.0)
+
+fn main():
+    t := (10, "hi", 2.5, true)
+    println(str(t.0) + " " + t.1 + " " + str(t.2) + " " + str(t.3))
+    a, b := (3, 4)
+    println(str(a + b))
+    n := (1, (2, (3, "deep")))
+    m := n.1
+    q := m.1
+    println(str(n.0) + " " + str(m.0) + " " + str(q.0) + " " + q.1)
+    t1 := (1, (2, 3), "q")
+    t2 := (1, (2, 3), "q")
+    t3 := (1, (2, 4), "q")
+    println(str(t1 == t2) + " " + str(t1 != t3))
+    r2 := second((0, (2, 3)))
+    println(str(second((1, 7))) + " " + str(r2.0 + r2.1))
+    w := swap((9, "nine"))
+    println(w.0 + " " + str(w.1))
+    u := mk("s3")
+    println(str(u.0) + " " + u.1)
+    h := Holder((4, "s4"))
+    println(str(h.p.0) + h.p.1)
+    ts := [(1, "a"), (2, "b")]
+    for pair in ts:
+        println(str(pair.0) + pair.1)
+TY
+
+mk option_result <<'TY'
+struct S:
+    a: int
+    b: string
+
+fn classify(n: int) -> Option(int):
+    if n < 0:
+        return None
+    return Some(n % 5)
+
+fn parse(s: string) -> Result(int, string):
+    if s == "":
+        return Err("empty")
+    return Ok(len(s))
+
+fn total(a: string, b: string) -> Result(int, string):
+    x := parse(a) or_return
+    y := parse(b) or_return
+    return Ok(x + y)
+
+fn main():
+    for i := -1; i < 7; i += 1:
+        match classify(i):
+            Some(v): println("some " + str(v))
+            None: println("none")
+    o: Option((int, string)) = Some((3, "x"))
+    match o:
+        Some(t): println(str(t.0) + t.1)
+        None: println("none")
+    os: Option(S) = Some(S(4, "hi"))
+    match os:
+        Some(s): println(str(s.a) + s.b)
+        None: println("none")
+    n: Option(Option(int)) = Some(None)
+    match n:
+        Some(inner):
+            match inner:
+                Some(v): println("inner " + str(v))
+                None: println("inner none")
+        None: println("outer none")
+    match parse("abc"):
+        Ok(v): println("ok " + str(v))
+        Err(e): println("err " + e)
+    match parse(""):
+        Ok(v): println("ok " + str(v))
+        Err(e): println("err " + e)
+    match total("ab", "cde"):
+        Ok(t): println("total " + str(t))
+        Err(e): println("total err " + e)
+    match total("ab", ""):
+        Ok(t): println("total " + str(t))
+        Err(e): println("total err " + e)
+TY
+
+mk generic_enum <<'TY'
+enum Box($T):
+    Has($T)
+    Empty
+
+enum Tree($T):
+    Leaf
+    Node(Tree($T), $T, Tree($T))
+
+fn unwrap(b: Box(int), d: int) -> int:
+    match b:
+        Has(v): return v
+        Empty: return d
+
+fn sum(t: Tree(int)) -> int:
+    match t:
+        Leaf: return 0
+        Node(l, v, r): return sum(l) + v + sum(r)
+
+fn main():
+    a := Has(42)
+    match a:
+        Has(v): println(str(v))
+        Empty: println("empty")
+    s := Has("hi")
+    match s:
+        Has(v): println(v)
+        Empty: println("empty")
+    println(str(unwrap(Empty$(int), -1)))
+    println(str(unwrap(Has(7), 0)))
+    t := Node(Node(Leaf$(int), 1, Leaf$(int)), 5, Node(Leaf$(int), 3, Leaf$(int)))
+    println(str(sum(t)))
+    x := Has(5)
+    y := Has(5)
+    z := Has(6)
+    println(str(x == y) + " " + str(x == z))
+TY
+
+mk result_main <<'TY'
+fn parse(s: string) -> Result(int, string):
+    if s == "":
+        return Err("empty")
+    return Ok(len(s))
+
+fn main() -> Result(void, string):
+    match parse("hello"):
+        Ok(n): println("len " + str(n))
+        Err(e): println("unexpected " + e)
+    x := parse("") or_return
+    println("never " + str(x))
+    return Ok()
+TY
+
+mk result_main_ok <<'TY'
+fn parse(s: string) -> Result(int, string):
+    if s == "":
+        return Err("empty")
+    return Ok(len(s))
+
+fn handler(r: Result(int, string)) -> Result(int, string):
+    v := r or_return
+    return Ok(v * 2)
+
+fn main() -> Result(void, string):
+    match handler(parse("abc")):
+        Ok(n): println("ok " + str(n))
+        Err(e): println("err " + e)
+    match handler(parse("")):
+        Ok(n): println("ok " + str(n))
+        Err(e): println("err " + e)
+    return Ok()
+TY
+
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -312,6 +582,34 @@ else
     pass=$((pass + 1))
 fi
 
+# A supported-by-C enum feature still outside the LLVM subset must fail closed.
+mk unsupported_enum_str <<'TY'
+enum Color:
+    Red
+    Green
+    Blue
+
+fn main():
+    println(str(Red))
+TY
+if "$TY" --emit-llvm "$T/unsupported_enum_str.ty" >"$T/ue.out" 2>"$T/ue.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted enum str()" >&2
+    bad=1
+elif ! grep -q "not in the LLVM backend subset" "$T/ue.err"; then
+    echo "FAIL llvm-backend: enum refusal diagnostic did not name the subset" >&2
+    cat "$T/ue.err" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+if ! "$TY" "$T/unsupported_enum_str.ty" -o "$T/ue_c" >"$T/ue_c.build" 2>&1 ||
+        [ "$("$T/ue_c")" != "Red" ]; then
+    echo "FAIL llvm-backend: C fallback for enum str() did not run" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+
 # CLI and textual IR contract.
 mk meta <<'TY'
 struct S:
@@ -323,7 +621,9 @@ fn main():
     t := 0
     for i := 0; i < 4; i += 1:
         t += i + s.a
-    println(str(t))
+    b := t > 6
+    if b:
+        println(str(t))
 TY
 if ! "$TY" --emit-llvm "$T/meta.ty" >"$T/meta.ll" 2>"$T/meta.err"; then
     echo "FAIL llvm-backend: --emit-llvm to stdout failed" >&2
@@ -331,7 +631,10 @@ if ! "$TY" --emit-llvm "$T/meta.ty" >"$T/meta.ll" 2>"$T/meta.err"; then
     bad=1
 else
     for pat in 'target datalayout = "e-m:' 'target triple = "x86_64-unknown-linux-gnu"' \
-            'align 8' '%S_0 = type <{' '!llvm.loop !0' 'define i32 @main(i32 %argc, ptr %argv)'; do
+            'align 8' '%S_0 = type <{' '!llvm.loop !0' 'define i32 @main(i32 %argc, ptr %argv)' \
+            '!2 = !{i32 0, i32 2}' '!range !2' '!dbg !' '!llvm.dbg.cu = !{' \
+            '!llvm.module.flags = !{' '!DIFile(filename:' '!DISubprogram(' '!DILocation(line:' \
+            'noalias ptr @ty_ll_alloc(i64)'; do
         if ! grep -qF "$pat" "$T/meta.ll"; then
             echo "FAIL llvm-backend: emitted IR lacks: $pat" >&2
             bad=1
@@ -344,6 +647,19 @@ fi
 if ! "$TY" --emit-llvm "$T/meta.ty" -o "$T/metaout" >"$T/metaout.log" 2>&1 ||
         [ ! -f "$T/metaout.ll" ] || ! grep -q "wrote $T/metaout.ll" "$T/metaout.log"; then
     echo "FAIL llvm-backend: --emit-llvm -o did not write name.ll" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+if ! "$TY" "$T/meta.ty" -o "$T/meta_c" >"$T/meta_c.build" 2>&1 ||
+        [ "$("$T/meta_c")" != "10" ]; then
+    echo "FAIL llvm-backend: C meta fixture did not build and run" >&2
+    bad=1
+fi
+if ! "$TY" --backend=llvm -g "$T/meta.ty" -o "$T/meta_g" >"$T/meta_g.build" 2>&1 ||
+        [ "$("$T/meta_g")" != "10" ]; then
+    echo "FAIL llvm-backend: --backend=llvm -g did not build and run" >&2
+    cat "$T/meta_g.build" >&2
     bad=1
 else
     pass=$((pass + 1))

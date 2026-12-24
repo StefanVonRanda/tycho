@@ -28,21 +28,128 @@ struct G:
     filed: [string: string]
     used_loop: bool
     ret: string
+    eidx: [string: int]
+    tupidx: [string: int]
+    tups: [string]
+    eqtypes: [string]
+    eqidx: [string: int]
+    eqused: [string: int]
+    eqf: [string: string]
+    eql: [string: int]
+    dbgcu: int
+    dbgftype: int
+    dbgmf1: int
+    dbgmf2: int
+    dbgscope: int
+    dbgfilemap: [string: int]
+    dbgloc: [string: int]
+    dbgnodes: [string]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
 
 fn _newg(m: tir.Module) -> G:
     g := G(m, "", []string, []string, 0, 0, "", "", false, []string, []string, []string,
-        []string: int, []string: int, []string: string, "", 0, []string: string, false, "")
+        []string: int, []string: int, []string: string, "", 0, []string: string, false, "",
+        []string: int, []string: int, []string, []string, []string: int,
+        []string: int, []string: string, []string: int,
+        0, 0, 0, 0, 0, []string: int, []string: int, []string)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
         g.sidx[_nm(m.structs[i].name)] = i
+    for i := 0; i < len(m.enums); i += 1:
+        g.eidx[_nm(m.enums[i].name)] = i
     for i := 0; i < len(m.newtypes); i += 1:
         nt := m.newtypes[i]
         g.newtypes[_nm(nt.name)] = nt.base
     return g
+
+fn _contains(s: string, p: string) -> bool:
+    if len(p) == 0:
+        return true
+    if len(s) < len(p):
+        return false
+    i := 0
+    for i + len(p) <= len(s):
+        if s[i:i + len(p)] == p:
+            return true
+        i += 1
+    return false
+
+fn _up(x: int, a: int) -> int:
+    if a <= 1:
+        return x
+    return ((x + a - 1) / a) * a
+
+fn _enum_key(t: string) -> string:
+    if len(t) > 0 and t[0] == 64:
+        return t[1:]
+    return t
+
+fn _enum_shape(t: string) -> bool:
+    h := _head(_enum_key(t))
+    return h == "opt" or h == "res"
+
+fn _enum_vnames(g: inout G, t0: string) -> [string]:
+    t := _base_ty(&g, t0, 0)
+    key := _enum_key(t)
+    h := _head(key)
+    if h == "opt":
+        return ["None", "Some"]
+    if h == "res":
+        return ["Ok", "Err"]
+    out := []string
+    if key in g.eidx:
+        e := g.m.enums[g.eidx[key]]
+        for v in e.variants:
+            push(out, v.name)
+    return out
+
+fn _enum_pays(g: inout G, t0: string, vi: int) -> [string]:
+    t := _base_ty(&g, t0, 0)
+    key := _enum_key(t)
+    h := _head(key)
+    a := _targs(key)
+    out := []string
+    if h == "opt":
+        if vi == 1 and len(a) > 0 and a[0] != "void":
+            push(out, a[0])
+        return out
+    if h == "res":
+        if vi == 0:
+            if len(a) > 0 and a[0] != "void":
+                push(out, a[0])
+        elif vi == 1:
+            if len(a) > 1 and a[1] != "void":
+                push(out, a[1])
+        return out
+    if key in g.eidx:
+        e := g.m.enums[g.eidx[key]]
+        if vi >= 0 and vi < len(e.variants):
+            for p in e.variants[vi].payload:
+                if p != "void":
+                    push(out, p)
+    return out
+
+fn _enum_inline(g: inout G, t0: string) -> bool:
+    t := _base_ty(&g, t0, 0)
+    key := _enum_key(t)
+    if _enum_shape(key) or not (key in g.eidx):
+        return false
+    if _has_prefix(key, "_G") or _contains(key, "__") or _contains(key, "$"):
+        return false
+    e := g.m.enums[g.eidx[key]]
+    any := false
+    for v in e.variants:
+        for p in v.payload:
+            if p == "void":
+                continue
+            b := _base_ty(&g, p, 0)
+            if not (_is_int(b) or b == "bool" or b == "float" or b == "f32"):
+                return false
+            any = true
+    return any
 
 fn _err(g: inout G, msg: string) -> bool:
     push(g.errs, msg)
@@ -128,6 +235,12 @@ fn _esc_byte(c: int) -> string:
         return chr(c)
     return "\\" + _hex2(c & 255)
 
+fn _mstr(s: string) -> string:
+    out := ""
+    for i := 0; i < len(s); i += 1:
+        out = out + _esc_byte(s[i])
+    return out
+
 fn _f64lit(x: float) -> string:
     b := f64_to_bits(x)
     hx := "0123456789abcdef"
@@ -171,10 +284,20 @@ fn _ty_ll(g: inout G, t0: string) -> string:
     h := _head(t)
     if h == "arr" or h == "fix":
         return "%tycho_arr"
+    if h == "tup":
+        if t in g.tupidx:
+            return "%T_" + str(g.tupidx[t])
+        return ""
+    if h == "opt" or h == "res":
+        return "ptr"
     if len(t) > 0 and t[0] == 64:
         nm := t[1:]
         if nm in g.sidx:
             return "%S_" + str(g.sidx[nm])
+        if nm in g.eidx:
+            if _enum_inline(&g, t):
+                return "%E_" + str(g.eidx[nm])
+            return "ptr"
     return ""
 
 fn _lty(g: inout G, t: string) -> string:
@@ -239,11 +362,209 @@ fn _sizeof(g: inout G, t0: string) -> int:
             n := _atoi(a[0])
             return _up8(n * _sizeof(&g, a[1]))
         return 8
+    if h == "tup":
+        sz, _offs := _tuple_layout(&g, t)
+        return sz
     if len(t) > 0 and t[0] == 64:
         nm := t[1:]
         if nm in g.sidx:
             return g.m.structs[g.sidx[nm]].size
+        if nm in g.eidx:
+            return _enum_size(&g, t)
+        return 8
+    if _enum_shape(t):
+        return 8
     return 8
+
+fn _enum_pay_align(g: inout G, t: string) -> int:
+    ma := 1
+    for vi := 0; vi < len(_enum_vnames(&g, t)); vi += 1:
+        for p in _enum_pays(&g, t, vi):
+            al := _tyalign(&g, p)
+            if al > ma:
+                ma = al
+    return ma
+
+fn _enum_base_off(g: inout G, t: string) -> int:
+    if _enum_inline(&g, t):
+        return 1
+    return _up(4, _enum_pay_align(&g, t))
+
+fn _tyalign(g: inout G, t0: string) -> int:
+    t := _base_ty(&g, t0, 0)
+    if t == "int" or t == "char" or t == "float" or t == "string" or t == "bytes" or t == "ptr":
+        return 8
+    if t == "bool":
+        return 4
+    if t == "u8" or t == "i8":
+        return 1
+    if t == "u16" or t == "i16":
+        return 2
+    if t == "u32" or t == "i32" or t == "f32":
+        return 4
+    if t == "u64" or t == "i64":
+        return 8
+    h := _head(t)
+    if h == "arr" or h == "fix" or h == "bnd" or h == "opt" or h == "res" or
+            h == "chan" or h == "task" or h == "map" or h == "fun" or h == "vec" or h == "soa":
+        return 8
+    if h == "tup":
+        ma := 1
+        for a in _targs(t):
+            al := _tyalign(&g, a)
+            if al > ma:
+                ma = al
+        return ma
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            return g.m.structs[g.sidx[nm]].align
+        if nm in g.eidx:
+            if _enum_inline(&g, t):
+                return 1
+            return 8
+        return 8
+    if _enum_shape(t):
+        return 8
+    return 8
+
+fn _tuple_layout(g: inout G, t: string) -> (int, [int]):
+    cur := 0
+    ma := 1
+    offs := []int
+    for a in _targs(t):
+        sz := _sizeof(&g, a)
+        al := _tyalign(&g, a)
+        o := _up(cur, al)
+        push(offs, o)
+        cur = o + sz
+        if al > ma:
+            ma = al
+    return (_up(cur, ma), offs)
+
+fn _payload_layout(g: inout G, pays: [string]) -> (int, [int]):
+    cur := 0
+    ma := 1
+    offs := []int
+    for p in pays:
+        sz := _sizeof(&g, p)
+        al := _tyalign(&g, p)
+        o := _up(cur, al)
+        push(offs, o)
+        cur = o + sz
+        if al > ma:
+            ma = al
+    return (_up(cur, ma), offs)
+
+fn _enum_maxpay(g: inout G, t: string) -> int:
+    mx := 0
+    vn := _enum_vnames(&g, t)
+    for vi := 0; vi < len(vn); vi += 1:
+        pays := _enum_pays(&g, t, vi)
+        if len(pays) == 0:
+            continue
+        sz, _o := _payload_layout(&g, pays)
+        if sz > mx:
+            mx = sz
+    return _up(mx, _enum_pay_align(&g, t))
+
+fn _enum_size(g: inout G, t: string) -> int:
+    if _enum_inline(&g, t):
+        return 1 + _enum_maxpay(&g, t)
+    return 8
+
+fn _tuple_field_llidx(g: inout G, t: string, i: int) -> int:
+    args := _targs(t)
+    sz, offs := _tuple_layout(&g, t)
+    pos := 0
+    ll := 0
+    for k := 0; k < i and k < len(args); k += 1:
+        o := offs[k]
+        if o > pos:
+            ll += 1
+            pos = o
+        ll += 1
+        pos = o + _sizeof(&g, args[k])
+    if i < len(offs) and offs[i] > pos:
+        ll += 1
+    return ll
+
+fn _tup_idx(g: inout G, t: string) -> int:
+    if t in g.tupidx:
+        return g.tupidx[t]
+    _err(&g, "llvm: tuple type '" + t + "' was not registered (" +
+        g.file + ":" + str(g.line) + ")")
+    return -1
+
+fn _reg_eqt(g: inout G, t: string):
+    if t in g.eqidx:
+        return
+    g.eqidx[t] = len(g.eqtypes)
+    push(g.eqtypes, t)
+
+fn _eq_idx(g: inout G, t: string) -> int:
+    tt := _base_ty(&g, t, 0)
+    if tt in g.eqidx:
+        return g.eqidx[tt]
+    _err(&g, "llvm: equality helper for '" + tt + "' was not registered (" +
+        g.file + ":" + str(g.line) + ")")
+    return -1
+
+fn _reg_type(g: inout G, t0: string):
+    t := _base_ty(&g, t0, 0)
+    if len(t) == 0:
+        return
+    h := _head(t)
+    if _enum_shape(t):
+        if t in g.eqidx:
+            return
+        _reg_eqt(&g, t)
+        for a in _targs(t):
+            _reg_type(&g, a)
+        return
+    if len(t) > 0 and t[0] == 64 and _nm(t) in g.eidx:
+        if t in g.eqidx:
+            return
+        _reg_eqt(&g, t)
+        e := g.m.enums[g.eidx[_nm(t)]]
+        for v in e.variants:
+            for p in v.payload:
+                _reg_type(&g, p)
+        return
+    if h == "tup":
+        if not (t in g.tupidx):
+            g.tupidx[t] = len(g.tups)
+            push(g.tups, t)
+            for a in _targs(t):
+                _reg_type(&g, a)
+        return
+    if h == "arr" or h == "fix" or h == "bnd" or h == "vec" or h == "soa" or
+            h == "map" or h == "fun" or h == "chan" or h == "task":
+        for a in _targs(t):
+            _reg_type(&g, a)
+
+fn _reg_node(g: inout G, n: tir.Node):
+    _reg_type(&g, n.ty)
+    for k in n.kids:
+        _reg_node(&g, k)
+
+fn _prep(g: inout G):
+    for e in g.m.enums:
+        _reg_type(&g, "@" + e.name)
+    for nt in g.m.newtypes:
+        _reg_type(&g, nt.base)
+    for s in g.m.structs:
+        for f in s.fields:
+            _reg_type(&g, f.ty)
+    for e in g.m.enums:
+        for v in e.variants:
+            for p in v.payload:
+                _reg_type(&g, p)
+    for f in g.m.funcs:
+        _reg_type(&g, f.ret)
+        for l in f.locals:
+            _reg_type(&g, l.ty)
+        _reg_node(&g, f.body)
 
 fn _field_llidx(g: inout G, si: int, fi: int) -> int:
     s := g.m.structs[si]
@@ -310,13 +631,53 @@ fn _emit_structs(g: inout G) -> string:
         if first:
             body = "i8"
         out = out + "%S_" + str(si) + " = type <{ " + body + " }>\n"
+    for ei := 0; ei < len(g.m.enums); ei += 1:
+        et := "@" + g.m.enums[ei].name
+        if _enum_inline(&g, et):
+            mp := _enum_maxpay(&g, et)
+            if mp < 1:
+                mp = 1
+            out = out + "%E_" + str(ei) + " = type <{ i8, [" + str(mp) + " x i8] }>\n"
+    for ti := 0; ti < len(g.tups); ti += 1:
+        t := g.tups[ti]
+        args := _targs(t)
+        sz, offs := _tuple_layout(&g, t)
+        body := ""
+        first := true
+        pos := 0
+        for k := 0; k < len(args); k += 1:
+            o := offs[k]
+            gap := o - pos
+            if gap > 0:
+                body = _addf(body, "[" + str(gap) + " x i8]", first)
+                first = false
+                pos = o
+            ft := _ty_ll(&g, args[k])
+            if len(ft) > 0:
+                body = _addf(body, ft, first)
+                first = false
+                pos = o + _sizeof(&g, args[k])
+            else:
+                span := _sizeof(&g, args[k])
+                if span < 1:
+                    span = 1
+                body = _addf(body, "[" + str(span) + " x i8]", first)
+                first = false
+                pos = o + span
+        if pos < sz:
+            body = _addf(body, "[" + str(sz - pos) + " x i8]", first)
+            first = false
+        if first:
+            body = "i8"
+        out = out + "%T_" + str(ti) + " = type <{ " + body + " }>\n"
     return out
 
 fn _runtime_decls() -> string:
-    return "declare i64 @ty_ll_str_len(ptr)\n" +
-        "declare ptr @ty_ll_str_concat(ptr, ptr)\n" +
-        "declare ptr @ty_ll_str_concat_char(ptr, i64)\n" +
-        "declare ptr @ty_ll_str_slice(ptr, i64, i64, i64, i64)\n" +
+    return "declare noalias ptr @ty_ll_alloc(i64)\n" +
+        "declare i64 @ty_ll_str_len(ptr)\n" +
+        "declare noalias ptr @ty_ll_str_concat(ptr, ptr)\n" +
+        "declare noalias ptr @ty_ll_str_concat_char(ptr, i64)\n" +
+        "declare noalias ptr @ty_ll_str_slice(ptr, i64, i64, i64, i64)\n" +
         "declare i32 @ty_ll_str_eq(ptr, ptr)\n" +
         "declare i32 @ty_ll_str_cmp(ptr, ptr)\n" +
         "declare void @ty_ll_str_oob(i64, i64, ptr, i64)\n" +
@@ -326,12 +687,12 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_eprint_s(ptr)\n" +
         "declare void @ty_ll_putchar(i64)\n" +
         "declare void @ty_ll_eputchar(i64)\n" +
-        "declare ptr @ty_ll_int_to_str(i64)\n" +
-        "declare ptr @ty_ll_uint_to_str(i64)\n" +
-        "declare ptr @ty_ll_bool_to_str(i64)\n" +
-        "declare ptr @ty_ll_char_to_str(i64, ptr, i64)\n" +
-        "declare ptr @ty_ll_chr(i64, ptr, i64)\n" +
-        "declare ptr @ty_ll_float_to_str(double)\n" +
+        "declare noalias ptr @ty_ll_int_to_str(i64)\n" +
+        "declare noalias ptr @ty_ll_uint_to_str(i64)\n" +
+        "declare noalias ptr @ty_ll_bool_to_str(i64)\n" +
+        "declare noalias ptr @ty_ll_char_to_str(i64, ptr, i64)\n" +
+        "declare noalias ptr @ty_ll_chr(i64, ptr, i64)\n" +
+        "declare noalias ptr @ty_ll_float_to_str(double)\n" +
         "declare i64 @ty_ll_idiv(i64, i64, ptr, i64)\n" +
         "declare i64 @ty_ll_imod(i64, i64, ptr, i64)\n" +
         "declare i64 @ty_ll_udiv(i64, i64, ptr, i64)\n" +
@@ -376,6 +737,63 @@ fn _fileptr(g: inout G) -> string:
     g.filed[g.file] = name
     return name
 
+fn _dbg_fn(g: inout G, fi: int, nm: string, file: string, line: int) -> int:
+    if len(file) == 0:
+        return 0
+    if g.dbgcu <= 0:
+        a := 3 + len(g.dbgnodes)
+        push(g.dbgnodes, "!" + str(a) + " = !{i32 7, !\"Dwarf Version\", i32 5}")
+        g.dbgmf1 = a
+        b := 3 + len(g.dbgnodes)
+        push(g.dbgnodes, "!" + str(b) + " = !{i32 2, !\"Debug Info Version\", i32 3}")
+        g.dbgmf2 = b
+        fid := 3 + len(g.dbgnodes)
+        push(g.dbgnodes, "!" + str(fid) + " = !DIFile(filename: \"" + _mstr(file) +
+            "\", directory: \".\")")
+        g.dbgfilemap[file] = fid
+        cu := 3 + len(g.dbgnodes)
+        push(g.dbgnodes, "!" + str(cu) +
+            " = distinct !DICompileUnit(language: DW_LANG_C11, file: !" + str(fid) +
+            ", producer: \"tychoc\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)")
+        g.dbgcu = cu
+        tl := 3 + len(g.dbgnodes)
+        push(g.dbgnodes, "!" + str(tl) + " = !{null}")
+        ft := 3 + len(g.dbgnodes)
+        push(g.dbgnodes, "!" + str(ft) + " = !DISubroutineType(types: !" + str(tl) + ")")
+        g.dbgftype = ft
+    fid := 0
+    if file in g.dbgfilemap:
+        fid = g.dbgfilemap[file]
+    else:
+        fid = 3 + len(g.dbgnodes)
+        push(g.dbgnodes, "!" + str(fid) + " = !DIFile(filename: \"" + _mstr(file) +
+            "\", directory: \".\")")
+        g.dbgfilemap[file] = fid
+    sp := 3 + len(g.dbgnodes)
+    push(g.dbgnodes, "!" + str(sp) + " = distinct !DISubprogram(name: \"" + _mstr(nm) +
+        "\", linkageName: \"fn_" + str(fi) + "\", scope: !" + str(fid) +
+        ", file: !" + str(fid) + ", line: " + str(line) + ", type: !" +
+        str(g.dbgftype) + ", scopeLine: " + str(line) +
+        ", spFlags: DISPFlagDefinition, unit: !" + str(g.dbgcu) + ")")
+    return sp
+
+fn _dbg_loc(g: inout G) -> string:
+    if g.dbgscope <= 0:
+        return ""
+    key := str(g.dbgscope) + ":" + str(g.line)
+    if key in g.dbgloc:
+        return ", !dbg !" + str(g.dbgloc[key])
+    id := 3 + len(g.dbgnodes)
+    push(g.dbgnodes, "!" + str(id) + " = !DILocation(line: " + str(g.line) +
+        ", column: 0, scope: !" + str(g.dbgscope) + ")")
+    g.dbgloc[key] = id
+    return ", !dbg !" + str(id)
+
+fn _bool_rng(g: inout G, ty: string) -> string:
+    if _base_ty(&g, ty, 0) == "bool":
+        return ", !range !2"
+    return ""
+
 fn _newtmp(g: inout G) -> string:
     g.tmp += 1
     return "%t" + str(g.tmp)
@@ -390,10 +808,10 @@ fn _line(g: inout G, s: string):
         g.cur = l
         g.code = g.code + l + ":\n"
         g.term = false
-    g.code = g.code + "  " + s + "\n"
+    g.code = g.code + "  " + s + _dbg_loc(&g) + "\n"
 
 fn _term(g: inout G, s: string):
-    g.code = g.code + "  " + s + "\n"
+    g.code = g.code + "  " + s + _dbg_loc(&g) + "\n"
     g.term = true
 
 fn _start(g: inout G, l: string):
@@ -409,7 +827,7 @@ fn _local_addr(g: inout G, i: int) -> string:
     return "null"
 
 fn _base_addr(g: inout G, n: tir.Node) -> string:
-    if n.op == tir.LOCAL or n.op == tir.FIELD or n.op == tir.INDEX:
+    if n.op == tir.LOCAL or n.op == tir.FIELD or n.op == tir.INDEX or n.op == tir.TUPIDX:
         return _addr(&g, n)
     v := _expr(&g, n)
     lt := _lty(&g, n.ty)
@@ -418,10 +836,29 @@ fn _base_addr(g: inout G, n: tir.Node) -> string:
     _line(&g, "store " + lt + " " + v + ", ptr " + t + ", align 1")
     return t
 
-fn _addr(g: inout G, n: tir.Node) -> string:
+fn _addr0(g: inout G, n: tir.Node) -> string:
     g.line = n.line
     if n.op == tir.LOCAL:
         return _local_addr(&g, n.i)
+    if n.op == tir.TUPIDX:
+        if len(n.kids) < 1:
+            _err(&g, "llvm: tuple index without subject (" + g.file + ":" + str(n.line) + ")")
+            return "null"
+        bt := _base_ty(&g, n.kids[0].ty, 0)
+        if _head(bt) != "tup":
+            _err(&g, "llvm: tuple index on '" + n.kids[0].ty + "' is not supported (" +
+                g.file + ":" + str(n.line) + ")")
+            return "null"
+        ti := _tup_idx(&g, bt)
+        if ti < 0:
+            return "null"
+        st := "%T_" + str(ti)
+        li := _tuple_field_llidx(&g, bt, n.i)
+        base := _base_addr(&g, n.kids[0])
+        t := _newtmp(&g)
+        _line(&g, t + " = getelementptr inbounds " + st + ", ptr " + base +
+            ", i32 0, i32 " + str(li))
+        return t
     if n.op == tir.FIELD:
         bt := _base_ty(&g, n.kids[0].ty, 0)
         nm := _nm(bt)
@@ -476,6 +913,13 @@ fn _addr(g: inout G, n: tir.Node) -> string:
         g.file + ":" + str(n.line) + ")")
     return "null"
 
+fn _addr(g: inout G, n: tir.Node) -> string:
+    ol := g.line
+    g.line = n.line
+    v := _addr0(&g, n)
+    g.line = ol
+    return v
+
 fn _emit_str_index(g: inout G, sp: string, ip: string, line: int) -> string:
     ln := _newtmp(&g)
     _line(&g, ln + " = call i64 @ty_ll_str_len(ptr " + sp + ")")
@@ -501,6 +945,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.term = false
     g.file = f.file
     g.line = f.line
+    g.dbgscope = _dbg_fn(&g, fi, f.name, f.file, f.line)
     g.ret = f.ret
     g.brk = []string
     g.cont = []string
@@ -509,6 +954,9 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.code = "entry:\n"
     for i := 0; i < len(f.locals); i += 1:
         l := f.locals[i]
+        if l.ty == "void":
+            push(g.addrs, "null")
+            continue
         if i < f.nparams and l.by_ref:
             push(g.addrs, "%arg" + str(i))
         else:
@@ -531,14 +979,22 @@ fn _emit_fn(g: inout G, fi: int) -> string:
         l := f.locals[i]
         pt := "ptr"
         if not l.by_ref:
-            pt = _lty(&g, l.ty)
+            if l.ty == "void":
+                _err(&g, "llvm: void-typed parameter " + str(i) + " of '" + f.name +
+                    "' is not in the LLVM backend subset (" + f.file + ":" + str(f.line) + ")")
+                pt = "i64"
+            else:
+                pt = _lty(&g, l.ty)
         if i > 0:
             params = params + ", "
         params = params + pt + " %arg" + str(i)
     rt := "void"
     if f.ret != "void":
         rt = _lty(&g, f.ret)
-    return "define " + rt + " @fn_" + str(fi) + "(" + params + ") {\n" + g.code + "}\n"
+    dbfn := ""
+    if g.dbgscope > 0:
+        dbfn = " !dbg !" + str(g.dbgscope)
+    return "define " + rt + " @fn_" + str(fi) + "(" + params + ")" + dbfn + " {\n" + g.code + "}\n"
 
 fn _cond(g: inout G, v: string) -> string:
     t := _newtmp(&g)
@@ -733,8 +1189,227 @@ fn _shift(g: inout G, op: string, a: string, b: string, ty: string, line: int) -
             ", i64 " + str(sgn) + ", ptr " + fp + ", i64 " + str(line) + ")")
     return _i64_to_type(&g, t, ty)
 
+fn _is_enum_t(g: inout G, t0: string) -> bool:
+    t := _base_ty(&g, t0, 0)
+    if _enum_shape(t):
+        return true
+    key := _enum_key(t)
+    return key in g.eidx
+
+fn _enum_cell_ptr(g: inout G, t: string, v: string) -> string:
+    if _enum_inline(&g, t):
+        lt := _lty(&g, t)
+        slot := _newtmp(&g)
+        _line(&g, slot + " = alloca " + lt + ", align 8")
+        _line(&g, "store " + lt + " " + v + ", ptr " + slot + ", align 1")
+        return slot
+    return v
+
+fn _cell_tag_i32(g: inout G, t: string, cell: string) -> string:
+    if _enum_inline(&g, t):
+        b := _newtmp(&g)
+        _line(&g, b + " = load i8, ptr " + cell + ", align 1")
+        r := _newtmp(&g)
+        _line(&g, r + " = zext i8 " + b + " to i32")
+        return r
+    r := _newtmp(&g)
+    _line(&g, r + " = load i32, ptr " + cell + ", align 4")
+    return r
+
+fn _cell_base(g: inout G, t: string, cell: string) -> string:
+    off := _enum_base_off(&g, t)
+    b := _newtmp(&g)
+    _line(&g, b + " = getelementptr inbounds i8, ptr " + cell + ", i64 " + str(off))
+    return b
+
+fn _variant_field_ptr(g: inout G, t: string, cell: string, vi: int, pid: int) -> string:
+    pays := _enum_pays(&g, t, vi)
+    base := _cell_base(&g, t, cell)
+    if pid < 0 or pid >= len(pays):
+        return base
+    sz, offs := _payload_layout(&g, pays)
+    fp := _newtmp(&g)
+    _line(&g, fp + " = getelementptr inbounds i8, ptr " + base + ", i64 " + str(offs[pid]))
+    return fp
+
+fn _mark_eq(g: inout G, t: string):
+    tt := _base_ty(&g, t, 0)
+    if tt in g.eqused:
+        return
+    g.eqused[tt] = 1
+    g.eqf[tt] = g.file
+    g.eql[tt] = g.line
+
+fn _eq_i1(g: inout G, t0: string, a: string, b: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    bt := t
+    h := _head(bt)
+    if bt == "string" or bt == "bytes":
+        r := _newtmp(&g)
+        _line(&g, r + " = call i32 @ty_ll_str_eq(ptr " + a + ", ptr " + b + ")")
+        c := _newtmp(&g)
+        _line(&g, c + " = icmp ne i32 " + r + ", 0")
+        return c
+    if _is_int(bt) or bt == "bool":
+        lt := _lty(&g, bt)
+        c := _newtmp(&g)
+        _line(&g, c + " = icmp eq " + lt + " " + a + ", " + b)
+        return c
+    if bt == "float" or bt == "f32":
+        lt := _lty(&g, bt)
+        c := _newtmp(&g)
+        _line(&g, c + " = fcmp oeq " + lt + " " + a + ", " + b)
+        return c
+    if bt == "ptr":
+        c := _newtmp(&g)
+        _line(&g, c + " = icmp eq ptr " + a + ", " + b)
+        return c
+    if _is_enum_t(&g, t):
+        tt := _base_ty(&g, t, 0)
+        if not (tt in g.eqidx):
+            _reg_eqt(&g, tt)
+        _mark_eq(&g, tt)
+        idx := _eq_idx(&g, tt)
+        if idx < 0:
+            return "false"
+        ca := _enum_cell_ptr(&g, tt, a)
+        cb := _enum_cell_ptr(&g, tt, b)
+        r := _newtmp(&g)
+        _line(&g, r + " = call i1 @eqE_" + str(idx) + "(ptr " + ca + ", ptr " + cb + ")")
+        return r
+    if h == "tup":
+        ti := _tup_idx(&g, bt)
+        if ti < 0:
+            return "false"
+        st := "%T_" + str(ti)
+        acc := ""
+        args := _targs(bt)
+        for k := 0; k < len(args); k += 1:
+            li := _tuple_field_llidx(&g, bt, k)
+            fa := _newtmp(&g)
+            _line(&g, fa + " = extractvalue " + st + " " + a + ", " + str(li))
+            fb := _newtmp(&g)
+            _line(&g, fb + " = extractvalue " + st + " " + b + ", " + str(li))
+            c := _eq_i1(&g, args[k], fa, fb)
+            if len(acc) == 0:
+                acc = c
+            else:
+                nx := _newtmp(&g)
+                _line(&g, nx + " = and i1 " + acc + ", " + c)
+                acc = nx
+        if len(acc) == 0:
+            return "true"
+        return acc
+    if len(bt) > 0 and bt[0] == 64:
+        nm := bt[1:]
+        if nm in g.sidx:
+            si := g.sidx[nm]
+            s := g.m.structs[si]
+            st := "%S_" + str(si)
+            acc := ""
+            for k := 0; k < len(s.fields); k += 1:
+                li := _field_llidx(&g, si, k)
+                fa := _newtmp(&g)
+                _line(&g, fa + " = extractvalue " + st + " " + a + ", " + str(li))
+                fb := _newtmp(&g)
+                _line(&g, fb + " = extractvalue " + st + " " + b + ", " + str(li))
+                c := _eq_i1(&g, s.fields[k].ty, fa, fb)
+                if len(acc) == 0:
+                    acc = c
+                else:
+                    nx := _newtmp(&g)
+                    _line(&g, nx + " = and i1 " + acc + ", " + c)
+                    acc = nx
+            if len(acc) == 0:
+                return "true"
+            return acc
+    _err(&g, "llvm: equality on type '" + t0 + "' is not in the LLVM backend subset (" +
+        g.file + ":" + str(g.line) + ")")
+    return "false"
+
+fn _emit_eq_enum(g: inout G, idx: int, t: string) -> string:
+    g.tmp = 0
+    g.lbl = 0
+    g.term = false
+    g.dbgscope = 0
+    if t in g.eqf:
+        g.file = g.eqf[t]
+        g.line = g.eql[t]
+    g.ret = "bool"
+    g.brk = []string
+    g.cont = []string
+    g.addrs = []string
+    g.cur = "entry"
+    g.code = "entry:\n"
+    ta := _cell_tag_i32(&g, t, "%arg0")
+    tb := _cell_tag_i32(&g, t, "%arg1")
+    teq := _newtmp(&g)
+    _line(&g, teq + " = icmp eq i32 " + ta + ", " + tb)
+    same := _newlbl(&g)
+    diff := _newlbl(&g)
+    _term(&g, "br i1 " + teq + ", label %" + same + ", label %" + diff)
+    _start(&g, diff)
+    _term(&g, "ret i1 false")
+    _start(&g, same)
+    vn := _enum_vnames(&g, t)
+    if len(vn) == 0:
+        _term(&g, "ret i1 true")
+    else:
+        vls := []string
+        for vi := 0; vi < len(vn); vi += 1:
+            push(vls, _newlbl(&g))
+        sw := "switch i32 " + ta + ", label %" + diff + " ["
+        for vi := 0; vi < len(vn); vi += 1:
+            sw = sw + " i32 " + str(vi) + ", label %" + vls[vi]
+        sw = sw + " ]"
+        _term(&g, sw)
+        for vi := 0; vi < len(vn); vi += 1:
+            _start(&g, vls[vi])
+            pays := _enum_pays(&g, t, vi)
+            if len(pays) == 0:
+                _term(&g, "ret i1 true")
+            else:
+                sz, offs := _payload_layout(&g, pays)
+                basea := _cell_base(&g, t, "%arg0")
+                baseb := _cell_base(&g, t, "%arg1")
+                acc := ""
+                for k := 0; k < len(pays); k += 1:
+                    pa := _newtmp(&g)
+                    _line(&g, pa + " = getelementptr inbounds i8, ptr " + basea +
+                        ", i64 " + str(offs[k]))
+                    pb := _newtmp(&g)
+                    _line(&g, pb + " = getelementptr inbounds i8, ptr " + baseb +
+                        ", i64 " + str(offs[k]))
+                    lt := _lty(&g, pays[k])
+                    va := _newtmp(&g)
+                    _line(&g, va + " = load " + lt + ", ptr " + pa + ", align 1" +
+                        _bool_rng(&g, pays[k]))
+                    vb := _newtmp(&g)
+                    _line(&g, vb + " = load " + lt + ", ptr " + pb + ", align 1" +
+                        _bool_rng(&g, pays[k]))
+                    c := _eq_i1(&g, pays[k], va, vb)
+                    if len(acc) == 0:
+                        acc = c
+                    else:
+                        nx := _newtmp(&g)
+                        _line(&g, nx + " = and i1 " + acc + ", " + c)
+                        acc = nx
+                _term(&g, "ret i1 " + acc)
+    return "define i1 @eqE_" + str(idx) + "(ptr %arg0, ptr %arg1) {\n" + g.code + "}\n"
+
 fn _compare(g: inout G, op: string, a: string, b: string, ty: string) -> string:
     bt := _base_ty(&g, ty, 0)
+    if op == "==" or op == "!=":
+        if _is_enum_t(&g, ty) or _head(bt) == "tup" or
+                (len(bt) > 0 and bt[0] == 64 and _nm(bt) in g.sidx):
+            c := _eq_i1(&g, ty, a, b)
+            z := _newtmp(&g)
+            _line(&g, z + " = zext i1 " + c + " to i32")
+            if op == "!=":
+                z2 := _newtmp(&g)
+                _line(&g, z2 + " = xor i32 " + z + ", 1")
+                return z2
+            return z
     if bt == "string" or bt == "bytes":
         if op == "==" or op == "!=":
             t := _newtmp(&g)
@@ -832,9 +1507,29 @@ fn _bin(g: inout G, n: tir.Node) -> string:
     a := _expr(&g, n.kids[0])
     b := _expr(&g, n.kids[1])
     if n.ty == "bool":
-        return _compare(&g, op, a, b, lt0)
-    bt := _base_ty(&g, lt0, 0)
-    lt := _lty(&g, lt0)
+        cty := lt0
+        lf := _base_ty(&g, lt0, 0)
+        rf := _base_ty(&g, rt0, 0)
+        if lf == "float" or lf == "f32" or rf == "float" or rf == "f32":
+            lfl := lf == "float" or lf == "f32"
+            rfl := rf == "float" or rf == "f32"
+            if lfl and rfl:
+                cty = "f32"
+                if lf == "float" or rf == "float":
+                    cty = "float"
+            elif lfl:
+                cty = lt0
+            else:
+                cty = rt0
+            a = _conv(&g, a, lt0, cty)
+            b = _conv(&g, b, rt0, cty)
+        return _compare(&g, op, a, b, cty)
+    rty := n.ty
+    if _base_ty(&g, rty, 0) == "float" or _base_ty(&g, rty, 0) == "f32":
+        a = _conv(&g, a, lt0, rty)
+        b = _conv(&g, b, rt0, rty)
+    bt := _base_ty(&g, rty, 0)
+    lt := _lty(&g, rty)
     if bt == "float" or bt == "f32":
         if op == "%":
             if bt == "f32":
@@ -879,7 +1574,7 @@ fn _bin(g: inout G, n: tir.Node) -> string:
         _line(&g, t + " = mul " + lt + " " + a + ", " + b)
         return t
     if op == "/" or op == "%":
-        return _divmod(&g, op, a, b, lt0, n.line)
+        return _divmod(&g, op, a, b, rty, n.line)
     if op == "&":
         t := _newtmp(&g)
         _line(&g, t + " = and " + lt + " " + a + ", " + b)
@@ -893,16 +1588,17 @@ fn _bin(g: inout G, n: tir.Node) -> string:
         _line(&g, t + " = xor " + lt + " " + a + ", " + b)
         return t
     if op == "<<" or op == ">>":
-        return _shift(&g, op, a, b, lt0, n.line)
+        return _shift(&g, op, a, b, rty, n.line)
     _err(&g, "llvm: operator '" + op + "' on '" + lt0 + "' is not supported (" +
         g.file + ":" + str(n.line) + ")")
     return "0"
 
 fn _un(g: inout G, n: tir.Node) -> string:
-    v := _expr(&g, n.kids[0])
+    v0 := _expr(&g, n.kids[0])
     kt := n.kids[0].ty
-    bt := _base_ty(&g, kt, 0)
-    lt := _lty(&g, kt)
+    v := _conv(&g, v0, kt, n.ty)
+    bt := _base_ty(&g, n.ty, 0)
+    lt := _lty(&g, n.ty)
     if n.s == "-":
         t := _newtmp(&g)
         if bt == "float" or bt == "f32":
@@ -983,6 +1679,155 @@ fn _expr_new(g: inout G, n: tir.Node) -> string:
         cur = t
     return cur
 
+fn _expr_tuple(g: inout G, n: tir.Node) -> string:
+    t := _base_ty(&g, n.ty, 0)
+    if _head(t) != "tup":
+        _err(&g, "llvm: tuple value of non-tuple type '" + n.ty + "' (" +
+            g.file + ":" + str(n.line) + ")")
+        return "zeroinitializer"
+    ti := _tup_idx(&g, t)
+    if ti < 0:
+        return "zeroinitializer"
+    st := "%T_" + str(ti)
+    cur := "zeroinitializer"
+    for k := 0; k < len(n.kids); k += 1:
+        v := _expr(&g, n.kids[k])
+        ft := _lty(&g, n.kids[k].ty)
+        li := _tuple_field_llidx(&g, t, k)
+        tmp := _newtmp(&g)
+        _line(&g, tmp + " = insertvalue " + st + " " + cur + ", " + ft + " " + v +
+            ", " + str(li))
+        cur = tmp
+    return cur
+
+fn _enum_checked(g: inout G, et0: string, line: int) -> bool:
+    et := _base_ty(&g, et0, 0)
+    key := _enum_key(et)
+    if _enum_shape(key) or key in g.eidx:
+        return true
+    _err(&g, "llvm: enum type '" + et + "' is not in the LLVM backend subset (" +
+        g.file + ":" + str(line) + ")")
+    return false
+
+fn _expr_tag(g: inout G, n: tir.Node) -> string:
+    if len(n.kids) < 1:
+        _err(&g, "llvm: tag without enum operand (" + g.file + ":" + str(n.line) + ")")
+        return "0"
+    kid := n.kids[0]
+    if not _enum_checked(&g, kid.ty, n.line):
+        return "0"
+    et := _base_ty(&g, kid.ty, 0)
+    v := _expr(&g, kid)
+    if _enum_inline(&g, et):
+        lt := _lty(&g, et)
+        b := _newtmp(&g)
+        _line(&g, b + " = extractvalue " + lt + " " + v + ", 0")
+        r := _newtmp(&g)
+        _line(&g, r + " = zext i8 " + b + " to i64")
+        return r
+    b := _newtmp(&g)
+    _line(&g, b + " = load i32, ptr " + v + ", align 4")
+    r := _newtmp(&g)
+    _line(&g, r + " = zext i32 " + b + " to i64")
+    return r
+
+fn _expr_payload(g: inout G, n: tir.Node) -> string:
+    if len(n.kids) < 1:
+        _err(&g, "llvm: payload without enum operand (" + g.file + ":" + str(n.line) + ")")
+        return "0"
+    if n.ty == "void" or len(n.ty) == 0:
+        _err(&g, "llvm: payload of unsupported type '" + n.ty + "' (" +
+            g.file + ":" + str(n.line) + ")")
+        return "0"
+    kid := n.kids[0]
+    et := _base_ty(&g, kid.ty, 0)
+    if not _enum_checked(&g, et, n.line):
+        return "0"
+    v := _expr(&g, kid)
+    cell := v
+    tagi := ""
+    if _enum_inline(&g, et):
+        lt := _lty(&g, et)
+        slot := _newtmp(&g)
+        _line(&g, slot + " = alloca " + lt + ", align 8")
+        _line(&g, "store " + lt + " " + v + ", ptr " + slot + ", align 1")
+        cell = slot
+    tagi = _cell_tag_i32(&g, et, cell)
+    base := _cell_base(&g, et, cell)
+    curp := base
+    vn := _enum_vnames(&g, et)
+    for vi := 0; vi < len(vn); vi += 1:
+        pays := _enum_pays(&g, et, vi)
+        if n.i >= 0 and n.i < len(pays):
+            cand := _variant_field_ptr(&g, et, cell, vi, n.i)
+            cmp := _newtmp(&g)
+            _line(&g, cmp + " = icmp eq i32 " + tagi + ", " + str(vi))
+            sel := _newtmp(&g)
+            _line(&g, sel + " = select i1 " + cmp + ", ptr " + cand + ", ptr " + curp)
+            curp = sel
+    lt := _lty(&g, n.ty)
+    r := _newtmp(&g)
+    _line(&g, r + " = load " + lt + ", ptr " + curp + ", align 1" + _bool_rng(&g, n.ty))
+    return r
+
+fn _expr_variant(g: inout G, n: tir.Node) -> string:
+    et := _base_ty(&g, n.ty, 0)
+    if not _enum_checked(&g, et, n.line):
+        return "0"
+    vn := _enum_vnames(&g, et)
+    if n.i < 0 or n.i >= len(vn):
+        _err(&g, "llvm: variant tag " + str(n.i) + " is out of range for '" + et + "' (" +
+            g.file + ":" + str(n.line) + ")")
+        return "0"
+    pays := _enum_pays(&g, et, n.i)
+    if len(n.kids) != len(pays):
+        _err(&g, "llvm: variant '" + vn[n.i] + "' of '" + et + "' expects " +
+            str(len(pays)) + " payload value(s), got " + str(len(n.kids)) + " (" +
+            g.file + ":" + str(n.line) + ")")
+        return "0"
+    if _enum_inline(&g, et):
+        lt := _lty(&g, et)
+        slot := _newtmp(&g)
+        _line(&g, slot + " = alloca " + lt + ", align 8")
+        _line(&g, "store " + lt + " zeroinitializer, ptr " + slot + ", align 8")
+        _line(&g, "store i8 " + str(n.i) + ", ptr " + slot + ", align 1")
+        if len(pays) > 0:
+            sz, offs := _payload_layout(&g, pays)
+            base := _newtmp(&g)
+            _line(&g, base + " = getelementptr inbounds i8, ptr " + slot + ", i64 " +
+                str(_enum_base_off(&g, et)))
+            for k := 0; k < len(pays); k += 1:
+                pv := _expr(&g, n.kids[k])
+                plt := _lty(&g, pays[k])
+                fp := _newtmp(&g)
+                _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
+                    ", i64 " + str(offs[k]))
+                _line(&g, "store " + plt + " " + pv + ", ptr " + fp + ", align 1")
+        r := _newtmp(&g)
+        _line(&g, r + " = load " + lt + ", ptr " + slot + ", align 1")
+        return r
+    boff := _enum_base_off(&g, et)
+    csz := boff + _enum_maxpay(&g, et)
+    al := _enum_pay_align(&g, et)
+    if al < 4:
+        al = 4
+    csz = _up(csz, al)
+    cell := _newtmp(&g)
+    _line(&g, cell + " = call ptr @ty_ll_alloc(i64 " + str(csz) + ")")
+    _line(&g, "store i32 " + str(n.i) + ", ptr " + cell + ", align 4")
+    if len(pays) > 0:
+        sz, offs := _payload_layout(&g, pays)
+        base := _newtmp(&g)
+        _line(&g, base + " = getelementptr inbounds i8, ptr " + cell + ", i64 " + str(boff))
+        for k := 0; k < len(pays); k += 1:
+            pv := _expr(&g, n.kids[k])
+            plt := _lty(&g, pays[k])
+            fp := _newtmp(&g)
+            _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
+                ", i64 " + str(offs[k]))
+            _line(&g, "store " + plt + " " + pv + ", ptr " + fp + ", align 1")
+    return cell
+
 fn _expr_index(g: inout G, n: tir.Node) -> string:
     if len(n.kids) < 2:
         _err(&g, "llvm: index without subject/index (" + g.file + ":" + str(n.line) + ")")
@@ -998,7 +1843,7 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         p := _addr(&g, n)
         lt := _lty(&g, n.ty)
         t := _newtmp(&g)
-        _line(&g, t + " = load " + lt + ", ptr " + p + ", align 1")
+        _line(&g, t + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, n.ty))
         return t
     _err(&g, "llvm: indexing '" + n.kids[0].ty + "' is not supported (" +
         g.file + ":" + str(n.line) + ")")
@@ -1092,7 +1937,7 @@ fn _to_str(g: inout G, v: string, ty: string, line: int) -> string:
     return "null"
 
 fn _is_place_op(op: int) -> bool:
-    return op == tir.LOCAL or op == tir.FIELD or op == tir.INDEX
+    return op == tir.LOCAL or op == tir.FIELD or op == tir.INDEX or op == tir.TUPIDX
 
 fn _builtin(g: inout G, n: tir.Node) -> string:
     nm := n.s
@@ -1187,7 +2032,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         _line(&g, "call void @ty_ll_arr_pop(ptr " + ap + ", ptr " + tmp +
             ", i64 " + str(_sizeof(&g, et)) + ", ptr " + fp + ", i64 " + str(n.line) + ")")
         r := _newtmp(&g)
-        _line(&g, r + " = load " + elt + ", ptr " + tmp + ", align 1")
+        _line(&g, r + " = load " + elt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et))
         return r
     if nm == "to_bytes" and len(n.kids) == 1:
         kid := n.kids[0]
@@ -1328,7 +2173,7 @@ fn _slice(g: inout G, n: tir.Node) -> string:
         ", i64 " + sv + ", i64 " + str(has_e) + ", i64 " + ev + ")")
     return t
 
-fn _expr(g: inout G, n: tir.Node) -> string:
+fn _expr0(g: inout G, n: tir.Node) -> string:
     g.line = n.line
     op := n.op
     if op == tir.INT:
@@ -1347,10 +2192,12 @@ fn _expr(g: inout G, n: tir.Node) -> string:
         _line(&g, t + " = getelementptr inbounds i8, ptr " + gn + ", i64 8")
         return t
     if op == tir.LOCAL:
+        if n.ty == "void":
+            return "0"
         addr := _local_addr(&g, n.i)
         lt := _lty(&g, n.ty)
         t := _newtmp(&g)
-        _line(&g, t + " = load " + lt + ", ptr " + addr + ", align 1")
+        _line(&g, t + " = load " + lt + ", ptr " + addr + ", align 1" + _bool_rng(&g, n.ty))
         return t
     if op == tir.BIN:
         return _bin(&g, n)
@@ -1371,7 +2218,7 @@ fn _expr(g: inout G, n: tir.Node) -> string:
         p := _addr(&g, n)
         lt := _lty(&g, n.ty)
         t := _newtmp(&g)
-        _line(&g, t + " = load " + lt + ", ptr " + p + ", align 1")
+        _line(&g, t + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, n.ty))
         return t
     if op == tir.INDEX:
         return _expr_index(&g, n)
@@ -1379,6 +2226,20 @@ fn _expr(g: inout G, n: tir.Node) -> string:
         return _expr_array(&g, n)
     if op == tir.NEW:
         return _expr_new(&g, n)
+    if op == tir.TUPLE:
+        return _expr_tuple(&g, n)
+    if op == tir.TUPIDX:
+        p := _addr(&g, n)
+        lt := _lty(&g, n.ty)
+        t := _newtmp(&g)
+        _line(&g, t + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, n.ty))
+        return t
+    if op == tir.VARIANT:
+        return _expr_variant(&g, n)
+    if op == tir.TAG:
+        return _expr_tag(&g, n)
+    if op == tir.PAYLOAD:
+        return _expr_payload(&g, n)
     if op == tir.SLICE:
         return _slice(&g, n)
     if op == tir.ADDR:
@@ -1389,7 +2250,7 @@ fn _expr(g: inout G, n: tir.Node) -> string:
         g.file + ":" + str(n.line) + ")")
     return "0"
 
-fn _stmt(g: inout G, n: tir.Node):
+fn _stmt0(g: inout G, n: tir.Node):
     g.line = n.line
     op := n.op
     if op == tir.BLOCK:
@@ -1403,6 +2264,9 @@ fn _stmt(g: inout G, n: tir.Node):
     if op == tir.LET:
         if len(n.kids) < 1:
             _err(&g, "llvm: let without value (" + g.file + ":" + str(n.line) + ")")
+            return
+        if n.kids[0].ty == "void":
+            _expr(&g, n.kids[0])
             return
         v := _expr(&g, n.kids[0])
         lt := _lty(&g, n.kids[0].ty)
@@ -1497,7 +2361,21 @@ fn _stmt(g: inout G, n: tir.Node):
     _err(&g, "llvm: TIR statement '" + tir.op_name(op) + "' is not in the LLVM backend subset (" +
         g.file + ":" + str(n.line) + ")")
 
+fn _expr(g: inout G, n: tir.Node) -> string:
+    ol := g.line
+    g.line = n.line
+    v := _expr0(&g, n)
+    g.line = ol
+    return v
+
+fn _stmt(g: inout G, n: tir.Node):
+    ol := g.line
+    g.line = n.line
+    _stmt0(&g, n)
+    g.line = ol
+
 fn _main_wrapper(g: inout G, mi: int) -> string:
+    g.dbgscope = 0
     f := g.m.funcs[mi]
     if f.nparams > 0:
         _err(&g, "llvm: main with parameters is not in the LLVM backend subset (" +
@@ -1506,6 +2384,26 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
     out := "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
     if f.ret == "void":
         return out + "  call void @fn_" + str(mi) + "()\n  ret i32 0\n}\n"
+    if _head(f.ret) == "res":
+        okp := _enum_pays(&g, f.ret, 0)
+        ep := _enum_pays(&g, f.ret, 1)
+        if len(okp) != 0 or len(ep) != 1 or _base_ty(&g, ep[0], 0) != "string":
+            _err(&g, "llvm: main return type '" + f.ret +
+                "' is not in the LLVM backend subset (only Result(void, string) is)")
+            return ""
+        out = out + "  %r = call ptr @fn_" + str(mi) + "()\n" +
+            "  %tag = load i32, ptr %r, align 4\n" +
+            "  %iserr = icmp eq i32 %tag, 1\n" +
+            "  br i1 %iserr, label %err, label %ok\n" +
+            "ok:\n  ret i32 0\n" +
+            "err:\n" +
+            "  %eb = getelementptr inbounds i8, ptr %r, i64 " +
+            str(_enum_base_off(&g, f.ret)) + "\n" +
+            "  %ep = load ptr, ptr %eb, align 1\n" +
+            "  call void @ty_ll_eprint_s(ptr %ep)\n" +
+            "  call void @ty_ll_eputchar(i64 10)\n" +
+            "  ret i32 1\n}\n"
+        return out
     if f.ret == "int" or f.ret == "i64" or f.ret == "i32":
         lt := _lty(&g, f.ret)
         out = out + "  %r = call " + lt + " @fn_" + str(mi) + "()\n"
@@ -1520,6 +2418,7 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
 
 fn emit(m: tir.Module) -> (string, [string]):
     g := _newg(m)
+    _prep(&g)
     types := _emit_structs(&g)
     defs := ""
     for fi := 0; fi < len(m.funcs); fi += 1:
@@ -1532,14 +2431,24 @@ fn emit(m: tir.Module) -> (string, [string]):
         _err(&g, "llvm: no main function")
     else:
         defs = defs + _main_wrapper(&g, mi)
+    ei := 0
+    for ei < len(g.eqtypes):
+        t := g.eqtypes[ei]
+        if t in g.eqused:
+            defs = defs + _emit_eq_enum(&g, ei, t)
+        ei += 1
     if len(g.errs) > 0:
         return ("", g.errs)
     globs := ""
     for gl in g.globs:
         globs = globs + gl + "\n"
-    meta := ""
-    if g.used_loop:
-        meta = "!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.unroll.disable\"}\n"
+    meta := "!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.unroll.disable\"}\n" +
+        "!2 = !{i32 0, i32 2}\n"
+    if g.dbgcu > 0:
+        meta = meta + "!llvm.dbg.cu = !{!" + str(g.dbgcu) + "}\n" +
+            "!llvm.module.flags = !{!" + str(g.dbgmf1) + ", !" + str(g.dbgmf2) + "}\n"
+        for nd in g.dbgnodes:
+            meta = meta + nd + "\n"
     head := "target datalayout = \"" + DATALAYOUT + "\"\ntarget triple = \"" + TRIPLE + "\"\n\n"
     out := head + types + "\n" + _runtime_decls() + "\n" + globs + "\n" + defs + "\n" + meta
     return (out, []string)
