@@ -670,4 +670,324 @@ fn main():
     println(str(f(1)))
 '
 
-echo "requires: ok (slice bounds proof/elision incl. nested/assigned, requires preconditions and call-site elision, vector/SoA obligations, runtime traps, invalidation, generics, fn values, strict GCC+Clang, prove parity/determinism)"
+# --- item 8 continuation: cross-function lengths, relational linear facts,
+# symbolic slice endpoints, upper-only bounds, relational div/shift guards --
+# Positive, negative, trap, emit-C and NO-toggle lanes for the linear fact
+# engine, return-length summaries (`arrays.fill` + wrappers), post-call
+# `requires` facts on normal return, and loop-condition conjuncts.
+mkdir -p "$T/lin" "$T/lin_neg"
+cat >"$T/lin/main.ty" <<'TY'
+package main
+import "core:arrays"
+
+fn mk(n: int) -> [int]:
+    return arrays.fill(n, 0)
+
+fn mk2(n: int) -> [int]:
+    return mk(n)
+
+fn ret_len_ok(n: int) -> int:
+    xs := mk(n)
+    s := 0
+    for i := 0; i < n; i += 1:
+        s += xs[i]
+    return s
+
+fn ret_len_wrap() -> int:
+    a := mk2(4)
+    return a[3] + a[2]
+
+struct Bag:
+    xs: [int]
+    ys: [int]
+
+requires(len(b.xs) == len(b.ys)) fn field_rel(b: Bag) -> int:
+    s := 0
+    for i := 0; i < len(b.xs); i += 1:
+        s += b.ys[i]
+    return s
+
+requires(len(xs) >= 4) fn touch(xs: [int]) -> int:
+    return 0
+
+fn post_ok(xs: [int]) -> int:
+    _ := touch(xs)
+    return xs[3]
+
+fn rel_loop(a: [int], n: int) -> int:
+    if n >= 0 and n <= 1000 and n <= len(a):
+        s := 0
+        for i := 0; i < n; i += 1:
+            for j := 0; j < 10 and i + j < n; j += 1:
+                s += a[i + j]
+        return s
+    return 0
+
+fn rel_shift(x: int, n: int) -> int:
+    if n >= 0 and n <= 100:
+        s := 0
+        for i := 0; i < 16 and i + n <= 63; i += 1:
+            s += x << (i + n)
+        return s
+    return 0
+
+fn rel_div(x: int, n: int) -> int:
+    if n >= 0 and n <= 100:
+        s := 0
+        for i := 0; i < 16 and i < n; i += 1:
+            s += x / (n - i)
+        return s
+    return 0
+
+requires(c >= 0 and c <= 1000 and a >= 0 and a <= 1000 and d >= 0 and d <= 1000 and c + a <= d and d <= len(xs)) fn sym_slice(xs: [int], c: int, a: int, d: int) -> int:
+    p := xs[c:d - a]
+    return len(p)
+
+fn sym_guard(xs: [int], c: int, a: int, d: int) -> int:
+    if c >= 0 and c <= 1000 and a >= 0 and a <= 1000 and d >= 0 and d <= 1000 and c + a <= d and d <= len(xs):
+        p := xs[c:d - a]
+        return len(p)
+    return 0
+
+fn shift_nested(x: int, k: int) -> int:
+    if k >= 0:
+        if k < 64:
+            return x << k
+    return 0
+
+fn shift_upper_loop(x: int) -> int:
+    s := 0
+    for i := 0; i < 10; i += 1:
+        if i <= 3:
+            s += x << i
+    return s
+
+fn main():
+    a := arrays.fill(5, 7)
+    xs := [1, 2, 3, 4]
+    b := Bag([1, 2], [3, 4])
+    println(str(ret_len_ok(3)) + " " + str(ret_len_wrap()) + " " + str(field_rel(b)) +
+            " " + str(post_ok(xs)) + " " + str(rel_loop(a, 4)) +
+            " " + str(rel_shift(1, 3)) + " " + str(rel_div(100, 4)) +
+            " " + str(sym_slice(xs, 1, 1, 3)) + " " + str(sym_guard(xs, 1, 1, 3)) +
+            " " + str(shift_nested(1, 3)) + " " + str(shift_upper_loop(1)))
+TY
+cat >"$T/lin_neg/main.ty" <<'TY'
+package main
+import "core:arrays"
+
+fn mk(n: int) -> [int]:
+    return arrays.fill(n, 0)
+
+requires(len(xs) >= 4) fn touch(xs: [int]) -> int:
+    return 0
+
+fn shrink(xs: inout [int]):
+    xs = []int
+
+struct Bag:
+    xs: [int]
+    ys: [int]
+
+fn make_oob() -> int:
+    a := mk(3)
+    return a[3]
+
+fn make_rebound() -> int:
+    a := mk(4)
+    a = []int
+    return a[3]
+
+fn make_popped() -> int:
+    a := mk(4)
+    pop(a)
+    return a[3]
+
+fn post_mut(xs: inout [int]) -> int:
+    _ := touch(xs)
+    xs = []int
+    return xs[3]
+
+fn post_inout(xs: inout [int]) -> int:
+    shrink(&xs)
+    return xs[3]
+
+requires(len(b.xs) == len(b.ys)) fn field_rel_mut(b: inout Bag) -> int:
+    s := 0
+    for i := 0; i < len(b.xs); i += 1:
+        b.ys = []int
+        s += b.ys[i]
+    return s
+
+fn rel_oob(a: [int], n: int) -> int:
+    if n >= 0 and n <= 1000 and n <= len(a):
+        return a[n]
+    return -1
+
+fn rel_div_raw(x: int, n: int) -> int:
+    if n >= 0 and n <= 100:
+        s := 0
+        for i := 0; i < 16 and i <= n; i += 1:
+            s += x / (n - i)
+        return s
+    return 0
+
+fn sym_raw(xs: [int], c: int, a: int, d: int) -> int:
+    p := xs[c:d - a]
+    return len(p)
+
+fn shift_upper_only(x: int, k: int) -> int:
+    if k < 64:
+        return x << k
+    return 0
+
+fn main():
+    arg := args()
+    mode := ""
+    if len(arg) > 1:
+        mode = arg[1]
+    xs := [1, 2, 3, 4]
+    if mode == "oob":
+        println(str(make_oob()))
+    elif mode == "rebound":
+        println(str(make_rebound()))
+    elif mode == "popped":
+        println(str(make_popped()))
+    elif mode == "postmut":
+        println(str(post_mut(&xs)))
+    elif mode == "postinout":
+        println(str(post_inout(&xs)))
+    elif mode == "fieldrel":
+        b := Bag([1, 2, 3], [4, 5, 6])
+        println(str(field_rel_mut(&b)))
+    elif mode == "reloob":
+        println(str(rel_oob([1, 2, 3], 3)))
+    elif mode == "divraw":
+        println(str(rel_div_raw(8, 0)))
+    elif mode == "symraw":
+        println(str(sym_raw(xs, 3, 0, 7)))
+    elif mode == "shiftupper":
+        println(str(shift_upper_only(1, -1)))
+    else:
+        println("ok")
+TY
+
+TYCHO_CORELIB="$PWD/corelib" "$TYCHOC" "$T/lin/main.ty" -o "$T/lin/bin" >/dev/null
+TYCHO_CORELIB="$PWD/corelib" TYCHOC_NO_BOUNDS_ELISION=1 "$TYCHOC" "$T/lin/main.ty" -o "$T/lin/bin_no" >/dev/null
+want_lin="0 0 7 4 70 524280 208 1 1 8 15"
+[ "$("$T/lin/bin")" = "$want_lin" ] || fail "lin runtime got '$("$T/lin/bin")' want '$want_lin'"
+[ "$("$T/lin/bin_no")" = "$want_lin" ] || fail "lin NO_ELISION runtime got '$("$T/lin/bin_no")' want '$want_lin'"
+"$TYCHOC" --prove --json "$T/lin/main.ty" >"$T/lin/p.json"
+"$TYCHOC" --prove --json "$T/lin/main.ty" >"$T/lin/p2.json"
+cmp -s "$T/lin/p.json" "$T/lin/p2.json" || fail "lin prove JSON not deterministic"
+"$TYCHOC" --prove "$T/lin/main.ty" >"$T/lin/t1.txt"
+"$TYCHOC" --prove "$T/lin/main.ty" >"$T/lin/t2.txt"
+cmp -s "$T/lin/t1.txt" "$T/lin/t2.txt" || fail "lin prove text not deterministic"
+TYCHOC_NO_BOUNDS_ELISION=1 "$TYCHOC" --prove --json "$T/lin/main.ty" >"$T/lin/pno.json"
+"$TYCHOC" --emit-c "$T/lin/main.ty" -o "$T/lin/on" >/dev/null
+TYCHOC_NO_BOUNDS_ELISION=1 "$TYCHOC" --emit-c "$T/lin/main.ty" -o "$T/lin/off" >/dev/null
+"$TYCHOC" --prove --json "$T/lin_neg/main.ty" >"$T/lin_neg/p.json"
+"$TYCHOC" "$T/lin_neg/main.ty" -o "$T/lin_neg/bin" >/dev/null
+python3 - "$T/lin/p.json" "$T/lin/pno.json" "$T/lin_neg/p.json" "$T/lin/on.c" "$T/lin/off.c" <<'PY'
+import json, re, sys
+
+d = json.load(open(sys.argv[1]))
+assert d["totals"] == {"proved": 13, "kept": 2, "obligations": 15}, d["totals"]
+cats = {k: (v["proved"], v["kept"]) for k, v in d["categories"].items() if v["proved"] + v["kept"] > 0}
+assert cats == {
+    "bounds": (4, 0), "field-path": (1, 0), "slice": (2, 0),
+    "div": (1, 0), "shift": (3, 0), "nonzero": (1, 0),
+    "requires": (1, 2),
+}, cats
+src = {(s["category"], s["source"]): (s["proved"], s["kept"]) for s in d["sources"]}
+for k, w in [
+    (("bounds", "dominated-len"), (2, 0)),
+    (("bounds", "linear-guard"), (1, 0)),
+    (("bounds", "monotone-loop"), (1, 0)),
+    (("field-path", "linear-guard"), (1, 0)),
+    (("slice", "precondition"), (1, 0)),
+    (("slice", "guard-branch"), (1, 0)),
+    (("div", "linear-guard"), (1, 0)),
+    (("nonzero", "linear-guard"), (1, 0)),
+    (("shift", "range-guard"), (3, 0)),
+    (("requires", "call-site"), (1, 0)),
+    (("requires", "entry-check"), (0, 2)),
+]:
+    assert src.get(k) == w, (k, src.get(k), w)
+by = {f["name"]: f for f in d["functions"]}
+def fc(nm):
+    return {k: (v["proved"], v["kept"]) for k, v in by[nm]["categories"].items()
+            if v["proved"] + v["kept"] > 0}
+assert fc("ret_len_ok") == {"bounds": (1, 0)}
+assert fc("ret_len_wrap") == {"bounds": (1, 0)}
+assert fc("field_rel") == {"field-path": (1, 0), "requires": (0, 1)}
+assert fc("post_ok") == {"bounds": (1, 0)}
+assert fc("rel_loop") == {"bounds": (1, 0)}
+assert fc("rel_shift") == {"shift": (1, 0)}
+assert fc("rel_div") == {"div": (1, 0), "nonzero": (1, 0)}
+assert fc("sym_slice") == {"slice": (1, 0), "requires": (1, 0)}
+assert fc("sym_guard") == {"slice": (1, 0)}
+assert fc("shift_nested") == {"shift": (1, 0)}
+assert fc("shift_upper_loop") == {"shift": (1, 0)}
+
+dn = json.load(open(sys.argv[2]))
+assert dn["totals"] == {"proved": 0, "kept": 15, "obligations": 15}, dn["totals"]
+dc = {k: (v["proved"], v["kept"]) for k, v in dn["categories"].items() if v["proved"] + v["kept"] > 0}
+assert dc == {
+    "bounds": (0, 4), "field-path": (0, 1), "slice": (0, 2),
+    "div": (0, 1), "shift": (0, 3), "nonzero": (0, 1), "requires": (0, 3),
+}, dc
+
+neg = json.load(open(sys.argv[3]))
+assert neg["totals"] == {"proved": 1, "kept": 13, "obligations": 14}, neg["totals"]
+nc = {k: (v["proved"], v["kept"]) for k, v in neg["categories"].items() if v["proved"] + v["kept"] > 0}
+assert nc == {
+    "bounds": (1, 6), "field-path": (0, 1), "slice": (0, 1),
+    "div": (0, 1), "shift": (0, 1), "nonzero": (0, 1), "requires": (0, 2),
+}, nc
+nby = {f["name"]: f for f in neg["functions"]}
+for nm in ("make_oob", "make_rebound", "make_popped", "post_mut", "post_inout",
+           "rel_oob"):
+    assert (nby[nm]["proved"], nby[nm]["kept"]) == (0, 1), (nm, nby[nm])
+assert (nby["rel_div_raw"]["categories"]["div"]["proved"] == 0 and
+        nby["rel_div_raw"]["categories"]["div"]["kept"] == 1 and
+        nby["rel_div_raw"]["categories"]["nonzero"]["kept"] == 1), nby["rel_div_raw"]
+assert (nby["sym_raw"]["categories"]["slice"]["proved"] == 0 and
+        nby["sym_raw"]["categories"]["slice"]["kept"] == 1), nby["sym_raw"]
+assert (nby["shift_upper_only"]["categories"]["shift"]["proved"] == 0 and
+        nby["shift_upper_only"]["categories"]["shift"]["kept"] == 1), nby["shift_upper_only"]
+
+def body(src, name):
+    m = re.search(r"static [^{]*\b" + name + r"\([^)]*\)\s*\{(.*?)\n\}", src, re.S)
+    assert m, name
+    return m.group(1)
+on = open(sys.argv[4]).read()
+off = open(sys.argv[5]).read()
+for nm in ("h_ret_len_ok", "h_ret_len_wrap", "h_field_rel", "h_post_ok", "h_rel_loop"):
+    assert "tycho_arr_int_get" not in body(on, nm), nm
+    assert "tycho_arr_int_get" in body(off, nm), nm
+for nm in ("h_rel_div",):
+    assert "tycho_idiv" not in body(on, nm), nm
+    assert "tycho_idiv" in body(off, nm), nm
+for nm in ("h_rel_shift", "h_shift_nested", "h_shift_upper_loop"):
+    assert "tycho_shl_i" not in body(on, nm) and "tycho_shift_count" not in body(on, nm), nm
+    assert "tycho_shl_i" in body(off, nm) or "tycho_shift_count" in body(off, nm), nm
+for nm in ("h_sym_slice", "h_sym_guard"):
+    assert "out of bounds" not in body(on, nm), nm
+    assert "out of bounds" in body(off, nm), nm
+PY
+for spec in "oob:out of bounds" "rebound:out of bounds" "popped:out of bounds" \
+            "postmut:out of bounds" "postinout:out of bounds" \
+            "fieldrel:out of bounds" "reloob:out of bounds" \
+            "divraw:division by zero" "symraw:slice [3:7] out of bounds" \
+            "shiftupper:negative shift count"; do
+    mode=${spec%%:*}
+    msg=${spec#*:}
+    if "$T/lin_neg/bin" "$mode" >"$T/lin_neg/o" 2>"$T/lin_neg/e"; then
+        fail "lin negative mode '$mode' did not trap"
+    fi
+    grep -qF "$msg" "$T/lin_neg/e" || { cat "$T/lin_neg/e"; fail "lin negative '$mode' missing '$msg'"; }
+done
+[ "$("$T/lin_neg/bin" | tr -d '\n')" = "ok" ] || fail "lin negative default changed"
+
+echo "requires: ok (slice bounds proof/elision incl. nested/assigned, requires preconditions and call-site elision, vector/SoA obligations, runtime traps, invalidation, generics, fn values, strict GCC+Clang, prove parity/determinism; linear relational facts, cross-function lengths, symbolic slices, upper-only bounds)"

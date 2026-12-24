@@ -691,4 +691,100 @@ neg_expect_trap fieldesc "division by zero"
 neg_expect_trap whilemut "out of bounds"
 [ "$("$tmp/fx3/neg/bin" | tr -d '\n')" = "1" ] || { echo "prove: fx3 negative default changed"; exit 1; }
 
-echo "prove-report: ok (10 proved/8 kept across 9 categories; slice/requires proof attribution; new fact families positive/negative/trap/emit-C/NO-toggle; JSON schema/determinism, text summary, bounds-report parity, bad-flag refusals, no codegen change)"
+# Linear relational facts: cross-function lengths, symbolic slice endpoints,
+# upper-only signed bounds, relational loop guards. Pins resource/source
+# attribution and --bounds-report parity for these new rules.
+mkdir -p "$tmp/fx4"
+cat >"$tmp/fx4/main.ty" <<'TY'
+package main
+import "core:arrays"
+
+fn mk(n: int) -> [int]:
+    return arrays.fill(n, 0)
+
+fn ret_len() -> int:
+    a := mk(4)
+    return a[3]
+
+struct Bag:
+    xs: [int]
+    ys: [int]
+
+requires(len(b.xs) == len(b.ys)) fn field_rel(b: Bag) -> int:
+    s := 0
+    for i := 0; i < len(b.xs); i += 1:
+        s += b.ys[i]
+    return s
+
+requires(c >= 0 and c <= 1000 and a >= 0 and a <= 1000 and d >= 0 and d <= 1000 and c + a <= d and d <= len(xs)) fn sym_slice(xs: [int], c: int, a: int, d: int) -> int:
+    p := xs[c:d - a]
+    return len(p)
+
+fn sym_raw(xs: [int], c: int, a: int, d: int) -> int:
+    p := xs[c:d - a]
+    return len(p)
+
+fn shift_nested(x: int, k: int) -> int:
+    if k >= 0:
+        if k < 64:
+            return x << k
+    return 0
+
+fn main():
+    xs := [1, 2, 3, 4]
+    b := Bag([1, 2], [3, 4])
+    println(str(ret_len()) + " " + str(field_rel(b)) + " " + str(sym_slice(xs, 1, 1, 3)) +
+            " " + str(sym_raw(xs, 1, 0, 2)) + " " + str(shift_nested(1, 3)))
+TY
+./tychoc --prove --json "$tmp/fx4/main.ty" >"$tmp/fx4/p1.json"
+./tychoc --prove --json "$tmp/fx4/main.ty" >"$tmp/fx4/p2.json"
+cmp -s "$tmp/fx4/p1.json" "$tmp/fx4/p2.json" || { echo "prove: fx4 JSON not deterministic"; exit 1; }
+./tychoc --prove "$tmp/fx4/main.ty" >"$tmp/fx4/t1.txt"
+./tychoc --bounds-report --json "$tmp/fx4/main.ty" >"$tmp/fx4/b.json"
+./tychoc "$tmp/fx4/main.ty" -o "$tmp/fx4/bin" >/dev/null
+[ "$("$tmp/fx4/bin")" = "0 7 1 1 8" ] || { echo "prove: fx4 runtime changed: $("$tmp/fx4/bin")"; exit 1; }
+python3 - "$tmp/fx4/p1.json" "$tmp/fx4/t1.txt" "$tmp/fx4/b.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["totals"] == {"proved": 5, "kept": 2, "obligations": 7}, d["totals"]
+cats = {k: (v["proved"], v["kept"]) for k, v in d["categories"].items() if v["proved"] + v["kept"] > 0}
+assert cats == {"bounds": (1, 0), "field-path": (1, 0), "slice": (1, 1),
+                "shift": (1, 0), "requires": (1, 1)}, cats
+src = {(s["category"], s["source"]): (s["proved"], s["kept"]) for s in d["sources"]}
+for k, w in [
+    (("bounds", "dominated-len"), (1, 0)),
+    (("field-path", "linear-guard"), (1, 0)),
+    (("slice", "precondition"), (1, 0)),
+    (("slice", "runtime-check"), (0, 1)),
+    (("shift", "range-guard"), (1, 0)),
+    (("requires", "call-site"), (1, 0)),
+    (("requires", "entry-check"), (0, 1)),
+]:
+    assert src.get(k) == w, (k, src.get(k), w)
+txt = open(sys.argv[2]).read()
+for ln in [
+    "prove: 7 obligations (5 proved, 2 kept) [tycho-prove/v1]",
+    "category bounds: 1 proved, 0 kept",
+    "category field-path: 1 proved, 0 kept",
+    "category slice: 1 proved, 1 kept",
+    "category shift: 1 proved, 0 kept",
+    "category requires: 1 proved, 1 kept",
+    "source field-path/linear-guard: 1 proved, 0 kept",
+    "source slice/precondition: 1 proved, 0 kept",
+    "source slice/runtime-check: 0 proved, 1 kept",
+]:
+    assert ln in txt, ln
+b = json.load(open(sys.argv[3]))
+bb = {f["name"]: (f["elided"], f["kept"]) for f in b["functions"]}
+by = {f["name"]: f for f in d["functions"]}
+for nm, f in by.items():
+    bc = f["categories"]
+    pr = sum(c[0] for k, c in ((k, (v["proved"], v["kept"])) for k, v in bc.items())
+             if k in ("bounds", "field-path", "safe-load"))
+    kp = sum(c[1] for k, c in ((k, (v["proved"], v["kept"])) for k, v in bc.items())
+             if k in ("bounds", "field-path", "safe-load"))
+    if pr + kp:
+        assert bb.get(nm) == (pr, kp), (nm, bb.get(nm), (pr, kp))
+PY
+
+echo "prove-report: ok (10 proved/8 kept across 9 categories; slice/requires proof attribution; linear relational/cross-function lengths/symbolic slices/upper-only bounds; JSON schema/determinism, text summary, bounds-report parity, bad-flag refusals, no codegen change)"

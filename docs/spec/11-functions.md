@@ -123,7 +123,17 @@ allow: a write to a parameter or array root, taking an address of a parameter,
 passing it through a function value/lambda/spawn, a mutating builtin, or
 escaping it invalidates the corresponding fact, so the runtime check stays.
 A plain by-value argument to a direct call is read-only and does not invalidate
-the caller's length/content fact. In the C backend the precondition is emitted
+the caller's length/content fact. The prover MAY also treat the substituted
+conditions of a direct callee's `requires` as holding after that call returns
+normally, provided the condition's actual arguments are pure by-value places
+whose roots are not passed `inout`/`sink`; the same invalidation rules apply to
+later statements. It MAY use a callee's minimum array-length summary for a
+direct helper that returns an array literal or `arrays.fill(...)` result
+(transitively through such wrappers) at the result binding, invalidated like a
+local array literal. Linear scalar relations over int places and `len(A)` may
+be used only when every operand's 64-bit evaluation is provably free of
+wrapping under current bounds; an upper-only bound may narrow a loop range's
+upper side without inventing a lower bound. In the C backend the precondition is emitted
 as an entry `if` calling the same trap path as other checked failures
 (`TYCHO_EXIT_HERE`); it is not a C function attribute, so every call that is not
 proved at all direct call sites (including recursive, indirect and

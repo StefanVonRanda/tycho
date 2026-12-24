@@ -297,8 +297,11 @@ Proof sources name the fact that discharged a site: `monotone-loop`,
 `strided-loop`, `versioned-loop`, `guard-branch`, `guard-strided`, `safe-load`,
 `const-array`, `dominated-len`, `fixed-array`, `hoisted`, `guard-range`,
 `guard-nonzero`, `const-divisor`, `const-count`, `range-guard`,
-`slice-guard`, `slice-of-slice`, `whole-slice`, `precondition`, `clamp-helper`,
-`runtime-check`, `runtime-helper`, `call-site`, `entry-check`. A site discharged by a `requires(cond)`
+`slice-guard`, `slice-of-slice`, `whole-slice`, `precondition`, `linear-guard`,
+`clamp-helper`, `runtime-check`, `runtime-helper`, `call-site`, `entry-check`.
+`linear-guard` is a scalar linear relation recorded from a branch/loop guard
+(or `len(...)`); `precondition` is used when the linear relation came from a
+`requires(cond)` entry fact. A site discharged by a `requires(cond)`
 precondition is attributed to source `precondition` in every category
 (bounds/slice/div/mod/shift/nonzero). `requires` entry checks are reported in
 their own category with source `call-site` when every direct call site proved
@@ -328,21 +331,55 @@ determinism and runtime trap parity.
 The deterministic fact set also covers: scalar lower/upper/nonzero bounds on
 field and element places (`b.n`, nested `o.b.n`, `a[i]`) for div/mod and array
 index proofs; local array-literal minimum lengths; `n := len(A)` aliases kept
-while `n` and `A` stay unchanged (feeding monotone loops and `A[0:n]` slices);
-package integer constants (`pkg.K`) in divisors, loop bounds, steps, offsets
+while `n` and `A` stay unchanged (feeding monotone loops and `A[0:n]` slices;
+a constant clamp `if n > K: n = K` with `0 <= K` keeps the `len(A)` relation),
+including `len(A) == K`, `len(A) / S` and `len(A) * S + c` forms; package
+integer constants (`pkg.K`) in divisors, loop bounds, steps, offsets
 and index ranges; additive range terms (`c + 12 + j`) over monotone-loop
 margins; and the true condition of a `for cond:` loop inside its body,
 including monotone counter loops whose counter declaration is not immediately
-adjacent. Signed constant comparisons produce negative/positive scalar ranges
+adjacent. Loop conditions are decomposed through top-level `and` conjuncts,
+so `for i := 0; i < len(xs) and ...` still proves the loop range. Signed
+constant comparisons produce negative/positive scalar ranges
 (`x >= -5 and x < 3`), negated comparisons (`not (x < 0)`) use the flipped
 operator, and a disjunction proves when either disjunct proves. Every fact
 follows the invalidation rules above: mutation, rebind or shadow of the root or
 an index variable, passing `&place`, a mutating builtin (`push`/`pop`/`reserve`),
 a function-value call, lambda/spawn, or a length-changing array operation keeps
-the runtime check. A plain by-value argument to a direct call is read-only and
-does not invalidate length/content facts. `len(x)` is a pure length read and
-does not invalidate a length fact, and reading the exact scalar field path does
-not invalidate a scalar bound on that field.
+the runtime check; `push`/`pop`/`reserve` mention the array as a first-level
+argument now also refuses a length alias on plain arrays. A plain by-value
+argument to a direct call is read-only and does not invalidate length/content
+facts, and reading the exact scalar field path does not invalidate a scalar
+bound on that field.
+
+**Linear scalar relations** (`lin_k` / `lin_hi`) are recorded for comparisons
+between int places, `len(A)`, and small linear combinations (`<= 6` terms,
+bounded coefficients/constants). Each operand is first checked *exact*: the
+form's interval under the current bounds must not wrap in 64-bit arithmetic,
+so `a + b <= n` is not recorded without bounds keeping `a + b` in range. The
+recorded inequality is `terms <= bound`; queries can chain one stored fact with
+scalar bounds (e.g. `i + j <= n` and `j >= 0` proves `i <= n`). These facts
+discharge: nested upper-only guard combinations for `div`/`mod`/`shift`
+(`if k >= 0` in one branch and `if k < 64` nested), compound divisor and shift
+counts (`x / (n - i)`, `x << (i + n)` under a loop relation), array indexes
+whose index and length relation cross loop steps, and symbolic slice endpoints
+across guards (`c + a <= d` proves `c <= d - a`, and `d <= len(xs)` with
+`a >= 0` proves `d - a <= len(xs)`). Loop ranges are never faked from an
+upper-only bound: a variable with only an upper bound contributes an upper
+limit (and leaves the lower side unknown) and is merged with existing loop
+ranges rather than replacing them.
+
+**Cross-function lengths.** A direct helper whose body returns a fixed array
+literal (or an `arrays.fill` result, including through simple wrappers) gets a
+minimum-return-length summary (`p:<arg>` or `c:<N>`). At a call result
+declaration `x := helper(n)`, the prover records `len(x) >= n` (or the constant
+minimum) and the existing `el_bn`/`el_min` loop bounds, invalidated by the same
+root/index/escape checks as local array literals. A direct call to a function
+with `requires(cond)` also makes the substituted condition available after the
+call returns normally when the arguments are pure by-value places whose roots
+are not also passed `inout`/`sink`; the scope invalidation rules still apply to
+the remaining statements, and the callee's own entry check is kept when the
+call site cannot prove its precondition.
 
 Limits: this is a report over the emitter's existing proof sites, not an SMT
 solver; maps, negation wrap and array element-wise/lane arithmetic are not
@@ -350,8 +387,15 @@ tracked as individual scalar obligations (maps have no bounds trap, so none is
 invented), and `requires` facts only feed bounds, slice, divisor/nonzero and
 shift proofs. Slice guards are elided for arrays and `soa`; string/bytes slices
 always clamp by language semantics. Nested slice expressions and assigned
-slices whose endpoints/static length are known are proved; arbitrary symbolic
-relations (`c <= d - a` across independent guards) still fall back to kept.
+slices whose endpoints/static length are known are proved; symbolic endpoint
+inequalities are proved when the linear operands are exact under 64-bit wrap
+(bounded terms/constants and `<= 6` terms): `c <= d - a` across guards follows
+from `c + a <= d` with `a >= 0` and the length relation. Multi-variable
+products (`i * j`), nonlinear/floating relations, unbounded arithmetic that
+could wrap, more than six linear terms, and return-length summaries for
+arbitrary loops or field mutation still fall back to kept checks. The
+return-length summary is a minimum length only for direct literal/`arrays.fill`
+returning helpers, not an alias analysis.
 
 ## Invocation budgets (`budget(...)`)
 
