@@ -942,6 +942,46 @@ fi
 echo "leg17 effect lint: declarations honoured per package, refusals golden-matched: $( [ $l17 = 0 ] && echo ok || echo FAILED )"
 [ "$l17" = 0 ] || { echo "parse-check: the effect lint moved"; rc=1; }
 
+# [18] -- The compiler's own packages carry NEEDS. A program importing them
+# (Urani imports compiler/{tir,types}) must have no undeclared sites in their
+# files; the importing package is still checked, and its own refusal must not
+# name a compiler path.
+mkdir -p "$T/effimp/app" "$T/effimp/neg"
+relimp=$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$PWD/compiler" "$T/effimp/app")
+relneg=$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$PWD/compiler" "$T/effimp/neg")
+{
+    echo 'package main'
+    echo 'const NEEDS = "fs"'
+    for p in ast lex parse tir types comptime emit driver; do
+        echo "import \"$relimp/$p\""
+    done
+    echo 'fn main():'
+    echo '    print(str(len(read_file("x.txt"))))'
+} > "$T/effimp/app/main.ty"
+{
+    echo 'package main'
+    echo "import \"$relneg/types\""
+    echo 'fn main():'
+    echo '    print(str(len(read_file("x.txt"))))'
+} > "$T/effimp/neg/main.ty"
+l18=0
+o18=$("$TYCHOC1" "$T/effimp/app/main.ty" --effect-lint 2>&1); c18=$?
+if [ $c18 -ne 0 ] || [ -n "$o18" ]; then
+    echo "  EFFIMP imports-compiler-packages: exit=$c18 out=$o18"; l18=1
+fi
+o18b=$("$TYCHOC1" "$T/effimp/neg/main.ty" --effect-lint 2>&1); c18b=$?
+if [ $c18b -eq 0 ]; then
+    echo "  EFFIMP no-declaration-imports-compiler: exit=0, want an undeclared-effect error"; l18=1
+fi
+echo "$o18b" | grep -q 'effimp/neg/main.ty:.*undeclared effect' || {
+    echo "  EFFIMP no-declaration-imports-compiler: own-package error missing: $o18b"; l18=1
+}
+if echo "$o18b" | grep -q 'compiler/'; then
+    echo "  EFFIMP no-declaration-imports-compiler: compiler-path error leaked: $o18b"; l18=1
+fi
+echo "leg18 compiler NEEDS: imports lint clean and own NEEDS still enforced: $( [ $l18 = 0 ] && echo ok || echo FAILED )"
+[ "$l18" = 0 ] || { echo "parse-check: the compiler package NEEDS moved"; rc=1; }
+
 # [5] -- the whole tree, both verdicts, split by the same site table. See the
 # header of compiler/verdict_diff.py; it is the only leg that reaches
 # tests/conc, tests/diag and tests/reject/pkg.
