@@ -19,18 +19,20 @@ Exactly one function named `main`, with no parameters and `void` return, is the
 program entry point ([§27](15-program.md)).
 
 A `fn` declaration MAY carry declaration attributes immediately before `fn`, in
-any order: `inline(always)`, `inline(never)`, and `cold`. These words are
-contextual identifiers (§3.7): a variable, parameter, field or function may
-still be named `inline` or `cold`. The attributes are compiler hints and do not
-change a program's meaning. A repeated attribute, both `inline` policies,
-`cold` with `inline(always)`, an unknown `inline(...)` argument, or an
-attribute anywhere other than a `fn` (including an `extern fn`) is refused at
-the declaration. They are refused on `main`, and `inline(always)` is refused on
-a directly self-recursive function. A generic function's attribute applies to
-each monomorphized instance. In the C backend they emit `always_inline`
-(alongside `inline`), `noinline` and `cold` function attributes before the
-return type on both prototype and definition; unannotated declarations keep
-their existing emission unchanged.
+any order: `inline(always)`, `inline(never)`, `cold`, and `comptime`. These
+words are contextual identifiers (§3.7): a variable, parameter, field or
+function may still be named `inline`, `cold`, or `comptime`. The first three
+are compiler hints and do not change a program's meaning; `comptime` marks a
+function for compile-time evaluation (§15.7). A repeated attribute, both
+`inline` policies, `cold` with `inline(always)`, an unknown `inline(...)`
+argument, or an attribute anywhere other than a `fn` (including an `extern fn`)
+is refused at the declaration. They are refused on `main`, and
+`inline(always)` is refused on a directly self-recursive function. A generic
+function's attribute applies to each monomorphized instance. In the C backend
+they emit `always_inline` (alongside `inline`), `noinline` and `cold` function
+attributes before the return type on both prototype and definition; `comptime`
+does not alter the run-time signature or body, so a `comptime fn` remains
+callable at run time like any other function.
 
 ## 15.2 Parameter passing modes
 
@@ -150,3 +152,75 @@ built-in `&m[k]`. It is called in method position, usable as a place or an
 rvalue, and introduces no run-time object and no new aliasing. Its rules (the
 yielded place rooted in a parameter, each parameter used at most once) are
 specified in §18.
+
+## 15.7 Compile-time function evaluation
+
+The contextual attribute `comptime` before `fn` marks a pure function that may
+be evaluated by the compiler. A `comptime fn` is a normal run-time function as
+well; the attribute adds a compile-time evaluation hook rather than removing
+the run-time body.
+
+A compile-time expression is legal in a top-level `const` initialiser — either
+the whole scalar value, or each element of a typed fixed-array `const`
+([§12.2](08-declarations.md#122-constants)). The RHS of such a `const` MUST
+either fold to a single literal by the ordinary constant rules, or be a call
+reachable in the comptime pure subset below; any other RHS keeps the ordinary
+"a `const` must be a single scalar literal" diagnostic. The compiler evaluates
+the expression before resolution, replaces it with its literal result, and every
+later pass (`--typecheck`, `--emit-c`, code generation) sees only the literal.
+
+**Pure subset.** A `comptime fn` MUST take only plain by-value parameters and
+MUST NOT be generic or `extern`. Its body (and every `comptime fn` it calls)
+MUST be drawn from:
+
+- expressions: `int`, `float`, `bool`, `string` and `char` literals; names
+  bound by locals, parameters or top-level `const`; array literals and empty
+  arrays; array indexing; arithmetic (`+ - * / %`), bitwise (`& | ^ << >>`),
+  comparison (`== != < <= > >=`), logical (`and or not`), unary `-`/`~`, and
+  string concatenation (`+`) and equality (`==`, `!=`); calls to other
+  `comptime fn`s and the pure builtins `len` (string/array) and `str`
+  (int/bool/string);
+- statements: local declarations and assignments, `const` bindings, `if`/`elif`/
+  `else`, `while`/condition `for`, three-clause `for`, `for x in COLL` over an
+  array or string, `break`, `continue`, `return`, and `pass`.
+
+Everything else is refused at parse time with a diagnostic naming the construct:
+struct/map/tuple/enum values, field access, slices, pointers/`&`, f-strings,
+lambdas, `match`, `select`, `spawn`, channels, `parallel for`, externs a
+non-`comptime` callee, qualified calls and named arguments. No ambient I/O,
+clock, randomness, FFI, threads or mutable global state is reachable.
+
+**Limits and determinism.** Evaluation is deterministic and bounded by hard
+limits that fail closed with a compile error: 200000 expression/statement/loop
+steps, 32 nested comptime calls, 8192 allocations (array literals and string
+concatenations), and 65536 cumulative string bytes. Evaluation also fails
+closed on division/modulo by zero, the smallest-int `/ -1` overflow, a shift by
+a negative count, an out-of-bounds array index, an unknown name, a wrong
+argument count, or a function that returns no value from a typed return. There
+is no runtime reflection and no runtime fallback: the result is a literal in the
+AST, or the compile fails.
+
+## 15.8 `derive(Table)` hooks
+
+`derive(Table)` is a contextual declaration attribute, written before an `enum`
+or `struct` declaration ([§4.1](02-grammar.md#41-program-and-top-level-declarations)):
+`derive(Table) enum Command:` or `derive(Table) struct Point:`. Generic
+declarations and unknown hooks (any name other than `Table`) are refused.
+
+For a declaration `Name` with variants or fields `m0 … m(n-1)` in declaration
+order, `derive(Table)` generates two ordinary run-time functions in the same
+package:
+
+```text
+Name_table_len() -> int                  # returns n
+Name_table_name(i: int) -> string        # returns "m{i}" for 0 <= i < n, else ""
+```
+
+The generated body is exactly an `if i == 0: return "m0" elif … return ""`
+table with `Name_table_len` returning the literal count; it is emitted through
+the same parser/typechecker/emitter path as hand-written code and is
+inspectable in `--emit-c`. After removing `#line` source-location directives,
+the emitted C is byte-identical to the equivalent hand-written functions, and
+the run-time behaviour is identical. The hook introduces no runtime reflection
+and no new language value; it is a compile-time generator over declaration
+metadata.

@@ -1,0 +1,894 @@
+package comptime
+
+import "../ast"
+
+# Compile-time pure function evaluation and derive hooks.
+#
+# The evaluator is a bounded, deterministic tree-walk over a documented pure
+# subset of Tycho. It never touches the filesystem, clock, randomness, pointers,
+# FFI, threads or mutable globals: a `comptime fn` and every call it reaches
+# must have the `comptime` attribute, and the only builtins it may call are the
+# pure ones `len` and `str`. Evaluation failure is a hard compile error; no
+# fallback to run time exists. Results feed a compile-time context: top-level
+# `const` initialisers (scalar or fixed-array elements) and `derive(Table)`
+# generated functions. Generated AST is ordinary Tycho and is typechecked and
+# emitted like hand-written code.
+
+# Hard limits. Every evaluation shares one budget; no input can make the
+# compiler loop or allocate without bound.
+const MAX_STEPS = 200000
+const MAX_DEPTH = 32
+const MAX_ALLOCS = 8192
+const MAX_STR_BYTES = 65536
+
+struct Val:
+    kind: string                       # int float bool string char array void
+    i: int
+    f: float
+    b: bool
+    s: string
+    arr: [Val]
+
+struct Ev:
+    fns: [ast.Fn]
+    consts: [string: Val]
+    file: string
+    steps: int
+    allocs: int
+    str_bytes: int
+    depth: int
+    ret: bool
+    rv: Val
+    brk: bool
+    cont: bool
+    names: [string]
+    vals: [Val]
+    muts: [bool]
+
+fn _void() -> Val:
+    return Val("void", 0, 0.0, false, "", []Val)
+
+fn _vint(x: int) -> Val:
+    return Val("int", x, 0.0, false, "", []Val)
+
+fn _vfloat(x: float) -> Val:
+    return Val("float", 0, x, false, "", []Val)
+
+fn _vbool(x: bool) -> Val:
+    return Val("bool", 0, 0.0, x, "", []Val)
+
+fn _vstr(x: string) -> Val:
+    return Val("string", 0, 0.0, false, x, []Val)
+
+fn _vchar(x: int) -> Val:
+    return Val("char", x, 0.0, false, "", []Val)
+
+fn _varr(xs: [Val]) -> Val:
+    return Val("array", 0, 0.0, false, "", xs)
+
+fn _fail(ev: inout Ev, line: int, msg: string):
+    die(ev.file + ":" + str(line) + ": error: comptime: " + msg)
+
+fn _tick(ev: inout Ev, line: int):
+    ev.steps += 1
+    if ev.steps > MAX_STEPS:
+        _fail(&ev, line, "step limit exceeded (" + str(MAX_STEPS) + " steps) -- evaluation is bounded and deterministic")
+
+fn _alloc(ev: inout Ev, line: int):
+    ev.allocs += 1
+    if ev.allocs > MAX_ALLOCS:
+        _fail(&ev, line, "allocation limit exceeded (" + str(MAX_ALLOCS) + " allocations) -- evaluation is bounded")
+
+fn _str_budget(ev: inout Ev, line: int, n: int):
+    ev.str_bytes += n
+    if ev.str_bytes > MAX_STR_BYTES:
+        _fail(&ev, line, "string memory limit exceeded (" + str(MAX_STR_BYTES) + " bytes) -- evaluation is bounded")
+
+fn _new_ev(fns: [ast.Fn], file: string) -> Ev:
+    return Ev(fns, []string: Val, file, 0, 0, 0, 0, false, _void(), false, false, []string, []Val, []bool)
+
+fn _lookup(ev: inout Ev, name: string, line: int) -> Val:
+    i := len(ev.names) - 1
+    for i >= 0:
+        if ev.names[i] == name:
+            return ev.vals[i]
+        i -= 1
+    if name in ev.consts:
+        return ev.consts[name]
+    _fail(&ev, line, "unknown name '" + name + "' in comptime evaluation")
+    return _void()
+
+fn _bind(ev: inout Ev, name: string, v: Val, mutable: bool):
+    push(ev.names, name)
+    push(ev.vals, v)
+    push(ev.muts, mutable)
+
+fn _assign(ev: inout Ev, name: string, v: Val, line: int):
+    i := len(ev.names) - 1
+    for i >= 0:
+        if ev.names[i] == name:
+            if not ev.muts[i]:
+                _fail(&ev, line, "cannot assign to constant '" + name + "' in comptime code")
+            ev.vals[i] = v
+            return
+        i -= 1
+    if name in ev.consts:
+        _fail(&ev, line, "cannot assign to top-level constant '" + name + "' in comptime code")
+    _fail(&ev, line, "assignment to unknown name '" + name + "' in comptime code")
+
+fn _mark(ev: Ev) -> int:
+    return len(ev.names)
+
+fn _restore(ev: inout Ev, m: int):
+    for len(ev.names) > m:
+        pop(ev.names)
+        pop(ev.vals)
+        pop(ev.muts)
+
+# ---------------------------------------------------------------- static check
+
+fn _find_fn(fns: [ast.Fn], name: string) -> int:
+    for i := 0; i < len(fns); i += 1:
+        if fns[i].name == name and not fns[i].is_extern:
+            return i
+    return -1
+
+fn _ekind(e: ast.Expr) -> string:
+    match e:
+        ast.IntLit(l, v): return "int literal"
+        ast.FloatLit(l, v): return "float literal"
+        ast.StrLit(l, v): return "string literal"
+        ast.FStrLit(l, v, h): return "f-string"
+        ast.CharLit(l, v): return "char literal"
+        ast.BoolLit(l, v): return "bool literal"
+        ast.NullLit(l): return "null"
+        ast.Name(l, n): return "name"
+        ast.Field(l, k, f): return "field access"
+        ast.TupIdx(l, k, n): return "tuple index"
+        ast.Index(l, k): return "index"
+        ast.Slice(l, a, b, k): return "slice"
+        ast.Call(l, q, n, t, a): return "call"
+        ast.CallVal(l, k): return "indirect call"
+        ast.Named(l, n, k): return "named argument"
+        ast.Binop(l, o, k): return "binary operator"
+        ast.Unop(l, o, k): return "unary operator"
+        ast.IsVar(l, k, q, n): return "is"
+        ast.ArrLit(l, k): return "array literal"
+        ast.ArrRep(l, k): return "array repeat"
+        ast.MapLit(l, k): return "map literal"
+        ast.EmptyArr(l, t): return "empty array"
+        ast.EmptyMap(l, t): return "empty map"
+        ast.SoaLit(l, t): return "soa literal"
+        ast.Tuple(l, k): return "tuple"
+        ast.SomeE(l, k): return "Some"
+        ast.OkE(l, k): return "Ok"
+        ast.ErrE(l, k): return "Err"
+        ast.NoneE(l): return "None"
+        ast.SpawnE(l, k): return "spawn"
+        ast.OrRet(l, b, k): return "or_return/or_else"
+        ast.Spread(l, k): return "spread"
+        ast.Addr(l, k): return "address-of"
+        ast.ChanE(l, t, k): return "channel"
+        ast.Lambda(l, p, r, b): return "lambda"
+    return "expression"
+
+fn _skind(s: ast.Stmt) -> string:
+    match s:
+        ast.ExprStmt(l, k): return "expression statement"
+        ast.Decl(l, n, t, r, v): return "declaration"
+        ast.MDecl(l, d, ns, r): return "multiple declaration"
+        ast.Assign(l, n, r): return "assignment"
+        ast.PlaceSet(l, k): return "place assignment"
+        ast.ConstS(l, n, k): return "local const"
+        ast.PassS(l): return "pass"
+        ast.ReturnS(l, k): return "return"
+        ast.BreakS(l): return "break"
+        ast.ContinueS(l): return "continue"
+        ast.IfS(l, a, e): return "if"
+        ast.WhileS(l, c, b, u): return "while/for condition"
+        ast.For3(l, ip, c, b, u): return "three-clause for"
+        ast.ForIn(l, n, c, b, p, u): return "for-in"
+        ast.ForRange(l, n, c, b): return "parallel for"
+        ast.ParallelS(l, w, b): return "parallel"
+        ast.MatchS(l, c, a): return "match"
+        ast.SelectS(l, a): return "select"
+        ast.DeleteS(l, k): return "delete"
+    return "statement"
+
+fn _chk_expr(file: string, fns: [ast.Fn], e: ast.Expr):
+    ln := ast.line_of(e)
+    match e:
+        ast.IntLit(l, v): return
+        ast.FloatLit(l, v): return
+        ast.StrLit(l, v): return
+        ast.CharLit(l, v): return
+        ast.BoolLit(l, v): return
+        ast.Name(l, v): return
+        ast.EmptyArr(l, t): return
+        ast.Unop(l, o, k):
+            if o != "-" and o != "~" and o != "not":
+                die(file + ":" + str(l) + ": error: comptime: unsupported unary operator '" + o + "'")
+            _chk_expr(file, fns, k[0])
+            return
+        ast.Binop(l, o, k):
+            if not (o == "+" or o == "-" or o == "*" or o == "/" or o == "%" or
+                    o == "&" or o == "|" or o == "^" or o == "<<" or o == ">>" or
+                    o == "==" or o == "!=" or o == "<" or o == "<=" or o == ">" or o == ">=" or
+                    o == "and" or o == "or"):
+                die(file + ":" + str(l) + ": error: comptime: unsupported binary operator '" + o + "' in comptime code")
+            if len(k) != 2:
+                die(file + ":" + str(l) + ": error: comptime: malformed binary operator in comptime code")
+            _chk_expr(file, fns, k[0])
+            _chk_expr(file, fns, k[1])
+            return
+        ast.ArrLit(l, k):
+            for x in k:
+                _chk_expr(file, fns, x)
+            return
+        ast.Index(l, k):
+            if len(k) != 2:
+                die(file + ":" + str(l) + ": error: comptime: malformed index in comptime code")
+            _chk_expr(file, fns, k[0])
+            _chk_expr(file, fns, k[1])
+            return
+        ast.Call(l, q, n, ts, args):
+            if len(q) > 0:
+                die(file + ":" + str(l) + ": error: comptime: qualified call '" + q + "." + n + "' is not allowed in comptime code")
+            if len(ts) > 0:
+                die(file + ":" + str(l) + ": error: comptime: explicit type arguments are not allowed in comptime code")
+            for a in args:
+                if a is ast.Named:
+                    die(file + ":" + str(l) + ": error: comptime: named arguments are not allowed in comptime code")
+                _chk_expr(file, fns, a)
+            if n == "len" or n == "str":
+                if len(args) != 1:
+                    die(file + ":" + str(l) + ": error: comptime: '" + n + "' takes 1 argument, got " + str(len(args)))
+                return
+            fi := _find_fn(fns, n)
+            if fi < 0:
+                die(file + ":" + str(l) + ": error: comptime: call to unknown function '" + n + "' in comptime code")
+            if not fns[fi].comptime:
+                die(file + ":" + str(l) + ": error: comptime: call to '" + n + "', which is not a `comptime fn` -- comptime code is pure and may call only comptime functions and the pure builtins len/str")
+            return
+        _:
+            die(file + ":" + str(ln) + ": error: comptime: " + _ekind(e) + " is not supported in comptime code (pure subset: scalar/array literals, local bindings, if/for/while, arithmetic/comparison/logical/string operators, calls to comptime fns and len/str)")
+            return
+
+fn _chk_stmts(file: string, fns: [ast.Fn], ss: [ast.Stmt]):
+    for s in ss:
+        _chk_stmt(file, fns, s)
+
+fn _chk_stmt(file: string, fns: [ast.Fn], s: ast.Stmt):
+    ln := ast.sline_of(s)
+    match s:
+        ast.ExprStmt(l, k):
+            for e in k:
+                _chk_expr(file, fns, e)
+        ast.Decl(l, n, t, r, v):
+            if len(v) > 0:
+                die(file + ":" + str(l) + ": error: comptime: value if/match bindings are not supported in comptime code")
+            if len(r) > 1:
+                die(file + ":" + str(l) + ": error: comptime: multi-value declaration is not supported in comptime code")
+            for e in r:
+                _chk_expr(file, fns, e)
+        ast.MDecl(l, d, ns, r):
+            if len(ns) != 1:
+                die(file + ":" + str(l) + ": error: comptime: multi-name assignment is not supported in comptime code")
+            for e in r:
+                _chk_expr(file, fns, e)
+        ast.Assign(l, n, r):
+            for e in r:
+                _chk_expr(file, fns, e)
+        ast.ConstS(l, n, k):
+            for e in k:
+                _chk_expr(file, fns, e)
+        ast.PassS(l): return
+        ast.ReturnS(l, k):
+            for e in k:
+                _chk_expr(file, fns, e)
+        ast.BreakS(l): return
+        ast.ContinueS(l): return
+        ast.IfS(l, arms, e):
+            for a in arms:
+                for c in a.cond:
+                    _chk_expr(file, fns, c)
+                _chk_stmts(file, fns, a.body)
+            _chk_stmts(file, fns, e)
+        ast.WhileS(l, c, b, u):
+            for e in c:
+                _chk_expr(file, fns, e)
+            _chk_stmts(file, fns, b)
+        ast.For3(l, ip, c, b, u):
+            for x in ip:
+                _chk_stmt(file, fns, x)
+            for e in c:
+                _chk_expr(file, fns, e)
+            _chk_stmts(file, fns, b)
+        ast.ForIn(l, n, c, b, par, u):
+            if par:
+                die(file + ":" + str(l) + ": error: comptime: parallel for is not allowed in comptime code (no threads)")
+            for e in c:
+                _chk_expr(file, fns, e)
+            _chk_stmts(file, fns, b)
+        _:
+            die(file + ":" + str(ln) + ": error: comptime: " + _skind(s) + " is not supported in comptime code")
+            return
+
+fn _chk_fn(fd: ast.Fn, fns: [ast.Fn], file: string):
+    if fd.is_extern:
+        die(file + ":" + str(fd.line) + ": error: comptime: an extern function cannot be evaluated at compile time")
+    if len(fd.typarams) > 0 or len(fd.wheres) > 0:
+        die(file + ":" + str(fd.line) + ": error: comptime: generic functions are not supported in comptime code")
+    for p in fd.params:
+        if p.is_inout or p.is_sink or p.is_variadic or p.is_out:
+            die(file + ":" + str(p.line) + ": error: comptime: parameter '" + p.name + "' of comptime fn '" + fd.name + "' must be a plain by-value parameter")
+    _chk_stmts(file, fns, fd.body)
+
+# ------------------------------------------------------------ value operations
+
+fn _need_int(ev: inout Ev, line: int, v: Val, what: string) -> int:
+    if v.kind != "int":
+        _fail(&ev, line, what + " expects int, got " + v.kind)
+    return v.i
+
+fn _need_bool(ev: inout Ev, line: int, v: Val, what: string) -> bool:
+    if v.kind != "bool":
+        _fail(&ev, line, what + " expects bool, got " + v.kind)
+    return v.b
+
+fn _cmp_int(x: int, o: string, y: int, line: int, ev: inout Ev) -> Val:
+    if o == "==":
+        return _vbool(x == y)
+    if o == "!=":
+        return _vbool(x != y)
+    if o == "<":
+        return _vbool(x < y)
+    if o == "<=":
+        return _vbool(x <= y)
+    if o == ">":
+        return _vbool(x > y)
+    if o == ">=":
+        return _vbool(x >= y)
+    _fail(&ev, line, "unsupported int comparison '" + o + "'")
+    return _vbool(false)
+
+fn _cmp_float(x: float, o: string, y: float, line: int, ev: inout Ev) -> Val:
+    if o == "==":
+        return _vbool(x == y)
+    if o == "!=":
+        return _vbool(x != y)
+    if o == "<":
+        return _vbool(x < y)
+    if o == "<=":
+        return _vbool(x <= y)
+    if o == ">":
+        return _vbool(x > y)
+    if o == ">=":
+        return _vbool(x >= y)
+    _fail(&ev, line, "unsupported float comparison '" + o + "'")
+    return _vbool(false)
+
+fn _bin(ev: inout Ev, line: int, o: string, a: Val, b: Val) -> Val:
+    if o == "==" or o == "!=":
+        if a.kind != b.kind:
+            _fail(&ev, line, "type mismatch: '" + o + "' on " + a.kind + " and " + b.kind)
+        if a.kind == "int":
+            if o == "==":
+                return _vbool(a.i == b.i)
+            return _vbool(a.i != b.i)
+        if a.kind == "float":
+            if o == "==":
+                return _vbool(a.f == b.f)
+            return _vbool(a.f != b.f)
+        if a.kind == "bool":
+            if o == "==":
+                return _vbool(a.b == b.b)
+            return _vbool(a.b != b.b)
+        if a.kind == "char":
+            if o == "==":
+                return _vbool(a.i == b.i)
+            return _vbool(a.i != b.i)
+        if a.kind == "string":
+            if o == "==":
+                return _vbool(a.s == b.s)
+            return _vbool(a.s != b.s)
+        _fail(&ev, line, "type mismatch: '" + o + "' on " + a.kind)
+        return _vbool(false)
+    if a.kind == "int" and b.kind == "int":
+        x := a.i
+        y := b.i
+        if o == "+":
+            return _vint(x + y)
+        if o == "-":
+            return _vint(x - y)
+        if o == "*":
+            return _vint(x * y)
+        if o == "/" or o == "%":
+            if y == 0:
+                _fail(&ev, line, "division by zero in comptime expression")
+            lo := -9223372036854775807 - 1
+            if x == lo and y == -1:
+                if o == "/":
+                    _fail(&ev, line, "integer overflow: the smallest int divided by -1 has no int value")
+                return _vint(0)
+            if o == "/":
+                return _vint(x / y)
+            return _vint(x % y)
+        if o == "&":
+            return _vint(x & y)
+        if o == "|":
+            return _vint(x | y)
+        if o == "^":
+            return _vint(x ^ y)
+        if o == "<<" or o == ">>":
+            if y < 0:
+                _fail(&ev, line, "shift by a negative count in comptime expression")
+            if y >= 64:
+                return _vint(0)
+            if o == "<<":
+                return _vint(x << y)
+            return _vint(x >> y)
+        if o == "<" or o == "<=" or o == ">" or o == ">=":
+            return _cmp_int(x, o, y, line, &ev)
+        _fail(&ev, line, "unsupported int operator '" + o + "' in comptime expression")
+        return _void()
+    if a.kind == "float" and b.kind == "float":
+        if o == "+":
+            return _vfloat(a.f + b.f)
+        if o == "-":
+            return _vfloat(a.f - b.f)
+        if o == "*":
+            return _vfloat(a.f * b.f)
+        if o == "/":
+            if b.f == 0.0:
+                _fail(&ev, line, "division by zero in comptime expression")
+            return _vfloat(a.f / b.f)
+        if o == "<" or o == "<=" or o == ">" or o == ">=":
+            return _cmp_float(a.f, o, b.f, line, &ev)
+        _fail(&ev, line, "unsupported float operator '" + o + "' in comptime expression")
+        return _void()
+    if a.kind == "string" and b.kind == "string":
+        if o == "+":
+            r := a.s + b.s
+            _alloc(&ev, line)
+            _str_budget(&ev, line, len(r))
+            return _vstr(r)
+        _fail(&ev, line, "unsupported string operator '" + o + "' in comptime expression (supported: +, ==, !=)")
+        return _void()
+    _fail(&ev, line, "type mismatch: '" + o + "' on " + a.kind + " and " + b.kind)
+    return _void()
+
+fn _eval_call(ev: inout Ev, line: int, q: string, n: string, args: [ast.Expr]) -> Val:
+    if len(q) > 0:
+        _fail(&ev, line, "qualified call '" + q + "." + n + "' is not allowed in comptime code")
+    if n == "len":
+        if len(args) != 1:
+            _fail(&ev, line, "'len' takes 1 argument, got " + str(len(args)))
+        v := _eval_expr(&ev, args[0])
+        if v.kind == "string":
+            return _vint(len(v.s))
+        if v.kind == "array":
+            return _vint(len(v.arr))
+        _fail(&ev, line, "len expects string or array, got " + v.kind)
+        return _vint(0)
+    if n == "str":
+        if len(args) != 1:
+            _fail(&ev, line, "'str' takes 1 argument, got " + str(len(args)))
+        v := _eval_expr(&ev, args[0])
+        if v.kind == "int":
+            s := str(v.i)
+            _str_budget(&ev, line, len(s))
+            return _vstr(s)
+        if v.kind == "bool":
+            if v.b:
+                _str_budget(&ev, line, 4)
+                return _vstr("true")
+            _str_budget(&ev, line, 5)
+            return _vstr("false")
+        if v.kind == "string":
+            _str_budget(&ev, line, len(v.s))
+            return _vstr(v.s)
+        _fail(&ev, line, "str is not supported for comptime value of kind " + v.kind)
+        return _vstr("")
+    fi := _find_fn(ev.fns, n)
+    if fi < 0:
+        _fail(&ev, line, "call to unknown function '" + n + "' in comptime evaluation")
+    if not ev.fns[fi].comptime:
+        _fail(&ev, line, "call to '" + n + "', which is not a `comptime fn` -- comptime code is pure")
+    fd := ev.fns[fi]
+    if len(fd.params) != len(args):
+        _fail(&ev, line, "'" + n + "' takes " + str(len(fd.params)) + " argument(s), got " + str(len(args)))
+    av := []Val
+    for a in args:
+        if a is ast.Named:
+            _fail(&ev, line, "named arguments are not allowed in comptime code")
+        push(av, _eval_expr(&ev, a))
+    ev.depth += 1
+    if ev.depth > MAX_DEPTH:
+        ev.depth -= 1
+        _fail(&ev, line, "recursion depth limit exceeded (" + str(MAX_DEPTH) + " calls) in comptime evaluation")
+    m := _mark(ev)
+    for i := 0; i < len(fd.params); i += 1:
+        _bind(&ev, fd.params[i].name, av[i], true)
+    # A call is a fresh control context: the caller's return/break/continue
+    # flags must survive a nested call.
+    old_ret := ev.ret
+    old_rv := ev.rv
+    old_brk := ev.brk
+    old_cont := ev.cont
+    ev.ret = false
+    ev.rv = _void()
+    ev.brk = false
+    ev.cont = false
+    bm := _mark(ev)
+    _exec_stmts(&ev, fd.body)
+    _restore(&ev, bm)
+    got_ret := ev.ret
+    rv := ev.rv
+    ev.ret = old_ret
+    ev.rv = old_rv
+    ev.brk = old_brk
+    ev.cont = old_cont
+    ev.depth -= 1
+    _restore(&ev, m)
+    if not got_ret:
+        if len(fd.ret) > 0:
+            _fail(&ev, line, "comptime function '" + n + "' fell off the end without returning a value")
+        return _void()
+    return rv
+
+fn _eval_expr(ev: inout Ev, e: ast.Expr) -> Val:
+    ln := ast.line_of(e)
+    _tick(&ev, ln)
+    match e:
+        ast.IntLit(l, v): return _vint(v)
+        ast.FloatLit(l, v): return _vfloat(v)
+        ast.StrLit(l, v):
+            _str_budget(&ev, l, len(v))
+            return _vstr(v)
+        ast.CharLit(l, v): return _vchar(v)
+        ast.BoolLit(l, v): return _vbool(v)
+        ast.Name(l, n): return _lookup(&ev, n, l)
+        ast.EmptyArr(l, t): return _varr([]Val)
+        ast.Unop(l, o, k):
+            a := _eval_expr(&ev, k[0])
+            if o == "-":
+                if a.kind == "int":
+                    return _vint(-a.i)
+                if a.kind == "float":
+                    return _vfloat(-a.f)
+                _fail(&ev, l, "unary '-' expects int or float, got " + a.kind)
+                return _void()
+            if o == "~":
+                return _vint(~_need_int(&ev, l, a, "unary '~'"))
+            if o == "not":
+                return _vbool(not _need_bool(&ev, l, a, "'not'"))
+            _fail(&ev, l, "unsupported unary operator '" + o + "' in comptime expression")
+            return _void()
+        ast.Binop(l, o, k):
+            if o == "and":
+                a := _eval_expr(&ev, k[0])
+                if not _need_bool(&ev, l, a, "'and'"):
+                    return _vbool(false)
+                b := _eval_expr(&ev, k[1])
+                return _vbool(_need_bool(&ev, l, b, "'and'"))
+            if o == "or":
+                a := _eval_expr(&ev, k[0])
+                if _need_bool(&ev, l, a, "'or'"):
+                    return _vbool(true)
+                b := _eval_expr(&ev, k[1])
+                return _vbool(_need_bool(&ev, l, b, "'or'"))
+            a := _eval_expr(&ev, k[0])
+            b := _eval_expr(&ev, k[1])
+            return _bin(&ev, l, o, a, b)
+        ast.Call(l, q, n, ts, args):
+            if len(ts) > 0:
+                _fail(&ev, l, "explicit type arguments are not allowed in comptime code")
+            return _eval_call(&ev, l, q, n, args)
+        ast.ArrLit(l, k):
+            xs := []Val
+            for x in k:
+                push(xs, _eval_expr(&ev, x))
+            _alloc(&ev, l)
+            return _varr(xs)
+        ast.Index(l, k):
+            base := _eval_expr(&ev, k[0])
+            iv := _eval_expr(&ev, k[1])
+            if base.kind != "array":
+                _fail(&ev, l, "index expects an array, got " + base.kind)
+            ix := _need_int(&ev, l, iv, "array index")
+            if ix < 0 or ix >= len(base.arr):
+                _fail(&ev, l, "array index " + str(ix) + " out of bounds (len " + str(len(base.arr)) + ") in comptime expression")
+            return base.arr[ix]
+        _:
+            _fail(&ev, ln, _ekind(e) + " is not supported in comptime code (pure subset: scalar/array literals, local bindings, if/for/while, arithmetic/comparison/logical/string operators, calls to comptime fns and len/str)")
+            return _void()
+
+fn _block(ev: inout Ev, ss: [ast.Stmt]):
+    m := _mark(ev)
+    _exec_stmts(&ev, ss)
+    _restore(&ev, m)
+
+fn _exec_stmts(ev: inout Ev, ss: [ast.Stmt]):
+    for s in ss:
+        if ev.ret or ev.brk or ev.cont:
+            return
+        _exec_stmt(&ev, s)
+
+fn _cond(ev: inout Ev, cs: [ast.Expr], line: int) -> bool:
+    if len(cs) == 0:
+        return true
+    v := _eval_expr(&ev, cs[0])
+    return _need_bool(&ev, line, v, "condition")
+
+fn _exec_stmt(ev: inout Ev, s: ast.Stmt):
+    ln := ast.sline_of(s)
+    _tick(&ev, ln)
+    match s:
+        ast.ExprStmt(l, k):
+            for e in k:
+                _eval_expr(&ev, e)
+        ast.Decl(l, n, t, r, v):
+            val := _void()
+            if len(r) > 0:
+                val = _eval_expr(&ev, r[0])
+            _bind(&ev, n, val, true)
+        ast.MDecl(l, d, ns, r):
+            if len(ns) != 1 or len(r) != 1:
+                _fail(&ev, l, "multi-name assignment is not supported in comptime code")
+            val := _eval_expr(&ev, r[0])
+            if d:
+                _bind(&ev, ns[0], val, true)
+            else:
+                _assign(&ev, ns[0], val, l)
+        ast.Assign(l, n, r):
+            if len(r) != 1:
+                _fail(&ev, l, "multi-value assignment is not supported in comptime code")
+            val := _eval_expr(&ev, r[0])
+            _assign(&ev, n, val, l)
+        ast.ConstS(l, n, k):
+            val := _void()
+            if len(k) > 0:
+                val = _eval_expr(&ev, k[0])
+            _bind(&ev, n, val, false)
+        ast.PassS(l): return
+        ast.ReturnS(l, k):
+            if len(k) > 0:
+                ev.rv = _eval_expr(&ev, k[0])
+            else:
+                ev.rv = _void()
+            ev.ret = true
+        ast.BreakS(l):
+            ev.brk = true
+        ast.ContinueS(l):
+            ev.cont = true
+        ast.IfS(l, arms, e):
+            took := false
+            for a in arms:
+                if not took and _cond(&ev, a.cond, a.line):
+                    took = true
+                    _block(&ev, a.body)
+            if not took and not ev.ret and not ev.brk and not ev.cont:
+                _block(&ev, e)
+        ast.WhileS(l, c, b, u):
+            for true:
+                _tick(&ev, l)
+                if not _cond(&ev, c, l):
+                    break
+                _block(&ev, b)
+                if ev.ret:
+                    return
+                if ev.brk:
+                    ev.brk = false
+                    break
+                if ev.cont:
+                    ev.cont = false
+        ast.For3(l, ip, c, b, u):
+            m := _mark(ev)
+            if len(ip) == 0:
+                _fail(&ev, l, "malformed three-clause for in comptime code")
+            init := ip[0]
+            post := ip[0]
+            if len(ip) >= 2:
+                post = ip[1]
+            _exec_stmt(&ev, init)
+            if not ev.ret and not ev.brk and not ev.cont:
+                for true:
+                    _tick(&ev, l)
+                    if not _cond(&ev, c, l):
+                        break
+                    _block(&ev, b)
+                    if ev.ret:
+                        break
+                    if ev.brk:
+                        ev.brk = false
+                        break
+                    if ev.cont:
+                        ev.cont = false
+                    _exec_stmt(&ev, post)
+                    if ev.ret or ev.brk:
+                        break
+            _restore(&ev, m)
+        ast.ForIn(l, n, c, b, par, u):
+            if par:
+                _fail(&ev, l, "parallel for is not allowed in comptime code (no threads)")
+            if len(c) == 0:
+                _fail(&ev, l, "malformed for-in in comptime code")
+            coll := _eval_expr(&ev, c[0])
+            if coll.kind == "array":
+                for x in coll.arr:
+                    _tick(&ev, l)
+                    m := _mark(ev)
+                    _bind(&ev, n, x, true)
+                    _exec_stmts(&ev, b)
+                    _restore(&ev, m)
+                    if ev.ret:
+                        return
+                    if ev.brk:
+                        ev.brk = false
+                        break
+                    if ev.cont:
+                        ev.cont = false
+            elif coll.kind == "string":
+                for i := 0; i < len(coll.s); i += 1:
+                    _tick(&ev, l)
+                    m := _mark(ev)
+                    _bind(&ev, n, _vchar(coll.s[i]), true)
+                    _exec_stmts(&ev, b)
+                    _restore(&ev, m)
+                    if ev.ret:
+                        return
+                    if ev.brk:
+                        ev.brk = false
+                        break
+                    if ev.cont:
+                        ev.cont = false
+            else:
+                _fail(&ev, l, "for-in expects an array or string in comptime code, got " + coll.kind)
+        _:
+            _fail(&ev, ln, _skind(s) + " is not supported in comptime code")
+
+# ------------------------------------------------------------- literal bridge
+
+fn _is_lit_expr(e: ast.Expr) -> bool:
+    if e is ast.IntLit:
+        return true
+    if e is ast.FloatLit:
+        return true
+    if e is ast.BoolLit:
+        return true
+    if e is ast.StrLit:
+        return true
+    if e is ast.CharLit:
+        return true
+    return false
+
+fn _val_of_lit(e: ast.Expr) -> Val:
+    match e:
+        ast.IntLit(l, v): return _vint(v)
+        ast.FloatLit(l, v): return _vfloat(v)
+        ast.StrLit(l, v): return _vstr(v)
+        ast.CharLit(l, v): return _vchar(v)
+        ast.BoolLit(l, v): return _vbool(v)
+        _: return _void()
+    return _void()
+
+fn _to_lit(ev: inout Ev, line: int, v: Val, what: string) -> ast.Expr:
+    if v.kind == "int":
+        return ast.IntLit(line, v.i)
+    if v.kind == "float":
+        return ast.FloatLit(line, v.f)
+    if v.kind == "string":
+        return ast.StrLit(line, v.s)
+    if v.kind == "bool":
+        return ast.BoolLit(line, v.b)
+    if v.kind == "char":
+        return ast.CharLit(line, v.i)
+    _fail(&ev, line, "comptime expression produced " + v.kind + ", but " + what + " needs a scalar int/float/string/bool/char")
+    return ast.NullLit(line)
+
+fn _has_call_expr(e: ast.Expr) -> bool:
+    if e is ast.Call:
+        return true
+    if e is ast.CallVal:
+        return true
+    for k in ast.kids(e):
+        if _has_call_expr(k):
+            return true
+    return false
+
+fn _touches_comptime(e: ast.Expr, fns: [ast.Fn]) -> bool:
+    match e:
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0:
+                if n == "len" or n == "str":
+                    return true
+                fi := _find_fn(fns, n)
+                if fi >= 0 and fns[fi].comptime:
+                    return true
+        _: pass
+    for k in ast.kids(e):
+        if _touches_comptime(k, fns):
+            return true
+    return false
+
+# Public entry: validate every `comptime` function, then materialise compile-time
+# `const` initialisers. A raw expression is only present when the parser
+# deferred a call-containing initialiser; a non-comptime call keeps the legacy
+# `const` diagnostic from the parser.
+fn expand(u: inout ast.Unit, file: string):
+    fns := u.fns
+    for fd in fns:
+        if fd.comptime:
+            _chk_fn(fd, fns, file)
+    ev := _new_ev(fns, file)
+    for k := 0; k < len(u.consts); k += 1:
+        c := u.consts[k]
+        if len(c.ty) == 1:
+            val := c.value
+            match val:
+                ast.ArrLit(al, elems):
+                    out := []ast.Expr
+                    for el in elems:
+                        if _is_lit_expr(el):
+                            push(out, el)
+                            continue
+                        if not _has_call_expr(el):
+                            die(file + ":" + str(c.line) + ": error: a fixed-array `const` element must fold to a scalar literal")
+                        if not _touches_comptime(el, fns):
+                            die(file + ":" + str(c.line) + ": error: a fixed-array `const` element must fold to a scalar literal")
+                        v := _eval_expr(&ev, el)
+                        push(out, _to_lit(&ev, c.line, v, "a fixed-array `const` element"))
+                    val = ast.ArrLit(al, out)
+                    u.consts[k] = ast.ConstD(c.name, val, c.line, c.ty)
+                _:
+                    die(file + ":" + str(c.line) + ": error: a fixed-array `const` must be initialized with an array literal")
+            # Bind the array const so comptime functions can read it.
+            av := []Val
+            match val:
+                ast.ArrLit(al2, es2):
+                    for el in es2:
+                        push(av, _val_of_lit(el))
+                _: pass
+            ev.consts[c.name] = _varr(av)
+        else:
+            v := c.value
+            if not _is_lit_expr(v):
+                if not _has_call_expr(v):
+                    die(file + ":" + str(c.line) + ": error: a `const` must be a single scalar literal -- an int, float, string, bool or char. Arrays, maps and struct literals are not allowed, and neither is an expression")
+                if not _touches_comptime(v, fns):
+                    die(file + ":" + str(c.line) + ": error: a `const` must be a single scalar literal -- an int, float, string, bool or char. Arrays, maps and struct literals are not allowed, and neither is an expression")
+                rv := _eval_expr(&ev, v)
+                v = _to_lit(&ev, c.line, rv, "a `const`")
+                u.consts[k] = ast.ConstD(c.name, v, c.line, c.ty)
+                ev.consts[c.name] = rv
+            else:
+                ev.consts[c.name] = _val_of_lit(v)
+
+# --------------------------------------------------------------- derive hooks
+
+# `derive(Table)` on an enum or struct generates two ordinary Tycho functions
+# whose bodies are exactly the hand-written if/return table:
+#   <Name>_table_len() -> int
+#   <Name>_table_name(i: int) -> string
+# The table is the declaration's variant/field names in declaration order.
+fn table_fns(name: string, members: [string], line: int) -> [ast.Fn]:
+    out := []ast.Fn
+    lenbody := []ast.Stmt
+    push(lenbody, ast.ReturnS(line, [ast.IntLit(line, len(members))]))
+    push(out, ast.Fn(name + "_table_len", []ast.Param, [ast.TPrim("int")],
+        []string, []string, lenbody, false, "", "", "", line, 0, false, false))
+    ip := ast.Param("i", [ast.TPrim("int")], false, false, false, false, line)
+    nam := []ast.IfArm
+    for k := 0; k < len(members); k += 1:
+        cond := ast.Binop(line, "==", [ast.Name(line, "i"), ast.IntLit(line, k)])
+        body := []ast.Stmt
+        push(body, ast.ReturnS(line, [ast.StrLit(line, members[k])]))
+        push(nam, ast.IfArm([cond], body, line))
+    body2 := []ast.Stmt
+    if len(nam) > 0:
+        push(body2, ast.IfS(line, nam, []ast.Stmt))
+    push(body2, ast.ReturnS(line, [ast.StrLit(line, "")]))
+    push(out, ast.Fn(name + "_table_name", [ip], [ast.TPrim("string")],
+        []string, []string, body2, false, "", "", "", line, 0, false, false))
+    return out

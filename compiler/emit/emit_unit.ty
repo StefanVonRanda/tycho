@@ -44,7 +44,7 @@ fn _collect1(cs: inout C, u: ast.Unit):
     for f in u.fns:
         if len(f.typarams) > 0:
             push(cs.gf, ast.Fn(p + f.name, f.params, f.ret, f.typarams, f.wheres,
-                f.body, f.is_extern, f.lib, f.dnote, f.err, f.line, f.inl, f.cold))
+                f.body, f.is_extern, f.lib, f.dnote, f.err, f.line, f.inl, f.cold, f.comptime))
             push(cs.gff, cs.cf)
 
 # A newtype over a LATER newtype is legal -- and, across packages, over one

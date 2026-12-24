@@ -77,6 +77,7 @@ struct R:
     late: [string]
     srclines: [string: [string]]       # split once per file, not once per warning
     project: string = ""               # the entry's project root (load.ty@project_root): dead-code reports stay inside it
+    comptimes: [string: bool]          # `comptime` fns are used at compile time before this pass
 
 # src/tychoc.c@register_builtins plus the shape-directed builtins resolve_expr
 # handles by name (len/push/keys/get/pop/reserve/hash/zero/to_*). Written out
@@ -335,6 +336,8 @@ fn report_dead(rs: inout R):
         sy := rs.syms[i]
         if sy.kind != "fn":
             continue
+        if sy.name in rs.comptimes:
+            continue
         short := _short(sy.name)
         if short == "main":
             continue
@@ -447,7 +450,7 @@ fn _addl(rs: inout R, name: string, kind: string, file: string, pkg: string, dn:
 
 fn build_table(p: Program) -> R:
     rs := R([]Sym, []string: int, []Binding, 0, []string: int, []ast.ImportD, []string,
-            []ast.ImportD, []string: bool, "", 0, []string: bool, []string, "", p.root, false, false, false, -1, []string: bool, []string, []string, []string, []string: [string])
+            []ast.ImportD, []string: bool, "", 0, []string: bool, []string, "", p.root, false, false, false, -1, []string: bool, []string, []string, []string, []string: [string], "", []string: bool)
     for f in p.files:
         rs.srclines[f.path] = split(f.src, "\n")
     rs.bsigs = _builtin_sigs()
@@ -542,6 +545,8 @@ fn build_table(p: Program) -> R:
                 _add(&rs, f.prefix + fd.name, "generic", f.path, f.pkg)
             else:
                 _addl(&rs, f.prefix + fd.name, "fn", f.path, f.pkg, fd.dnote, fd.line)
+                if fd.comptime:
+                    rs.comptimes[f.prefix + fd.name] = true
     return rs
 
 # --- scopes -----------------------------------------------------------------

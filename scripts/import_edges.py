@@ -14,7 +14,7 @@ import os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GOLDEN = os.path.join(ROOT, "compiler", "imports.expected")
-INTERNAL = {"main", "lex", "parse", "ast", "tir", "types", "emit", "driver"}
+INTERNAL = {"main", "lex", "parse", "ast", "comptime", "tir", "types", "emit", "driver"}
 IMPORT_RE = re.compile(r'^\s*import\s+"([^"]+)"')
 PACKAGE_RE = re.compile(r"^package\s+(\w+)")
 

@@ -64,18 +64,19 @@ RawElem ::= (any byte except "`" and raw control bytes below 0x20 other than tab
 ```ebnf
 Program   ::= TopDecl*
 TopDecl   ::= PackageDecl | ImportDecl | ExternFn | ConstDecl
-            | Subscript | Struct | Enum | Handle | TypeDecl | Fn
+            | Subscript | DeriveDecl | Struct | Enum | Handle | TypeDecl | Fn
 PackageDecl ::= "package" IDENT NEWLINE
 ImportDecl  ::= "import" IDENT? STR NEWLINE
 ConstDecl   ::= "const" IDENT "=" ConstExpr NEWLINE
 Fn         ::= FnAttr* "fn" IDENT "(" ParamList? ")" ( "->" Type )? WhereClause? ":" NEWLINE Block
-FnAttr     ::= "inline" "(" ( "always" | "never" ) ")" | "cold"
+FnAttr     ::= "inline" "(" ( "always" | "never" ) ")" | "cold" | "comptime"
 ParamList  ::= Param ( "," Param )*
 Param      ::= IDENT ":" ( "inout" | "sink" )? "..."? Type
 WhereClause ::= "where" Constraint ( "," Constraint )*
 Constraint  ::= Predicate "(" IDENT ")"
               | IDENT ":" Type ( "|" Type )*
 Predicate   ::= "numeric" | "comparable" | "has_str" | "hashable" | "defaultable"
+DeriveDecl ::= "derive" "(" IDENT ")" ( Struct | Enum )
 Struct     ::= ( "packed" | "align" "(" INT ")" )? "struct" IDENT TypeParams? ":" NEWLINE INDENT FieldDecl+ DEDENT
 FieldDecl  ::= IDENT ":" Type ( "=" Expr )? NEWLINE        /* a default: a closed value, §5.3.4 */
 Enum       ::= "enum" IDENT TypeParams? ":" NEWLINE INDENT VariantDecl+ DEDENT

@@ -3,6 +3,7 @@ package parse
 import "../ast"
 import "core:io"
 import "../lex"
+import "../comptime"
 
 # Tokens -> ast. The cursor is carried as an int and handed back with every
 # node rather than living in a mutable parser struct, because a Tycho struct is
@@ -2394,7 +2395,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
                 "expected a type (int, float, bool, string, [int], or a struct)", false))
             ps0.failed = true
             out = ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, false, "", dn,
-                ad, _at(toks, i0).line, 0, false)
+                ad, _at(toks, i0).line, 0, false, false)
             return i
         r, m := ty(toks, i + 1)
         push(ret, r)
@@ -2417,7 +2418,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
                 "`where` constraints require a generic function (one with a `$T` parameter)", false))
             ps0.failed = true
             out = ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, false, "", dn,
-                ad, _at(toks, i0).line, 0, false)
+                ad, _at(toks, i0).line, 0, false, false)
             return i
         w, m := _wheres(toks, i, tps)
         wh = w
@@ -2427,7 +2428,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
             "expected ':' after the function signature", false))
         ps0.failed = true
         out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn,
-            ad, _at(toks, i0).line, 0, false)
+            ad, _at(toks, i0).line, 0, false, false)
         return i
     i = _op(toks, i, lex.OP_COLON)
     if not _kis(toks, i, lex.K_NEWLINE):
@@ -2435,10 +2436,10 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
             "expected a newline after ':'", false))
         ps0.failed = true
         out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn,
-            ad, _at(toks, i0).line, 0, false)
+            ad, _at(toks, i0).line, 0, false, false)
         return i
     i = _expect(toks, i, lex.K_NEWLINE, "")
-    out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn, ad, _ln(toks, i0), 0, false)
+    out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn, ad, _ln(toks, i0), 0, false, false)
     _expr_nesting_guard(toks, i)
     return block_into(toks, i, &out.body)
 
@@ -2460,7 +2461,7 @@ fn externfn(toks: [lex.Tok], i0: int) -> (ast.Fn, int):
         push(ret, r)
         i = m
     i = _expect(toks, i, lex.K_NEWLINE, "")
-    return (ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, true, lib, "", ad, _ln(toks, i0), 0, false), i)
+    return (ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, true, lib, "", ad, _ln(toks, i0), 0, false, false), i)
 
 # A `packed` field written as a PRIMITIVE: decidable without the symbol table.
 # Anything else -- a named type, an array, a map -- is left to tcheck.
@@ -2766,6 +2767,16 @@ fn _int_of(e: ast.Expr) -> ([int], bool):
         _: return ([]int, false)
     return ([]int, false)
 
+fn _has_call_expr(e: ast.Expr) -> bool:
+    if e is ast.Call:
+        return true
+    if e is ast.CallVal:
+        return true
+    for k in _kids(e):
+        if _has_call_expr(k):
+            return true
+    return false
+
 # src/tychoc.c@const_fold, the top-level `refs` form: a `const` is folded to one
 # literal AT PARSE TIME, so `const MB = 1024 * 1024` is a literal and anything
 # that does not collapse -- an array, a forward reference, a call -- is refused
@@ -2864,14 +2875,15 @@ fn _resync(toks: [lex.Tok], i0: int) -> int:
     return i
 
 fn _empty_fn() -> ast.Fn:
-    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0, 0, false)
+    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0, 0, false, false)
 
 # Function declaration attributes, written before `fn`: inline(always),
-# inline(never), and cold. All three are contextual identifiers. Returns
-# (inline policy, cold, next token).
-fn _fn_attrs(toks: [lex.Tok], i0: int) -> (int, bool, int):
+# inline(never), cold, and comptime. All four are contextual identifiers.
+# Returns (inline policy, cold, comptime, next token).
+fn _fn_attrs(toks: [lex.Tok], i0: int) -> (int, bool, bool, int):
     inl := 0
     cold := false
+    ct := false
     inlt := _at(toks, i0)
     coldt := _at(toks, i0)
     i := i0
@@ -2903,13 +2915,20 @@ fn _fn_attrs(toks: [lex.Tok], i0: int) -> (int, bool, int):
             coldt = t
             i += 1
             continue
+        if _isid(toks, i, "comptime"):
+            t := _at(toks, i)
+            if ct:
+                _die(toks, t, "`comptime` may be written only once")
+            ct = true
+            i += 1
+            continue
         break
     if cold and inl == 1:
         t2 := coldt
         if inlt.line < coldt.line:
             t2 = inlt
         _die(toks, t2, "a function cannot be both 'cold' and 'inline(always)'")
-    return (inl, cold, i)
+    return (inl, cold, ct, i)
 
 # The Unit is written into the CALLER's own. Returning it copied every
 # declaration -- every function body -- out of this scope, and _merge then
@@ -2964,7 +2983,7 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
                         reserve(folded, len(elems))
                         for el in elems:
                             fv := _const_fold(toks, el, out.consts, ct)
-                            if not _is_lit(fv):
+                            if not _is_lit(fv) and not _has_call_expr(fv):
                                 _die(toks, ct, "a fixed-array `const` element must fold to a scalar literal")
                             push(folded, fv)
                         push(out.consts, ast.ConstD(nm, ast.ArrLit(al, folded), ct.line, [cty]))
@@ -2976,7 +2995,7 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
             k := _expr_into(toks, i, &e)
             i = _expect(toks, k, lex.K_NEWLINE, "")
             v := _const_fold(toks, e, out.consts, ct)
-            if not _is_lit(v):
+            if not _is_lit(v) and not _has_call_expr(v):
                 _die(toks, ct, "a `const` must be a single scalar literal -- an int, float, string, bool or char. Arrays, maps and struct literals are not allowed, and neither is an expression")
             push(out.consts, ast.ConstD(nm, v, ct.line, []ast.Ty))
             continue
@@ -2985,6 +3004,37 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
             push(out.subscripts, s)
             i = j
             continue
+        if _isid(toks, i, "derive") and _isop(toks, i + 1, lex.OP_LPAREN):
+            dt := _at(toks, i)
+            dname, jd := _ident(toks, i + 2, "a derive hook name")
+            jd = _op(toks, jd, lex.OP_RPAREN)
+            if dname != "Table":
+                _die(toks, dt, "unknown derive hook '" + dname + "' -- the supported hook is derive(Table)")
+            if _iskw(toks, jd, lex.KW_ENUM):
+                ed, j := enumd(toks, jd)
+                if len(ed.typarams) > 0:
+                    _die(toks, dt, "derive(Table) is not supported on a generic enum")
+                push(out.enums, ed)
+                ms := []string
+                for v in ed.variants:
+                    push(ms, v.name)
+                for gf in comptime.table_fns(ed.name, ms, ed.line):
+                    push(out.fns, gf)
+                i = j
+                continue
+            if _iskw(toks, jd, lex.KW_STRUCT):
+                sd, j := structd(toks, jd)
+                if len(sd.typarams) > 0:
+                    _die(toks, dt, "derive(Table) is not supported on a generic struct")
+                push(out.structs, sd)
+                ms := []string
+                for fd2 in sd.fields:
+                    push(ms, fd2.name)
+                for gf in comptime.table_fns(sd.name, ms, sd.line):
+                    push(out.fns, gf)
+                i = j
+                continue
+            _die(toks, _at(toks, jd), "derive(Table) applies to an `enum` or `struct` declaration")
         if _iskw(toks, i, lex.KW_STRUCT) or _isid(toks, i, "packed") or
                 (_isid(toks, i, "align") and _isop(toks, i + 1, lex.OP_LPAREN)):   # structd() owns the non-struct refusal
             s, j := structd(toks, i)
@@ -3006,8 +3056,8 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
             push(out.newtypes, n)
             i = j
             continue
-        if _isid(toks, i, "inline") or _isid(toks, i, "cold"):
-            inl, cold, jattr := _fn_attrs(toks, i)
+        if _isid(toks, i, "inline") or _isid(toks, i, "cold") or _isid(toks, i, "comptime"):
+            inl, cold, ct9, jattr := _fn_attrs(toks, i)
             if not _iskw(toks, jattr, lex.KW_FN):
                 if _isid(toks, jattr, "extern"):
                     _die(toks, _at(toks, jattr), "a function attribute cannot be applied to an `extern fn` -- an extern declares a C symbol and has no Tycho body")
@@ -3016,6 +3066,7 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
             jj := _func_into(&ps0, toks, jattr, notes, &out.fns[len(out.fns) - 1])
             out.fns[len(out.fns) - 1].inl = inl
             out.fns[len(out.fns) - 1].cold = cold
+            out.fns[len(out.fns) - 1].comptime = ct9
             if ps0.failed:
                 ps0.failed = false
                 pop(out.fns)
@@ -3038,6 +3089,7 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
                 msg = msg + "\n"
             msg = msg + e
         die(msg)
+    comptime.expand(&out, lex.file_of(toks))
 
 # The by-value form, for the two callers that want a fresh tree.
 fn unit(toks: [lex.Tok], notes: [lex.DNote]) -> ast.Unit:

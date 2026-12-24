@@ -378,6 +378,30 @@ Reading it:
   per-function counts are exact; with several threads a **peak** can be off by
   under 4 KiB per other thread. In one thread it is exact.
 
+## Compile-time evaluation and derive output
+
+`comptime fn` and `derive(Table)` are compile-time front-end transforms; what
+they produce is ordinary Tycho AST, so the C emitter shows it directly:
+
+```sh
+tychoc program.ty --emit-c -o program
+grep -n 'h_Command_table_name' program.c     # generated table function
+grep -n '120LL' program.c                    # a folded `const = fact(5)`
+```
+
+A folded scalar `const` is inlined as its literal at each use site; a folded
+fixed-array `const` is emitted as the usual `static const` data plus array
+descriptor. `derive(Table)` emits normal `<Name>_table_len` /
+`<Name>_table_name` functions (an `if`/`elif` chain returning variant or field
+name literals) with no runtime reflection or metadata object. The generated C
+is byte-identical to the equivalent hand-written functions after stripping
+`#line` source-location directives (`grep -v '^#line '`), which is how
+`tests/comptime.sh` checks parity. The evaluator's limits (200000 steps, 32
+calls deep, 8192 allocations, 65536 string bytes) and pure subset are specified
+in [§15.7](spec/11-functions.md#157-compile-time-function-evaluation); a
+compile that exceeds a limit or leaves the subset stops with a
+`comptime: ...` diagnostic naming the limit or construct.
+
 ## Limits
 
 - **Package builds.** `-g` emits a `#line` before each statement naming the

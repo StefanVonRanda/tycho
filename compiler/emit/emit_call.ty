@@ -1571,7 +1571,7 @@ fn _own_fn_for(cs: inout C, program: types.Program, fi: int) -> ast.Fn:
             if _fidx(&cs, f.name) == fi:
                 return f
     _bad("internal error: an owned variant has no source function")
-    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0, 0, false)
+    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0, 0, false, false)
 
 fn _own_make(cs: inout C, program: types.Program, fi: int, idx: int):
     fd := cs.fds[fi]

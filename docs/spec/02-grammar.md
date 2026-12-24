@@ -20,15 +20,16 @@ between them are insignificant.
 ```ebnf
 Program   ::= TopDecl*
 TopDecl   ::= PackageDecl | ImportDecl | ExternFn | ConstDecl
-            | Subscript | Struct | Enum | Handle | TypeDecl | Fn
+            | Subscript | DeriveDecl | Struct | Enum | Handle | TypeDecl | Fn
 ```
 
 The leader disambiguates: `package`, `import`, `const`, `subscript` (contextual
 identifiers, §3.7), `extern` (contextual, when not immediately followed by `(`),
-and the keywords `struct` (optionally preceded by the contextual `packed` or
-`align(N)`, §17.1a), `enum`, `handle`, `type` each select their declaration;
-anything else begins a function (optionally preceded by the contextual function
-attributes `inline(...)` or `cold`, §15.1).
+`derive(...)` (contextual, §15.8), and the keywords `struct` (optionally
+preceded by the contextual `packed` or `align(N)`, §17.1a), `enum`, `handle`,
+`type` each select their declaration; anything else begins a function
+(optionally preceded by the contextual function attributes `inline(...)`,
+`cold`, or `comptime`, §15.1).
 
 ```ebnf
 PackageDecl ::= "package" IDENT NEWLINE
@@ -48,7 +49,7 @@ visibility, and merging are specified in §28.
 
 ```ebnf
 Fn         ::= FnAttr* "fn" IDENT "(" ParamList? ")" ( "->" Type )? WhereClause? ":" NEWLINE Block
-FnAttr     ::= "inline" "(" ( "always" | "never" ) ")" | "cold"
+FnAttr     ::= "inline" "(" ( "always" | "never" ) ")" | "cold" | "comptime"
 ParamList  ::= Param ( "," Param )*
 Param      ::= IDENT ":" ( "inout" | "sink" )? "..."? Type
 ```
@@ -81,6 +82,7 @@ constraints are allowed.
 ### 4.1.2 Structs, enums, newtypes, handles
 
 ```ebnf
+DeriveDecl ::= "derive" "(" IDENT ")" ( Struct | Enum )
 Struct     ::= ( "packed" | "align" "(" INT ")" )? "struct" IDENT TypeParams? ":" NEWLINE INDENT FieldDecl+ DEDENT
 FieldDecl  ::= IDENT ":" Type ( "=" Expr )? NEWLINE        /* a default: a closed value, §5.3.4 */
 Enum       ::= "enum" IDENT TypeParams? ":" NEWLINE INDENT VariantDecl+ DEDENT

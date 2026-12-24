@@ -35,7 +35,11 @@ A `const` binds a name to a compile-time constant, at module top level or inside
 a function body. The right-hand side MUST fold to a single literal at compile
 time: a literal, or (for the folding forms) integer arithmetic, bitwise, and
 unary operations over literals, `+` over two **string** literals, and — at top
-level — backward references to earlier top-level constants. The string form means
+level — backward references to earlier top-level constants. At top level, a
+`const` (or each element of a typed fixed-array `const`) MAY instead be a pure
+compile-time call evaluated by the bounded evaluator of
+[§15.7](11-functions.md#157-compile-time-function-evaluation); the result is
+folded to a literal before later passes run. The string form means
 a constant such as `const TERM = "\r\n" + "\r\n"` is one literal, not a run-time
 concatenation ([§3.9.4](01-lexical.md#394-string-literals)). A `const` is an immutable named literal, folded at
 each use site (it has no run-time storage). Reassigning a `const`, or a

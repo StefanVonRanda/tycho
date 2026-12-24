@@ -209,6 +209,7 @@ struct Fn:
     line: int
     inl: int                           # `inline(...)`: 0 none, 1 always, 2 never
     cold: bool                         # `cold` declaration attribute
+    comptime: bool                     # `comptime` declaration attribute: pure, evaluable at compile time
 
 struct FieldD:
     name: string
