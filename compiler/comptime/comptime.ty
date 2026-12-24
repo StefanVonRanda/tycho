@@ -877,7 +877,7 @@ fn table_fns(name: string, members: [string], line: int) -> [ast.Fn]:
     lenbody := []ast.Stmt
     push(lenbody, ast.ReturnS(line, [ast.IntLit(line, len(members))]))
     push(out, ast.Fn(name + "_table_len", []ast.Param, [ast.TPrim("int")],
-        []string, []string, lenbody, false, "", "", "", line, 0, false, false))
+        []string, []string, lenbody, false, "", "", "", line, 0, false, false, []ast.Expr, []string))
     ip := ast.Param("i", [ast.TPrim("int")], false, false, false, false, line)
     nam := []ast.IfArm
     for k := 0; k < len(members); k += 1:
@@ -890,5 +890,5 @@ fn table_fns(name: string, members: [string], line: int) -> [ast.Fn]:
         push(body2, ast.IfS(line, nam, []ast.Stmt))
     push(body2, ast.ReturnS(line, [ast.StrLit(line, "")]))
     push(out, ast.Fn(name + "_table_name", [ip], [ast.TPrim("string")],
-        []string, []string, body2, false, "", "", "", line, 0, false, false))
+        []string, []string, body2, false, "", "", "", line, 0, false, false, []ast.Expr, []string))
     return out

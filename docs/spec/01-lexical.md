@@ -189,8 +189,8 @@ bars an uppercase spelling from every run-time binding position. They are
   immediately followed by an identifier — and `pass`, significant only as a
   whole statement (§14.1.1).
 - **Declaration attributes:** `packed` and `align`, only immediately before
-  `struct` (§17.1a); `inline` (as `inline(always)` or `inline(never)`) and
-  `cold`, only before a top-level `fn` (§15.1).
+  `struct` (§17.1a); `inline` (as `inline(always)` or `inline(never)`), `cold`,
+  `comptime`, and `requires(cond)`, only before a top-level `fn` (§15.1).
 - **Loop attribute:** `unroll` (as `unroll(N)` or `unroll(never)`), only
   immediately before a sequential `for` statement (§14.4). An ordinary call or
   variable named `unroll` keeps its meaning unless the call is followed by

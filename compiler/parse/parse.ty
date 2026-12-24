@@ -2395,7 +2395,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
                 "expected a type (int, float, bool, string, [int], or a struct)", false))
             ps0.failed = true
             out = ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, false, "", dn,
-                ad, _at(toks, i0).line, 0, false, false)
+                ad, _at(toks, i0).line, 0, false, false, []ast.Expr, []string)
             return i
         r, m := ty(toks, i + 1)
         push(ret, r)
@@ -2418,7 +2418,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
                 "`where` constraints require a generic function (one with a `$T` parameter)", false))
             ps0.failed = true
             out = ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, false, "", dn,
-                ad, _at(toks, i0).line, 0, false, false)
+                ad, _at(toks, i0).line, 0, false, false, []ast.Expr, []string)
             return i
         w, m := _wheres(toks, i, tps)
         wh = w
@@ -2428,7 +2428,7 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
             "expected ':' after the function signature", false))
         ps0.failed = true
         out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn,
-            ad, _at(toks, i0).line, 0, false, false)
+            ad, _at(toks, i0).line, 0, false, false, []ast.Expr, []string)
         return i
     i = _op(toks, i, lex.OP_COLON)
     if not _kis(toks, i, lex.K_NEWLINE):
@@ -2436,10 +2436,10 @@ fn _func_into(ps0: inout PS, toks: [lex.Tok], i0: int, notes: [lex.DNote], out: 
             "expected a newline after ':'", false))
         ps0.failed = true
         out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn,
-            ad, _at(toks, i0).line, 0, false, false)
+            ad, _at(toks, i0).line, 0, false, false, []ast.Expr, []string)
         return i
     i = _expect(toks, i, lex.K_NEWLINE, "")
-    out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn, ad, _ln(toks, i0), 0, false, false)
+    out = ast.Fn(nm, ps, ret, tps, wh, []ast.Stmt, false, "", dn, ad, _ln(toks, i0), 0, false, false, []ast.Expr, []string)
     _expr_nesting_guard(toks, i)
     return block_into(toks, i, &out.body)
 
@@ -2461,7 +2461,7 @@ fn externfn(toks: [lex.Tok], i0: int) -> (ast.Fn, int):
         push(ret, r)
         i = m
     i = _expect(toks, i, lex.K_NEWLINE, "")
-    return (ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, true, lib, "", ad, _ln(toks, i0), 0, false, false), i)
+    return (ast.Fn(nm, ps, ret, []string, []string, []ast.Stmt, true, lib, "", ad, _ln(toks, i0), 0, false, false, []ast.Expr, []string), i)
 
 # A `packed` field written as a PRIMITIVE: decidable without the symbol table.
 # Anything else -- a named type, an array, a map -- is left to tcheck.
@@ -2875,15 +2875,37 @@ fn _resync(toks: [lex.Tok], i0: int) -> int:
     return i
 
 fn _empty_fn() -> ast.Fn:
-    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0, 0, false, false)
+    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0, 0, false, false, []ast.Expr, []string)
+
+# Reconstruct a token run's source spelling for a diagnostic and for the
+# emitted precondition message: no space before closers/comma/dot and none
+# after openers/dot; a single space elsewhere.
+fn _attr_text(toks: [lex.Tok], a: int, b: int) -> string:
+    out := ""
+    prev := ""
+    for i := a; i < b; i += 1:
+        t := lex.spell(toks[i])
+        if len(out) == 0:
+            out = t
+        else:
+            tight := t == ")" or t == "]" or t == "(" or t == "[" or t == "," or t == "." or
+                prev == "(" or prev == "[" or prev == "."
+            if tight:
+                out = out + t
+            else:
+                out = out + " " + t
+        prev = t
+    return out
 
 # Function declaration attributes, written before `fn`: inline(always),
-# inline(never), cold, and comptime. All four are contextual identifiers.
-# Returns (inline policy, cold, comptime, next token).
-fn _fn_attrs(toks: [lex.Tok], i0: int) -> (int, bool, bool, int):
+# inline(never), cold, comptime, and requires(cond). All are contextual
+# identifiers. Returns (inline policy, cold, comptime, requires, texts, next).
+fn _fn_attrs(toks: [lex.Tok], i0: int) -> (int, bool, bool, [ast.Expr], [string], int):
     inl := 0
     cold := false
     ct := false
+    rqs := []ast.Expr
+    rsr := []string
     inlt := _at(toks, i0)
     coldt := _at(toks, i0)
     i := i0
@@ -2922,13 +2944,31 @@ fn _fn_attrs(toks: [lex.Tok], i0: int) -> (int, bool, bool, int):
             ct = true
             i += 1
             continue
+        if _isid(toks, i, "requires"):
+            t := _at(toks, i)
+            if not _isop(toks, i + 1, lex.OP_LPAREN):
+                _die(toks, t, "`requires` needs a condition: requires(cond)")
+            if _isop(toks, i + 2, lex.OP_RPAREN):
+                _die(toks, t, "requires(...) needs a non-empty boolean condition")
+            rq := ast.NullLit(0)
+            j := _expr_into(toks, i + 2, &rq)
+            if not _isop(toks, j, lex.OP_RPAREN):
+                _die(toks, _at(toks, j), "expected ')' after the `requires` condition")
+            txt := _attr_text(toks, i + 2, j)
+            for old in rsr:
+                if old == txt:
+                    _die(toks, t, "duplicate `requires(" + txt + ")` condition")
+            push(rqs, rq)
+            push(rsr, txt)
+            i = j + 1
+            continue
         break
     if cold and inl == 1:
         t2 := coldt
         if inlt.line < coldt.line:
             t2 = inlt
         _die(toks, t2, "a function cannot be both 'cold' and 'inline(always)'")
-    return (inl, cold, ct, i)
+    return (inl, cold, ct, rqs, rsr, i)
 
 # The Unit is written into the CALLER's own. Returning it copied every
 # declaration -- every function body -- out of this scope, and _merge then
@@ -3056,8 +3096,8 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
             push(out.newtypes, n)
             i = j
             continue
-        if _isid(toks, i, "inline") or _isid(toks, i, "cold") or _isid(toks, i, "comptime"):
-            inl, cold, ct9, jattr := _fn_attrs(toks, i)
+        if _isid(toks, i, "inline") or _isid(toks, i, "cold") or _isid(toks, i, "comptime") or _isid(toks, i, "requires"):
+            inl, cold, ct9, rqs, rsr, jattr := _fn_attrs(toks, i)
             if not _iskw(toks, jattr, lex.KW_FN):
                 if _isid(toks, jattr, "extern"):
                     _die(toks, _at(toks, jattr), "a function attribute cannot be applied to an `extern fn` -- an extern declares a C symbol and has no Tycho body")
@@ -3067,6 +3107,8 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
             out.fns[len(out.fns) - 1].inl = inl
             out.fns[len(out.fns) - 1].cold = cold
             out.fns[len(out.fns) - 1].comptime = ct9
+            out.fns[len(out.fns) - 1].requires = rqs
+            out.fns[len(out.fns) - 1].reqsrc = rsr
             if ps0.failed:
                 ps0.failed = false
                 pop(out.fns)

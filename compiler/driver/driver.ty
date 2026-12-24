@@ -635,7 +635,7 @@ fn _build_flags_key(src_path: string, base: string, argv0: string, cc9: string,
         str(nat) + "|" + str(dbg) + "|" + tgt + "|" + str(freest) + "|" +
         entry + "|" + esec + "|" + str(fast) + "|" + rt_src + "|" + rth_src + "|" +
         getenv("TYCHO_CFLAGS") + "|" + getenv("TYCHO_CORELIB") + "|" +
-        getenv("TYCHOC_NO_BOUNDS_ELISION") + "|" + getenv("TYCHOC_NO_INLINE_ENUM") + "|" +
+        getenv("TYCHOC_NO_BOUNDS_ELISION") + "|" + getenv("TYCHO_NO_BOUNDS_ELISION") + "|" + getenv("TYCHOC_NO_INLINE_ENUM") + "|" +
         getenv("TYCHOC_NO_STR_VIEW")
     for x in xtra:
         s = s + "|X:" + x

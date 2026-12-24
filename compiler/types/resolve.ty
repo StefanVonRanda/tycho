@@ -1205,6 +1205,8 @@ fn resolve(p: Program) -> R:
             pbase := _mark(&rs)
             _params(&rs, fd.params)
             rs.dup_base = pbase
+            for rq in fd.requires:
+                _expr(&rs, bi, ctors, rq)
             _block(&rs, bi, ctors, fd.body)
             if len(fd.ret) > 0 and not _ends_ret(fd.body):
                 rs.line = fd.line

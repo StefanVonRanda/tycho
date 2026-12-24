@@ -34,6 +34,36 @@ attributes before the return type on both prototype and definition; `comptime`
 does not alter the run-time signature or body, so a `comptime fn` remains
 callable at run time like any other function.
 
+A `fn` MAY also carry one or more `requires(cond)` attributes immediately
+before `fn`, in any order with the other attributes. `cond` is an expression
+type-checked as `bool` in the function's parameter scope (parameters are in
+scope; locals and the body are not). An empty condition, a duplicate condition
+spelling, a non-`bool` condition, an unknown name, or `requires` anywhere other
+than on a top-level `fn` (including an `extern fn`) is refused at the
+declaration. A generic function's `requires` conditions are part of its
+signature and are checked once per monomorphized instance, against that
+instance's parameter types and body. Each condition is a **precondition**: the
+compiler emits a deterministic entry check that evaluates it before the body
+and, when false, aborts with the source location and the condition text (a
+`tycho: precondition failed ...` diagnostic and a nonzero exit). The runtime
+check is never disabled by optimization flags or by the bounds-elision escape
+hatch. Preconditions do not change return types or calling syntax.
+
+The bounds/division/shift/nonzero prover MAY use facts established by a
+precondition inside the function body — for example `requires(n >= 0)`,
+`requires(i >= 0 and i < len(xs))`, `requires(d != 0)`, or
+`requires(lo >= 0 and lo <= hi and hi <= len(xs))` — to elide a checked array
+index, array/`soa` slice guard, divisor check, shift-count check, or to emit a
+direct operation. Such facts hold only while the existing invalidation rules
+allow: a write to a parameter or array root, taking an address of a parameter
+or handing an array to a callee, a capturing lambda or spawn, or escaping it
+invalidates the corresponding fact, so the runtime check stays. In the C
+backend the precondition is emitted as an entry `if` calling the same trap
+path as other checked failures (`TYCHO_EXIT_HERE`); it is not a C function
+attribute, so every call (including recursive and generic-instance calls)
+checks it. Prover annotations for facts derived from `requires` are reported
+with source `precondition` in `--prove`.
+
 ## 15.2 Parameter passing modes
 
 A parameter is passed in one of three modes:

@@ -1037,6 +1037,12 @@ fn _inst_body(cs: inout C, s: FSig, b: [string: string], l: int, spelt: string, 
     cs.ret = "void"
     if len(s.rty) == 1:
         cs.ret = _subst(&cs, s, s.rty[0], b)
+    for rq in s.requires:
+        cs.line = ast.line_of(rq)
+        rtq := _ex(&cs, rq)
+        cs.line = ast.line_of(rq)
+        if known(rtq) and rtq != "bool":
+            _cerr(&cs, "requires(...) condition must be bool, got " + _show(&cs, rtq))
     _tblock(&cs, s.body)
     cs.instdepth -= 1
     _vrestore(&cs, m)

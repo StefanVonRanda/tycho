@@ -250,4 +250,86 @@ bb = {f["name"]: (f["elided"], f["kept"]) for f in b["functions"]}
 assert (pt, kp) == (sum(x[0] for x in bb.values()), sum(x[1] for x in bb.values())), (pt, kp, bb)
 PY
 
-echo "prove-report: ok (10 proved/8 kept across 8 categories; JSON schema/determinism, text summary, bounds-report parity, bad-flag refusals, no codegen change)"
+# Slice bounds proof and precondition fact attribution: guarded/monotone/
+# precondition slices are proved; an unproved slice stays kept; requires facts
+# attribute proven bounds/div/nonzero sites to `precondition`.
+mkdir -p "$tmp/fx2"
+cat >"$tmp/fx2/main.ty" <<'TY'
+package main
+
+requires(i >= 0 and i < len(xs)) fn pre_at(xs: [int], i: int) -> int:
+    return xs[i]
+
+requires(lo >= 0 and lo <= hi and hi <= len(xs)) fn pre_sl(xs: [int], lo: int, hi: int) -> int:
+    return len(xs[lo:hi])
+
+fn guard_sl(xs: [int], lo: int, hi: int) -> int:
+    if lo >= 0 and lo <= hi and hi <= len(xs):
+        return len(xs[lo:hi])
+    return 0
+
+fn raw_sl(xs: [int], lo: int, hi: int) -> int:
+    return len(xs[lo:hi])
+
+fn loop_sl(xs: [int]) -> int:
+    s := 0
+    for i := 0; i < len(xs); i += 1:
+        s += len(xs[i:])
+    return s
+
+requires(d != 0) fn pre_div(x: int, d: int) -> int:
+    return x / d
+
+fn main():
+    xs := [1, 2, 3, 4]
+    println(str(pre_at(xs, 1)) + " " + str(pre_sl(xs, 0, 2)) +
+            " " + str(guard_sl(xs, 1, 3)) + " " + str(raw_sl(xs, 0, 4)) +
+            " " + str(loop_sl(xs)) + " " + str(pre_div(8, 2)))
+TY
+./tychoc --prove --json "$tmp/fx2/main.ty" >"$tmp/s1.json"
+./tychoc --prove --json "$tmp/fx2/main.ty" >"$tmp/s2.json"
+cmp -s "$tmp/s1.json" "$tmp/s2.json" || { echo "prove: slice/requires JSON not deterministic"; exit 1; }
+./tychoc --prove "$tmp/fx2/main.ty" >"$tmp/s1.txt"
+./tychoc --prove "$tmp/fx2/main.ty" >"$tmp/s2.txt"
+cmp -s "$tmp/s1.txt" "$tmp/s2.txt" || { echo "prove: slice/requires text not deterministic"; exit 1; }
+./tychoc "$tmp/fx2/main.ty" -o "$tmp/fx2/bin" >/dev/null
+[ "$("$tmp/fx2/bin")" = "2 2 2 4 10 4" ] || { echo "prove: fx2 runtime output changed: $("$tmp/fx2/bin")"; exit 1; }
+python3 - "$tmp/s1.json" "$tmp/s1.txt" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["totals"] == {"proved": 5, "kept": 2, "obligations": 7}, d["totals"]
+cats = {k: (v["proved"], v["kept"]) for k, v in d["categories"].items() if v["proved"] + v["kept"] > 0}
+assert cats == {"bounds": (1, 0), "slice": (3, 1), "div": (0, 1), "nonzero": (1, 0)}, cats
+src = {(s["category"], s["source"]): (s["proved"], s["kept"]) for s in d["sources"]}
+assert src[("slice", "precondition")] == (1, 0), src
+assert src[("slice", "slice-guard")] == (1, 0), src
+assert src[("slice", "monotone-loop")] == (1, 0), src
+assert src[("slice", "runtime-check")] == (0, 1), src
+assert src[("bounds", "precondition")] == (1, 0), src
+assert src[("nonzero", "precondition")] == (1, 0), src
+assert src[("div", "runtime-helper")] == (0, 1), src
+by = {f["name"]: f for f in d["functions"]}
+def fc(nm):
+    return {k: (v["proved"], v["kept"]) for k, v in by[nm]["categories"].items() if v["proved"] + v["kept"] > 0}
+assert fc("pre_at") == {"bounds": (1, 0)}, fc("pre_at")
+assert fc("pre_sl") == {"slice": (1, 0)}, fc("pre_sl")
+assert fc("guard_sl") == {"slice": (1, 0)}, fc("guard_sl")
+assert fc("raw_sl") == {"slice": (0, 1)}, fc("raw_sl")
+assert fc("loop_sl") == {"slice": (1, 0)}, fc("loop_sl")
+assert fc("pre_div") == {"div": (0, 1), "nonzero": (1, 0)}, fc("pre_div")
+txt = open(sys.argv[2]).read()
+lines = [
+    "prove: 7 obligations (5 proved, 2 kept) [tycho-prove/v1]",
+    "category slice: 3 proved, 1 kept",
+    "source slice/precondition: 1 proved, 0 kept",
+    "source slice/slice-guard: 1 proved, 0 kept",
+    "source slice/monotone-loop: 1 proved, 0 kept",
+    "source slice/runtime-check: 0 proved, 1 kept",
+    "source bounds/precondition: 1 proved, 0 kept",
+    "source nonzero/precondition: 1 proved, 0 kept",
+]
+for ln in lines:
+    assert ln in txt, ln
+PY
+
+echo "prove-report: ok (10 proved/8 kept across 8 categories; slice/requires proof attribution; JSON schema/determinism, text summary, bounds-report parity, bad-flag refusals, no codegen change)"

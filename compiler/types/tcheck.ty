@@ -141,6 +141,8 @@ struct FSig:
     outt: string                       # the hidden `out=T` pointer's type, "" if none
     opos: int                          # that pointer's visible-parameter index, -1 if none
     rawret: string                     # the type the foreign fn ACTUALLY returns
+    requires: [ast.Expr]               # `requires(cond)` preconditions (generic templates too)
+    reqsrc: [string]                   # each precondition's source spelling
 
 struct VBind:
     name: string
@@ -933,7 +935,8 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
         bd = fd.body
     return FSig(nm, fd.lib, cs.file, fd.line, pn, pt, pf, rt,
                 gen, false,
-                pats, fd.ret, tps, fd.wheres, prefix, szs, bd, fd.err, outt, opos, rawret)
+                pats, fd.ret, tps, fd.wheres, prefix, szs, bd, fd.err, outt, opos, rawret,
+                fd.requires, fd.reqsrc)
 
 fn _addsig(cs: inout C, s: FSig):
     if s.name in cs.sindex:
@@ -947,7 +950,7 @@ fn _bsig(cs: inout C, name: string, ret: string, ps: [string]):
     for i := 0; i < len(ps); i += 1:
         push(pn, "x")
         push(pf, "")
-    _addsig(&cs, FSig(name, "", "", 0, pn, ps, pf, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, "", "", -1, ret))
+    _addsig(&cs, FSig(name, "", "", 0, pn, ps, pf, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, "", "", -1, ret, []ast.Expr, []string))
 
 # src/tychoc.c@register_builtins, verbatim: the fixed-signature table, and ONLY
 # that table. The shape-directed builtins (len/push/keys/str/to_*/...) bypass it
@@ -5107,6 +5110,12 @@ fn check_on2(p: Program, syms: bool, tgt: string) -> C:
             cs.paramset = []string: bool
             for pnm in cs.sg[si].pnames:
                 cs.paramset[pnm] = true
+            for rq in fd.requires:
+                cs.line = ast.line_of(rq)
+                rtq := _ex(&cs, rq)
+                cs.line = ast.line_of(rq)
+                if known(rtq) and rtq != "bool":
+                    _cerr(&cs, "requires(...) condition must be bool, got " + _show(&cs, rtq))
             cs.npend = 0
             cs.pendok = ""
             cs.mbind = []string: bool

@@ -44,7 +44,7 @@ fn _collect1(cs: inout C, u: ast.Unit):
     for f in u.fns:
         if len(f.typarams) > 0:
             push(cs.gf, ast.Fn(p + f.name, f.params, f.ret, f.typarams, f.wheres,
-                f.body, f.is_extern, f.lib, f.dnote, f.err, f.line, f.inl, f.cold, f.comptime))
+                f.body, f.is_extern, f.lib, f.dnote, f.err, f.line, f.inl, f.cold, f.comptime, f.requires, f.reqsrc))
             push(cs.gff, cs.cf)
 
 # A newtype over a LATER newtype is legal -- and, across packages, over one
@@ -161,7 +161,7 @@ fn _collect2(cs: inout C, u: ast.Unit):
             if s.err == "neg" or s.err == "null":
                 rret = s.rawret
             push(cs.fds, FD(nmf, s.pnames, pt, pio, psk, pv, rt, psz,
-                s.err, rret, s.opos, _abity(&cs, s.outt), 0, false))
+                s.err, rret, s.opos, _abity(&cs, s.outt), 0, false, []ast.Expr, []string))
             continue
         opos := -1
         oret := ""
@@ -182,7 +182,7 @@ fn _collect2(cs: inout C, u: ast.Unit):
             push(pio, pp.is_inout)
             push(psk, pp.is_sink)
             push(psz, _sizep_of(pp.ty))
-        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, "", "", opos, oret, f.inl, f.cold))
+        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, "", "", opos, oret, f.inl, f.cold, f.requires, f.reqsrc))
     for c in u.consts:
         if len(c.ty) == 1:
             at := _ty(&cs, c.ty[0])
@@ -556,6 +556,25 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     selbn := cs.el_bn
     selbs := cs.el_bs
     selba := cs.el_ba
+    selmina := cs.el_min_a
+    selminn := cs.el_min_n
+    selnz := cs.el_nz
+    selnm1 := cs.el_nm1
+    selslv := cs.sl_v
+    selsla := cs.sl_a
+    selslm := cs.sl_m
+    sellea := cs.le_a
+    selleb := cs.le_b
+    selles := cs.le_s
+    spre_min := cs.pre_min
+    spre_r := cs.pre_r
+    spre_v := cs.pre_v
+    spre_s := cs.pre_s
+    spre_b := cs.pre_b
+    spre_sl := cs.pre_sl
+    spre_le := cs.pre_le
+    spre_nz := cs.pre_nz
+    spre_nm1 := cs.pre_nm1
     svf := cs.vfast_on
     cs.elv = []string
     cs.elv_g = []bool
@@ -573,13 +592,48 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.el_bn = []string
     cs.el_bs = []int
     cs.el_ba = []string
+    cs.el_min_a = []string
+    cs.el_min_n = []int
+    cs.el_nz = []string
+    cs.el_nm1 = []string
+    cs.sl_v = []string
+    cs.sl_a = []string
+    cs.sl_m = []int
+    cs.le_a = []string
+    cs.le_b = []string
+    cs.le_s = []bool
+    cs.pre_min = 0
+    cs.pre_r = 0
+    cs.pre_v = 0
+    cs.pre_s = 0
+    cs.pre_b = 0
+    cs.pre_sl = 0
+    cs.pre_le = 0
+    cs.pre_nz = 0
+    cs.pre_nm1 = 0
     cs.vfast_on = false
     pm := len(cs.pk)
     cs.pname = nm
     cs.cline = 0
     cs.lbl = 0
     cs.lpost = []int
-    b := append_init + _block(&cs, body, "    ")
+    reqs := cs.fds[fi].requires
+    if len(reqs) > 0:
+        comb := reqs[0]
+        for ri := 1; ri < len(reqs); ri += 1:
+            comb = ast.Binop(ast.line_of(comb), "and", [comb, reqs[ri]])
+        _ := _push_cond_facts(&cs, comb, true, body)
+    cs.pre_min = len(cs.el_min_a)
+    cs.pre_r = len(cs.elr_v)
+    cs.pre_v = len(cs.elv)
+    cs.pre_s = len(cs.el_sv)
+    cs.pre_b = len(cs.el_bn)
+    cs.pre_sl = len(cs.sl_v)
+    cs.pre_le = len(cs.le_a)
+    cs.pre_nz = len(cs.el_nz)
+    cs.pre_nm1 = len(cs.el_nm1)
+    reqc := _requires_code(&cs, reqs, cs.fds[fi].reqsrc, "    ")
+    b := append_init + reqc + _block(&cs, body, "    ")
     cs.pbody = spb
     cs.fnbase = sfb
     cs.elv = sel
@@ -598,6 +652,25 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.el_bn = selbn
     cs.el_bs = selbs
     cs.el_ba = selba
+    cs.el_min_a = selmina
+    cs.el_min_n = selminn
+    cs.el_nz = selnz
+    cs.el_nm1 = selnm1
+    cs.sl_v = selslv
+    cs.sl_a = selsla
+    cs.sl_m = selslm
+    cs.le_a = sellea
+    cs.le_b = selleb
+    cs.le_s = selles
+    cs.pre_min = spre_min
+    cs.pre_r = spre_r
+    cs.pre_v = spre_v
+    cs.pre_s = spre_s
+    cs.pre_b = spre_b
+    cs.pre_sl = spre_sl
+    cs.pre_le = spre_le
+    cs.pre_nz = spre_nz
+    cs.pre_nm1 = spre_nm1
     cs.vfast_on = svf
     # Replace the greatest placeholders first. `_PT1` is a prefix of `_PT10`
     # and `_PE1` of `_PE10`; replacing in allocation order corrupts the latter

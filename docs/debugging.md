@@ -114,11 +114,14 @@ spawn/pipe/signal shim (`debug_shim.c`), gated by `make debug-check`.
 ## Runtime traps
 
 A bounds, division, shift, empty-pop or slice trap names its source line in
-every build:
+every build, and a failed `requires(cond)` precondition names both its source
+location and the condition text:
 
 ```text
 tycho: index 5 out of bounds (len 3)
   at examples/parse.ty:42
+tycho: precondition failed at main.ty:8: requires(n >= 0)
+  at main.ty:9
 ```
 
 The emitted C has a `#line` before every statement, and a runtime helper that
@@ -268,9 +271,15 @@ Categories:
   means the runtime check was elided. These three partition every site
   `--bounds-report` reports, so per-function `(proved, kept)` equals
   `--bounds-report`'s `(elided, kept)`.
-- **`slice`**: array/`soa` slice bounds checks. Every slice currently keeps its
-  runtime guard, so these are reported `kept` with source `runtime-check`.
-  String/bytes slices clamp instead of trapping and are not guard obligations.
+- **`slice`**: array/`soa` slice bounds checks (`0 <= lo`, `lo <= hi`,
+  `hi <= len(base)`). `proved` means the runtime guard was elided when those
+  three facts follow from branch guards, monotone loops, fixed/minimum-length
+  facts, or `requires` preconditions (sources `guard-branch`, `slice-guard`,
+  `monotone-loop`, `safe-load`, `dominated-len`, `fixed-array`, `const-array`,
+  `precondition`, or `whole-slice` for `xs[:]`); `kept` keeps the runtime guard
+  (`runtime-check`). String/bytes slices clamp instead of trapping, so their
+  bounds are reported `proved` when the clamp is provably a no-op and `kept`
+  (`clamp-helper`) otherwise; their lowering always clamps.
 - **`div`**, **`mod`**: integer `/` and `%` operations. `proved` means direct C
   lowering; `kept` means the runtime helper (`tycho_idiv`/`tycho_imod`/unsigned
   variants) still checks zero and `LONG_MIN / -1`.
@@ -285,7 +294,10 @@ Proof sources name the fact that discharged a site: `monotone-loop`,
 `strided-loop`, `versioned-loop`, `guard-branch`, `guard-strided`, `safe-load`,
 `const-array`, `dominated-len`, `fixed-array`, `hoisted`, `guard-range`,
 `guard-nonzero`, `const-divisor`, `const-count`, `range-guard`,
-`runtime-check`, `runtime-helper`. The JSON schema is:
+`slice-guard`, `whole-slice`, `precondition`, `clamp-helper`,
+`runtime-check`, `runtime-helper`. A site discharged by a `requires(cond)`
+precondition is attributed to source `precondition` in every category
+(bounds/slice/div/mod/shift/nonzero). The JSON schema is:
 
 ```json
 {"schema":"tycho-prove/v1",
@@ -299,14 +311,17 @@ Proof sources name the fact that discharged a site: `monotone-loop`,
                          "detail":"direct C /"}]}]}
 ```
 
-`TYCHOC_NO_BOUNDS_ELISION=1` turns every bounds/field-path/safe-load `proved`
-site into `kept`; `--prove` and `--bounds-report` stay in agreement.
-`tests/prove_report.sh` pins the fixture counts, JSON schema and determinism,
-text summary, bounds-report parity, bad-flag/mode-combination refusals, and
-unchanged emitted C/runtime output. Limits: this is a report over the
-emitter's existing proof sites, not an SMT solver; strings, maps, `soa`,
-vectors, negation wrap and array element-wise/lane arithmetic are not yet
-tracked as individual scalar obligations, and slice guards have no elision yet.
+`TYCHOC_NO_BOUNDS_ELISION=1` (or `TYCHO_NO_BOUNDS_ELISION=1`) turns every
+bounds/field-path/safe-load and slice `proved` site into `kept`; `--prove` and
+`--bounds-report` stay in agreement, and `requires` entry checks are never
+disabled. `tests/prove_report.sh` and `tests/requires.sh` pin slice/requires
+elision, counts, JSON/text determinism and runtime trap parity. Limits: this is a report over the
+emitter's existing proof sites, not an SMT solver; maps, vectors, negation
+wrap and array element-wise/lane arithmetic are not yet tracked as individual
+scalar obligations, slice bases must be a plain/field path rather than a
+computed slice expression, and `requires` facts only feed bounds, slice,
+divisor/nonzero and shift proofs. Slice guards are elided for arrays and `soa`;
+string/bytes slices always clamp by language semantics.
 
 ## Where copies, moves and recycles happen: `--copy-report`
 

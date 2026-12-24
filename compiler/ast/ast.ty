@@ -210,6 +210,8 @@ struct Fn:
     inl: int                           # `inline(...)`: 0 none, 1 always, 2 never
     cold: bool                         # `cold` declaration attribute
     comptime: bool                     # `comptime` declaration attribute: pure, evaluable at compile time
+    requires: [Expr]                   # `requires(cond)` preconditions, in source order
+    reqsrc: [string]                   # each precondition's source spelling
 
 struct FieldD:
     name: string

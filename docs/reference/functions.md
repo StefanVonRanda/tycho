@@ -211,6 +211,23 @@ have no receiver and stay plain calls.
 One disambiguation rule: if the receiver's struct has a *fn-typed field* with the same name as
 a free function, the field wins — `h.cb(5)` calls the stored function value, not a free `cb`.
 
+## Preconditions (`requires`)
+
+A function declaration may carry one or more `requires(cond)` attributes before `fn`;
+each condition must type-check as `bool` in the parameter scope
+([spec §15.1](../spec/11-functions.md#151-declarations)).
+
+```tycho
+requires(n >= 0) fn half_base(x: int, n: int) -> int:
+    return x / 2 + n
+```
+
+Every call checks each condition at entry and aborts with the source location and
+condition text when false. The optimizer may also use the condition as a fact inside
+the body (for example to elide an array index, slice, divisor-zero or shift-count
+check), until the parameter or array involved is mutated, aliased, or escaped. The
+entry check itself is never removed.
+
 ---
 
 How this is implemented — capture copies, how escaping closures carry their environment,

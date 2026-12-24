@@ -32,7 +32,8 @@ import "core:strings"
 # `bounded[N]T` to the dynamic array (compiler/emit/emit.ty@_ty) whose storage
 # IS `.data`.
 fn _elision_on() -> bool:
-    return len(getenv("TYCHOC_NO_BOUNDS_ELISION")) == 0
+    return len(getenv("TYCHOC_NO_BOUNDS_ELISION")) == 0 and
+        len(getenv("TYCHO_NO_BOUNDS_ELISION")) == 0
 
 # does `e` pass the whole array `arr` as a direct call argument?
 fn _pass_l(es: [ast.Expr], arr: string) -> bool:
@@ -232,7 +233,7 @@ fn _len_key_of(cs: inout C, e: ast.Expr) -> string:
         ast.Call(l, q, n, ts, args):
             if len(q) == 0 and len(ts) == 0 and n == "len" and len(args) == 1:
                 k, t := _bpath(&cs, args[0])
-                if len(k) > 0 and (_is_arr(t) or t == "string" or t == "bytes"):
+                if len(k) > 0 and (_is_arr(t) or t == "string" or t == "bytes" or _is_soa(t)):
                     return k
         _: pass
     return ""
@@ -349,7 +350,7 @@ fn _barr_key(cs: inout C, key: string) -> bool:
     if len(key) == 0:
         return false
     t := _bkey_type(&cs, key)
-    if _is_arr(t) or t == "string" or t == "bytes":
+    if _is_arr(t) or t == "string" or t == "bytes" or _is_soa(t):
         return true
     if _bkey_plain(key):
         ci := _cidx(&cs, key)
@@ -525,7 +526,15 @@ fn _uns_pe(e: ast.Expr, path: string) -> bool:
         ast.Lambda(l, ps, r, b): return true
         ast.SpawnE(l, k): return true
         ast.Addr(l, k): return _uns_pes(k, path)
-        ast.Slice(l, a, b, k): return _uns_pes(k, path)
+        ast.Slice(l, a, b, k):
+            # Slicing reads the source (a fresh copy leaves the length and
+            # elements untouched); only its bound expressions can mutate.
+            if len(k) > 0 and _uns_pidx(k[0], path):
+                return true
+            for i := 1; i < len(k); i += 1:
+                if _uns_pe(k[i], path):
+                    return true
+            return false
         _: pass
     for c in ast.kids(e):
         if _uns_pe(c, path):
@@ -1038,7 +1047,8 @@ fn _always_exits_b(bs: [ast.Stmt]) -> bool:
 
 fn _fact_mark(cs: inout C) -> _FactMark:
     return _FactMark(len(cs.el_min_a), len(cs.elr_v), len(cs.elv), len(cs.el_sv),
-                     len(cs.el_bn), len(cs.el_nz), len(cs.el_nm1))
+                     len(cs.el_bn), len(cs.el_nz), len(cs.el_nm1),
+                     len(cs.sl_v), len(cs.le_a))
 
 fn _fact_pop(cs: inout C, mk: _FactMark):
     for len(cs.el_min_a) > mk.m_min:
@@ -1068,6 +1078,14 @@ fn _fact_pop(cs: inout C, mk: _FactMark):
         pop(cs.el_nz)
     for len(cs.el_nm1) > mk.m_nm1:
         pop(cs.el_nm1)
+    for len(cs.sl_v) > mk.m_sl:
+        pop(cs.sl_v)
+        pop(cs.sl_a)
+        pop(cs.sl_m)
+    for len(cs.le_a) > mk.m_le:
+        pop(cs.le_a)
+        pop(cs.le_b)
+        pop(cs.le_s)
 
 fn _is_assert_stmt(cs: inout C, s: ast.Stmt) -> (bool, ast.Expr):
     if not cs.has_core_debug:
@@ -1164,10 +1182,12 @@ fn _div_nz(cs: inout C, e: ast.Expr) -> (bool, string):
         ast.Name(l, n):
             if _vtype(&cs, n) != "int":
                 return (false, "runtime-helper")
-            if _var_positive(&cs, n):
-                return (true, "guard-range")
-            if _var_nonzero(&cs, n):
-                return (true, "guard-nonzero")
+            ps := _positive_src(&cs, n)
+            if len(ps) > 0:
+                return (true, ps)
+            ns := _nonzero_src(&cs, n)
+            if len(ns) > 0:
+                return (true, ns)
         _: pass
     return (false, "runtime-helper")
 
@@ -1180,9 +1200,13 @@ fn _div_proof_src(cs: inout C, e: ast.Expr, signed: bool) -> string:
     match e:
         ast.Name(l, n):
             if _vtype(&cs, n) == "int":
-                if _var_positive(&cs, n):
-                    return "guard-range"
-                if _var_nonzero(&cs, n) and _var_not_m1(&cs, n):
+                ps := _positive_src(&cs, n)
+                if len(ps) > 0:
+                    return ps
+                ns := _nonzero_src(&cs, n)
+                if len(ns) > 0 and _var_not_m1(&cs, n):
+                    if _not_m1_src(&cs, n) == "precondition" or ns == "precondition":
+                        return "precondition"
                     return "guard-nonzero"
         _: pass
     return "runtime-helper"
@@ -1457,6 +1481,31 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                         op = "<="
                 if op != "<" and op != "<=":
                     continue
+                # Scalar order fact `a <= b` (or `a < b`) for slice ranges.
+                match lhs:
+                    ast.Name(lna, na):
+                        match rhs:
+                            ast.Name(lnb, nb):
+                                if na != nb and _vtype(&cs, na) == "int" and _vtype(&cs, nb) == "int" and
+                                        not _uns_var_scope(scope, na) and not _uns_var_scope(scope, nb):
+                                    push(cs.le_a, na)
+                                    push(cs.le_b, nb)
+                                    push(cs.le_s, op == "<")
+                            _: pass
+                    _: pass
+                # Slice upper fact: `v (+ off) <= len(A) - K` (inclusive).
+                arr_s, rsub_s := _parse_len_minus(&cs, rhs)
+                if len(arr_s) > 0 and _arr_ok(&cs, arr_s):
+                    ok_sl, sv_s, sc_s, soff_s := _parse_strided(&cs, lhs)
+                    if ok_sl and sc_s == 1 and soff_s >= 0 and
+                            not _uns_var_scope(scope, sv_s) and not _uns_bkey(scope, "", arr_s):
+                        ms := rsub_s + soff_s
+                        if op == "<":
+                            ms = ms + 1
+                        if ms >= 0:
+                            push(cs.sl_v, sv_s)
+                            push(cs.sl_a, arr_s)
+                            push(cs.sl_m, ms)
                 # Case D: `v < len(A) / S` or `v <= len(A) / S` (overflow-free).
                 da, ds := _parse_len_div(&cs, rhs)
                 if len(da) > 0 and _arr_ok(&cs, da):
@@ -1585,6 +1634,7 @@ fn _for3_elide_extra(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) 
                                             _: pass
                                 _: pass
                             if len(bnm) > 0:
+                                sl_ok := false
                                 for bi := len(cs.el_bn) - 1; bi >= 0; bi -= 1:
                                     if cs.el_bn[bi] == bnm:
                                         ta := cs.el_ba[bi]
@@ -1602,6 +1652,19 @@ fn _for3_elide_extra(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) 
                                                 push(cs.el_ss, ts)
                                                 push(cs.el_sm, (bsub + 1) * ts - 1)
                                                 push(cs.el_svg, false)
+                                            sl_ok = true
+                                            break
+                                if not sl_ok:
+                                    for si := len(cs.sl_v) - 1; si >= 0; si -= 1:
+                                        if cs.sl_v[si] == bnm:
+                                            ta := cs.sl_a[si]
+                                            if not _uns_bkey(b, iv, ta) and not _uns_bkey(b, bnm, ta):
+                                                push(cs.elv, iv)
+                                                push(cs.ela, ta)
+                                                push(cs.el_lo, lo)
+                                                push(cs.el_mg, bsub)
+                                                push(cs.elv_g, false)
+                                                break
                     _: pass
         _: pass
     return mk
@@ -2312,6 +2375,322 @@ fn _in_range(cs: inout C, base: ast.Expr, idx: ast.Expr) -> bool:
     ok, _src := _rng_proof(&cs, base, idx)
     return ok
 
+fn _nonneg_src(cs: inout C, n: string) -> string:
+    for k := len(cs.elr_v) - 1; k >= 0; k -= 1:
+        if cs.elr_v[k] == n and k < len(cs.elr_lo) and cs.elr_lo[k] >= 0:
+            if k < cs.pre_r:
+                return "precondition"
+            return "guard-branch"
+    for k := len(cs.elv) - 1; k >= 0; k -= 1:
+        if cs.elv[k] == n and k < len(cs.el_lo) and cs.el_lo[k] >= 0:
+            if k < cs.pre_v:
+                return "precondition"
+            return "monotone-loop"
+    for k := len(cs.el_sv) - 1; k >= 0; k -= 1:
+        if cs.el_sv[k] == n:
+            if k < cs.pre_s:
+                return "precondition"
+            return "strided-loop"
+    return ""
+
+fn _positive_src(cs: inout C, n: string) -> string:
+    for k := len(cs.elr_v) - 1; k >= 0; k -= 1:
+        if cs.elr_v[k] == n and k < len(cs.elr_lo) and cs.elr_lo[k] >= 1:
+            if k < cs.pre_r:
+                return "precondition"
+            return "guard-range"
+    for k := len(cs.elv) - 1; k >= 0; k -= 1:
+        if cs.elv[k] == n and k < len(cs.el_lo) and cs.el_lo[k] >= 1:
+            if k < cs.pre_v:
+                return "precondition"
+            return "monotone-loop"
+    return ""
+
+fn _nonzero_src(cs: inout C, n: string) -> string:
+    ps := _positive_src(&cs, n)
+    if len(ps) > 0:
+        return ps
+    for k := len(cs.el_nz) - 1; k >= 0; k -= 1:
+        if cs.el_nz[k] == n:
+            if k < cs.pre_nz:
+                return "precondition"
+            return "guard-nonzero"
+    return ""
+
+fn _not_m1_src(cs: inout C, n: string) -> string:
+    ps := _positive_src(&cs, n)
+    if len(ps) > 0:
+        return ps
+    for k := len(cs.el_nm1) - 1; k >= 0; k -= 1:
+        if cs.el_nm1[k] == n:
+            if k < cs.pre_nm1:
+                return "precondition"
+            return "guard-nonzero"
+    return ""
+
+fn _range_pre(cs: inout C, e: ast.Expr) -> bool:
+    match e:
+        ast.Name(l, n):
+            for k := len(cs.elr_v) - 1; k >= 0; k -= 1:
+                if cs.elr_v[k] == n:
+                    return k < cs.pre_r
+        ast.Binop(l, o, k):
+            for c in k:
+                if _range_pre(&cs, c):
+                    return true
+        ast.Unop(l, o, k):
+            if len(k) == 1 and _range_pre(&cs, k[0]):
+                return true
+        _: pass
+    return false
+
+fn _minlen_pre_ok(cs: inout C, bn: string, hi: int) -> bool:
+    lim := cs.pre_min
+    if lim > len(cs.el_min_a):
+        lim = len(cs.el_min_a)
+    for i := 0; i < lim; i += 1:
+        if cs.el_min_a[i] == bn and i < len(cs.el_min_n) and cs.el_min_n[i] > hi:
+            return true
+    return false
+
+fn _slice_base_ok(cs: inout C, base: ast.Expr) -> (string, string):
+    bn, bt := _bpath(&cs, base)
+    if len(bn) == 0:
+        return ("", "")
+    if _is_arr(bt) or _is_soa(bt) or bt == "string" or bt == "bytes":
+        return (bn, bt)
+    return ("", "")
+
+fn _slice_ge0(cs: inout C, e: ast.Expr) -> (bool, bool, string):
+    ok, lo, hi := _expr_range(&cs, e)
+    if ok and lo >= 0:
+        src := "static-range"
+        pre := false
+        match e:
+            ast.Name(l, n):
+                for k := len(cs.elr_v) - 1; k >= 0; k -= 1:
+                    if cs.elr_v[k] == n:
+                        if k < cs.pre_r:
+                            pre = true
+                            src = "precondition"
+                        else:
+                            src = "guard-branch"
+                        break
+            _: pass
+        return (true, pre, src)
+    match e:
+        ast.Name(l, n):
+            src := _nonneg_src(&cs, n)
+            if len(src) > 0:
+                return (true, src == "precondition", src)
+        _: pass
+    return (false, false, "")
+
+fn _slice_le_len(cs: inout C, base: ast.Expr, bn: string, e: ast.Expr) -> (bool, bool, string):
+    if _len_key_of(&cs, e) == bn:
+        return (true, false, "explicit-len")
+    ok, lo, hi := _expr_range(&cs, e)
+    if ok and hi >= 0:
+        bound := 0
+        srcb := ""
+        fl := _bkey_fixed_len(&cs, bn)
+        if fl > 0:
+            bound = fl
+            srcb = "fixed-array"
+        else:
+            cl := _const_arr_len(&cs, base)
+            if cl > 0:
+                bound = cl
+                srcb = "const-array"
+            else:
+                ml := _minlen_of(&cs, bn)
+                if ml > 0:
+                    bound = ml
+                    srcb = "dominated-len"
+        if bound > 0 and hi <= bound:
+            pre := false
+            if srcb == "dominated-len" and _minlen_pre_ok(&cs, bn, hi):
+                pre = true
+                srcb = "precondition"
+            match e:
+                ast.Name(l, n):
+                    for k := len(cs.elr_v) - 1; k >= 0; k -= 1:
+                        if cs.elr_v[k] == n:
+                            if k < cs.pre_r:
+                                pre = true
+                                srcb = "precondition"
+                            break
+                _: pass
+            return (true, pre, srcb)
+    vs := ""
+    off := 0
+    match e:
+        ast.Name(l, n):
+            vs = n
+            off = 0
+        ast.Binop(l, op, k):
+            if op == "+" and len(k) == 2:
+                match k[0]:
+                    ast.Name(l2, n2):
+                        c := _nonneg_const(&cs, k[1])
+                        if c >= 0 and c <= 1000000:
+                            vs = n2
+                            off = c
+                    _: pass
+            elif op == "-" and len(k) == 2:
+                match k[0]:
+                    ast.Name(l2, n2):
+                        c := _nonneg_const(&cs, k[1])
+                        if c >= 0 and c <= 1000000:
+                            vs = n2
+                            off = 0 - c
+                    _: pass
+        _: pass
+    if len(vs) > 0 and off >= 0:
+        for k := len(cs.sl_v) - 1; k >= 0; k -= 1:
+            if cs.sl_v[k] == vs and cs.sl_a[k] == bn and k < len(cs.sl_m) and off <= cs.sl_m[k]:
+                if k < cs.pre_sl:
+                    return (true, true, "precondition")
+                return (true, false, "slice-guard")
+        for k := len(cs.elv) - 1; k >= 0; k -= 1:
+            if cs.elv[k] == vs and cs.ela[k] == bn:
+                mg := 0
+                if k < len(cs.el_mg):
+                    mg = cs.el_mg[k]
+                if off <= mg + 1:
+                    if k < cs.pre_v:
+                        return (true, true, "precondition")
+                    if k < len(cs.elv_g) and cs.elv_g[k]:
+                        if mg > 0:
+                            return (true, false, "safe-load")
+                        return (true, false, "guard-branch")
+                    return (true, false, "monotone-loop")
+    return (false, false, "")
+
+fn _slice_order(cs: inout C, lo: ast.Expr, hi: ast.Expr) -> (bool, bool, string):
+    ok1, llo, lhi := _expr_range(&cs, lo)
+    ok2, hlo, hhi := _expr_range(&cs, hi)
+    if ok1 and ok2 and lhi <= hlo:
+        if _range_pre(&cs, lo) or _range_pre(&cs, hi):
+            return (true, true, "precondition")
+        return (true, false, "static-range")
+    match lo:
+        ast.Name(l1, n1):
+            match hi:
+                ast.Name(l2, n2):
+                    if n1 == n2:
+                        return (true, false, "static-range")
+                    for k := len(cs.le_a) - 1; k >= 0; k -= 1:
+                        if cs.le_a[k] == n1 and cs.le_b[k] == n2:
+                            if k < cs.pre_le:
+                                return (true, true, "precondition")
+                            return (true, false, "guard-branch")
+                _: pass
+        _: pass
+    okz, lz, hz := _expr_range(&cs, lo)
+    if okz and lz == 0 and hz == 0:
+        okh, ph, sh := _slice_ge0(&cs, hi)
+        if okh:
+            return (true, ph, sh)
+    return (false, false, "")
+
+fn _slice_src(ss: [string]) -> string:
+    priorities := ["safe-load", "monotone-loop", "slice-guard", "guard-branch",
+        "dominated-len", "fixed-array", "const-array", "explicit-len", "static-range"]
+    for pr in priorities:
+        for s in ss:
+            if s == pr:
+                return pr
+    for s in ss:
+        if len(s) > 0:
+            return s
+    return "static-range"
+
+# Slice bounds proof: 0 <= lo, lo <= hi, hi <= len(base) from the facts in scope.
+fn _slice_proof(cs: inout C, base: ast.Expr, has_lo: bool, lo_e: ast.Expr,
+        has_hi: bool, hi_e: ast.Expr) -> (bool, string):
+    if not _elision_on():
+        return (false, "none")
+    bn, _bt := _slice_base_ok(&cs, base)
+    if len(bn) == 0:
+        return (false, "none")
+    if not has_lo and not has_hi:
+        return (true, "whole-slice")
+    ss := []string
+    ok := true
+    pre := false
+    if has_lo:
+        k1, p1, s1 := _slice_ge0(&cs, lo_e)
+        if not k1:
+            ok = false
+        if p1:
+            pre = true
+        if len(s1) > 0:
+            push(ss, s1)
+        if has_hi:
+            k2, p2, s2 := _slice_le_len(&cs, base, bn, hi_e)
+            k3, p3, s3 := _slice_order(&cs, lo_e, hi_e)
+            if not (k2 and k3):
+                ok = false
+            if p2 or p3:
+                pre = true
+            if len(s2) > 0:
+                push(ss, s2)
+            if len(s3) > 0:
+                push(ss, s3)
+        else:
+            k2, p2, s2 := _slice_le_len(&cs, base, bn, lo_e)
+            if not k2:
+                ok = false
+            if p2:
+                pre = true
+            if len(s2) > 0:
+                push(ss, s2)
+    else:
+        k1, p1, s1 := _slice_ge0(&cs, hi_e)
+        k2, p2, s2 := _slice_le_len(&cs, base, bn, hi_e)
+        if not (k1 and k2):
+            ok = false
+        if p1 or p2:
+            pre = true
+        if len(s1) > 0:
+            push(ss, s1)
+        if len(s2) > 0:
+            push(ss, s2)
+    if not ok:
+        return (false, "none")
+    if pre:
+        return (true, "precondition")
+    return (true, _slice_src(ss))
+
+# Runtime entry checks for `requires(cond)`: abort naming source location and
+# the condition spelling when false. Always emitted (never gated on elision).
+fn _requires_code(cs: inout C, rqs: [ast.Expr], srcs: [string], ind: string) -> string:
+    out := ""
+    if len(rqs) == 0:
+        return out
+    path := "?"
+    if cs.cf >= 0 and cs.cf < len(cs.fpath):
+        path = cs.fpath[cs.cf]
+    save_arena := cs.arena
+    save_line := cs.cline
+    cs.arena = "&_scope"
+    for i := 0; i < len(rqs); i += 1:
+        rq := rqs[i]
+        cs.cline = ast.line_of(rq)
+        cc0, _ct := _ex(&cs, rq)
+        cc := _cunwrap(cc0)
+        txt := "condition"
+        if i < len(srcs) and len(srcs[i]) > 0:
+            txt = srcs[i]
+        line := ast.line_of(rq)
+        out = out + ind + "if (!(" + cc + ")) { fprintf(stderr, \"tycho: precondition failed at " +
+            _c_escape_path(path) + ":" + str(line) + ": requires(" + _c_escape_path(txt) +
+            ")\\n\"); TYCHO_EXIT_HERE(); }\n"
+    cs.arena = save_arena
+    cs.cline = save_line
+    return out
+
 # Same decision as _in_range, also naming the proof source for --prove.
 # Sources: const-array, dominated-len, fixed-array, hoisted, monotone-loop,
 # guard-branch, safe-load, strided-loop, guard-strided, versioned-loop.
@@ -2332,6 +2711,8 @@ fn _rng_proof(cs: inout C, base: ast.Expr, idx: ast.Expr) -> (bool, string):
     if ml > 0:
         ok_r, rlo, rhi := _expr_range(&cs, idx)
         if ok_r and rlo >= 0 and rhi < ml:
+            if _minlen_pre_ok(&cs, bn, rhi):
+                return (true, "precondition")
             return (true, "dominated-len")
     # 1c. Fixed array field (`[N]T`): its length is the static N.
     fl := _bkey_fixed_len(&cs, bn)
@@ -2376,6 +2757,8 @@ fn _rng_proof(cs: inout C, base: ast.Expr, idx: ast.Expr) -> (bool, string):
                 if k < len(cs.el_mg):
                     mg = cs.el_mg[k]
                 if lo + off >= 0 and off <= mg:
+                    if k < cs.pre_v:
+                        return (true, "precondition")
                     if k < len(cs.elv_g) and cs.elv_g[k]:
                         if mg > 0:
                             return (true, "safe-load")
@@ -2387,6 +2770,8 @@ fn _rng_proof(cs: inout C, base: ast.Expr, idx: ast.Expr) -> (bool, string):
         if ok_s and sc >= 2:
             for k := len(cs.el_sv) - 1; k >= 0; k -= 1:
                 if cs.el_sv[k] == sv and cs.el_sa[k] == bn and cs.el_ss[k] == sc and soff >= 0 and soff <= cs.el_sm[k]:
+                    if k < cs.pre_s:
+                        return (true, "precondition")
                     if k < len(cs.el_svg) and cs.el_svg[k]:
                         return (true, "guard-strided")
                     return (true, "strided-loop")

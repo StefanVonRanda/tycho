@@ -440,15 +440,24 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
             rc, rt := _ex(&cs, k[0])
             lo := "0L"
             hi := ""
+            lo_ast := ast.NullLit(0)
+            hi_ast := ast.NullLit(0)
             j := 1
             if hl:
+                lo_ast = k[j]
                 lc, lt := _ex(&cs, k[j])
                 lo = lc
                 j += 1
             if hh:
+                hi_ast = k[j]
                 hc, ht := _ex(&cs, k[j])
                 hi = hc
             if rt == "string" or rt == "bytes":
+                sp_ok, sp_src := _slice_proof(&cs, k[0], hl, lo_ast, hh, hi_ast)
+                if sp_ok:
+                    _pnote(&cs, l, "slice", "proved", sp_src, "string/bytes slice clamp is a no-op")
+                else:
+                    _pnote(&cs, l, "slice", "kept", "clamp-helper", "bytes/string slice clamps, not a trap")
                 # The subject is bound to a temp so it is evaluated EXACTLY ONCE:
                 # with `hi` omitted it is read a second time by tycho_str_len, and
                 # a subject with a side effect ran twice (tests/slice_once.ty).
@@ -465,6 +474,7 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                     cs.arena + ", " + ssn + ", " + lo + ", " + hi + "); })", rt)
             # A soa slice offsets EVERY field pointer by lo and carries cap 0,
             # so it is a view; the copy-on-bind comes from _heap, as for arrays.
+            sp_ok, sp_src := _slice_proof(&cs, k[0], hl, lo_ast, hh, hi_ast)
             if _is_soa(rt):
                 ss := "_sv" + sid9
                 sl := "_lo" + sid9
@@ -480,27 +490,43 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                 # pointers alias the SOURCE buffers, so `sl[0].x = -1` would
                 # write through to q[1].x. ./tychoc wraps the same way.
                 _cnote(&cs, "copy", rt)
-                _pnote(&cs, l, "slice", "kept", "runtime-check", "soa slice bounds check")
+                chk := ""
+                slen := sh + " - " + sl
+                if sp_ok:
+                    _pnote(&cs, l, "slice", "proved", sp_src, "soa slice bounds check")
+                    # Identity for the proven non-negative length; tells the C
+                    # optimizer the length cannot be negative after the check
+                    # is elided (avoids a spurious memcpy bound warning).
+                    slen = "((" + sh + " - " + sl + ") & 0x7fffffffffffffffLL)"
+                else:
+                    _pnote(&cs, l, "slice", "kept", "runtime-check", "soa slice bounds check")
+                    chk = "if (" + sl + " < 0 || " + sh + " > " + ss + ".len || " + sl + " > " + sh +
+                        ") { fprintf(stderr, \"tycho: slice [%\" TY_PRId \":%\" TY_PRId \"] out of bounds (len %\" TY_PRId \")\\n\", " +
+                        sl + ", " + sh + ", " + ss + ".len); TYCHO_EXIT_HERE(); } "
                 return (_spfx(&cs, rt) + "_copy(" + cs.arena + ", ({ " + _ctyz(&cs, rt) + "" + ss + " = " + rc + "; tycho_int " +
-                    sl + " = " + lo + ", " + sh + " = " + hi + "; if (" + sl + " < 0 || " +
-                    sh + " > " + ss + ".len || " + sl + " > " + sh + ") { fprintf(stderr, " +
-                    "\"tycho: slice [%\" TY_PRId \":%\" TY_PRId \"] out of bounds (len %\" TY_PRId \")\\n\", " +
-                    sl + ", " + sh + ", " + ss + ".len); TYCHO_EXIT_HERE(); } (" + _cty(&cs, rt) + "){ " +
-                    offs + sh + " - " + sl + ", 0 }; }))", rt)
+                    sl + " = " + lo + ", " + sh + " = " + hi + "; " + chk + "(" + _cty(&cs, rt) + "){ " +
+                    offs + slen + ", 0 }; }))", rt)
             if not _is_arr(rt):
                 _bad("slicing '" + rt + "'")
-            _pnote(&cs, l, "slice", "kept", "runtime-check", "array slice bounds check")
             sv := "_sv" + sid9
             act := _cty(&cs, rt)
             if len(hi) == 0:
                 hi = sv + ".len"
             alo := "_lo" + sid9
             ahi := "_hi" + sid9
+            achk := ""
+            alen := ahi + " - " + alo
+            if sp_ok:
+                _pnote(&cs, l, "slice", "proved", sp_src, "array slice bounds check")
+                alen = "((" + ahi + " - " + alo + ") & 0x7fffffffffffffffLL)"
+            else:
+                _pnote(&cs, l, "slice", "kept", "runtime-check", "array slice bounds check")
+                achk = "if (" + alo + " < 0 || " + ahi + " > " + sv +
+                    ".len || " + alo + " > " + ahi + ") { fprintf(stderr, \"tycho: slice [%\" TY_PRId \":%\" TY_PRId \"] out of bounds (len %\" TY_PRId \")\\n\", " +
+                    alo + ", " + ahi + ", " + sv + ".len); TYCHO_EXIT_HERE(); } "
             sl := "({ " + act + " " + sv + " = " + rc + "; tycho_int " + alo + " = " + lo +
-                ", " + ahi + " = " + hi + "; if (" + alo + " < 0 || " + ahi + " > " + sv +
-                ".len || " + alo + " > " + ahi + ") { fprintf(stderr, \"tycho: slice [%\" TY_PRId \":%\" TY_PRId \"] out of bounds (len %\" TY_PRId \")\\n\", " +
-                alo + ", " + ahi + ", " + sv + ".len); TYCHO_EXIT_HERE(); } (" + act + "){ " + sv +
-                ".data + " + alo + ", " + ahi + " - " + alo + ", 0 }; })"
+                ", " + ahi + " = " + hi + "; " + achk + "(" + act + "){ " + sv +
+                ".data + " + alo + ", " + alen + ", 0 }; })"
             return (_copy(&cs, sl, rt, cs.arena), rt)
         ast.Unop(l, op, k):
             c, t := _ex(&cs, k[0])
@@ -2029,14 +2055,17 @@ fn _binop(cs: inout C, lnum: int, op: string, ea: ast.Expr, eb: ast.Expr) -> (st
         else:
             ok_sh, sh_lo, sh_hi := _expr_range(&cs, eb)
             if ok_sh and sh_lo >= 0:
+                sh_src := "range-guard"
+                if _range_pre(&cs, eb):
+                    sh_src = "precondition"
                 if st == "u32" and sh_hi < 32:
-                    _pnote(&cs, lnum, "shift", "proved", "range-guard", "direct C " + op)
+                    _pnote(&cs, lnum, "shift", "proved", sh_src, "direct C " + op)
                     return ("((unsigned int)((" + a + ") " + op + " (" + b + ")))", st)
                 if st == "u64" and sh_hi < 64:
-                    _pnote(&cs, lnum, "shift", "proved", "range-guard", "direct C " + op)
+                    _pnote(&cs, lnum, "shift", "proved", sh_src, "direct C " + op)
                     return ("((unsigned long long)((" + a + ") " + op + " (" + b + ")))", st)
                 if st == "int" and sh_hi < 64:
-                    _pnote(&cs, lnum, "shift", "proved", "range-guard", "direct C " + op)
+                    _pnote(&cs, lnum, "shift", "proved", sh_src, "direct C " + op)
                     if op == "<<":
                         return ("((tycho_int)((uint64_t)(" + a + ") << (" + b + ")))", "int")
                     return ("((" + a + ") >> (" + b + "))", "int")

@@ -71,6 +71,8 @@ struct FD:
     oret: string                       # the `out=` type T, filled through a pointer
     inl: int                           # `inline(...)`: 0 none, 1 always, 2 never
     cold: bool                         # `cold` declaration attribute
+    requires: [ast.Expr]               # `requires(cond)` preconditions
+    reqsrc: [string]                   # each precondition's source spelling
 
 struct C:
     sds: [SD]
@@ -260,6 +262,21 @@ struct C:
     prv: [string]                      # "<fn>\t<path>\t<line>\t<cat>\t<verdict>\t<src>\t<detail>"
     elv_g: [bool]                      # parallel to elv: fact came from a branch guard
     el_svg: [bool]                     # parallel to el_sv: fact came from a branch guard
+    sl_v: [string]                     # scalar v <= len(sl_a) - sl_m (slice upper facts)
+    sl_a: [string]
+    sl_m: [int]
+    le_a: [string]                     # scalar order facts: a <= b (or a < b when le_s)
+    le_b: [string]
+    le_s: [bool]
+    pre_min: int                       # count of precondition facts at each list's head
+    pre_r: int
+    pre_v: int
+    pre_s: int
+    pre_b: int
+    pre_sl: int
+    pre_le: int
+    pre_nz: int
+    pre_nm1: int
 
 struct _FactMark:
     m_min: int
@@ -269,9 +286,11 @@ struct _FactMark:
     m_b: int
     m_nz: int
     m_nm1: int
+    m_sl: int
+    m_le: int
 
 fn _new() -> C:
-    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, false, []ClintSite, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string, []string, []string, []int, []int, []string, []int, []string, []string, []string, false, false, []string, []bool, []bool)
+    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, false, []ClintSite, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string, []string, []string, []int, []int, []string, []int, []string, []string, []string, false, false, []string, []bool, []bool, []string, []string, []int, []string, []string, []bool, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 
 fn _bad(msg: string):
     die("tychoc: " + msg)
