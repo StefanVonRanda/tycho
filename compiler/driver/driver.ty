@@ -2034,12 +2034,15 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
     rtp := _find_llvm_rt(argv0)
     if len(rtp) == 0:
         die("tychoc: cannot read runtime 'runtime/tycho_llvm_rt.c'")
-    opt := "-O2"
+    opt := "-O3"
     if fast:
         opt = "-O1"
     if dbg:
         opt = "-O0"
-    argv := [cc9, "-x", "ir", opt]
+    argv := [cc9, "-x", "ir", opt, "-fwrapv", "-ffp-contract=off"]
+    if not dbg and not fast:
+        if cc_has_flto_auto(cc9):
+            push(argv, "-flto")
     if nat:
         push(argv, "-march=native")
     if len(tgt) > 0 and tgt != "baseline":
