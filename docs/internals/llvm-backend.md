@@ -160,34 +160,39 @@ are in the subset pass through because the checker monomorphises them.
   Structural equality compares tags and the matching variant's payloads
   recursively through an `@eqE_<n>` helper emitted only for compared enums.
 - Maps use `%tycho_map = type { ptr, i32 }` (16 bytes, alignment 8), matching
-  the C `TychoMapM { d; int32_t len }`. The pointer names a malloc'ed
+  the C `TychoMapM { d; int32_t len }`. The pointer names a bump-allocated
   `TyMapData` in `tycho_llvm_rt.c` holding raw key and value arrays at their
-  own strides (`_sizeof(K)`, `_sizeof(V)`), a live length and capacity; a NULL
-  data pointer is the zero/empty map. Keys are canonicalized to 8 bytes (a
+  own strides (`_sizeof(K)`, `_sizeof(V)`), a live length and capacity (and,
+  for integer-like keys, the hash side index); a NULL data pointer is the
+  zero/empty map. Keys are canonicalized to 8 bytes (a
   `string` pointer or an `i64` for integer-like keys, widened/narrowed at the
   boundary, including `char`/`bool`/sized ints and newtypes); `keys(m)`
   converts every key back to the key type's own array element width. The
   generated per-map helpers (`@map_<i>_find`, `_slot`, `_put`, `_get`, `_has`,
-  `_del`, `_keys`, soa-style equality `_eq` and `_str`) walk entries in
-  insertion order with a linear key-equality scan (`ty_ll_str_eq` for string
-  keys, `icmp eq i64` for integer-like keys; no hash table is needed because
-  order is the entry array's order, independent of hashing): first insertion
-  fixes a key's position, updating a present
+  `_del`, `_keys`, soa-style equality `_eq` and `_str`) keep entries in
+  insertion order: first insertion fixes a key's position, updating a present
   key keeps it, and a delete shifts later entries left so a re-insert appends
-  at the tail. A read misses to the value type's zero without inserting; a
-  place (`m[k] = v`, `m[k].field = v`, `push(m[k], x)`, nested
-  `m[k1][k2] = v`) uses `_slot`, inserting the zero value first and then
-  storing the deep-cloned RHS, so array/struct/map values mutate in place
-  inside the map slot. Entries own their values like every other backend value:
-  literals, inserts, reads, `.get`, map copies, closure captures and by-value
-  arguments/returns deep-clone owning `V` through `@clone_<n>`; string keys
-  share immutable bytes. Equality compares lengths, finds each key in the
-  other map and compares values deeply, independent of insertion order; `str()`
-  prints `[k: v, ...]` in insertion order and empty as `[]`, matching C's
+  at the tail. String-keyed maps walk the entry array with a linear key-equality
+  scan (`ty_ll_str_eq`); integer-like keys look up through an
+  open-addressed side index in `TyMapData` (`@ty_ll_map_find_i`,
+  `@ty_ll_map_slot_i`, `@ty_ll_map_del_i`) holding entry-number + 1, with
+  tombstones for deletes and index renumbering after the entry shift, so the
+  entry array still owns order, delete+reinsert and equality semantics. A read
+  misses to the value type's zero without inserting; a place (`m[k] = v`,
+  `m[k].field = v`, `push(m[k], x)`, nested `m[k1][k2] = v`) uses `_slot`,
+  inserting the zero value first and then storing the deep-cloned RHS, so
+  array/struct/map values mutate in place inside the map slot. Entries own
+  their values like every other backend value: literals, inserts, reads,
+  `.get`, map copies, closure captures and by-value arguments/returns
+  deep-clone owning `V` through `@clone_<n>`; string keys share immutable
+  bytes. Equality compares lengths, finds each key in the other map and
+  compares values deeply, independent of insertion order; `str()` prints
+  `[k: v, ...]` in insertion order and empty as `[]`, matching C's
   `tycho_str_mapM`. Runtime helpers `@ty_ll_map_new`, `@ty_ll_map_len`,
   `@ty_ll_map_set_len`, `@ty_ll_map_ensure`, `@ty_ll_map_keyptr`,
-  `@ty_ll_map_valptr` and `@ty_ll_map_del_at` are the malloc-without-free
-  counterparts of the C arena map helpers. Unsupported key shapes (fieldless
+  `@ty_ll_map_valptr`, `@ty_ll_map_del_at` and the integer-key index helpers
+  are the bump-allocated counterparts of the C arena map helpers.
+  Unsupported key shapes (fieldless
   enum keys, composite array/struct/tuple/vector keys) fail closed with
   `llvm: map key type '...' is not in the LLVM backend subset`; `reserve` on
   a map remains outside the subset.
@@ -234,7 +239,11 @@ Emitted by this backend from TIR/layout information:
 
 - target datalayout and triple; `align 8` globals/allocas, `align 1` packed
   field, array-element and enum-payload accesses;
-- `!llvm.loop` with `llvm.loop.unroll.disable` on TIR loops;
+- `!llvm.loop !0` (`llvm.loop.unroll.count` 4) on TIR loops whose body and post
+  block contain no nested `if`/loop/`break`/`continue`, mirroring the C
+  emitter's clang unroll hint for straight-line bodies; other loops carry no
+  loop metadata. TIR does not retain the source `unroll(...)` attribute, so the
+  hint is structural;
 - `noalias` on pointer returns of the allocating runtime helpers and
   `ty_ll_alloc` (the runtime returns fresh storage or exits);
 - `!range !{i32 0, i32 2}` on every `bool` load/across allocations (TIR's bool
@@ -270,12 +279,29 @@ and bytes are shared because they are immutable in this runtime, and closure
 environments are shared after their captures were cloned (the lambda body
 borrows its frame). Trap and conversion semantics are matched.
 
-Ownership is the prototype's malloc-without-free model: clone helpers allocate
-fresh storage and prototype storage is never arena-reset, recycled or freed, so
-memory use is higher than the C emitter's arena-scoped output and long-running
-loops leak copies. Map backing arrays and map value tables use the same
-malloc-without-free policy (no C CoW sharing or arena recycle); map copies
-allocate fresh entry arrays and deep-clone owning values, so observable
+Read-only operations avoid unnecessary copies without changing semantics:
+inline-enum `TAG`/`PAYLOAD` extraction reads the operand's storage in place
+through `_base_addr` when it is a place (local, field, index, tuple element),
+so `match` arms do not copy the enum value to a temporary stack slot or reload
+it; only non-place operands (calls, constructions) use a stack copy. String and
+bytes concatenation chains (`a + b + c + ...`) flatten up to six evaluated
+operands into one `@ty_ll_str_concat3..6` call instead of allocating each
+intermediate string; overflow chains fold pairwise through `@ty_ll_str_concat`.
+Both are unobservable to programs (enum reads, string immutability) and keep
+the C backend's evaluation order. Emitted user functions get `internal`
+linkage and `inlinehint` (matching the C emitter's `static inline`) so small
+helpers like `apply` inline into hot loop bodies as they do on the C side.
+
+Ownership is the prototype's bump-allocated, never-freed model: all allocations
+(strings, arrays, SoA buffers, map storage, closure environments, `ty_ll_alloc`)
+bump through 8 MiB zero-page blocks (mmap + `MADV_HUGEPAGE` on Linux, malloc
+fallback elsewhere); clone helpers allocate fresh storage and prototype storage
+is never arena-reset, recycled or freed, so memory use stays higher than the C
+emitter's arena-scoped output and long-running loops leak copies. Bump
+allocation removes per-value malloc overhead and page-fault churn (the
+no-free policy is unchanged: memory still grows). Map backing arrays and map
+value tables use the same policy (no C CoW sharing or arena recycle); map
+copies allocate fresh entry arrays and deep-clone owning values, so observable
 semantics match the C backend. Move-on-last-use and arena recycling are not
 implemented; copying every value is observably identical to C's sound
 elisions, just larger.
@@ -285,7 +311,7 @@ elisions, just larger.
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (57 differential cases: basics, control flow,
+exit status byte-for-byte (60 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -311,7 +337,15 @@ equality/str/copy/inout; `map_int` int-key/float/string values, key 0, nested
 maps, array-of-maps places, map of arrays, newtype keys; `map_closure_edges`
 map params/returns, closure captures, array-of-map copy and map of closures;
 `map_value_enum` enum payload map `str()` and equality; `map_soa_field` SoA
-struct field map; `map_null_fn` map-miss null function trap)). It then checks
+struct field map; `map_null_fn` map-miss null function trap; `map_int_hash`
+200-key growth, collision-heavy/strided keys, update-in-place order, deletes,
+repeated delete, delete+reinsert at tail, negative and extreme keys, copy
+independence and owning-array values), plus `enum_payload_place` (inline-enum
+`match` payload reads through a struct field, array element and tuple element;
+payload bind mutation isolated from the original; non-exhaustive wildcard
+arms) and `string_bytes_nul` (concat chains, aliasing reads, slices of
+temporaries, embedded NUL, UTF-8 bytes, bytes round-trip, comparison edges)).
+It then checks
 fail-closed diagnostics and the
 C fallback for composite-key maps, enum-`str()` over an unsupported map
 payload, SoA over a struct with an unsupported map field, a channel program and
@@ -361,26 +395,39 @@ indicative only):
 
 | workload | C median | LLVM median | LLVM/C | delta |
 |---|---:|---:|---:|---:|
-| arith | 61.81 ms | 65.89 ms | 1.07x | +6.6% |
-| recursion | 69.99 ms | 71.56 ms | 1.02x | +2.2% |
-| arrays_vectors | 74.66 ms | 80.78 ms | 1.08x | +8.2% |
-| enums_match | 55.09 ms | 530.41 ms | 9.63x | +862.8% |
-| map_int | 52.42 ms | 290.70 ms | 5.55x | +454.5% |
-| map_string | 112.15 ms | 58.09 ms | 0.52x | -48.2% |
-| closures | 56.60 ms | 59.15 ms | 1.05x | +4.5% |
-| soa | 55.97 ms | 59.77 ms | 1.07x | +6.8% |
-| strings | 54.36 ms | 195.66 ms | 3.60x | +260.0% |
+| arith | 64.35 ms | 62.31 ms | 0.97x | -3.2% |
+| recursion | 75.90 ms | 74.41 ms | 0.98x | -2.0% |
+| arrays_vectors | 76.39 ms | 73.89 ms | 0.97x | -3.3% |
+| enums_match | 49.46 ms | 44.98 ms | 0.91x | -9.1% |
+| map_int | 53.95 ms | 46.89 ms | 0.87x | -13.1% |
+| map_string | 116.00 ms | 55.65 ms | 0.48x | -52.0% |
+| closures | 59.55 ms | 52.97 ms | 0.89x | -11.1% |
+| soa | 55.86 ms | 55.08 ms | 0.99x | -1.4% |
+| strings | 51.17 ms | 50.86 ms | 0.99x | -0.6% |
 
 Parity passed 9/9 (stdout, stderr and exit status identical before timing).
-The plain scalar/loop/recursion/closure rows are within noise or single-digit
-percent. The large gaps are where the prototype's model differs: `enums_match`
-and `map_int` pay for per-value copies and generic map helpers; `strings` pays
-for malloc-without-free concatenation/slicing while the C side reclaims in its
-arena; `map_string` is faster on LLVM because its small insertion-ordered map
-linear scan avoids the C runtime's map machinery at 8 keys. This is a
+This is the optimized table after the Phase 3 hot-overhead slice: the
+previous prototype measured 10.08x on `enums_match`, 5.44x on `map_int` and
+3.85x on `strings`. Root causes and fixes: (1) `match` payload extraction
+emitted an extra enum alloca/copy and a select chain per payload, and emitted
+functions were external (not inlined), plus every loop carried
+`llvm.loop.unroll.disable` — now inline-enum `TAG`/`PAYLOAD` read place
+storage via `_base_addr`, user functions are `internal`+`inlinehint`, and
+straight-line loops request `llvm.loop.unroll.count` 4 like the C emitter's
+clang hint; (2) integer-keyed maps scanned the insertion-ordered entry array
+per lookup — now they maintain an open-addressed side index with tombstone
+deletes and renumbering after shifts, while string maps (8 keys) keep the
+faster linear scan; (3) strings paid malloc + page-fault churn for every
+temporary string and allocated each intermediate in a concat chain — now all
+prototype allocations bump through zero-page blocks (mmap + `MADV_HUGEPAGE`
+on Linux) and chains up to six operands call one `ty_ll_str_concat3..6`.
+No workload-specific shortcuts: the changes apply to the general constructs
+(copy semantics, maps, string ops); all 60 differential cases including the
+new map/string/enum edge cases stay byte-identical. This is still a
 preliminary sanity table, not a claim of LLVM superiority or parity on the
-whole language; memory is not measured and LLVM prototype memory use is
-strictly larger on allocation-heavy rows.
+whole language; memory is not measured and LLVM prototype memory use is still
+larger on allocation-heavy rows (the bump allocator never frees, like the
+previous malloc-without-free runtime).
 
 ## Remaining Phase 3 work
 
@@ -391,7 +438,9 @@ key subset (fieldless-enum and composite keys, map `reserve`),
 channels/tasks/parallel, closure captures of recursive
 aggregate types, and generic breadth beyond the exercised instances remain
 outside the subset. Also open: arena/ownership parity (move-on-last-use,
-recycling and string/env ownership rather than malloc-without-free), aggregate
+recycling and string/env ownership rather than the bump, never-freed
+allocator), source loop attributes (`unroll(N)`/`unroll(never)` are not carried
+by TIR), aggregate
 `str()` of types outside the subset (fails closed per payload), exact vector
 integer-division trap line parity noted above, debug variable/type info and
 exact synthesised-function lines, LLVM target-feature/PGO/LTO hooks rather than
