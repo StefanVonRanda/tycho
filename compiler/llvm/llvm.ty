@@ -62,6 +62,14 @@ struct G:
     strdone: [string: int]
     pre: string
     arm64_darwin: bool
+    addral: [int]
+    dbgty: [string: int]
+    dbgsub: [string: int]
+    tbaaidx: [string: int]
+    tbaa_root: int
+    rngidx: [string: int]
+    tgtcpu: string
+    tgtfeat: string
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -77,7 +85,8 @@ fn _newg(m: tir.Module) -> G:
         []string, []string: int, []string: string, []string: int, []string,
         []string, []string: int,
         []string: int, []string, []string, []string, []string: int, []string: int,
-        []string: int, []string: int, []string: int, "", false)
+        []string: int, []string: int, []string: int, "", false,
+        []int, []string: int, []string: int, []string: int, 0, []string: int, "", "")
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -952,15 +961,15 @@ fn _emit_structs(g: inout G) -> string:
     return out
 
 fn _runtime_decls() -> string:
-    return "declare noalias ptr @ty_ll_alloc(i64)\n" +
+    return "declare noalias nonnull ptr @ty_ll_alloc(i64)\n" +
         "declare i64 @ty_ll_str_len(ptr)\n" +
-        "declare noalias ptr @ty_ll_str_concat(ptr, ptr)\n" +
-        "declare noalias ptr @ty_ll_str_concat_char(ptr, i64)\n" +
-        "declare noalias ptr @ty_ll_str_concat3(ptr, ptr, ptr)\n" +
-        "declare noalias ptr @ty_ll_str_concat4(ptr, ptr, ptr, ptr)\n" +
-        "declare noalias ptr @ty_ll_str_concat5(ptr, ptr, ptr, ptr, ptr)\n" +
-        "declare noalias ptr @ty_ll_str_concat6(ptr, ptr, ptr, ptr, ptr, ptr)\n" +
-        "declare noalias ptr @ty_ll_str_slice(ptr, i64, i64, i64, i64)\n" +
+        "declare noalias nonnull ptr @ty_ll_str_concat(ptr, ptr)\n" +
+        "declare noalias nonnull ptr @ty_ll_str_concat_char(ptr, i64)\n" +
+        "declare noalias nonnull ptr @ty_ll_str_concat3(ptr, ptr, ptr)\n" +
+        "declare noalias nonnull ptr @ty_ll_str_concat4(ptr, ptr, ptr, ptr)\n" +
+        "declare noalias nonnull ptr @ty_ll_str_concat5(ptr, ptr, ptr, ptr, ptr)\n" +
+        "declare noalias nonnull ptr @ty_ll_str_concat6(ptr, ptr, ptr, ptr, ptr, ptr)\n" +
+        "declare noalias nonnull ptr @ty_ll_str_slice(ptr, i64, i64, i64, i64)\n" +
         "declare ptr @ty_ll_str_from_c(ptr)\n" +
         "declare ptr @ty_ll_str_cstr(ptr)\n" +
         "declare ptr @ty_ll_bytes_mutable(ptr)\n" +
@@ -977,12 +986,12 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_eprint_s(ptr)\n" +
         "declare void @ty_ll_putchar(i64)\n" +
         "declare void @ty_ll_eputchar(i64)\n" +
-        "declare noalias ptr @ty_ll_int_to_str(i64)\n" +
-        "declare noalias ptr @ty_ll_uint_to_str(i64)\n" +
-        "declare noalias ptr @ty_ll_bool_to_str(i64)\n" +
-        "declare noalias ptr @ty_ll_char_to_str(i64, ptr, i64)\n" +
-        "declare noalias ptr @ty_ll_chr(i64, ptr, i64)\n" +
-        "declare noalias ptr @ty_ll_float_to_str(double)\n" +
+        "declare noalias nonnull ptr @ty_ll_int_to_str(i64)\n" +
+        "declare noalias nonnull ptr @ty_ll_uint_to_str(i64)\n" +
+        "declare noalias nonnull ptr @ty_ll_bool_to_str(i64)\n" +
+        "declare noalias nonnull ptr @ty_ll_char_to_str(i64, ptr, i64)\n" +
+        "declare noalias nonnull ptr @ty_ll_chr(i64, ptr, i64)\n" +
+        "declare noalias nonnull ptr @ty_ll_float_to_str(double)\n" +
         "declare i64 @ty_ll_idiv(i64, i64, ptr, i64)\n" +
         "declare i64 @ty_ll_imod(i64, i64, ptr, i64)\n" +
         "declare i64 @ty_ll_udiv(i64, i64, ptr, i64)\n" +
@@ -1004,7 +1013,7 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_soa_pop_empty()\n" +
         "declare void @ty_ll_fn_null_die() noreturn\n" +
         "declare void @ty_ll_vec_oob(i64, i64)\n" +
-        "declare noalias ptr @ty_ll_map_new(i64, i64, i64)\n" +
+        "declare noalias nonnull ptr @ty_ll_map_new(i64, i64, i64)\n" +
         "declare i64 @ty_ll_map_len(ptr)\n" +
         "declare void @ty_ll_map_set_len(ptr, i64)\n" +
         "declare void @ty_ll_map_ensure(ptr, i64, i64)\n" +
@@ -1013,7 +1022,8 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_map_del_at(ptr, i64, i64, i64)\n" +
         "declare i64 @ty_ll_map_find_i(ptr, i64)\n" +
         "declare ptr @ty_ll_map_slot_i(ptr, i64, i64, i64, ptr)\n" +
-        "declare void @ty_ll_map_del_i(ptr, i64, i64, i64)\n"
+        "declare void @ty_ll_map_del_i(ptr, i64, i64, i64)\n" +
+        "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n"
 
 fn _new_string_global(g: inout G, s: string) -> string:
     n := len(s)
@@ -1046,45 +1056,239 @@ fn _fileptr(g: inout G) -> string:
     g.filed[g.file] = name
     return name
 
+fn _mnode(g: inout G, body: string) -> int:
+    id := 3 + len(g.dbgnodes)
+    push(g.dbgnodes, "!" + str(id) + " = " + body)
+    return id
+
+fn _dbg_basic(g: inout G, t: string) -> int:
+    key := "b:" + t
+    if key in g.dbgty:
+        return g.dbgty[key]
+    sz := 64
+    enc := "DW_ATE_signed"
+    if t == "bool":
+        sz = 32
+        enc = "DW_ATE_boolean"
+    elif t == "float":
+        enc = "DW_ATE_float"
+    elif t == "f32":
+        sz = 32
+        enc = "DW_ATE_float"
+    elif t == "char":
+        enc = "DW_ATE_signed_char"
+    elif _is_uint(t):
+        enc = "DW_ATE_unsigned"
+        if t == "u8":
+            sz = 8
+        elif t == "u16":
+            sz = 16
+        elif t == "u32":
+            sz = 32
+        else:
+            sz = 64
+    elif t == "i8":
+        sz = 8
+    elif t == "i16":
+        sz = 16
+    elif t == "i32":
+        sz = 32
+    elif _is_int(t):
+        sz = 64
+    id := _mnode(&g, "!DIBasicType(name: \"" + _mstr(t) + "\", size: " + str(sz) +
+        ", encoding: " + enc + ")")
+    g.dbgty[key] = id
+    return id
+
+fn _dbg_ptr(g: inout G, key: string, name: string, base: int) -> int:
+    if key in g.dbgty:
+        return g.dbgty[key]
+    bs := "null"
+    if base > 0:
+        bs = "!" + str(base)
+    id := _mnode(&g, "!DIDerivedType(tag: DW_TAG_pointer_type, name: \"" + _mstr(name) +
+        "\", baseType: " + bs + ", size: 64, align: 64)")
+    g.dbgty[key] = id
+    return id
+
+fn _dbg_member(g: inout G, name: string, ty: string, off: int) -> int:
+    b := _dbg_type(&g, ty)
+    return _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"" + _mstr(name) +
+        "\", baseType: !" + str(b) + ", size: " + str(_sizeof(&g, ty) * 8) +
+        ", offset: " + str(off * 8) + ")")
+
+fn _dbg_struct_die(g: inout G, key: string, name: string, size: int, align: int,
+                   mems: [string]) -> int:
+    els := ""
+    if len(mems) > 0:
+        el := "!{"
+        for i := 0; i < len(mems); i += 1:
+            if i > 0:
+                el = el + ", "
+            el = el + "!" + str(mems[i])
+        el = el + "}"
+        elid := _mnode(&g, el)
+        els = ", elements: !" + str(elid)
+    id := _mnode(&g, "!DICompositeType(tag: DW_TAG_structure_type, name: \"" +
+        _mstr(name) + "\", size: " + str(size * 8) + ", align: " + str(align * 8) +
+        els + ")")
+    g.dbgty[key] = id
+    return id
+
+# Debug type DIE for a TIR type. Recursive aggregates stop at the pointer cell
+# (heap enums) or laid-out byte members, so no DI type cycle can occur.
+fn _dbg_type(g: inout G, t0: string) -> int:
+    if len(t0) == 0 or t0 == "void":
+        return 0
+    if t0 in g.dbgty:
+        return g.dbgty[t0]
+    if t0[0] == 64 and len(t0) > 1 and t0[1:] in g.newtypes:
+        b := _dbg_type(&g, g.newtypes[t0[1:]])
+        id := _mnode(&g, "!DIDerivedType(tag: DW_TAG_typedef, name: \"" +
+            _mstr(t0[1:]) + "\", baseType: !" + str(b) + ", size: " +
+            str(_sizeof(&g, t0) * 8) + ", align: " + str(_tyalign(&g, t0) * 8) + ")")
+        g.dbgty[t0] = id
+        return id
+    t := _base_ty(&g, t0, 0)
+    if t in g.dbgty:
+        g.dbgty[t0] = g.dbgty[t]
+        return g.dbgty[t]
+    if t == "int" or t == "char" or t == "bool" or t == "float" or t == "f32" or _is_int(t):
+        id := _dbg_basic(&g, t)
+        g.dbgty[t0] = id
+        return id
+    if t == "string" or t == "bytes" or t == "ptr":
+        ch := _dbg_basic(&g, "u8")
+        id := _dbg_ptr(&g, "ptr:" + t, t, ch)
+        g.dbgty[t0] = id
+        return id
+    h := _head(t)
+    if h == "arr" or h == "fix" or h == "bnd":
+        p := _dbg_ptr(&g, "ptr:x", "ptr", _dbg_basic(&g, "u8"))
+        i64t := _dbg_basic(&g, "i64")
+        mids := []string
+        push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"data\", baseType: !" +
+            str(p) + ", size: 64, offset: 0)")))
+        push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"len\", baseType: !" +
+            str(i64t) + ", size: 64, offset: 64)")))
+        push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"cap\", baseType: !" +
+            str(i64t) + ", size: 64, offset: 128)")))
+        id := _dbg_struct_die(&g, t0, t, 24, 8, mids)
+        return id
+    if h == "tup":
+        args := _targs(t)
+        sz, offs := _tuple_layout(&g, t)
+        mids := []string
+        for k := 0; k < len(args); k += 1:
+            push(mids, str(_dbg_member(&g, str(k), args[k], offs[k])))
+        id := _dbg_struct_die(&g, t0, t, sz, _tyalign(&g, t), mids)
+        return id
+    if h == "map":
+        p := _dbg_ptr(&g, "ptr:x", "ptr", _dbg_basic(&g, "u8"))
+        i32t := _dbg_basic(&g, "i32")
+        mids := []string
+        push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"d\", baseType: !" +
+            str(p) + ", size: 64, offset: 0)")))
+        push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"len\", baseType: !" +
+            str(i32t) + ", size: 32, offset: 64)")))
+        id := _dbg_struct_die(&g, t0, t, 16, 8, mids)
+        return id
+    if h == "fun":
+        id := _dbg_struct_die(&g, t0, t, 24, 8, []string)
+        return id
+    if h == "soa" or h == "vec":
+        id := _dbg_struct_die(&g, t0, t, _sizeof(&g, t), _tyalign(&g, t), []string)
+        return id
+    if h == "chan" or h == "task":
+        i64t := _dbg_basic(&g, "i64")
+        mids := []string
+        push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"handle\", baseType: !" +
+            str(i64t) + ", size: 64, offset: 0)")))
+        id := _dbg_struct_die(&g, t0, t, 8, 8, mids)
+        return id
+    if h == "opt" or h == "res":
+        p := _dbg_ptr(&g, "ptr:x", "ptr", _dbg_basic(&g, "u8"))
+        mids := []string
+        push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"cell\", baseType: !" +
+            str(p) + ", size: 64, offset: 0)")))
+        id := _dbg_struct_die(&g, t0, t, 8, 8, mids)
+        return id
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            s := g.m.structs[g.sidx[nm]]
+            mids := []string
+            for k := 0; k < len(s.fields); k += 1:
+                f := s.fields[k]
+                push(mids, str(_dbg_member(&g, f.name, f.ty, f.offset)))
+            id := _dbg_struct_die(&g, t0, nm, s.size, s.align, mids)
+            return id
+        if nm in g.eidx:
+            mids := []string
+            if _enum_inline(&g, t):
+                mids = []string
+                tagt := _dbg_basic(&g, "u8")
+                push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"tag\", baseType: !" +
+                    str(tagt) + ", size: 8, offset: 0)")))
+                id := _dbg_struct_die(&g, t0, nm, _enum_size(&g, t), 1, mids)
+                return id
+            p := _dbg_ptr(&g, "ptr:x", "ptr", _dbg_basic(&g, "u8"))
+            push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"cell\", baseType: !" +
+                str(p) + ", size: 64, offset: 0)")))
+            id := _dbg_struct_die(&g, t0, nm, 8, 8, mids)
+            return id
+    id := _dbg_basic(&g, "i64")
+    g.dbgty[t0] = id
+    return id
+
+fn _dbg_subr(g: inout G, fi: int) -> int:
+    f := g.m.funcs[fi]
+    first := 0
+    if f.ncaps >= 0:
+        first = f.ncaps
+    sig := f.ret + "("
+    for i := first; i < f.nparams; i += 1:
+        sig = sig + f.locals[i].ty + ","
+    if sig in g.dbgsub:
+        return g.dbgsub[sig]
+    ts := "!{"
+    if f.ret == "void":
+        ts = ts + "null"
+    else:
+        ts = ts + "!" + str(_dbg_type(&g, f.ret))
+    for i := first; i < f.nparams; i += 1:
+        ts = ts + ", !" + str(_dbg_type(&g, f.locals[i].ty))
+    ts = ts + "}"
+    lid := _mnode(&g, ts)
+    id := _mnode(&g, "!DISubroutineType(types: !" + str(lid) + ")")
+    g.dbgsub[sig] = id
+    return id
+
 fn _dbg_fn(g: inout G, fi: int, nm: string, file: string, line: int) -> int:
     if len(file) == 0:
         return 0
     if g.dbgcu <= 0:
-        a := 3 + len(g.dbgnodes)
-        push(g.dbgnodes, "!" + str(a) + " = !{i32 7, !\"Dwarf Version\", i32 5}")
+        a := _mnode(&g, "!{i32 7, !\"Dwarf Version\", i32 5}")
         g.dbgmf1 = a
-        b := 3 + len(g.dbgnodes)
-        push(g.dbgnodes, "!" + str(b) + " = !{i32 2, !\"Debug Info Version\", i32 3}")
+        b := _mnode(&g, "!{i32 2, !\"Debug Info Version\", i32 3}")
         g.dbgmf2 = b
-        fid := 3 + len(g.dbgnodes)
-        push(g.dbgnodes, "!" + str(fid) + " = !DIFile(filename: \"" + _mstr(file) +
-            "\", directory: \".\")")
+        fid := _mnode(&g, "!DIFile(filename: \"" + _mstr(file) + "\", directory: \".\")")
         g.dbgfilemap[file] = fid
-        cu := 3 + len(g.dbgnodes)
-        push(g.dbgnodes, "!" + str(cu) +
-            " = distinct !DICompileUnit(language: DW_LANG_C11, file: !" + str(fid) +
-            ", producer: \"tychoc\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)")
+        cu := _mnode(&g, "distinct !DICompileUnit(language: DW_LANG_C11, file: !" +
+            str(fid) + ", producer: \"tychoc\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)")
         g.dbgcu = cu
-        tl := 3 + len(g.dbgnodes)
-        push(g.dbgnodes, "!" + str(tl) + " = !{null}")
-        ft := 3 + len(g.dbgnodes)
-        push(g.dbgnodes, "!" + str(ft) + " = !DISubroutineType(types: !" + str(tl) + ")")
-        g.dbgftype = ft
     fid := 0
     if file in g.dbgfilemap:
         fid = g.dbgfilemap[file]
     else:
-        fid = 3 + len(g.dbgnodes)
-        push(g.dbgnodes, "!" + str(fid) + " = !DIFile(filename: \"" + _mstr(file) +
-            "\", directory: \".\")")
+        fid = _mnode(&g, "!DIFile(filename: \"" + _mstr(file) + "\", directory: \".\")")
         g.dbgfilemap[file] = fid
-    sp := 3 + len(g.dbgnodes)
-    push(g.dbgnodes, "!" + str(sp) + " = distinct !DISubprogram(name: \"" + _mstr(nm) +
+    sub := _dbg_subr(&g, fi)
+    return _mnode(&g, "distinct !DISubprogram(name: \"" + _mstr(nm) +
         "\", linkageName: \"fn_" + str(fi) + "\", scope: !" + str(fid) +
         ", file: !" + str(fid) + ", line: " + str(line) + ", type: !" +
-        str(g.dbgftype) + ", scopeLine: " + str(line) +
+        str(sub) + ", scopeLine: " + str(line) +
         ", spFlags: DISPFlagDefinition, unit: !" + str(g.dbgcu) + ")")
-    return sp
 
 fn _dbg_loc(g: inout G) -> string:
     if g.dbgscope <= 0:
@@ -1092,11 +1296,126 @@ fn _dbg_loc(g: inout G) -> string:
     key := str(g.dbgscope) + ":" + str(g.line)
     if key in g.dbgloc:
         return ", !dbg !" + str(g.dbgloc[key])
-    id := 3 + len(g.dbgnodes)
-    push(g.dbgnodes, "!" + str(id) + " = !DILocation(line: " + str(g.line) +
+    id := _mnode(&g, "!DILocation(line: " + str(g.line) +
         ", column: 0, scope: !" + str(g.dbgscope) + ")")
     g.dbgloc[key] = id
     return ", !dbg !" + str(id)
+
+fn _dbg_local(g: inout G, name: string, file: string, line: int, ty: string,
+              argno: int, addr: string):
+    if g.dbgscope <= 0:
+        return
+    if line < 1:
+        line = 1
+    fid := 0
+    if file in g.dbgfilemap:
+        fid = g.dbgfilemap[file]
+    if fid <= 0:
+        return
+    tid := _dbg_type(&g, ty)
+    lb := "!DILocalVariable(name: \"" + _mstr(name) + "\""
+    if argno > 0:
+        lb = lb + ", arg: " + str(argno)
+    lb = lb + ", scope: !" + str(g.dbgscope) + ", file: !" + str(fid) +
+        ", line: " + str(line) + ", type: !" + str(tid) + ")"
+    vid := _mnode(&g, lb)
+    ol := g.line
+    g.line = line
+    g.pre = g.pre + "  call void @llvm.dbg.declare(metadata ptr " + addr +
+        ", metadata !" + str(vid) + ", metadata !DIExpression())" + _dbg_loc(&g) + "\n"
+    g.line = ol
+
+fn _scan_locals(n: tir.Node, out: inout [string: int]):
+    if n.op == tir.LET:
+        k := str(n.i)
+        if not (k in out):
+            out[k] = n.line
+    for c in n.kids:
+        _scan_locals(c, &out)
+
+fn _tbaa_id(g: inout G, ty: string) -> int:
+    t := _base_ty(&g, ty, 0)
+    key := t
+    if t == "string" or t == "bytes" or t == "ptr":
+        key = "ptr"
+    if key in g.tbaaidx:
+        return g.tbaaidx[key]
+    if g.tbaa_root <= 0:
+        g.tbaa_root = _mnode(&g, "!{!\"Tycho TBAA\"}")
+    id := _mnode(&g, "!{!\"" + _mstr(key) + "\", !" + str(g.tbaa_root) + ", i64 0}")
+    g.tbaaidx[key] = id
+    return id
+
+fn _tbaa(g: inout G, ty: string) -> string:
+    t := _base_ty(&g, ty, 0)
+    if not (_is_int(t) or t == "bool" or t == "float" or t == "f32" or
+            t == "string" or t == "bytes" or t == "ptr"):
+        return ""
+    return ", !tbaa !" + str(_tbaa_id(&g, t))
+
+fn _enum_rng(g: inout G, t0: string, width: int) -> string:
+    n := len(_enum_vnames(&g, t0))
+    if n <= 0:
+        return ""
+    if width == 8:
+        if n > 127:
+            return ""
+        key := "i8:" + str(n)
+        if key in g.rngidx:
+            return ", !range !" + str(g.rngidx[key])
+        id := _mnode(&g, "!{i8 0, i8 " + str(n) + "}")
+        g.rngidx[key] = id
+        return ", !range !" + str(id)
+    key := "i32:" + str(n)
+    if key in g.rngidx:
+        return ", !range !" + str(g.rngidx[key])
+    id := _mnode(&g, "!{i32 0, i32 " + str(n) + "}")
+    g.rngidx[key] = id
+    return ", !range !" + str(id)
+
+fn _local_align(g: inout G, i: int) -> int:
+    if i >= 0 and i < len(g.addral):
+        return g.addral[i]
+    return 1
+
+fn _place_align(g: inout G, n: tir.Node) -> int:
+    if n.op == tir.LOCAL:
+        return _local_align(&g, n.i)
+    if n.op == tir.TUPIDX and len(n.kids) > 0:
+        bt := _base_ty(&g, n.kids[0].ty, 0)
+        if _head(bt) == "tup":
+            args := _targs(bt)
+            if n.i >= 0 and n.i < len(args):
+                sz, offs := _tuple_layout(&g, bt)
+                aa := _tyalign(&g, args[n.i])
+                if aa > 1 and offs[n.i] % aa != 0:
+                    return 1
+                ba := _place_align(&g, n.kids[0])
+                if ba < aa:
+                    return ba
+                return aa
+        return 1
+    if n.op == tir.FIELD and len(n.kids) > 0:
+        bt := _base_ty(&g, n.kids[0].ty, 0)
+        nm := _nm(bt)
+        if nm in g.sidx:
+            s := g.m.structs[g.sidx[nm]]
+            if n.i >= 0 and n.i < len(s.fields):
+                f := s.fields[n.i]
+                aa := _tyalign(&g, f.ty)
+                if aa > 1 and f.offset % aa != 0:
+                    return 1
+                ba := _place_align(&g, n.kids[0])
+                if ba < aa:
+                    return ba
+                return aa
+        return 1
+    return 1
+
+fn _tgt_attr(g: inout G) -> string:
+    if len(g.tgtcpu) == 0 and len(g.tgtfeat) == 0:
+        return ""
+    return " #0"
 
 fn _bool_rng(g: inout G, ty: string) -> string:
     if _base_ty(&g, ty, 0) == "bool":
@@ -1148,7 +1467,7 @@ fn _base_addr(g: inout G, n: tir.Node) -> string:
     lt := _lty(&g, n.ty)
     t := _newtmp(&g)
     _alloca(&g, t + " = alloca " + lt + ", align 8")
-    _line(&g, "store " + lt + " " + v + ", ptr " + t + ", align 1")
+    _line(&g, "store " + lt + " " + v + ", ptr " + t + ", align 8")
     return t
 
 fn _addr0(g: inout G, n: tir.Node) -> string:
@@ -1332,6 +1651,12 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.brk = []string
     g.cont = []string
     g.addrs = []string
+    g.addral = []int
+    first_arg := 0
+    if f.ncaps >= 0:
+        first_arg = f.ncaps
+    llines := []string: int
+    _scan_locals(f.body, &llines)
     g.cur = "entry"
     g.code = "entry:\n"
     g.pre = ""
@@ -1339,7 +1664,19 @@ fn _emit_fn(g: inout G, fi: int) -> string:
         l := f.locals[i]
         if l.ty == "void":
             push(g.addrs, "null")
+            push(g.addral, 1)
             continue
+        lline := f.line
+        k := str(i)
+        if i >= f.nparams and k in llines:
+            lline = llines[k]
+        nm := l.name
+        if len(nm) == 0:
+            nm = "tmp" + str(i)
+        argno := 0
+        if i >= first_arg and i < f.nparams:
+            argno = i - first_arg + 1
+        g.line = lline
         if f.ncaps >= 0 and i < f.ncaps:
             lt := _lty(&g, l.ty)
             an := "%slot" + str(i)
@@ -1349,18 +1686,26 @@ fn _emit_fn(g: inout G, fi: int) -> string:
                 str(i))
             cv := _newtmp(&g)
             _line(&g, cv + " = load " + lt + ", ptr " + ep + ", align 1" + _bool_rng(&g, l.ty))
-            _line(&g, "store " + lt + " " + cv + ", ptr " + an + ", align 1")
+            _line(&g, "store " + lt + " " + cv + ", ptr " + an + ", align 8" + _tbaa(&g, l.ty))
             push(g.addrs, an)
+            push(g.addral, 8)
+            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an)
         elif i < f.nparams and l.by_ref:
-            push(g.addrs, "%arg" + str(i))
+            an := "%arg" + str(i)
+            push(g.addrs, an)
+            push(g.addral, 1)
+            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an)
         else:
             lt := _lty(&g, l.ty)
             an := "%slot" + str(i)
             _alloca(&g, an + " = alloca " + lt + ", align 8")
             if i < f.nparams:
                 av := _clone_val(&g, l.ty, "%arg" + str(i))
-                _line(&g, "store " + lt + " " + av + ", ptr " + an + ", align 8")
+                _line(&g, "store " + lt + " " + av + ", ptr " + an + ", align 8" + _tbaa(&g, l.ty))
             push(g.addrs, an)
+            push(g.addral, 8)
+            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an)
+    g.line = f.line
     if len(f.body.kids) > 0 or f.body.op != tir.BLOCK:
         _stmt(&g, f.body)
     if not g.term:
@@ -1370,10 +1715,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             lt := _lty(&g, f.ret)
             _term(&g, "ret " + lt + " zeroinitializer")
     params := ""
-    first_arg := 0
     if f.ncaps >= 0:
         params = "ptr %env"
-        first_arg = f.ncaps
     for i := first_arg; i < f.nparams; i += 1:
         l := f.locals[i]
         pt := "ptr"
@@ -1393,8 +1736,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     dbfn := ""
     if g.dbgscope > 0:
         dbfn = " !dbg !" + str(g.dbgscope)
-    return "define internal " + rt + " @fn_" + str(fi) + "(" + params + ") inlinehint" + dbfn +
-        " {\n" + _fncode(&g) + "}\n"
+    return "define internal " + rt + " @fn_" + str(fi) + "(" + params + ") inlinehint" +
+        _tgt_attr(&g) + dbfn + " {\n" + _fncode(&g) + "}\n"
 
 fn _cond(g: inout G, v: string) -> string:
     t := _newtmp(&g)
@@ -1615,12 +1958,12 @@ fn _enum_cell_ptr(g: inout G, t: string, v: string) -> string:
 fn _cell_tag_i32(g: inout G, t: string, cell: string) -> string:
     if _enum_inline(&g, t):
         b := _newtmp(&g)
-        _line(&g, b + " = load i8, ptr " + cell + ", align 1")
+        _line(&g, b + " = load i8, ptr " + cell + ", align 1" + _enum_rng(&g, t, 8))
         r := _newtmp(&g)
         _line(&g, r + " = zext i8 " + b + " to i32")
         return r
     r := _newtmp(&g)
-    _line(&g, r + " = load i32, ptr " + cell + ", align 4")
+    _line(&g, r + " = load i32, ptr " + cell + ", align 4" + _enum_rng(&g, t, 32))
     return r
 
 fn _cell_base(g: inout G, t: string, cell: string) -> string:
@@ -1788,6 +2131,7 @@ fn _emit_eq_enum(g: inout G, idx: int, t: string) -> string:
     g.brk = []string
     g.cont = []string
     g.addrs = []string
+    g.addral = []int
     g.cur = "entry"
     g.code = "entry:\n"
     g.pre = ""
@@ -2646,13 +2990,13 @@ fn _expr_tag(g: inout G, n: tir.Node) -> string:
     if _enum_inline(&g, et):
         cell := _base_addr(&g, kid)
         b := _newtmp(&g)
-        _line(&g, b + " = load i8, ptr " + cell + ", align 1")
+        _line(&g, b + " = load i8, ptr " + cell + ", align 1" + _enum_rng(&g, et, 8))
         r := _newtmp(&g)
         _line(&g, r + " = zext i8 " + b + " to i64")
         return r
     v := _expr(&g, kid)
     b := _newtmp(&g)
-    _line(&g, b + " = load i32, ptr " + v + ", align 4")
+    _line(&g, b + " = load i32, ptr " + v + ", align 4" + _enum_rng(&g, et, 32))
     r := _newtmp(&g)
     _line(&g, r + " = zext i32 " + b + " to i64")
     return r
@@ -2845,7 +3189,7 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         p := _newtmp(&g)
         _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data + ", i64 " + iv)
         t := _newtmp(&g)
-        _line(&g, t + " = load " + elt + ", ptr " + p + ", align 1" + _bool_rng(&g, et))
+        _line(&g, t + " = load " + elt + ", ptr " + p + ", align 1" + _bool_rng(&g, et) + _tbaa(&g, et))
         return t
     _err(&g, "llvm: indexing '" + n.kids[0].ty + "' is not supported (" +
         g.file + ":" + str(n.line) + ")")
@@ -3134,6 +3478,7 @@ fn _map_beg(g: inout G):
     g.brk = []string
     g.cont = []string
     g.addrs = []string
+    g.addral = []int
     g.cur = "entry"
     g.code = "entry:\n"
     g.pre = ""
@@ -3573,6 +3918,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
     g.brk = []string
     g.cont = []string
     g.addrs = []string
+    g.addral = []int
     g.cur = "entry"
     g.code = "entry:\n"
     g.pre = ""
@@ -3983,6 +4329,7 @@ fn _emit_str_helper(g: inout G, idx: int, t: string) -> string:
     g.brk = []string
     g.cont = []string
     g.addrs = []string
+    g.addral = []int
     g.cur = "entry"
     g.code = "entry:\n"
     g.pre = ""
@@ -5188,8 +5535,10 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
             return "0"
         addr := _local_addr(&g, n.i)
         lt := _lty(&g, n.ty)
+        al := _local_align(&g, n.i)
         t := _newtmp(&g)
-        _line(&g, t + " = load " + lt + ", ptr " + addr + ", align 1" + _bool_rng(&g, n.ty))
+        _line(&g, t + " = load " + lt + ", ptr " + addr + ", align " + str(al) +
+            _bool_rng(&g, n.ty) + _tbaa(&g, n.ty))
         return t
     if op == tir.BIN:
         return _bin(&g, n)
@@ -5289,8 +5638,10 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
     if op == tir.TUPIDX:
         p := _addr(&g, n)
         lt := _lty(&g, n.ty)
+        al := _place_align(&g, n)
         t := _newtmp(&g)
-        _line(&g, t + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, n.ty))
+        _line(&g, t + " = load " + lt + ", ptr " + p + ", align " + str(al) +
+            _bool_rng(&g, n.ty) + _tbaa(&g, n.ty))
         return t
     if op == tir.VARIANT:
         return _expr_variant(&g, n)
@@ -5367,7 +5718,8 @@ fn _stmt0(g: inout G, n: tir.Node):
         v = _clone_val(&g, n.kids[0].ty, v)
         lt := _lty(&g, n.kids[0].ty)
         addr := _local_addr(&g, n.i)
-        _line(&g, "store " + lt + " " + v + ", ptr " + addr + ", align 1")
+        _line(&g, "store " + lt + " " + v + ", ptr " + addr + ", align " +
+            str(_local_align(&g, n.i)) + _tbaa(&g, n.kids[0].ty))
         return
     if op == tir.SET:
         if len(n.kids) < 2:
@@ -5420,7 +5772,8 @@ fn _stmt0(g: inout G, n: tir.Node):
             ty = n.kids[1].ty
         v = _clone_val(&g, ty, v)
         lt := _lty(&g, ty)
-        _line(&g, "store " + lt + " " + v + ", ptr " + p + ", align 1")
+        _line(&g, "store " + lt + " " + v + ", ptr " + p + ", align " +
+            str(_place_align(&g, n.kids[0])) + _tbaa(&g, ty))
         return
     if op == tir.IF:
         if len(n.kids) < 2:
@@ -5522,7 +5875,7 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
         _err(&g, "llvm: main with parameters is not in the LLVM backend subset (" +
             f.file + ":" + str(f.line) + ")")
         return ""
-    out := "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
+    out := "define i32 @main(i32 %argc, ptr %argv)" + _tgt_attr(&g) + " {\nentry:\n"
     if f.ret == "void":
         return out + "  call void @fn_" + str(mi) + "()\n  ret i32 0\n}\n"
     if _head(f.ret) == "res":
@@ -5557,9 +5910,11 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
     _err(&g, "llvm: main return type '" + f.ret + "' is not in the LLVM backend subset")
     return ""
 
-fn emit(m: tir.Module, target: string) -> (string, [string]):
+fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [string]):
     g := _newg(m)
     g.arm64_darwin = _is_arm64_darwin(target)
+    g.tgtcpu = cpu
+    g.tgtfeat = feat
     _prep(&g)
     types := _emit_structs(&g)
     defs := ""
@@ -5643,13 +5998,21 @@ fn emit(m: tir.Module, target: string) -> (string, [string]):
     if g.dbgcu > 0:
         meta = meta + "!llvm.dbg.cu = !{!" + str(g.dbgcu) + "}\n" +
             "!llvm.module.flags = !{!" + str(g.dbgmf1) + ", !" + str(g.dbgmf2) + "}\n"
-        for nd in g.dbgnodes:
-            meta = meta + nd + "\n"
+    for nd in g.dbgnodes:
+        meta = meta + nd + "\n"
+    attrs := ""
+    if len(g.tgtcpu) > 0 or len(g.tgtfeat) > 0:
+        attrs = "attributes #0 = {"
+        if len(g.tgtcpu) > 0:
+            attrs = attrs + " \"target-cpu\"=\"" + _mstr(g.tgtcpu) + "\""
+        if len(g.tgtfeat) > 0:
+            attrs = attrs + " \"target-features\"=\"" + _mstr(g.tgtfeat) + "\""
+        attrs = attrs + " }\n"
     dl := DATALAYOUT
     tr := TRIPLE
     if g.arm64_darwin:
         dl = ARM64_DARWIN_DATALAYOUT
         tr = ARM64_DARWIN_TRIPLE
     head := "target datalayout = \"" + dl + "\"\ntarget triple = \"" + tr + "\"\n\n"
-    out := head + types + "\n" + _runtime_decls() + xdecls + "\n" + globs + "\n" + defs + "\n" + meta
+    out := head + types + "\n" + _runtime_decls() + xdecls + "\n" + globs + "\n" + defs + "\n" + meta + attrs
     return (out, []string)

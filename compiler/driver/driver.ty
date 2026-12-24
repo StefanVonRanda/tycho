@@ -2003,10 +2003,69 @@ fn _llvm_errs(errs: [string]):
     eprint(out)
     exit(1)
 
+fn _check_tgt(cc9: string, tgt: string):
+    if len(tgt) > 0 and tgt != "baseline":
+        pr := os.run(_shq(cc9) + " -march=" + _shq(tgt) + " -E -x c /dev/null -o /dev/null 2>/dev/null")
+        if pr.code != 0:
+            die("tychoc: --target: " + cc9 + " does not accept -march=" + tgt)
+
+fn _clean_tok(s: string) -> string:
+    out := ""
+    for i := 0; i < len(s); i += 1:
+        c := s[i]
+        if c != 34 and c != 10 and c != 13 and c != 9 and c != 32:
+            out = out + s[i:i + 1]
+    return out
+
+# The cc1 target-cpu and explicit target-feature flags clang expands for
+# --native/--target, as function attribute values; empty when unknown.
+fn _llvm_tgt(cc9: string, nat: bool, tgt: string) -> (string, string):
+    qc := cc9
+    if not _cc_is_clang(cc9):
+        qc = "clang"
+    dev := "/dev/null"
+    if os.is_windows():
+        dev = "nul"
+    cmd := qc + " -### -c -x c " + dev
+    if nat:
+        cmd = cmd + " -march=native"
+    elif len(tgt) > 0 and tgt != "baseline":
+        cmd = cmd + " -march=" + _shq(tgt)
+    cmd = cmd + " 2>&1"
+    r := os.run(cmd)
+    if r.code != 0:
+        return ("", "")
+    toks := split(r.out, " ")
+    cpu := ""
+    feats := []string
+    i := 0
+    for i < len(toks):
+        t := _clean_tok(toks[i])
+        if t == "-target-cpu" and i + 1 < len(toks):
+            cpu = _clean_tok(toks[i + 1])
+            i += 1
+        elif t == "-target-feature" and i + 1 < len(toks):
+            f := _clean_tok(toks[i + 1])
+            if len(f) > 1 and (f[0] == 43 or f[0] == 45):
+                push(feats, f)
+            i += 1
+        i += 1
+    if len(feats) > 0:
+        feats = sort.asc(feats)
+    fs := ""
+    for k := 0; k < len(feats); k += 1:
+        if k > 0:
+            fs = fs + ","
+        fs = fs + feats[k]
+    return (cpu, fs)
+
 # --emit-llvm: textual LLVM IR for the supported typed-IR subset, or why not.
-fn emit_llvm(src_path: string, argv0: string, out_ll: string, cc9: string):
+fn emit_llvm(src_path: string, argv0: string, out_ll: string, cc9: string,
+             nat: bool, tgt: string):
+    _check_tgt(cc9, tgt)
+    cpu, feat := _llvm_tgt(cc9, nat, tgt)
     m := _bypass_lower(src_path, argv0)
-    ir, errs := llvm.emit(m, _cc_machine(cc9))
+    ir, errs := llvm.emit(m, _cc_machine(cc9), cpu, feat)
     if len(errs) > 0:
         _llvm_errs(errs)
     if len(out_ll) == 0:
@@ -2032,9 +2091,13 @@ fn _find_llvm_rt(argv0: string) -> string:
 # the minimal runtime. Kept separate from the C build path so the default C
 # pipeline stays byte-for-byte unchanged.
 fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
-              xtra: [string], shim9: [string], nat: bool, dbg: bool, tgt: string, fast: bool):
+              xtra: [string], shim9: [string], nat: bool, dbg: bool, tgt: string, fast: bool,
+              pgo_gen: string, pgo_use: string):
+    _check_tgt(cc9, tgt)
+    pgo := Pgo(pgo_gen, pgo_use, _pgo_flags(cc9, pgo_gen, pgo_use))
+    cpu, feat := _llvm_tgt(cc9, nat, tgt)
     m := _bypass_lower(src_path, argv0)
-    ir, errs := llvm.emit(m, _cc_machine(cc9))
+    ir, errs := llvm.emit(m, _cc_machine(cc9), cpu, feat)
     if len(errs) > 0:
         _llvm_errs(errs)
     ll_path := base + ".ll"
@@ -2059,6 +2122,8 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
         push(argv, "-march=" + tgt)
     if dbg:
         push(argv, "-g")
+    for pf in pgo.flags:
+        push(argv, pf)
     push(argv, "-Wno-override-module")
     push(argv, ll_path)
     push(argv, "-x")

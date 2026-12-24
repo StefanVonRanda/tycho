@@ -12,8 +12,11 @@ the fallback; `--emit-c` and default builds are unchanged.
 - `tychoc --backend=llvm FILE [-o NAME]` builds and links a native binary with
   `clang` by default (`--cc` overrides it), linking `runtime/tycho_llvm_rt.c`.
   `--fast`, `-g`, `--native`, `--target` map onto clang flags; `-g` consumes the
-  emitted debug line/file metadata. `--shim FILE.c` and the other link flags
-  reach this clang command exactly as they reach the C build, so extern
+  emitted debug type/variable/line metadata and builds at `-O0`. `--native` and
+  `--target` also surface the cc1 target CPU/features as LLVM function
+  attributes, and `--pgo-generate`/`--pgo-use` are validated by the same driver
+  probe as the C path and passed to clang. `--shim FILE.c` and the other link
+  flags reach this clang command exactly as they reach the C build, so extern
   fixtures and companions link the same way through both backends.
 - `--backend=c` is the default. Any other `--backend=` value is refused;
   `--emit-c` combined with `--emit-llvm` is refused.
@@ -268,30 +271,89 @@ are in the subset pass through because the checker monomorphises them.
 Emitted by this backend from TIR/layout information:
 
 - host-selected target datalayout and triple (x86_64 Linux default, or
-  `arm64-apple-darwin` on Darwin arm64 from `cc -dumpmachine`); `align 8`
-  globals/allocas, `align 1` packed field, array-element and enum-payload
-  accesses;
+  `arm64-apple-darwin` on Darwin arm64 from `cc -dumpmachine`);
+- target function attributes: the driver queries the compiler's cc1 target
+  expansion (`clang -###` for `--native`/`--target`, falling back to `clang`
+  when the C compiler is not clang) and emits
+  `attributes #0 = { "target-cpu"="..." "target-features"="+...,-..." }` on
+  user functions and `@main`. `--native` yields the host CPU and sorted full
+  feature list (e.g. `znver5` with `+avx512f`...`-xop` on the reference host);
+  `--target x86-64-v3` yields `"target-cpu"="x86-64-v3"` (clang's CPU name
+  carries that level, so no explicit feature list is reported by cc1). The
+  default host target emits only `"target-cpu"="x86-64"` plus no explicit
+  features, matching clang's default cc1 flags. The same `-march=` flag still
+  reaches clang, so attributes and compiled runtime agree; `--target` levels
+  the cc rejects are refused by the driver as in the C path. Triple/datalayout
+  remain host-machine selected, and there is no per-function target cloning,
+  multiversioning or `target(...)` attribute syntax;
 - `!llvm.loop !0` (`llvm.loop.unroll.count` 4) on TIR loops whose body and post
   block contain no nested `if`/loop/`break`/`continue`, mirroring the C
   emitter's clang unroll hint for straight-line bodies; other loops carry no
   loop metadata. TIR does not retain the source `unroll(...)` attribute, so the
   hint is structural;
-- `noalias` on pointer returns of the allocating runtime helpers and
-  `ty_ll_alloc` (the runtime returns fresh storage or exits);
-- `!range !{i32 0, i32 2}` on every `bool` load/across allocations (TIR's bool
-  invariant is 0/1);
-- debug line/file metadata for every TIR function and instruction:
-  `!llvm.dbg.cu`, `!llvm.module.flags`, `!DIFile`, `!DISubprogram`,
-  `!DILocation` attached via `!dbg`, with file/line from the TIR function/node.
-  The synthetic equality helpers and `@main` wrapper have no line locations.
+- debug metadata for user functions: `!llvm.dbg.cu`, `!llvm.module.flags`,
+  `!DIFile`, a per-signature `!DISubroutineType` (return and visible parameter
+  debug types), `!DISubprogram`, and `!DILocation` with the exact TIR node line
+  attached via `!dbg` (parent-node line restored over nested expressions).
+  Debug type DIEs are created lazily for supported TIR types: `!DIBasicType`
+  for `int`/`char`/sized ints/`bool`/`float`/`f32`;
+  `!DIDerivedType` pointer types for `string`/`bytes`/`ptr`, typedef wrappers
+  for newtypes, and `DW_TAG_member` children; `!DICompositeType` structures for
+  user structs (with exact field offsets), tuples, array/fixed/bounded
+  descriptors (`data`/`len`/`cap`), maps, function values, vectors, SoA,
+  channel/task handles, inline enums (`tag` + layout size) and pointer-cell
+  enums/Option/Result (`cell` pointer). Every named local, parameter and
+  capture gets a `!DILocalVariable` (parameters carry `arg: n`) anchored with a
+  safe `llvm.dbg.declare` on its alloca or by-ref `%arg` slot; declaration
+  lines come from the TIR `LET` node for locals and the function line for
+  parameters/captures (TIR does not carry a separate parameter line). The
+  debug DIEs/locations are always emitted in the IR, ignored by clang unless
+  `-g` is passed, and don't change program output. Synthetic clone/equality/
+  `str`/map helpers, `@fnref_` adapters and the `@main` wrapper still carry no
+  debug scope or line locations;
+- sound value metadata: `!range !{i32 0, i32 2}` on every `bool` load; enum tag
+  loads carry `!range !{i32 0, i32 nvariants}` for pointer-cell enums and
+  `!range !{i8 0, i8 nvariants}` for inline enums up to 127 variants (TIR
+  constructs only valid tags); no non-bool integer ranges are inferred because
+  TIR does not retain value-range facts;
+- alignment: allocas are `align 8`, local slot loads/stores use `align 8` (or
+  `align 1` for an `inout` by-ref parameter whose caller address may be
+  unaligned), and place alignment propagates through struct fields and tuple
+  elements when the base alignment and exact field/element offset justify it;
+  packed/unaligned offsets, array element buffers with unknown index stride,
+  enum payloads and FFI/i8 byte accesses stay `align 1`;
+- `noalias` and `nonnull` return attributes on allocating runtime helpers:
+  `ty_ll_alloc`, the string concat/slice/format helpers, `ty_ll_chr` and
+  `ty_ll_map_new` (the runtime aborts on OOM and always returns fresh non-null
+  storage). `ty_ll_buf_copy/grow/slice` can return NULL for empty input, so
+  they keep `noalias` without `nonnull`; user pointers get no `noalias` or
+  `nonnull` claims (an `inout`/`ptr` may alias);
+- conservative TBAA: a `!{!"Tycho TBAA"}` root with one child node per scalar
+  access type (`int`, `char`, `bool`, `float`, `f32`, sized ints; all pointer
+  spellings share one `ptr` node), attached only to scalar local/parameter/
+  field/tuple/array-element loads and stores emitted from typed source places.
+  Aggregate copies, byte/string data, enum tag/payload accesses and extern/
+  runtime calls are left untagged so they remain may-alias with everything.
 
-Still open or clang pass-through: `--target`/`--native` become clang `-march=`
-only (no LLVM target-features attributes or per-function target hooks);
-optimisation level, PGO and LTO are clang flags; no variable/type debug DIEs
-(only line tables, with parent-node line restored over nested expressions);
-addressing alignment stays `align 1` where a packed layout or `inout` alias
-might be unaligned; noalias/range are not inferred for user pointers or for
-non-bool integer ranges; no TBAA or memory-profile metadata.
+PGO and LTO: `--backend=llvm` validates `--pgo-generate`/`--pgo-use` with the
+same driver probe and refusal messages as the C path before lowering or writing
+IR, then appends the resulting flags to the clang command (`-fprofile-generate=<dir>`
+for clang, which emits `.profraw` files when the binary runs;
+`-fprofile-use=<path>` plus `-Werror=profile-instr-missing` for clang, expecting
+a merged `.profdata` path; GCC profile directories are not accepted because
+the IR path uses clang). No LLVM IR profile metadata is emitted by Tycho itself;
+clang's instrumentation/use passes consume the flags. LTO stays the probed
+`-flto`/`-flto=auto` clang flag alongside PGO; `--cache` and the C-path cache
+manifest do not apply to the LLVM build. Refusals for missing directories/paths,
+combined generate+use, and cc-rejected profile paths are tested.
+
+Still open: synthetic-helper debug scopes/lines and debug variable value ranges
+or lexical block scopes (`dbg.value` updates after every store, parameter
+declaration lines because TIR lacks them); per-function target attributes/
+multiversioning and non-clang target queries; IR-level profile metadata;
+integer value ranges and user-pointer alias/nonnull facts; TBAA for aggregate
+enum payload/SoA/map storage; and exact vector integer-division trap line
+parity.
 
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments
@@ -386,14 +448,20 @@ C fallback for composite-key maps, enum-`str()` over an unsupported map
 payload, SoA over a struct with an unsupported map field, a channel program, a
 callback extern, a handle extern and a recursive-aggregate closure capture,
 `--emit-llvm`/`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion,
-`--backend=llvm -g`, emitted IR metadata (`!llvm.loop`, `!range`, debug
-line/file nodes, `noalias`), closure IR contracts (`%tycho_fn`, `%Env_`
-allocation, `@fnref_` adapters, capture clone and null-call guard), the
-null-function runtime trap helper, and new IR contracts (`%Soa_<si>` layout,
-`ty_ll_buf_copy`/`ty_ll_buf_grow`, `strH` helpers, `ty_ll_arr_slice` calls,
-canonical `sret`/`byval` extern declarations, the FFI ABI declarations and
-bytes/array runtime calls, `%tycho_map` layout and map runtime/helper calls).
-It skips loudly if `clang` is absent.
+`--backend=llvm -g` plus C/LLVM/LLVM-`-g`/C-`-g` output parity, emitted IR
+metadata (`!llvm.loop`, `!range`, `noalias nonnull` attributes, `!tbaa`,
+debug line/file nodes, `DIBasicType`/`DIDerivedType`/`DICompositeType`
+struct/tuple/array/newtype/enum DIEs, `DISubroutineType`, `DILocalVariable`,
+`llvm.dbg.declare`, local declaration line metadata, and enum tag range
+nodes), target-feature/target-cpu checks for `--native`/`--target` and bad
+`--target` refusal, PGO generate/refusal/combined/cc-rejection checks,
+closure IR contracts (`%tycho_fn`, `%Env_` allocation, `@fnref_` adapters,
+capture clone and null-call guard), the null-function runtime trap helper, and
+new IR contracts (`%Soa_<si>` layout, `ty_ll_buf_copy`/`ty_ll_buf_grow`, `strH`
+helpers, `ty_ll_arr_slice` calls, canonical `sret`/`byval` extern
+declarations, the FFI ABI declarations and bytes/array runtime calls,
+`%tycho_map` layout and map runtime/helper calls). It skips loudly if `clang`
+is absent.
 
 ## Preliminary performance benchmark
 
@@ -479,8 +547,8 @@ recycling and string/env ownership rather than the bump, never-freed
 allocator), source loop attributes (`unroll(N)`/`unroll(never)` are not carried
 by TIR), aggregate
 `str()` of types outside the subset (fails closed per payload), exact vector
-integer-division trap line parity noted above, debug variable/type info and
-exact synthesised-function lines, LLVM target-feature/PGO/LTO hooks rather than
-clang pass-through, differential runs over the whole corpus/fuzz/Urani,
-bootstrapping the compiler with this backend, and only then switching the
-default and retiring the C emitter.
+integer-division trap line parity noted above, debug scopes/lines for
+synthesised helpers and `dbg.value` lifecycle/parameter lines, per-function
+target features/multiversioning, IR-level PGO metadata, differential runs over
+the whole corpus/fuzz/Urani, bootstrapping the compiler with this backend, and
+only then switching the default and retiring the C emitter.

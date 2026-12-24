@@ -2534,6 +2534,10 @@ struct S:
     a: int
     b: u8
 
+fn add(x: int, y: int) -> int:
+    z := x + y
+    return z
+
 fn main():
     s := S(1, 2)
     t := 0
@@ -2556,13 +2560,71 @@ else
             'align 8' '%S_0 = type <{' '!llvm.loop !0' 'define i32 @main(i32 %argc, ptr %argv)' \
             '!2 = !{i32 0, i32 2}' '!range !2' '!dbg !' '!llvm.dbg.cu = !{' \
             '!llvm.module.flags = !{' '!DIFile(filename:' '!DISubprogram(' '!DILocation(line:' \
-            'noalias ptr @ty_ll_alloc(i64)'; do
+            '!DIBasicType(name: "int", size: 64, encoding: DW_ATE_signed)' \
+            '!DIBasicType(name: "u8", size: 8, encoding: DW_ATE_unsigned)' \
+            '!DICompositeType(tag: DW_TAG_structure_type, name: "S", size: 128, align: 64' \
+            '!DIDerivedType(tag: DW_TAG_member, name: "a"' \
+            '!DISubroutineType(types: !' \
+            '!DILocalVariable(name: "x", arg: 1, scope: !' \
+            '!DILocalVariable(name: "s", scope: !' \
+            '!DILocalVariable(name: "i", scope: !' \
+            'llvm.dbg.declare(metadata ptr %slot' \
+            '!tbaa !' '!{!"Tycho TBAA"}' \
+            'attributes #0 = {' '"target-cpu"=' \
+            'load i64, ptr %slot0, align 8' \
+            'noalias nonnull ptr @ty_ll_alloc(i64)' \
+            'declare void @llvm.dbg.declare(metadata, metadata, metadata)'; do
         if ! grep -qF "$pat" "$T/meta.ll"; then
             echo "FAIL llvm-backend: emitted IR lacks: $pat" >&2
             bad=1
         fi
     done
+    if ! grep -qE '!DILocalVariable\(name: "z", scope: ![0-9]+, file: ![0-9]+, line: 6,' "$T/meta.ll"; then
+        echo "FAIL llvm-backend: local declaration line metadata missing/wrong" >&2
+        bad=1
+    fi
     if grep -q "align 8" "$T/meta.ll"; then
+        pass=$((pass + 1))
+    fi
+fi
+# Debug type DIE breadth (arrays, fixed arrays, packed structs, newtypes,
+# tuples, named enums) and enum tag range metadata.
+if ! "$TY" --emit-llvm "$T/aggregates.ty" >"$T/agg_dbg.ll" 2>"$T/agg_dbg.err" ||
+        ! "$TY" --emit-llvm "$T/tuples.ty" >"$T/tup_dbg.ll" 2>"$T/tup_dbg.err" ||
+        ! "$TY" --emit-llvm "$T/enums_match.ty" >"$T/enum_dbg.ll" 2>"$T/enum_dbg.err"; then
+    echo "FAIL llvm-backend: debug type IR emission failed" >&2
+    cat "$T/agg_dbg.err" "$T/tup_dbg.err" "$T/enum_dbg.err" >&2
+    bad=1
+else
+    ok=1
+    for pat in '!DICompositeType(tag: DW_TAG_structure_type, name: "arr(@Pt)"' \
+            '!DICompositeType(tag: DW_TAG_structure_type, name: "fix(3,int)"' \
+            '!DICompositeType(tag: DW_TAG_structure_type, name: "Box"' \
+            '!DIDerivedType(tag: DW_TAG_typedef, name: "Id"' \
+            '!DIDerivedType(tag: DW_TAG_typedef, name: "Meters"' \
+            '!DIDerivedType(tag: DW_TAG_member, name: "pt"'; do
+        if ! grep -qF "$pat" "$T/agg_dbg.ll"; then
+            echo "FAIL llvm-backend: aggregate debug IR lacks: $pat" >&2
+            bad=1
+            ok=0
+        fi
+    done
+    for pat in '!DICompositeType(tag: DW_TAG_structure_type, name: "tup(int,string,float,bool)"' \
+            '!DIDerivedType(tag: DW_TAG_member, name: "1"'; do
+        if ! grep -qF "$pat" "$T/tup_dbg.ll"; then
+            echo "FAIL llvm-backend: tuple debug IR lacks: $pat" >&2
+            bad=1
+            ok=0
+        fi
+    done
+    for pat in '!{i32 0, i32 5}' '!{i8 0, i8 3}' '!range !'; do
+        if ! grep -qF "$pat" "$T/enum_dbg.ll"; then
+            echo "FAIL llvm-backend: enum tag range IR lacks: $pat" >&2
+            bad=1
+            ok=0
+        fi
+    done
+    if [ "$ok" = 1 ]; then
         pass=$((pass + 1))
     fi
 fi
@@ -2626,18 +2688,160 @@ else
     cat "$T/nullfn_rt.build" >&2
     bad=1
 fi
+# Debug flag parity: C, LLVM and LLVM -g (and C -g) builds must all run and
+# agree byte-for-byte, and -g must not change the program output.
 if ! "$TY" "$T/meta.ty" -o "$T/meta_c" >"$T/meta_c.build" 2>&1 ||
         [ "$("$T/meta_c")" != "10" ]; then
     echo "FAIL llvm-backend: C meta fixture did not build and run" >&2
     bad=1
-fi
-if ! "$TY" --backend=llvm -g "$T/meta.ty" -o "$T/meta_g" >"$T/meta_g.build" 2>&1 ||
-        [ "$("$T/meta_g")" != "10" ]; then
-    echo "FAIL llvm-backend: --backend=llvm -g did not build and run" >&2
+elif ! "$TY" --backend=llvm "$T/meta.ty" -o "$T/meta_ll" >"$T/meta_ll.build" 2>&1; then
+    echo "FAIL llvm-backend: LLVM meta fixture did not build" >&2
+    cat "$T/meta_ll.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm -g "$T/meta.ty" -o "$T/meta_g" >"$T/meta_g.build" 2>&1; then
+    echo "FAIL llvm-backend: --backend=llvm -g did not build" >&2
     cat "$T/meta_g.build" >&2
+    bad=1
+elif ! "$TY" -g "$T/meta.ty" -o "$T/meta_cg" >"$T/meta_cg.build" 2>&1; then
+    echo "FAIL llvm-backend: C -g did not build" >&2
+    cat "$T/meta_cg.build" >&2
+    bad=1
+else
+    "$T/meta_c" >"$T/meta_c.out" 2>"$T/meta_c.err"; rc_c=$?
+    "$T/meta_ll" >"$T/meta_ll.out" 2>"$T/meta_ll.err"; rc_ll=$?
+    "$T/meta_g" >"$T/meta_g.out" 2>"$T/meta_g.err"; rc_g=$?
+    "$T/meta_cg" >"$T/meta_cg.out" 2>"$T/meta_cg.err"; rc_cg=$?
+    if [ "$(cat "$T/meta_g.out")" != "10" ] ||
+            [ "$rc_c" != "$rc_ll" ] || [ "$rc_c" != "$rc_g" ] || [ "$rc_c" != "$rc_cg" ] ||
+            ! cmp -s "$T/meta_c.out" "$T/meta_ll.out" ||
+            ! cmp -s "$T/meta_c.out" "$T/meta_g.out" ||
+            ! cmp -s "$T/meta_c.out" "$T/meta_cg.out" ||
+            ! cmp -s "$T/meta_c.err" "$T/meta_ll.err" ||
+            ! cmp -s "$T/meta_c.err" "$T/meta_g.err" ||
+            ! cmp -s "$T/meta_c.err" "$T/meta_cg.err"; then
+        echo "FAIL llvm-backend: -g/LLVM debug parity mismatch" >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+# Target hooks: --native/--target surface cc1 target-cpu/target-features as
+# function attributes; the LLVM build still runs the same program.
+if ! "$TY" --emit-llvm --native "$T/meta.ty" >"$T/nat.ll" 2>"$T/nat.err"; then
+    echo "FAIL llvm-backend: --emit-llvm --native failed" >&2
+    cat "$T/nat.err" >&2
+    bad=1
+else
+    ok=1
+    if ! grep -qF 'attributes #0 = {' "$T/nat.ll" ||
+            ! grep -qF '"target-cpu"=' "$T/nat.ll"; then
+        echo "FAIL llvm-backend: --native IR lacks target-cpu attributes" >&2
+        bad=1
+        ok=0
+    fi
+    if clang -### -c -x c /dev/null -march=native 2>&1 | grep -q -- '-target-feature' &&
+            ! grep -qF '"target-features"="+' "$T/nat.ll"; then
+        echo "FAIL llvm-backend: --native IR lacks target-features attributes" >&2
+        bad=1
+        ok=0
+    fi
+    if [ "$ok" = 1 ]; then
+        pass=$((pass + 1))
+    fi
+fi
+if clang -march=native -E -x c /dev/null -o /dev/null 2>/dev/null; then
+    if ! "$TY" --backend=llvm --native "$T/meta.ty" -o "$T/meta_nat" >"$T/meta_nat.build" 2>&1 ||
+            [ "$("$T/meta_nat")" != "10" ]; then
+        echo "FAIL llvm-backend: --backend=llvm --native did not build/run" >&2
+        cat "$T/meta_nat.build" >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+if clang -march=x86-64-v3 -E -x c /dev/null -o /dev/null 2>/dev/null; then
+    if ! "$TY" --emit-llvm --target x86-64-v3 "$T/meta.ty" >"$T/v3.ll" 2>"$T/v3.err"; then
+        echo "FAIL llvm-backend: --emit-llvm --target x86-64-v3 failed" >&2
+        cat "$T/v3.err" >&2
+        bad=1
+    elif ! grep -qF '"target-cpu"="x86-64-v3"' "$T/v3.ll"; then
+        echo "FAIL llvm-backend: --target IR lacks target-cpu x86-64-v3" >&2
+        bad=1
+    elif ! "$TY" --backend=llvm --target x86-64-v3 "$T/meta.ty" -o "$T/meta_v3" >"$T/meta_v3.build" 2>&1 ||
+            [ "$("$T/meta_v3")" != "10" ]; then
+        echo "FAIL llvm-backend: --backend=llvm --target x86-64-v3 did not build/run" >&2
+        cat "$T/meta_v3.build" >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+if "$TY" --backend=llvm --target bogus "$T/meta.ty" -o "$T/tgt_bogus" >"$T/tgt_bogus.out" 2>"$T/tgt_bogus.err"; then
+    echo "FAIL llvm-backend: --backend=llvm accepted --target bogus" >&2
+    bad=1
+elif ! grep -q "unknown level" "$T/tgt_bogus.err"; then
+    echo "FAIL llvm-backend: bad target diagnostic missing" >&2
+    cat "$T/tgt_bogus.err" >&2
     bad=1
 else
     pass=$((pass + 1))
+fi
+# PGO hooks: validation is shared with the C path and the flags reach clang.
+if "$TY" --backend=llvm --pgo-generate "$T/no_such_pgo" "$T/meta.ty" -o "$T/pgo_bad" >"$T/pgo1.out" 2>"$T/pgo1.err"; then
+    echo "FAIL llvm-backend: --pgo-generate accepted a missing directory" >&2
+    bad=1
+elif ! grep -q "does not exist" "$T/pgo1.err"; then
+    echo "FAIL llvm-backend: --pgo-generate missing-dir diagnostic missing" >&2
+    cat "$T/pgo1.err" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+if "$TY" --backend=llvm --pgo-use "$T/no_such_profile" "$T/meta.ty" -o "$T/pgo_bad" >"$T/pgo2.out" 2>"$T/pgo2.err"; then
+    echo "FAIL llvm-backend: --pgo-use accepted a missing path" >&2
+    bad=1
+elif ! grep -q "does not exist" "$T/pgo2.err"; then
+    echo "FAIL llvm-backend: --pgo-use missing-path diagnostic missing" >&2
+    cat "$T/pgo2.err" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+mkdir -p "$T/pgogen" "$T/pgouse_dir"
+if "$TY" --backend=llvm --pgo-generate "$T/pgogen" --pgo-use "$T/pgouse_dir" "$T/meta.ty" -o "$T/pgo_bad" >"$T/pgo3.out" 2>"$T/pgo3.err"; then
+    echo "FAIL llvm-backend: --pgo-generate and --pgo-use were accepted together" >&2
+    bad=1
+elif ! grep -q "cannot be combined" "$T/pgo3.err"; then
+    echo "FAIL llvm-backend: PGO combine diagnostic missing" >&2
+    cat "$T/pgo3.err" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+if clang -fprofile-generate="$T/pgogen" -E -x c /dev/null -o /dev/null 2>/dev/null; then
+    if ! "$TY" --backend=llvm --pgo-generate "$T/pgogen" "$T/meta.ty" -o "$T/meta_pgogen" >"$T/meta_pgogen.build" 2>&1 ||
+            [ "$("$T/meta_pgogen")" != "10" ]; then
+        echo "FAIL llvm-backend: --backend=llvm --pgo-generate did not build/run" >&2
+        cat "$T/meta_pgogen.build" >&2
+        bad=1
+    elif ! ls "$T"/pgogen/*.profraw >/dev/null 2>&1; then
+        echo "FAIL llvm-backend: --pgo-generate produced no profile data" >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+if ! clang -fprofile-use="$T/pgouse_dir" -E -x c /dev/null -o /dev/null 2>/dev/null; then
+    if "$TY" --backend=llvm --pgo-use "$T/pgouse_dir" "$T/meta.ty" -o "$T/pgo_bad" >"$T/pgo4.out" 2>"$T/pgo4.err"; then
+        echo "FAIL llvm-backend: --pgo-use accepted a path clang rejected" >&2
+        bad=1
+    elif ! grep -q "does not accept -fprofile-use" "$T/pgo4.err"; then
+        echo "FAIL llvm-backend: --pgo-use cc rejection diagnostic missing" >&2
+        cat "$T/pgo4.err" >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
 fi
 if "$TY" --backend=bogus "$T/meta.ty" -o "$T/bogus" >"$T/bogus.out" 2>"$T/bogus.err"; then
     echo "FAIL llvm-backend: --backend=bogus was accepted" >&2

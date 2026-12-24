@@ -398,9 +398,9 @@ fn main():
         return
     if emit_llvm_flag:
         if len(out) == 0:
-            driver.emit_llvm(src, av[0], "", cc9)
+            driver.emit_llvm(src, av[0], "", cc9, nat, tgt)
         else:
-            driver.emit_llvm(src, av[0], out + ".ll", cc9)
+            driver.emit_llvm(src, av[0], out + ".ll", cc9, nat, tgt)
         return
     if backend == "llvm":
         base := out
@@ -409,7 +409,7 @@ fn main():
         lcc := cc9
         if not cc_set:
             lcc = "clang"
-        driver.build_llvm(src, base, av[0], lcc, xtra, shim9, nat, dbg, tgt, fast)
+        driver.build_llvm(src, base, av[0], lcc, xtra, shim9, nat, dbg, tgt, fast, pgo_gen, pgo_use)
         return
     if not emit_c:
         # The default is a BINARY: emit the C beside it, run cc, remove the C.
