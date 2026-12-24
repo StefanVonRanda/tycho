@@ -398,9 +398,9 @@ fn main():
         return
     if emit_llvm_flag:
         if len(out) == 0:
-            driver.emit_llvm(src, av[0], "")
+            driver.emit_llvm(src, av[0], "", cc9)
         else:
-            driver.emit_llvm(src, av[0], out + ".ll")
+            driver.emit_llvm(src, av[0], out + ".ll", cc9)
         return
     if backend == "llvm":
         base := out

@@ -329,6 +329,16 @@ struct Pgo:
     use: string
     flags: [string]
 
+# The C compiler's target machine, for the LLVM IR backend's Darwin arm64 ABI.
+fn _cc_machine(cc9: string) -> string:
+    dev := "/dev/null"
+    if os.is_windows():
+        dev = "nul"
+    r := os.run(cc9 + " -dumpmachine 2>" + dev)
+    if r.code == 0:
+        return strings.trim(r.out)
+    return ""
+
 # `clang` spells profile feedback as .profraw/.profdata; GCC as .gcda under a
 # profile directory. Probe once per build rather than baking in a version string.
 fn _cc_is_clang(cc9: string) -> bool:
@@ -1994,9 +2004,9 @@ fn _llvm_errs(errs: [string]):
     exit(1)
 
 # --emit-llvm: textual LLVM IR for the supported typed-IR subset, or why not.
-fn emit_llvm(src_path: string, argv0: string, out_ll: string):
+fn emit_llvm(src_path: string, argv0: string, out_ll: string, cc9: string):
     m := _bypass_lower(src_path, argv0)
-    ir, errs := llvm.emit(m)
+    ir, errs := llvm.emit(m, _cc_machine(cc9))
     if len(errs) > 0:
         _llvm_errs(errs)
     if len(out_ll) == 0:
@@ -2024,7 +2034,7 @@ fn _find_llvm_rt(argv0: string) -> string:
 fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
               xtra: [string], shim9: [string], nat: bool, dbg: bool, tgt: string, fast: bool):
     m := _bypass_lower(src_path, argv0)
-    ir, errs := llvm.emit(m)
+    ir, errs := llvm.emit(m, _cc_machine(cc9))
     if len(errs) > 0:
         _llvm_errs(errs)
     ll_path := base + ".ll"

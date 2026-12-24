@@ -132,10 +132,20 @@ are in the subset pass through because the checker monomorphises them.
   `ty_ll_str_from_c` (strlen-bounded copy; NULL stays NULL so an `err=null`
   adapter can observe it, and every string runtime helper treats NULL as the
   empty string). Flat POD structs (plain, natural layout, fields `int`/`float`/
-  `bool`) use SysV coercion: structs over 16 bytes cross as `sret` / `byval`
+  `bool`) use the host cc's ABI. On x86_64 (the `-dumpmachine` default on
+  Linux) that is SysV coercion: structs over 16 bytes cross as `sret` / `byval`
   pointers to a canonical `%C_<n>` type; smaller structs split into one or two
   eightbyte chunks (integer chunks pack adjacent 32-bit fields into `i64`,
   `double` chunks carry floats, mixed structs return a literal `{ ... }`).
+  On Darwin arm64 (`-dumpmachine` names `arm64`/`aarch64` and `apple`/`darwin`)
+  the emitted triple/datalayout are `arm64-apple-darwin` with AAPCS64
+  coercion: homogeneous floating-point structs of 1-4 `float` fields pass and
+  return as `double` / `[N x double]`; other structs up to 16 bytes pass as
+  `i64` / `[2 x i64]` (an `i32` return for size <=4) through a memory bit
+  bounce matching the C layout; structs over 16 bytes (and non-HFA structs
+  beyond the register classes) cross as plain `ptr` / `sret`, never `byval`.
+  Function entry allocas are hoisted to `entry:`, so a loop body never grows
+  the stack on arm64.
   Hidden `out=` pointers and `inout` pointers cross as `ptr`; `err=neg` and
   `err=null` are lowered by TIR, not by the backend. Structs that fail the POD
   layout check and other foreign types fail closed with an `llvm:` diagnostic
@@ -237,8 +247,10 @@ are in the subset pass through because the checker monomorphises them.
 
 Emitted by this backend from TIR/layout information:
 
-- target datalayout and triple; `align 8` globals/allocas, `align 1` packed
-  field, array-element and enum-payload accesses;
+- host-selected target datalayout and triple (x86_64 Linux default, or
+  `arm64-apple-darwin` on Darwin arm64 from `cc -dumpmachine`); `align 8`
+  globals/allocas, `align 1` packed field, array-element and enum-payload
+  accesses;
 - `!llvm.loop !0` (`llvm.loop.unroll.count` 4) on TIR loops whose body and post
   block contain no nested `if`/loop/`break`/`continue`, mirroring the C
   emitter's clang unroll hint for straight-line bodies; other loops carry no

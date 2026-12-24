@@ -744,7 +744,11 @@ fn main():
     p.pos.y += 1.0
     p.pos[2] = p.pos[0] + 5.0
     bump(&p.pos[3])
-    println(str(p.pos) + " " + str(p.tag))
+    bump(&p.pos.y)
+    lv: vector[4]f32 = [1.0, 2.0, 3.0, 4.0]
+    bump(&lv[1])
+    bump(&lv.z)
+    println(str(p.pos) + " " + str(p.tag) + " " + str(lv))
     q := p.pos
     q[0] = 0.0
     println(str(p.pos) + " | " + str(q))
@@ -919,6 +923,13 @@ struct Pair:
     a: bool
     b: bool
 
+struct B1:
+    a: bool
+
+struct Hfa2:
+    x: float
+    y: float
+
 extern fn ffi_len(s: string) -> int
 extern fn ffi_join(s: string, n: int) -> string
 extern fn ffi_get(key: int, err=null) -> Option(string)
@@ -929,6 +940,8 @@ extern fn ffi_big(b: Big) -> Big
 extern fn ffi_small(s: Small) -> Small
 extern fn ffi_mix(m: Mix) -> Mix
 extern fn ffi_pair(p: Pair) -> Pair
+extern fn ffi_b1(b: B1) -> B1
+extern fn ffi_hfa2(h: Hfa2) -> Hfa2
 extern fn ffi_flag(b: bool) -> bool
 extern fn ffi_half(x: float) -> float
 extern fn ffi_void(n: int)
@@ -966,6 +979,8 @@ fn main():
     println(str(ffi_small(Small(4, 5))))
     println(str(ffi_mix(Mix(6, 1.25))))
     println(str(ffi_pair(Pair(true, false))))
+    println(str(ffi_b1(B1(true))))
+    println(str(ffi_hfa2(Hfa2(1.5, 2.5))))
     println(str(ffi_flag(false)) + " " + str(ffi_flag(true)))
     println(str(ffi_half(5.0)))
     ffi_void(3)
@@ -1756,6 +1771,8 @@ struct Big { int a; long long b; double c; };
 struct Small { long long a; long long b; };
 struct Mix { long long a; double b; };
 struct Pair { int a; int b; };
+struct B1 { int a; };
+struct Hfa2 { double x; double y; };
 long long ffi_len(const char *s) { return (long long)strlen(s); }
 const char *ffi_join(const char *s, long long n) {
   static char buf[64];
@@ -1778,6 +1795,8 @@ struct Big ffi_big(struct Big b) { b.a = !b.a; b.b += 1; b.c *= 2.0; return b; }
 struct Small ffi_small(struct Small s) { s.a += s.b; s.b *= 2; return s; }
 struct Mix ffi_mix(struct Mix m) { m.a -= 1; m.b += 0.5; return m; }
 struct Pair ffi_pair(struct Pair p) { int t = p.a; p.a = p.b; p.b = t; return p; }
+struct B1 ffi_b1(struct B1 b) { b.a = !b.a; return b; }
+struct Hfa2 ffi_hfa2(struct Hfa2 h) { h.x += 1.0; h.y -= 0.5; return h; }
 int ffi_flag(int b) { return !b; }
 double ffi_half(double x) { return x / 2.0; }
 void ffi_void(long long n) { (void)n; }
@@ -1875,9 +1894,24 @@ else
     echo "FAIL llvm-backend: slice IR lacks the arr_slice runtime call" >&2
     bad=1
 fi
-if "$TY" --emit-llvm "$T/ffi_edges.ty" >"$T/ffi.ll" 2>/dev/null &&
-        grep -q "declare void @ffi_big(ptr sret(" "$T/ffi.ll" &&
-        grep -q "declare { i64, i64 } @ffi_small(i64, i64)" "$T/ffi.ll"; then
+if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
+    if "$TY" --emit-llvm "$T/ffi_edges.ty" >"$T/ffi.ll" 2>/dev/null &&
+            grep -qF 'declare void @ffi_big(ptr sret(' "$T/ffi.ll" &&
+            grep -qF 'declare void @ffi_big(ptr sret(%C_0) align 8, ptr)' "$T/ffi.ll" &&
+            grep -qF 'declare [2 x i64] @ffi_small([2 x i64])' "$T/ffi.ll" &&
+            grep -qF 'declare [2 x i64] @ffi_mix([2 x i64])' "$T/ffi.ll" &&
+            grep -qF 'declare i32 @ffi_b1(i64)' "$T/ffi.ll" &&
+            grep -qF 'declare [2 x double] @ffi_hfa2([2 x double])' "$T/ffi.ll"; then
+        pass=$((pass + 1))
+    else
+        echo "FAIL llvm-backend: extern IR lacks canonical Darwin arm64 struct ABI declarations" >&2
+        bad=1
+    fi
+elif "$TY" --emit-llvm "$T/ffi_edges.ty" >"$T/ffi.ll" 2>/dev/null &&
+        grep -qF 'declare void @ffi_big(ptr sret(' "$T/ffi.ll" &&
+        grep -qF 'declare { i64, i64 } @ffi_small(i64, i64)' "$T/ffi.ll" &&
+        grep -qF 'declare i32 @ffi_b1(i32)' "$T/ffi.ll" &&
+        grep -qF 'declare { double, double } @ffi_hfa2(double, double)' "$T/ffi.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-backend: extern IR lacks canonical struct ABI declarations" >&2
@@ -2065,7 +2099,11 @@ if ! "$TY" --emit-llvm "$T/meta.ty" >"$T/meta.ll" 2>"$T/meta.err"; then
     cat "$T/meta.err" >&2
     bad=1
 else
-    for pat in 'target datalayout = "e-m:' 'target triple = "x86_64-unknown-linux-gnu"' \
+    triple='target triple = "x86_64-unknown-linux-gnu"'
+    if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
+        triple='target triple = "arm64-apple-darwin"'
+    fi
+    for pat in 'target datalayout = "e-m:' "$triple" \
             'align 8' '%S_0 = type <{' '!llvm.loop !0' 'define i32 @main(i32 %argc, ptr %argv)' \
             '!2 = !{i32 0, i32 2}' '!range !2' '!dbg !' '!llvm.dbg.cu = !{' \
             '!llvm.module.flags = !{' '!DIFile(filename:' '!DISubprogram(' '!DILocation(line:' \

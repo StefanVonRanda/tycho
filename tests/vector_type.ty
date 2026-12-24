@@ -17,6 +17,9 @@ struct Body:                 # a vector is a plain value: it nests by value
 fn axpy(a: float, x: vector[4]float, y: vector[4]float) -> vector[4]float:
     return x * a + y       # passed and returned by value, no arena involved
 
+fn bump(x: inout float):
+    x += 0.5
+
 fn main():
     a: vector[4]float = [1.0, 2.0, 3.0, 4.0]
     b: vector[4]float = [10.0, 20.0, 30.0, 40.0]
@@ -58,3 +61,9 @@ fn main():
 
     bd := Body(a, 7)
     println(str(bd.pos[3]) + " " + str(bd.id))
+
+    # address of a vector lane is legal and aliases in place
+    bump(&bd.pos[3])
+    bump(&bd.pos.y)
+    bump(&a[1])
+    println(str(bd.pos) + " " + str(a))

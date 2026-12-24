@@ -787,12 +787,15 @@ fn _lane_read(cs: inout C, rc: string, rt: string, f: string) -> (string, string
         return (_arrf(&cs, et, "_get") + "(" + rc + ", " + _ilit(k) + ")", et, true)
     return ("", "", false)
 
+fn _vec_lane_lval(cs: inout C, rc: string, rt: string, ix: string) -> string:
+    return "((" + _ctyz(&cs, _velem(&cs, rt)) + "*)&((" + rc + ").v))[" + ix + "]"
+
 fn _lane_place(cs: inout C, rc: string, rt: string, f: string) -> (string, string, bool):
     k := _lane_index(f)
     if k < 0:
         return ("", "", false)
     if _is_vec(rt):
-        return ("((" + rc + ").v[" + str(k) + "])", _velem(&cs, rt), true)
+        return (_vec_lane_lval(&cs, rc, rt, str(k)), _velem(&cs, rt), true)
     if _is_arr(rt):
         et := _elem(rt)
         return ("(*" + _arrf(&cs, et, "_ptr") + "(&(" + rc + "), " + _ilit(k) + "))", et, true)
