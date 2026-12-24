@@ -658,6 +658,174 @@ fn main():
     println(str(e) + " " + str(e == d) + " " + str(len(e)))
 TY
 
+mk str_aggregates <<'TY'
+struct Point:
+    x: int
+    y: int
+
+struct Line:
+    a: Point
+    b: Point
+    label: string
+
+enum Shape:
+    Circle(float)
+    Rect(int, int)
+    Dot
+
+enum Tree:
+    Leaf
+    Node(Tree, int, Tree)
+
+fn mk(d: int) -> Tree:
+    if d <= 0:
+        return Leaf
+    return Node(mk(d - 1), d, Leaf)
+
+fn none_int() -> Option(int):
+    return None
+
+fn ok_val() -> Result(int, string):
+    return Ok(42)
+
+fn err_val() -> Result(int, string):
+    return Err("bad")
+
+fn main():
+    println(str(Point(1, 2)))
+    println(str(Line(Point(0, 0), Point(3, 4), "diag")))
+    println(str([1, 2, 3]) + " " + str([1.5, 2.5]) + " " + str(["a", "b"]))
+    println(str([Point(1, 1), Point(2, 2)]))
+    empty := []int
+    println(str(empty))
+    println(str((1, "hi", true)) + " " + str((Point(1, 2), [3, 4])))
+    println(str(Some(7)) + " " + str(none_int()) + " " + str(Some(Point(5, 6))))
+    println(str(ok_val()) + " " + str(err_val()))
+    println(str(Circle(2.0)) + " " + str(Rect(3, 4)) + " " + str(Dot))
+    println(str(mk(2)))
+    println(str([Circle(1.5), Dot]))
+TY
+
+mk array_slices <<'TY'
+fn show(xs: [int], tag: string):
+    println(tag + "=" + str(xs) + " len=" + str(len(xs)))
+
+fn at(tag: string, v: int) -> int:
+    print(tag)
+    return v
+
+fn main():
+    xs := [1, 2, 3, 4, 5]
+    show(xs[:], "all")
+    show(xs[1:4], "mid")
+    show(xs[2:], "tail")
+    show(xs[:3], "head")
+    show(xs[0:0], "empty0")
+    show(xs[5:5], "emptyend")
+    ys := xs[1:3]
+    ys[0] = 9
+    show(xs, "orig")
+    show(ys, "copy")
+    ss := ["a", "b", "c", "d"]
+    println(str(ss[1:3]))
+    e := []int
+    println(str(e[:]) + " " + str(e[0:0]))
+    z := xs[at("a", 1):at("b", 4)]
+    println(":" + str(z))
+    println(str(xs[1]))
+    for k in [0, 1]:
+        println(str(xs[1 + k:3]))
+TY
+
+mk traps_slice_lo <<'TY'
+fn main():
+    xs := [1, 2, 3]
+    println(str(xs[0 - 1:2]))
+TY
+
+mk traps_slice_order <<'TY'
+fn main():
+    xs := [1, 2, 3]
+    println(str(xs[3:2]))
+TY
+
+mk traps_slice_hi <<'TY'
+fn main():
+    xs := [1, 2, 3]
+    println(str(xs[2:9]))
+TY
+
+mk ffi_edges <<'TY'
+struct Big:
+    a: bool
+    b: int
+    c: float
+
+struct Small:
+    a: int
+    b: int
+
+struct Mix:
+    a: int
+    b: float
+
+struct Pair:
+    a: bool
+    b: bool
+
+extern fn ffi_len(s: string) -> int
+extern fn ffi_join(s: string, n: int) -> string
+extern fn ffi_get(key: int, err=null) -> Option(string)
+extern fn ffi_neg(x: int, err=neg) -> Result(int, int)
+extern fn ffi_out(v: int, out=int, err=neg) -> Result(int, int)
+extern fn ffi_stat(key: int, out=Big, err=neg) -> Result(Big, int)
+extern fn ffi_big(b: Big) -> Big
+extern fn ffi_small(s: Small) -> Small
+extern fn ffi_mix(m: Mix) -> Mix
+extern fn ffi_pair(p: Pair) -> Pair
+extern fn ffi_flag(b: bool) -> bool
+extern fn ffi_half(x: float) -> float
+extern fn ffi_void(n: int)
+extern fn ffi_nullstr() -> string
+
+fn main():
+    println(str(ffi_len("hello")) + " " + ffi_join("ab", 3))
+    zs := ffi_nullstr()
+    println("[" + zs + "] " + str(len(zs)) + " " + str(zs == "") + " " + str(len(zs[:])))
+    match ffi_get(1):
+        Some(v): println("some " + v)
+        None: println("none")
+    match ffi_get(0):
+        Some(v): println("some " + v)
+        None: println("none")
+    match ffi_get(2):
+        Some(v): println("empty[" + v + "]")
+        None: println("none")
+    match ffi_neg(5):
+        Ok(v): println("ok " + str(v))
+        Err(e): println("err " + str(e))
+    match ffi_neg(0 - 3):
+        Ok(v): println("ok " + str(v))
+        Err(e): println("err " + str(e))
+    match ffi_out(7):
+        Ok(v): println("out " + str(v))
+        Err(e): println("err " + str(e))
+    match ffi_stat(2):
+        Ok(b2): println(str(b2))
+        Err(e): println("err " + str(e))
+    match ffi_stat(0):
+        Ok(b2): println(str(b2))
+        Err(e): println("err " + str(e))
+    println(str(ffi_big(Big(true, 9, 2.5))))
+    println(str(ffi_small(Small(4, 5))))
+    println(str(ffi_mix(Mix(6, 1.25))))
+    println(str(ffi_pair(Pair(true, false))))
+    println(str(ffi_flag(false)) + " " + str(ffi_flag(true)))
+    println(str(ffi_half(5.0)))
+    ffi_void(3)
+    println("done")
+TY
+
 mk traps_vec_oob <<'TY'
 fn main():
     a: vector[2]f32 = [1.0, 2.0]
@@ -673,7 +841,7 @@ fn main():
     println(str(a[0]))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges traps_vec_oob traps_vec_store_oob; do
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -709,7 +877,134 @@ for f in basics control recursion formats logic aggregates traps_oob traps_str t
         bad=1
     fi
 done
+
+# FFI: extern calls link the same shim through both backends; the LLVM IR
+# declaration/coercion must match the C ABI (scalars, bool, string, flat POD
+# structs small and large, out=, err=neg, err=null).
+cat > "$T/ffi_shim.c" <<'C'
+#include <stddef.h>
+#include <string.h>
+struct Big { int a; long long b; double c; };
+struct Small { long long a; long long b; };
+struct Mix { long long a; double b; };
+struct Pair { int a; int b; };
+long long ffi_len(const char *s) { return (long long)strlen(s); }
+const char *ffi_join(const char *s, long long n) {
+  static char buf[64];
+  int i = 0;
+  for (i = 0; s[i]; i++) buf[i] = s[i];
+  for (long long k = 0; k < n; k++) buf[i++] = '!';
+  buf[i] = 0;
+  return buf;
+}
+const char *ffi_get(long long key) { return key == 2 ? "" : (key ? "yes" : NULL); }
+const char *ffi_nullstr(void) { return NULL; }
+long long ffi_neg(long long x) { return x; }
+long long ffi_out(long long v, long long *out) { *out = v * 3; return 0; }
+long long ffi_stat(long long key, struct Big *out) {
+  if (key == 0) return 5;
+  out->a = 1; out->b = 42; out->c = 1.5;
+  return 0;
+}
+struct Big ffi_big(struct Big b) { b.a = !b.a; b.b += 1; b.c *= 2.0; return b; }
+struct Small ffi_small(struct Small s) { s.a += s.b; s.b *= 2; return s; }
+struct Mix ffi_mix(struct Mix m) { m.a -= 1; m.b += 0.5; return m; }
+struct Pair ffi_pair(struct Pair p) { int t = p.a; p.a = p.b; p.b = t; return p; }
+int ffi_flag(int b) { return !b; }
+double ffi_half(double x) { return x / 2.0; }
+void ffi_void(long long n) { (void)n; }
+C
+if ! "$TY" "$T/ffi_edges.ty" --shim "$T/ffi_shim.c" -o "$T/ffi_edges_c" >"$T/ffi_edges_c.build" 2>&1; then
+    echo "FAIL llvm-backend ffi_edges: C build failed" >&2
+    cat "$T/ffi_edges_c.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm "$T/ffi_edges.ty" --shim "$T/ffi_shim.c" -o "$T/ffi_edges_ll" >"$T/ffi_edges_ll.build" 2>&1; then
+    echo "FAIL llvm-backend ffi_edges: LLVM build failed" >&2
+    cat "$T/ffi_edges_ll.build" >&2
+    bad=1
+else
+    "$T/ffi_edges_c" >"$T/ffi_edges_c.out" 2>"$T/ffi_edges_c.err"; rc_c=$?
+    "$T/ffi_edges_ll" >"$T/ffi_edges_ll.out" 2>"$T/ffi_edges_ll.err"; rc_ll=$?
+    ok=1
+    if [ "$rc_c" != "$rc_ll" ]; then
+        echo "FAIL llvm-backend ffi_edges: exit C=$rc_c LLVM=$rc_ll" >&2
+        ok=0
+    fi
+    if ! cmp -s "$T/ffi_edges_c.out" "$T/ffi_edges_ll.out"; then
+        echo "FAIL llvm-backend ffi_edges: stdout differs" >&2
+        diff -u "$T/ffi_edges_c.out" "$T/ffi_edges_ll.out" | head -20 >&2
+        ok=0
+    fi
+    if ! cmp -s "$T/ffi_edges_c.err" "$T/ffi_edges_ll.err"; then
+        echo "FAIL llvm-backend ffi_edges: stderr differs" >&2
+        diff -u "$T/ffi_edges_c.err" "$T/ffi_edges_ll.err" | head -20 >&2
+        ok=0
+    fi
+    if [ "$ok" = 1 ]; then
+        pass=$((pass + 1))
+    else
+        bad=1
+    fi
+fi
+
+# Package-prefixed enum names print with the package prefix, as C does.
+mkdir -p "$T/pkglib/lib"
+cat > "$T/pkglib/lib/lib.ty" <<'TY'
+package lib
+enum Color:
+    Red
+    Blue(int)
+fn show(c: Color) -> string:
+    return str(c)
+TY
+cat > "$T/pkglib/main.ty" <<'TY'
+package main
+import "lib"
+fn main():
+    println(lib.show(lib.Red))
+    println(lib.show(lib.Blue(3)))
+TY
+if ! "$TY" "$T/pkglib/main.ty" -o "$T/pkg_c" >"$T/pkg_c.build" 2>&1 ||
+        ! "$TY" --backend=llvm "$T/pkglib/main.ty" -o "$T/pkg_ll" >"$T/pkg_ll.build" 2>&1; then
+    echo "FAIL llvm-backend pkg_enum_str: build failed" >&2
+    cat "$T/pkg_c.build" "$T/pkg_ll.build" >&2
+    bad=1
+elif [ "$("$T/pkg_c")" != "$(printf 'lib__Red\nlib__Blue(3)')" ] ||
+        [ "$("$T/pkg_c")" != "$("$T/pkg_ll")" ]; then
+    echo "FAIL llvm-backend pkg_enum_str: output differs" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+
 diff_pass=$pass
+
+# IR contract for the added features: enum/aggregate str helpers, array-slice
+# runtime calls, and canonical C ABI declarations (sret/byval and scalar
+# coercion) for externs.
+if "$TY" --emit-llvm "$T/str_aggregates.ty" >"$T/str_h.ll" 2>/dev/null &&
+        grep -q "define ptr @strH_" "$T/str_h.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-backend: aggregate str IR lacks strH helper" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/array_slices.ty" >"$T/sl.ll" 2>/dev/null &&
+        grep -q "declare void @ty_ll_arr_slice" "$T/sl.ll" &&
+        grep -q "call void @ty_ll_arr_slice" "$T/sl.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-backend: slice IR lacks the arr_slice runtime call" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/ffi_edges.ty" >"$T/ffi.ll" 2>/dev/null &&
+        grep -q "declare void @ffi_big(ptr sret(" "$T/ffi.ll" &&
+        grep -q "declare { i64, i64 } @ffi_small(i64, i64)" "$T/ffi.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-backend: extern IR lacks canonical struct ABI declarations" >&2
+    bad=1
+fi
 
 # Unsupported constructs must fail closed with a diagnostic naming the subset,
 # and the default C backend must still build and run the same program.
@@ -736,18 +1031,19 @@ else
     pass=$((pass + 1))
 fi
 
-# A supported-by-C enum feature still outside the LLVM subset must fail closed.
+# An enum whose payload str() is outside the subset still fails closed, and
+# C still builds and prints the same program.
 mk unsupported_enum_str <<'TY'
-enum Color:
-    Red
-    Green
-    Blue
+enum Box:
+    Empty
+    Has([string: int])
 
 fn main():
-    println(str(Red))
+    b: Box = Has(["a": 1])
+    println(str(b))
 TY
 if "$TY" --emit-llvm "$T/unsupported_enum_str.ty" >"$T/ue.out" 2>"$T/ue.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted enum str()" >&2
+    echo "FAIL llvm-backend: --emit-llvm accepted enum str() over a map payload" >&2
     bad=1
 elif ! grep -q "not in the LLVM backend subset" "$T/ue.err"; then
     echo "FAIL llvm-backend: enum refusal diagnostic did not name the subset" >&2
@@ -757,7 +1053,7 @@ else
     pass=$((pass + 1))
 fi
 if ! "$TY" "$T/unsupported_enum_str.ty" -o "$T/ue_c" >"$T/ue_c.build" 2>&1 ||
-        [ "$("$T/ue_c")" != "Red" ]; then
+        [ "$("$T/ue_c")" != "Has([a: 1])" ]; then
     echo "FAIL llvm-backend: C fallback for enum str() did not run" >&2
     bad=1
 else

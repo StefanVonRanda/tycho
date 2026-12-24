@@ -65,8 +65,6 @@ long long ty_ll_str_len(const char *s) {
 }
 
 char *ty_ll_str_concat(const char *a, const char *b) {
-    if (!a) a = "";
-    if (!b) b = "";
     long long la = ty_ll_str_len(a), lb = ty_ll_str_len(b);
     char *r = ty_ll_str_alloc(la + lb);
     if (la > 0) memcpy(r, a, (size_t)la);
@@ -74,8 +72,20 @@ char *ty_ll_str_concat(const char *a, const char *b) {
     return r;
 }
 
+/* C boundary: ingest a bare NUL-terminated char* (NULL stays NULL and reads
+ * as the empty string everywhere, so err=null can still see the NULL). */
+char *ty_ll_str_from_c(const char *p) {
+    if (!p) return NULL;
+    return ty_ll_str_new(p, (long long)strlen(p));
+}
+
+/* C boundary: a Tycho string is NUL-terminated; NULL becomes the empty C
+ * string so a callee never sees a NULL where C returned "". */
+const char *ty_ll_str_cstr(const char *p) {
+    return p ? p : "";
+}
+
 char *ty_ll_str_concat_char(const char *a, long long c) {
-    if (!a) a = "";
     long long la = ty_ll_str_len(a);
     char *r = ty_ll_str_alloc(la + 1);
     if (la > 0) memcpy(r, a, (size_t)la);
@@ -85,8 +95,8 @@ char *ty_ll_str_concat_char(const char *a, long long c) {
 
 char *ty_ll_str_slice(const char *s, long long has_start, long long start,
                       long long has_end, long long end) {
-    if (!s) s = "";
     long long n = ty_ll_str_len(s);
+    if (!s) s = "";
     if (!has_start) start = 0;
     if (!has_end) end = n;
     if (start < 0) start = 0;
@@ -96,8 +106,6 @@ char *ty_ll_str_slice(const char *s, long long has_start, long long start,
 }
 
 int ty_ll_str_eq(const char *a, const char *b) {
-    if (!a) a = "";
-    if (!b) b = "";
     long long la = ty_ll_str_len(a), lb = ty_ll_str_len(b);
     if (la != lb) return 0;
     if (la == 0 || a == b) return 1;
@@ -105,8 +113,6 @@ int ty_ll_str_eq(const char *a, const char *b) {
 }
 
 int ty_ll_str_cmp(const char *a, const char *b) {
-    if (!a) a = "";
-    if (!b) b = "";
     long long la = ty_ll_str_len(a), lb = ty_ll_str_len(b);
     long long n = la < lb ? la : lb;
     if (n > 0) {
@@ -343,6 +349,28 @@ void ty_ll_bnd_push(TyArr *a, const void *elem, long long esz, long long capn,
         exit(1);
     }
     ty_ll_arr_push(a, elem, esz);
+}
+
+/* xs[a:b] on an array: a fresh buffer, trapping outside 0..len like C. */
+void ty_ll_arr_slice(TyArr *out, const TyArr *src, long long has_start,
+                     long long start, long long has_end, long long end,
+                     long long esz, const char *file, long long line) {
+    long long lo = has_start ? start : 0;
+    long long hi = has_end ? end : src->len;
+    if (lo < 0 || hi > src->len || lo > hi) {
+        fprintf(stderr, "tycho: slice [%lld:%lld] out of bounds (len %lld)\n",
+                lo, hi, src->len);
+        ty_ll_at(file, line);
+        exit(1);
+    }
+    long long n = hi - lo;
+    if (esz < 1) esz = 1;
+    out->len = n;
+    out->cap = n;
+    out->data = n > 0 ? malloc((size_t)n * (size_t)esz) : NULL;
+    if (n > 0 && !out->data) ty_ll_oom();
+    if (n > 0 && src->data)
+        memcpy(out->data, (const char *)src->data + lo * esz, (size_t)n * (size_t)esz);
 }
 
 void ty_ll_arr_pop(TyArr *a, void *out, long long esz,

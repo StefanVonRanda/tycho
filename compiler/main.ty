@@ -409,7 +409,7 @@ fn main():
         lcc := cc9
         if not cc_set:
             lcc = "clang"
-        driver.build_llvm(src, base, av[0], lcc, xtra, nat, dbg, tgt, fast)
+        driver.build_llvm(src, base, av[0], lcc, xtra, shim9, nat, dbg, tgt, fast)
         return
     if not emit_c:
         # The default is a BINARY: emit the C beside it, run cc, remove the C.

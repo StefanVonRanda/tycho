@@ -44,6 +44,10 @@ struct G:
     dbgfilemap: [string: int]
     dbgloc: [string: int]
     dbgnodes: [string]
+    strtypes: [string]
+    stridx: [string: int]
+    strf: [string: string]
+    strl: [string: int]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -53,7 +57,8 @@ fn _newg(m: tir.Module) -> G:
         []string: int, []string: int, []string: string, "", 0, []string: string, false, "",
         []string: int, []string: int, []string, []string, []string: int,
         []string: int, []string: string, []string: int,
-        0, 0, 0, 0, 0, []string: int, []string: int, []string)
+        0, 0, 0, 0, 0, []string: int, []string: int, []string,
+        []string, []string: int, []string: string, []string: int)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -625,6 +630,77 @@ fn _field_llidx(g: inout G, si: int, fi: int) -> int:
         ll += 1
     return ll
 
+fn _pod_sz(t: string) -> int:
+    if t == "int" or t == "float":
+        return 8
+    if t == "bool":
+        return 4
+    return 0
+
+fn _pod_ok(g: inout G, si: int) -> bool:
+    s := g.m.structs[si]
+    if s.packed or len(s.fields) == 0:
+        return false
+    cur := 0
+    ma := 1
+    for f in s.fields:
+        ft := _base_ty(&g, f.ty, 0)
+        sz := _pod_sz(ft)
+        if sz == 0:
+            return false
+        al := sz
+        o := _up(cur, al)
+        if o != f.offset:
+            return false
+        cur = o + sz
+        if al > ma:
+            ma = al
+    return _up(cur, ma) == s.size and s.align == ma
+
+fn _chunk_fields(g: inout G, si: int, ci: int) -> [int]:
+    s := g.m.structs[si]
+    out := []int
+    for k := 0; k < len(s.fields); k += 1:
+        o := s.fields[k].offset
+        if o >= ci * 8 and o < ci * 8 + 8:
+            push(out, k)
+    return out
+
+fn _chunk_ty(g: inout G, si: int, ci: int) -> string:
+    fs := _chunk_fields(&g, si, ci)
+    if len(fs) == 0:
+        return "i64"
+    anyf := false
+    ints := 0
+    bools := 0
+    for k in fs:
+        ft := _base_ty(&g, g.m.structs[si].fields[k].ty, 0)
+        if ft == "float":
+            anyf = true
+        elif ft == "int":
+            ints += 1
+        else:
+            bools += 1
+    if anyf:
+        return "double"
+    if ints > 0:
+        return "i64"
+    if bools >= 2:
+        return "i64"
+    return "i32"
+
+fn _abi_nchunks(g: inout G, si: int) -> int:
+    if g.m.structs[si].size > 8:
+        return 2
+    return 1
+
+fn _struct_ret_ty(g: inout G, si: int) -> string:
+    if g.m.structs[si].size > 16:
+        return "void"
+    if _abi_nchunks(&g, si) == 1:
+        return _chunk_ty(&g, si, 0)
+    return "{ " + _chunk_ty(&g, si, 0) + ", " + _chunk_ty(&g, si, 1) + " }"
+
 fn _addf(body: string, fld: string, first: bool) -> string:
     if first:
         return fld
@@ -704,6 +780,17 @@ fn _emit_structs(g: inout G) -> string:
         if first:
             body = "i8"
         out = out + "%T_" + str(ti) + " = type <{ " + body + " }>\n"
+    for si := 0; si < len(g.m.structs); si += 1:
+        if not _pod_ok(&g, si):
+            continue
+        cb := ""
+        cf := true
+        for f in g.m.structs[si].fields:
+            cb = _addf(cb, _lty(&g, f.ty), cf)
+            cf = false
+        if cf:
+            cb = "i8"
+        out = out + "%C_" + str(si) + " = type { " + cb + " }\n"
     return out
 
 fn _runtime_decls() -> string:
@@ -712,6 +799,9 @@ fn _runtime_decls() -> string:
         "declare noalias ptr @ty_ll_str_concat(ptr, ptr)\n" +
         "declare noalias ptr @ty_ll_str_concat_char(ptr, i64)\n" +
         "declare noalias ptr @ty_ll_str_slice(ptr, i64, i64, i64, i64)\n" +
+        "declare ptr @ty_ll_str_from_c(ptr)\n" +
+        "declare ptr @ty_ll_str_cstr(ptr)\n" +
+        "declare void @ty_ll_arr_slice(ptr, ptr, i64, i64, i64, i64, i64, ptr, i64)\n" +
         "declare i32 @ty_ll_str_eq(ptr, ptr)\n" +
         "declare i32 @ty_ll_str_cmp(ptr, ptr)\n" +
         "declare void @ty_ll_str_oob(i64, i64, ptr, i64)\n" +
@@ -2312,6 +2402,157 @@ fn _call(g: inout G, n: tir.Node) -> string:
     _line(&g, t + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
     return t
 
+fn _str_reg(g: inout G, t: string) -> int:
+    if t in g.stridx:
+        return g.stridx[t]
+    idx := len(g.strtypes)
+    g.stridx[t] = idx
+    g.strf[t] = g.file
+    g.strl[t] = g.line
+    push(g.strtypes, t)
+    return idx
+
+fn _enum_epfx(g: inout G, t: string) -> string:
+    n := _enum_key(t)
+    for q := 0; q + 1 < len(n); q += 1:
+        if n[q] == 95 and n[q + 1] == 95:
+            return n[0:q + 2]
+    return ""
+
+fn _emit_str_helper(g: inout G, idx: int, t: string) -> string:
+    g.tmp = 0
+    g.lbl = 0
+    g.term = false
+    g.dbgscope = 0
+    if t in g.strf:
+        g.file = g.strf[t]
+        g.line = g.strl[t]
+    g.ret = "string"
+    g.brk = []string
+    g.cont = []string
+    g.addrs = []string
+    g.cur = "entry"
+    g.code = "entry:\n"
+    if _is_enum_t(&g, t):
+        vn := _enum_vnames(&g, t)
+        if len(vn) == 0:
+            r0 := _str_const(&g, "<?>")
+            _term(&g, "ret ptr " + r0)
+        else:
+            ta := _cell_tag_i32(&g, t, "%arg0")
+            fall := _newlbl(&g)
+            vls := []string
+            for vi := 0; vi < len(vn); vi += 1:
+                push(vls, _newlbl(&g))
+            sw := "switch i32 " + ta + ", label %" + fall + " ["
+            for vi := 0; vi < len(vn); vi += 1:
+                sw = sw + " i32 " + str(vi) + ", label %" + vls[vi]
+            sw = sw + " ]"
+            _term(&g, sw)
+            ep := _enum_epfx(&g, t)
+            for vi := 0; vi < len(vn); vi += 1:
+                _start(&g, vls[vi])
+                shown := ep + vn[vi]
+                pays := _enum_pays(&g, t, vi)
+                if len(pays) == 0:
+                    cs := _str_const(&g, shown)
+                    _term(&g, "ret ptr " + cs)
+                else:
+                    acc := _str_const(&g, shown + "(")
+                    for k := 0; k < len(pays); k += 1:
+                        if k > 0:
+                            sep := _str_const(&g, ", ")
+                            nx := _newtmp(&g)
+                            _line(&g, nx + " = call ptr @ty_ll_str_concat(ptr " + acc +
+                                ", ptr " + sep + ")")
+                            acc = nx
+                        fp := _variant_field_ptr(&g, t, "%arg0", vi, k)
+                        lt := _lty(&g, pays[k])
+                        fv := _newtmp(&g)
+                        _line(&g, fv + " = load " + lt + ", ptr " + fp +
+                            ", align 1" + _bool_rng(&g, pays[k]))
+                        fs := _to_str(&g, fv, pays[k], g.line)
+                        nx2 := _newtmp(&g)
+                        _line(&g, nx2 + " = call ptr @ty_ll_str_concat(ptr " + acc +
+                            ", ptr " + fs + ")")
+                        acc = nx2
+                    close := _str_const(&g, ")")
+                    rr := _newtmp(&g)
+                    _line(&g, rr + " = call ptr @ty_ll_str_concat(ptr " + acc +
+                        ", ptr " + close + ")")
+                    _term(&g, "ret ptr " + rr)
+            _start(&g, fall)
+            fb := _str_const(&g, "<?>")
+            _term(&g, "ret ptr " + fb)
+    elif len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
+        si := g.sidx[t[1:]]
+        s := g.m.structs[si]
+        st := "%S_" + str(si)
+        acc := _str_const(&g, t[1:] + "(")
+        for k := 0; k < len(s.fields); k += 1:
+            if k > 0:
+                sep := _str_const(&g, ", ")
+                nx := _newtmp(&g)
+                _line(&g, nx + " = call ptr @ty_ll_str_concat(ptr " + acc +
+                    ", ptr " + sep + ")")
+                acc = nx
+            li := _field_llidx(&g, si, k)
+            fp := _newtmp(&g)
+            _line(&g, fp + " = getelementptr inbounds " + st + ", ptr %arg0, i32 0, i32 " +
+                str(li))
+            ft := s.fields[k].ty
+            lt := _lty(&g, ft)
+            fv := _newtmp(&g)
+            _line(&g, fv + " = load " + lt + ", ptr " + fp + ", align 1" +
+                _bool_rng(&g, ft))
+            fs := _to_str(&g, fv, ft, g.line)
+            nx2 := _newtmp(&g)
+            _line(&g, nx2 + " = call ptr @ty_ll_str_concat(ptr " + acc +
+                ", ptr " + fs + ")")
+            acc = nx2
+        close := _str_const(&g, ")")
+        rr := _newtmp(&g)
+        _line(&g, rr + " = call ptr @ty_ll_str_concat(ptr " + acc + ", ptr " + close + ")")
+        _term(&g, "ret ptr " + rr)
+    elif _head(t) == "tup":
+        ti := _tup_idx(&g, t)
+        if ti < 0:
+            r1 := _str_const(&g, "<?>")
+            _term(&g, "ret ptr " + r1)
+        else:
+            st := "%T_" + str(ti)
+            args := _targs(t)
+            acc := _str_const(&g, "(")
+            for k := 0; k < len(args); k += 1:
+                if k > 0:
+                    sep := _str_const(&g, ", ")
+                    nx := _newtmp(&g)
+                    _line(&g, nx + " = call ptr @ty_ll_str_concat(ptr " + acc +
+                        ", ptr " + sep + ")")
+                    acc = nx
+                li := _tuple_field_llidx(&g, t, k)
+                fp := _newtmp(&g)
+                _line(&g, fp + " = getelementptr inbounds " + st + ", ptr %arg0, i32 0, i32 " +
+                    str(li))
+                lt := _lty(&g, args[k])
+                fv := _newtmp(&g)
+                _line(&g, fv + " = load " + lt + ", ptr " + fp + ", align 1" +
+                    _bool_rng(&g, args[k]))
+                fs := _to_str(&g, fv, args[k], g.line)
+                nx2 := _newtmp(&g)
+                _line(&g, nx2 + " = call ptr @ty_ll_str_concat(ptr " + acc +
+                    ", ptr " + fs + ")")
+                acc = nx2
+            close := _str_const(&g, ")")
+            rr := _newtmp(&g)
+            _line(&g, rr + " = call ptr @ty_ll_str_concat(ptr " + acc + ", ptr " + close + ")")
+            _term(&g, "ret ptr " + rr)
+    else:
+        _err(&g, "llvm: str() helper on '" + t + "' is not supported (" +
+            g.file + ":" + str(g.line) + ")")
+        _term(&g, "ret ptr null")
+    return "define ptr @strH_" + str(idx) + "(ptr %arg0) {\n" + g.code + "}\n"
+
 fn _to_str(g: inout G, v: string, ty: string, line: int) -> string:
     bt := _base_ty(&g, ty, 0)
     if bt == "string" or bt == "bytes":
@@ -2356,6 +2597,29 @@ fn _to_str(g: inout G, v: string, ty: string, line: int) -> string:
         return _arr_to_str(&g, v, bt, line)
     if h == "vec":
         return _vec_to_str(&g, v, bt, line)
+    if _is_enum_t(&g, ty):
+        idx := _str_reg(&g, bt)
+        cell := _enum_cell_ptr(&g, bt, v)
+        _line(&g, t + " = call ptr @strH_" + str(idx) + "(ptr " + cell + ")")
+        return t
+    if len(bt) > 0 and bt[0] == 64:
+        nm := bt[1:]
+        if nm in g.sidx:
+            idx := _str_reg(&g, bt)
+            lt := _lty(&g, bt)
+            slot := _newtmp(&g)
+            _line(&g, slot + " = alloca " + lt + ", align 8")
+            _line(&g, "store " + lt + " " + v + ", ptr " + slot + ", align 1")
+            _line(&g, t + " = call ptr @strH_" + str(idx) + "(ptr " + slot + ")")
+            return t
+    if h == "tup":
+        idx := _str_reg(&g, bt)
+        lt := _lty(&g, bt)
+        slot := _newtmp(&g)
+        _line(&g, slot + " = alloca " + lt + ", align 8")
+        _line(&g, "store " + lt + " " + v + ", ptr " + slot + ", align 1")
+        _line(&g, t + " = call ptr @strH_" + str(idx) + "(ptr " + slot + ")")
+        return t
     _err(&g, "llvm: str() of type '" + ty + "' is not in the LLVM backend subset (" +
         g.file + ":" + str(line) + ")")
     return "null"
@@ -2586,29 +2850,352 @@ fn _slice(g: inout G, n: tir.Node) -> string:
         return "null"
     subj := n.kids[0]
     bt := _base_ty(&g, subj.ty, 0)
-    if bt != "string" and bt != "bytes":
-        _err(&g, "llvm: slice of '" + subj.ty + "' is not in the LLVM backend subset (" +
+    if bt == "string" or bt == "bytes":
+        sp := _expr(&g, subj)
+        has_s := 0
+        has_e := 0
+        sv := "0"
+        ev := "0"
+        pos := 1
+        if n.i & 1 != 0:
+            has_s = 1
+            if pos < len(n.kids):
+                sv = _expr(&g, n.kids[pos])
+            pos += 1
+        if n.i & 2 != 0:
+            has_e = 1
+            if pos < len(n.kids):
+                ev = _expr(&g, n.kids[pos])
+        t := _newtmp(&g)
+        _line(&g, t + " = call ptr @ty_ll_str_slice(ptr " + sp + ", i64 " + str(has_s) +
+            ", i64 " + sv + ", i64 " + str(has_e) + ", i64 " + ev + ")")
+        return t
+    h := _head(bt)
+    if h == "arr" or h == "bnd":
+        args := _targs(bt)
+        et := ""
+        if h == "bnd":
+            if len(args) >= 2:
+                et = args[1]
+        else:
+            if len(args) >= 1:
+                et = args[0]
+        if len(et) == 0:
+            _err(&g, "llvm: malformed array type '" + bt + "' (" +
+                g.file + ":" + str(n.line) + ")")
+            return "zeroinitializer"
+        sv := _expr(&g, subj)
+        has_s := 0
+        has_e := 0
+        spos := "0"
+        epos := "0"
+        pos := 1
+        if n.i & 1 != 0:
+            has_s = 1
+            if pos < len(n.kids):
+                spos = _expr(&g, n.kids[pos])
+            pos += 1
+        if n.i & 2 != 0:
+            has_e = 1
+            if pos < len(n.kids):
+                epos = _expr(&g, n.kids[pos])
+        sslot := _newtmp(&g)
+        _line(&g, sslot + " = alloca %tycho_arr, align 8")
+        _line(&g, "store %tycho_arr " + sv + ", ptr " + sslot + ", align 1")
+        oslot := _newtmp(&g)
+        _line(&g, oslot + " = alloca %tycho_arr, align 8")
+        fp := _fileptr(&g)
+        _line(&g, "call void @ty_ll_arr_slice(ptr " + oslot + ", ptr " + sslot +
+            ", i64 " + str(has_s) + ", i64 " + spos + ", i64 " + str(has_e) +
+            ", i64 " + epos + ", i64 " + str(_sizeof(&g, et)) + ", ptr " + fp +
+            ", i64 " + str(n.line) + ")")
+        t := _newtmp(&g)
+        _line(&g, t + " = load %tycho_arr, ptr " + oslot + ", align 1")
+        return t
+    _err(&g, "llvm: slice of '" + subj.ty + "' is not in the LLVM backend subset (" +
+        g.file + ":" + str(n.line) + ")")
+    return "null"
+
+fn _join_args(ps: [string]) -> string:
+    out := ""
+    for i := 0; i < len(ps); i += 1:
+        if i > 0:
+            out = out + ", "
+        out = out + ps[i]
+    return out
+
+fn _ext_idx(g: inout G, nm: string) -> int:
+    for i := 0; i < len(g.m.externs); i += 1:
+        if g.m.externs[i].name == nm:
+            return i
+    return -1
+
+fn _struct_chunk_val(g: inout G, si: int, v: string, ci: int) -> string:
+    st := "%S_" + str(si)
+    ct := _chunk_ty(&g, si, ci)
+    fs := _chunk_fields(&g, si, ci)
+    if len(fs) == 0:
+        if ct == "double":
+            return "0.0"
+        return "0"
+    if len(fs) == 1:
+        li := _field_llidx(&g, si, fs[0])
+        x := _newtmp(&g)
+        _line(&g, x + " = extractvalue " + st + " " + v + ", " + str(li))
+        return x
+    l0 := _field_llidx(&g, si, fs[0])
+    l1 := _field_llidx(&g, si, fs[1])
+    a := _newtmp(&g)
+    _line(&g, a + " = extractvalue " + st + " " + v + ", " + str(l0))
+    b := _newtmp(&g)
+    _line(&g, b + " = extractvalue " + st + " " + v + ", " + str(l1))
+    az := _newtmp(&g)
+    _line(&g, az + " = zext i32 " + a + " to i64")
+    bz := _newtmp(&g)
+    _line(&g, bz + " = zext i32 " + b + " to i64")
+    bs := _newtmp(&g)
+    _line(&g, bs + " = shl i64 " + bz + ", 32")
+    orv := _newtmp(&g)
+    _line(&g, orv + " = or i64 " + az + ", " + bs)
+    return orv
+
+fn _struct_from_abi(g: inout G, si: int, cv: [string]) -> string:
+    s := g.m.structs[si]
+    st := "%S_" + str(si)
+    acc := "zeroinitializer"
+    for k := 0; k < len(s.fields); k += 1:
+        f := s.fields[k]
+        ci := f.offset / 8
+        ct := _chunk_ty(&g, si, ci)
+        li := _field_llidx(&g, si, k)
+        ltf := _lty(&g, f.ty)
+        cval := cv[ci]
+        fv := cval
+        if ct == "double":
+            fv = cval
+        elif ct == "i64":
+            fs := _chunk_fields(&g, si, ci)
+            if len(fs) == 1:
+                fv = cval
+            elif f.offset == ci * 8:
+                t0 := _newtmp(&g)
+                _line(&g, t0 + " = trunc i64 " + cval + " to i32")
+                fv = t0
+            else:
+                t1 := _newtmp(&g)
+                _line(&g, t1 + " = lshr i64 " + cval + ", 32")
+                t2 := _newtmp(&g)
+                _line(&g, t2 + " = trunc i64 " + t1 + " to i32")
+                fv = t2
+        nx := _newtmp(&g)
+        _line(&g, nx + " = insertvalue " + st + " " + acc + ", " + ltf + " " + fv +
+            ", " + str(li))
+        acc = nx
+    return acc
+
+fn _extern_call(g: inout G, n: tir.Node) -> string:
+    xi := _ext_idx(&g, n.s)
+    if xi < 0:
+        _err(&g, "llvm: extern call to unknown symbol '" + n.s + "' (" +
             g.file + ":" + str(n.line) + ")")
-        return "null"
-    sp := _expr(&g, subj)
-    has_s := 0
-    has_e := 0
-    sv := "0"
-    ev := "0"
-    pos := 1
-    if n.i & 1 != 0:
-        has_s = 1
-        if pos < len(n.kids):
-            sv = _expr(&g, n.kids[pos])
-        pos += 1
-    if n.i & 2 != 0:
-        has_e = 1
-        if pos < len(n.kids):
-            ev = _expr(&g, n.kids[pos])
-    t := _newtmp(&g)
-    _line(&g, t + " = call ptr @ty_ll_str_slice(ptr " + sp + ", i64 " + str(has_s) +
-        ", i64 " + sv + ", i64 " + str(has_e) + ", i64 " + ev + ")")
-    return t
+        return "0"
+    x := g.m.externs[xi]
+    maxk := len(x.params)
+    if x.opos >= 0:
+        maxk += 1
+    if len(n.kids) != maxk:
+        _err(&g, "llvm: extern call to '" + x.name + "' passes " + str(len(n.kids)) +
+            " arguments, expected " + str(maxk) + " (" + g.file + ":" + str(n.line) + ")")
+    pieces := []string
+    cnt := len(n.kids)
+    for idx := 0; idx < cnt; idx += 1:
+        kid := n.kids[idx]
+        if idx == x.opos:
+            if kid.op != tir.ADDR or len(kid.kids) < 1:
+                _err(&g, "llvm: extern '" + x.name + "' out= argument is not a place (" +
+                    g.file + ":" + str(n.line) + ")")
+                continue
+            ap := _addr(&g, kid.kids[0])
+            push(pieces, "ptr " + ap)
+            continue
+        j := idx
+        if x.opos >= 0 and idx > x.opos:
+            j = idx - 1
+        if j < 0 or j >= len(x.params):
+            _err(&g, "llvm: extern '" + x.name + "' argument index " + str(idx) +
+                " is out of range (" + g.file + ":" + str(n.line) + ")")
+            continue
+        p := x.params[j]
+        if p.mode == "inout":
+            ap2 := "null"
+            if kid.op == tir.ADDR and len(kid.kids) > 0:
+                ap2 = _addr(&g, kid.kids[0])
+            else:
+                ap2 = _addr(&g, kid)
+            push(pieces, "ptr " + ap2)
+            continue
+        if p.mode != "" and p.mode != "inval":
+            _err(&g, "llvm: extern '" + x.name + "' parameter mode '" + p.mode +
+                "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
+            continue
+        pt := _base_ty(&g, p.ty, 0)
+        if pt == "string":
+            v := _expr(&g, kid)
+            cs := _newtmp(&g)
+            _line(&g, cs + " = call ptr @ty_ll_str_cstr(ptr " + v + ")")
+            push(pieces, "ptr " + cs)
+        elif pt == "ptr":
+            v := _expr(&g, kid)
+            push(pieces, "ptr " + v)
+        elif len(pt) > 0 and pt[0] == 64 and pt[1:] in g.sidx:
+            si := g.sidx[pt[1:]]
+            if not _pod_ok(&g, si):
+                _err(&g, "llvm: extern '" + x.name + "' struct parameter '" + p.ty +
+                    "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
+                continue
+            v := _expr(&g, kid)
+            s := g.m.structs[si]
+            if s.size > 16:
+                slot := _newtmp(&g)
+                _line(&g, slot + " = alloca %S_" + str(si) + ", align 8")
+                _line(&g, "store %S_" + str(si) + " " + v + ", ptr " + slot + ", align 1")
+                push(pieces, "ptr byval(%C_" + str(si) + ") align " + str(s.align) +
+                    " " + slot)
+            else:
+                nch := _abi_nchunks(&g, si)
+                for ci := 0; ci < nch; ci += 1:
+                    cv := _struct_chunk_val(&g, si, v, ci)
+                    push(pieces, _chunk_ty(&g, si, ci) + " " + cv)
+        elif _is_int(pt) or pt == "bool" or pt == "float" or pt == "f32":
+            v := _expr(&g, kid)
+            push(pieces, _lty(&g, p.ty) + " " + v)
+        else:
+            _err(&g, "llvm: extern '" + x.name + "' parameter type '" + p.ty +
+                "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
+    rb := _base_ty(&g, x.rawret, 0)
+    argstr := _join_args(pieces)
+    if rb == "void":
+        _line(&g, "call void @" + x.name + "(" + argstr + ")")
+        return ""
+    if rb == "string":
+        rv := _newtmp(&g)
+        _line(&g, rv + " = call ptr @" + x.name + "(" + argstr + ")")
+        r2 := _newtmp(&g)
+        _line(&g, r2 + " = call ptr @ty_ll_str_from_c(ptr " + rv + ")")
+        return r2
+    if rb == "ptr":
+        rv2 := _newtmp(&g)
+        _line(&g, rv2 + " = call ptr @" + x.name + "(" + argstr + ")")
+        return rv2
+    if len(rb) > 0 and rb[0] == 64 and rb[1:] in g.sidx:
+        si := g.sidx[rb[1:]]
+        if not _pod_ok(&g, si):
+            _err(&g, "llvm: extern '" + x.name + "' struct return '" + x.rawret +
+                "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
+            return "zeroinitializer"
+        s := g.m.structs[si]
+        if s.size > 16:
+            slot := _newtmp(&g)
+            _line(&g, slot + " = alloca %S_" + str(si) + ", align 8")
+            sp := []string
+            push(sp, "ptr sret(%C_" + str(si) + ") align " + str(s.align) + " " + slot)
+            for pc in pieces:
+                push(sp, pc)
+            _line(&g, "call void @" + x.name + "(" + _join_args(sp) + ")")
+            rv3 := _newtmp(&g)
+            _line(&g, rv3 + " = load %S_" + str(si) + ", ptr " + slot + ", align 1")
+            return rv3
+        rty := _struct_ret_ty(&g, si)
+        rv4 := _newtmp(&g)
+        _line(&g, rv4 + " = call " + rty + " @" + x.name + "(" + argstr + ")")
+        nch := _abi_nchunks(&g, si)
+        cvs := []string
+        if nch == 1:
+            push(cvs, rv4)
+        else:
+            for ci := 0; ci < nch; ci += 1:
+                ev := _newtmp(&g)
+                _line(&g, ev + " = extractvalue " + rty + " " + rv4 + ", " + str(ci))
+                push(cvs, ev)
+        return _struct_from_abi(&g, si, cvs)
+    if _is_int(rb) or rb == "bool" or rb == "float" or rb == "f32":
+        lt := _lty(&g, x.rawret)
+        rv5 := _newtmp(&g)
+        _line(&g, rv5 + " = call " + lt + " @" + x.name + "(" + argstr + ")")
+        return rv5
+    _err(&g, "llvm: extern '" + x.name + "' return type '" + x.rawret +
+        "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
+    return "0"
+
+fn _emit_extern_decl(g: inout G, x: tir.Extern) -> string:
+    ps := []string
+    rb := _base_ty(&g, x.rawret, 0)
+    rty := "void"
+    if rb == "void":
+        rty = "void"
+    elif rb == "string" or rb == "ptr":
+        rty = "ptr"
+    elif len(rb) > 0 and rb[0] == 64 and rb[1:] in g.sidx:
+        si := g.sidx[rb[1:]]
+        if not _pod_ok(&g, si):
+            _err(&g, "llvm: extern '" + x.name + "' struct return '" + x.rawret +
+                "' is not in the LLVM backend subset")
+            return ""
+        s := g.m.structs[si]
+        if s.size > 16:
+            rty = "void"
+            push(ps, "ptr sret(%C_" + str(si) + ") align " + str(s.align))
+        else:
+            rty = _struct_ret_ty(&g, si)
+    elif _is_int(rb) or rb == "bool" or rb == "float" or rb == "f32":
+        rty = _lty(&g, x.rawret)
+    else:
+        _err(&g, "llvm: extern '" + x.name + "' return type '" + x.rawret +
+            "' is not in the LLVM backend subset")
+        return ""
+    maxk := len(x.params)
+    if x.opos >= 0:
+        maxk += 1
+    for idx := 0; idx < maxk; idx += 1:
+        if idx == x.opos:
+            push(ps, "ptr")
+            continue
+        j := idx
+        if x.opos >= 0 and idx > x.opos:
+            j = idx - 1
+        if j < 0 or j >= len(x.params):
+            continue
+        p := x.params[j]
+        if p.mode == "inout":
+            push(ps, "ptr")
+            continue
+        if p.mode != "" and p.mode != "inval":
+            _err(&g, "llvm: extern '" + x.name + "' parameter mode '" + p.mode +
+                "' is not in the LLVM backend subset")
+            return ""
+        pt := _base_ty(&g, p.ty, 0)
+        if pt == "string" or pt == "ptr":
+            push(ps, "ptr")
+        elif len(pt) > 0 and pt[0] == 64 and pt[1:] in g.sidx:
+            si := g.sidx[pt[1:]]
+            if not _pod_ok(&g, si):
+                _err(&g, "llvm: extern '" + x.name + "' struct parameter '" + p.ty +
+                    "' is not in the LLVM backend subset")
+                return ""
+            s := g.m.structs[si]
+            if s.size > 16:
+                push(ps, "ptr byval(%C_" + str(si) + ") align " + str(s.align))
+            else:
+                nch := _abi_nchunks(&g, si)
+                for ci := 0; ci < nch; ci += 1:
+                    push(ps, _chunk_ty(&g, si, ci))
+        elif _is_int(pt) or pt == "bool" or pt == "float" or pt == "f32":
+            push(ps, _lty(&g, p.ty))
+        else:
+            _err(&g, "llvm: extern '" + x.name + "' parameter type '" + p.ty +
+                "' is not in the LLVM backend subset")
+            return ""
+    return "declare " + rty + " @" + x.name + "(" + _join_args(ps) + ")\n"
 
 fn _expr0(g: inout G, n: tir.Node) -> string:
     g.line = n.line
@@ -2681,6 +3268,8 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         return _slice(&g, n)
     if op == tir.SWIZZLE:
         return _expr_swizzle(&g, n)
+    if op == tir.EXTERN:
+        return _extern_call(&g, n)
     if op == tir.ADDR:
         _err(&g, "llvm: address-of is only supported as an inout call argument (" +
             g.file + ":" + str(n.line) + ")")
@@ -2876,6 +3465,15 @@ fn emit(m: tir.Module) -> (string, [string]):
         if t in g.eqused:
             defs = defs + _emit_eq_enum(&g, ei, t)
         ei += 1
+    si := 0
+    for si < len(g.strtypes):
+        defs = defs + _emit_str_helper(&g, si, g.strtypes[si])
+        si += 1
+    if len(g.errs) > 0:
+        return ("", g.errs)
+    xdecls := ""
+    for x in g.m.externs:
+        xdecls = xdecls + _emit_extern_decl(&g, x)
     if len(g.errs) > 0:
         return ("", g.errs)
     globs := ""
@@ -2889,5 +3487,5 @@ fn emit(m: tir.Module) -> (string, [string]):
         for nd in g.dbgnodes:
             meta = meta + nd + "\n"
     head := "target datalayout = \"" + DATALAYOUT + "\"\ntarget triple = \"" + TRIPLE + "\"\n\n"
-    out := head + types + "\n" + _runtime_decls() + "\n" + globs + "\n" + defs + "\n" + meta
+    out := head + types + "\n" + _runtime_decls() + xdecls + "\n" + globs + "\n" + defs + "\n" + meta
     return (out, []string)

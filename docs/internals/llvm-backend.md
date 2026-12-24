@@ -12,13 +12,17 @@ the fallback; `--emit-c` and default builds are unchanged.
 - `tychoc --backend=llvm FILE [-o NAME]` builds and links a native binary with
   `clang` by default (`--cc` overrides it), linking `runtime/tycho_llvm_rt.c`.
   `--fast`, `-g`, `--native`, `--target` map onto clang flags; `-g` consumes the
-  emitted debug line/file metadata.
+  emitted debug line/file metadata. `--shim FILE.c` and the other link flags
+  reach this clang command exactly as they reach the C build, so extern
+  fixtures and companions link the same way through both backends.
 - `--backend=c` is the default. Any other `--backend=` value is refused;
   `--emit-c` combined with `--emit-llvm` is refused.
 
 Unsupported constructs fail closed before writing anything, with
-`llvm: ... is not in the LLVM backend subset (file:line)`. The default C build
-of the same program still works.
+`llvm: ... is not in the LLVM backend subset (file:line)` (or a `tir: ... is not
+in the script subset` diagnostic where the typed-IR lowering itself refuses the
+construct, as it does for foreign types outside its extern surface). The
+default C build of the same program still works.
 
 ## Supported subset
 
@@ -73,6 +77,36 @@ are in the subset pass through because the checker monomorphises them.
   lanes, arithmetic is lane-wise LLVM vector/fp ops (integer `/` and `%`
   unrolled through the trapping runtime helpers), scalar operands broadcast with
   `insertelement`+`shufflevector`, and `==`/`!=` compare every lane.
+- Array slices copy the `start..end` elements into a fresh descriptor
+  (`@ty_ll_arr_slice`): bounds are checked against `len` and trap with
+  `tycho: slice [lo:hi] out of bounds (len N)` at the TIR node line, matching
+  the C emitter; omitted bounds are `0` / `len`. Like other aggregate copies in
+  this prototype the element bytes are copied shallowly, so a slice of a nested
+  mutable array aliases where the C emitter deep-copies.
+- Aggregate `str()` is lowered through per-type `@strH_<n>(ptr)` helpers (the
+  same calling pattern as `@eqE_<n>`): structs print `Name(f, ...)`, tuples
+  `(a, b, ...)`, arrays `[a, b, ...]`, and enums print the variant name
+  (`pkg__Variant` for a package-mangled name) or `Variant(p, ...)` with payload
+  values stringified recursively; invalid tags print `<?>`. This matches the C
+  emitter's generated `tycho_str_S_*` / `tycho_str_T*` / `tycho_str_E_*`
+  bodies, including `Option` (`None`/`Some`) and `Result` (`Ok`/`Err`).
+- `extern fn` symbols are emitted as plain LLVM `declare`s with the C ABI the
+  TIR `Extern` record names. Scalars map as in the type table; `bool` is `i32`
+  (C `int`); `string` parameters pass `ty_ll_str_cstr` (NULL becomes `""`, a
+  Tycho string is already NUL-terminated) and string returns pass through
+  `ty_ll_str_from_c` (strlen-bounded copy; NULL stays NULL so an `err=null`
+  adapter can observe it, and every string runtime helper treats NULL as the
+  empty string). Flat POD structs (plain, natural layout, fields `int`/`float`/
+  `bool`) use SysV coercion: structs over 16 bytes cross as `sret` / `byval`
+  pointers to a canonical `%C_<n>` type; smaller structs split into one or two
+  eightbyte chunks (integer chunks pack adjacent 32-bit fields into `i64`,
+  `double` chunks carry floats, mixed structs return a literal `{ ... }`).
+  Hidden `out=` pointers and `inout` pointers cross as `ptr`; `err=neg` and
+  `err=null` are lowered by TIR, not by the backend. Structs that fail the POD
+  layout check and other foreign types fail closed with an `llvm:` diagnostic
+  (the current TIR lowering already rejects `bytes`, `ptr`, sized extern
+  types, arrays, `inout` and callbacks at the `tir:` boundary, leaving C as the
+  fallback).
 - Structs and tuples use packed LLVM structs with explicit
   padding fields placed from the TIR `offset`/`size` metadata (tuples use
   natural C struct alignment/tail padding), so layouts agree with the C struct
@@ -137,25 +171,33 @@ difference), so heap-payload value parity remains Phase 3 work.
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (29 differential cases: basics, control flow,
+exit status byte-for-byte (36 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
-bounded arrays, two vector suites, aggregate edges, and ten trap cases including
-full bounded push and vector lane bounds), then checks fail-closed diagnostics and the C
-fallback for map, enum-`str()`, SoA and closure programs, `--emit-llvm`/`-o`,
-invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion, `--backend=llvm -g`,
-and emitted IR metadata (`!llvm.loop`, `!range`, debug line/file nodes,
-`noalias`). It skips loudly if `clang` is absent.
+bounded arrays, two vector suites, aggregate edges, aggregate `str()` over
+structs/tuples/enums/Option/Result/recursion, array slicing, three array-slice
+trap cases, a shim-linked `extern fn` FFI suite covering scalars, strings,
+bool, small/mixed/large POD structs, `out=`, `err=neg` and `err=null`, and a
+package-prefixed enum `str()` case, plus fourteen trap cases including full
+bounded push, slice bounds and vector lane bounds). It then checks fail-closed diagnostics
+and the C fallback for map, enum-`str()` over a map payload, SoA and closure
+programs, `--emit-llvm`/`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm`
+exclusion, `--backend=llvm -g`, emitted IR metadata (`!llvm.loop`, `!range`,
+debug line/file nodes, `noalias`) and new IR contracts (`strH` helpers,
+`ty_ll_arr_slice` calls, canonical `sret`/`byval` extern declarations). It
+skips loudly if `clang` is absent.
 
 ## Remaining Phase 3 work
 
-Full language coverage (maps, closures, `soa`, channels/tasks/parallel,
-`extern` FFI, array slices, `str()`/printing of enum values and of aggregates
-with element types whose `str` is outside the subset, generic breadth beyond
-the exercised instances), deep value semantics and arena/ownership parity for
-arrays/bounded arrays (including heap enum payloads), exact vector
-integer-division trap line parity noted above, debug variable/type info and exact
-synthesised-function lines, LLVM target-feature/PGO/LTO hooks rather than clang
-pass-through, differential runs over the whole corpus/fuzz/Urani, bootstrapping
-the compiler with this backend, and only then switching the default and
-retiring the C emitter.
+The narrower FFI breadth outside the TIR-lowered surface (`bytes`, `ptr`,
+sized ints, arrays, `inout`, callbacks and handles — extending lowering plus
+the runtime boundary would be a separate phase), maps, closures/function
+values, `soa`, channels/tasks/parallel, and generic breadth beyond the
+exercised instances remain outside the subset. Also open: deep value semantics
+and arena/ownership parity for arrays/bounded arrays and their slices
+(including heap enum payloads), aggregate `str()` of types outside the subset
+(fails closed per payload), exact vector integer-division trap line parity
+noted above, debug variable/type info and exact synthesised-function lines,
+LLVM target-feature/PGO/LTO hooks rather than clang pass-through, differential
+runs over the whole corpus/fuzz/Urani, bootstrapping the compiler with this
+backend, and only then switching the default and retiring the C emitter.

@@ -2022,7 +2022,7 @@ fn _find_llvm_rt(argv0: string) -> string:
 # the minimal runtime. Kept separate from the C build path so the default C
 # pipeline stays byte-for-byte unchanged.
 fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
-              xtra: [string], nat: bool, dbg: bool, tgt: string, fast: bool):
+              xtra: [string], shim9: [string], nat: bool, dbg: bool, tgt: string, fast: bool):
     m := _bypass_lower(src_path, argv0)
     ir, errs := llvm.emit(m)
     if len(errs) > 0:
@@ -2051,6 +2051,8 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
     push(argv, "-x")
     push(argv, "c")
     push(argv, rtp)
+    for sh in shim9:
+        push(argv, sh)
     push(argv, "-o")
     push(argv, base)
     push(argv, "-lm")
