@@ -18,6 +18,27 @@
 #include <stdint.h>
 #include "../tycho.h"
 
+/* tycho_rt.c's env-gated memfs (TYCHO_MEMFS=1); the runtime is linked into
+ * every emitted binary beside this shim. The os entry points added after the
+ * checked-in bootstrap's runtime are weak so that bootstrap still links and
+ * falls back to the real OS path; every emitted binary has the strong symbols. */
+#if defined(__GNUC__) || defined(__clang__)
+#define TY_OS_MEMFS_WEAK __attribute__((weak))
+#else
+#define TY_OS_MEMFS_WEAK
+#endif
+extern int tycho_memfs_enabled(void) TY_OS_MEMFS_WEAK;
+extern int tycho_memfs_chmod(const char *p, tycho_int mode) TY_OS_MEMFS_WEAK;
+extern int tycho_memfs_chdir(const char *p) TY_OS_MEMFS_WEAK;
+extern int tycho_memfs_getcwd(char *out, tycho_int outsz) TY_OS_MEMFS_WEAK;
+extern int tycho_memfs_make_temp(const char *prefix, tycho_int is_dir, char *out, tycho_int outsz) TY_OS_MEMFS_WEAK;
+extern int tycho_memfs_env_get(const char *name, char *out, tycho_int outsz) TY_OS_MEMFS_WEAK;
+extern int tycho_memfs_env_set(const char *name, const char *value) TY_OS_MEMFS_WEAK;
+extern int tycho_memfs_env_unset(const char *name) TY_OS_MEMFS_WEAK;
+static int ty_os_memfs_on(void) {
+    return tycho_memfs_enabled != NULL && tycho_memfs_enabled();
+}
+
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #include <mach-o/dyld.h>        /* _NSGetExecutablePath -- osx_exe_path */
@@ -704,11 +725,20 @@ tycho_int osx_is_windows(void) {
 #endif
 }
 
+static _Thread_local char ty_os_env[8192];
+
 char *osx_env_get(const char *name) {
+    if (ty_os_memfs_on() && tycho_memfs_env_get != NULL) {
+        int r = tycho_memfs_env_get(name, ty_os_env, (tycho_int)sizeof ty_os_env);
+        if (r == 1) return ty_os_env;
+        if (r == 0 || r == -2) return NULL;
+    }
     return getenv(name);
 }
 
 tycho_int osx_env_set(const char *name, const char *value) {
+    if (ty_os_memfs_on() && tycho_memfs_env_set != NULL)
+        return (tycho_int)tycho_memfs_env_set(name, value);
 #ifdef _WIN32
     return _putenv_s(name, value) == 0 ? 0 : -1;
 #else
@@ -717,6 +747,8 @@ tycho_int osx_env_set(const char *name, const char *value) {
 }
 
 tycho_int osx_env_unset(const char *name) {
+    if (ty_os_memfs_on() && tycho_memfs_env_unset != NULL)
+        return (tycho_int)tycho_memfs_env_unset(name);
 #ifdef _WIN32
     return _putenv_s(name, "") == 0 ? 0 : -1;
 #else
@@ -783,6 +815,8 @@ tycho_int osx_memory_bytes(void) {
 }
 
 char *osx_cwd(void) {
+    if (ty_os_memfs_on() && tycho_memfs_getcwd != NULL)
+        return tycho_memfs_getcwd(ty_os_cwd, (tycho_int)sizeof ty_os_cwd) ? ty_os_cwd : NULL;
 #ifdef _WIN32
     DWORD n = GetCurrentDirectoryA((DWORD)sizeof ty_os_cwd, ty_os_cwd);
     if (n == 0 || n >= sizeof ty_os_cwd) return NULL;
@@ -793,6 +827,8 @@ char *osx_cwd(void) {
 }
 
 tycho_int osx_chdir(const char *p) {
+    if (ty_os_memfs_on() && tycho_memfs_chdir != NULL)
+        return (tycho_int)tycho_memfs_chdir(p);
 #ifdef _WIN32
     if (SetCurrentDirectoryA(p)) return 0;
     switch (GetLastError()) {
@@ -814,7 +850,20 @@ tycho_int osx_chdir(const char *p) {
 #endif
 }
 
+static int ty_os_fixed_int(const char *envname, tycho_int *out) {
+    const char *v = getenv(envname);
+    if (!v || !*v) return 0;
+    char *end = NULL;
+    errno = 0;
+    long long n = strtoll(v, &end, 10);
+    if (errno == ERANGE || end == v || *end != '\0') return 0;
+    *out = (tycho_int)n;
+    return 1;
+}
+
 tycho_int osx_pid(void) {
+    tycho_int v;
+    if (ty_os_fixed_int("TYCHO_FIXED_PID", &v)) return v;
 #ifdef _WIN32
     return (tycho_int)_getpid();
 #else
@@ -835,6 +884,10 @@ char *osx_hostname(void) {
 }
 
 char *osx_temp_file(const char *prefix) {
+    if (ty_os_memfs_on() && tycho_memfs_make_temp != NULL) {
+        if (!tycho_memfs_make_temp(prefix, 0, ty_os_temp, (tycho_int)sizeof ty_os_temp)) return NULL;
+        return ty_os_temp;
+    }
 #ifdef _WIN32
     char dir[MAX_PATH + 1];
     DWORD n = GetTempPathA((DWORD)sizeof dir, dir);
@@ -858,6 +911,10 @@ char *osx_temp_file(const char *prefix) {
 }
 
 char *osx_temp_dir(const char *prefix) {
+    if (ty_os_memfs_on() && tycho_memfs_make_temp != NULL) {
+        if (!tycho_memfs_make_temp(prefix, 1, ty_os_temp, (tycho_int)sizeof ty_os_temp)) return NULL;
+        return ty_os_temp;
+    }
 #ifdef _WIN32
     char dir[MAX_PATH + 1];
     DWORD n = GetTempPathA((DWORD)sizeof dir, dir);
@@ -976,6 +1033,8 @@ void osx_close_fd(tycho_int fd) {
 
 /* ---- permissions and identity ---- */
 tycho_int osx_chmod(const char *p, tycho_int mode) {
+    if (ty_os_memfs_on() && tycho_memfs_chmod != NULL)
+        return (tycho_int)tycho_memfs_chmod(p, mode);
 #ifdef _WIN32
     if (_chmod(p, (int)mode) == 0) return 0;
     switch (errno) {
@@ -1003,6 +1062,8 @@ tycho_int osx_umask(tycho_int mask) {
 }
 
 tycho_int osx_getuid(void) {
+    tycho_int v;
+    if (ty_os_fixed_int("TYCHO_FIXED_UID", &v)) return v;
 #ifdef _WIN32
     return -1;
 #else
@@ -1011,6 +1072,8 @@ tycho_int osx_getuid(void) {
 }
 
 tycho_int osx_geteuid(void) {
+    tycho_int v;
+    if (ty_os_fixed_int("TYCHO_FIXED_EUID", &v)) return v;
 #ifdef _WIN32
     return -1;
 #else
@@ -1019,6 +1082,8 @@ tycho_int osx_geteuid(void) {
 }
 
 tycho_int osx_getgid(void) {
+    tycho_int v;
+    if (ty_os_fixed_int("TYCHO_FIXED_GID", &v)) return v;
 #ifdef _WIN32
     return -1;
 #else
@@ -1027,6 +1092,8 @@ tycho_int osx_getgid(void) {
 }
 
 tycho_int osx_getegid(void) {
+    tycho_int v;
+    if (ty_os_fixed_int("TYCHO_FIXED_EGID", &v)) return v;
 #ifdef _WIN32
     return -1;
 #else
@@ -1035,6 +1102,8 @@ tycho_int osx_getegid(void) {
 }
 
 tycho_int osx_getppid(void) {
+    tycho_int v;
+    if (ty_os_fixed_int("TYCHO_FIXED_PPID", &v)) return v;
 #ifdef _WIN32
     return -1;
 #else

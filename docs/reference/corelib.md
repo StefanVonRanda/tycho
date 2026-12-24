@@ -1045,7 +1045,12 @@ expression-bodied; pass a named function where you need a multi-line body.
   `is_linux`, `is_macos`, `is_android` and `is_ios` are the predicates.
   `create_temp_file(prefix)` and `create_temp_dir(prefix)` return fresh paths in
   the system temp directory (the prefix may not contain a path separator), and
-  `user_name()` is the account login name where the OS exposes one.
+  `user_name()` is the account login name where the OS exposes one. Under
+  `TYCHO_MEMFS=1` the `core:os` file/process-location calls (`chmod`, temp
+  creation, `cwd`/`chdir`, env mutations) use the virtual filesystem instead
+  (see [debugging](../debugging.md#deterministic-test-substitutions-tycho_memfs-tycho_fixed_clock_ns-tycho_net_sim));
+  `TYCHO_FIXED_PID`/`PPID`/`UID`/`EUID`/`GID`/`EGID` optionally fix identity
+  answers.
   `exit(code)` and `die(msg)` are language builtins, not `core:os` members; see
   [builtins](builtins.md).
   `pipe()` returns `(read_fd, write_fd)`; `read_fd(fd, max)` and `write_fd(fd, data)`

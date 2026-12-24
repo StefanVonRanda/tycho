@@ -270,6 +270,7 @@ test: tychoc
 	@sh tests/audit_runtime_guards.sh
 	@sh tests/http_header_guard.sh
 	@sh tests/run.sh
+	@sh tests/memfs_os.sh
 	@sh tests/elif_chain.sh
 	@sh tests/nested_blocks_scale.sh
 	@sh tests/stream_source.sh

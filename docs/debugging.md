@@ -537,15 +537,44 @@ compile that exceeds a limit or leaves the subset stops with a
 ## Deterministic test substitutions: `TYCHO_MEMFS`, `TYCHO_FIXED_CLOCK_NS`, `TYCHO_NET_SIM`
 
 A compiled Tycho program can be made hermetic for a test without changing its
-source or rebuilding it, through three process-local env gates:
+source or rebuilding it, through process-local env gates:
 
-- **`TYCHO_MEMFS=1`** replaces the `core:io`/builtin file layer with an
-  in-memory filesystem (`runtime/tycho_rt.c`; full coverage in
-  `tests/memfs_full.sh`). Paths are lexically normalised; nothing touches a real
-  path and nothing persists across processes.
+- **`TYCHO_MEMFS=1`** replaces the `core:io`/builtin file layer and the
+  `core:os` filesystem/process-location surface with one process-local
+  in-memory filesystem (`runtime/tycho_rt.c`; coverage in
+  `tests/memfs_full.sh` and `tests/memfs_os.sh`). Paths are resolved against a
+  virtual cwd (initially `/`) and lexically normalised (`.`, `..`, repeated
+  `/` collapsed); nothing touches a real path and nothing persists across
+  processes. The substituted `core:os` calls:
+  - **`chmod`** updates permission bits stored on the virtual entry (defaults
+    files `0644`, dirs `0755`, symlinks `0777`; temp files `0600`, dirs
+    `0700`). Symlinks are followed; a missing or dangling path returns
+    `NotFound` and the real/error mapping is otherwise unchanged. The mode is
+    metadata only: reads and writes are not permission-checked.
+  - **`create_temp_file`/`create_temp_dir`** create virtual entries under the
+    virtual `TMPDIR` (or `/tmp` when unset), making missing base directories
+    virtually, with deterministic names `<prefix><6-digit sequence>` starting
+    at `000001` per process. No host temp directory is written. The returned
+    path is usable by `core:io`/builtin calls and follows the virtual cwd.
+  - **`cwd`/`chdir`** use the virtual cwd: `cwd()` initially returns `/`,
+    relative paths in `core:io`, builtins and `core:os` resolve against it,
+    and `chdir` checks the virtual directory (missing `NotFound`, non-dir
+    `Failed`, invalid name `BadName`). The host process cwd never changes.
+  - **`env`/`set_env`/`unset_env`** read the host environment until a name is
+    overridden, then use a process-local overlay (including unset tombstones).
+    Mutations never call `setenv`/`unsetenv` and are not inherited by spawned
+    child processes; default non-memfs mode still uses the host environment.
+  - Limits: mode bits, inode/mtime/size and symlink targets are stored, but
+    ownership/permission enforcement, hard links, special files and real
+    directory fsync are not modelled; virtual cwd paths are bounded to 4096
+    bytes and temp names to 1,000,000 attempts.
 - **`TYCHO_FIXED_CLOCK_NS=<int64>`** makes `clock()`/`now()` return a fixed
   instant. Internal runtime timers read `clock_gettime` directly, so sleeping
   and deadlines are unaffected.
+- **`TYCHO_FIXED_PID`, `TYCHO_FIXED_PPID`, `TYCHO_FIXED_UID`, `TYCHO_FIXED_EUID`,
+  `TYCHO_FIXED_GID`, `TYCHO_FIXED_EGID`** (all optional integers) override the
+  matching `core:os` identity calls without changing default host answers.
+  Invalid values are ignored and fall back to the host.
 - **`TYCHO_NET_SIM=1`** replaces every `core:net` socket operation with an
   in-process deterministic network service (`corelib/net/net_shim.c`). The C
   shim reads the env once, lazily; any non-empty value other than `0` enables

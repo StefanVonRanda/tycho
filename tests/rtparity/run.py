@@ -73,7 +73,7 @@ RUNTIME = os.path.join(ROOT, "runtime", "tycho_rt.c")
 
 # runtime/tycho_rt.c:927@TYCHO_ARENA_STATS, runtime/tycho_rt.c:935@TYCHO_BLOCK,
 # runtime/tycho_rt.c:1402@TYCHO_MAX_TASKS, runtime/tycho_rt.c:1682@TYCHO_THREADS,
-# runtime/tycho_rt.c:2290@TYCHO_MEMFS, runtime/tycho_rt.c:2993@TYCHO_FIXED_CLOCK_NS --
+# runtime/tycho_rt.c:2303@TYCHO_MEMFS, runtime/tycho_rt.c:3212@TYCHO_FIXED_CLOCK_NS --
 # the literal getenv() names in the
 # runtime. The wrapper Tycho code calls takes a runtime string (getenv(name)), so
 # a user program's own env reads cannot land here.
@@ -85,6 +85,7 @@ EXPECT_ENV = {
     "TYCHO_THREADS",
     "TYCHO_MEMFS",          # in-memory file layer for test substitution (blood step 3b)
     "TYCHO_FIXED_CLOCK_NS", # fixed tycho_clock/tycho_now for deterministic test runs
+    "TMPDIR",               # virtual temp base for core:os temp file/dir under TYCHO_MEMFS
 }
 
 # The TYCHO_ARENA_STATS report's row labels (runtime/tycho_rt.c:469-506).
@@ -110,11 +111,11 @@ EXPECT_MSG_RUNTIME = {
     r"tycho: [string:float] map exceeds 2^31 entries\n",
     r"tycho: [string:int] map exceeds 2^31 entries\n",
     # Both from `51dcb45b` (packed): from_bytes() validates the layout at RUN
-    # time rather than reinterpreting the bytes. runtime/tycho_rt.c:3357@width, runtime/tycho_rt.c:3361@sum.
+    # time rather than reinterpreting the bytes. runtime/tycho_rt.c:3576@width, runtime/tycho_rt.c:3580@sum.
     r"tycho: a packed field width is not 1, 2, 4 or 8",
     r"tycho: a packed struct's field widths do not sum to its size",
     # The bytes bridge: an append length and a packed array's byte size cannot
-    # wrap int64. runtime/tycho_rt.c:3477@overflow, runtime/tycho_rt.c:3414@range.
+    # wrap int64. runtime/tycho_rt.c:3696@overflow, runtime/tycho_rt.c:3633@range.
     r"tycho: array length overflow",
     r"tycho: packed array size out of range",
     r"tycho: channel already closed\n",

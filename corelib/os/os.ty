@@ -253,6 +253,7 @@ fn temp_dir() -> string:
 
 # chmod with the platform's permission-bit convention. On Windows only the
 # read-only bit is meaningful; other bits are accepted and ignored by the CRT.
+# TYCHO_MEMFS=1 updates the virtual entry's stored mode bits (metadata only).
 fn chmod(p: string, mode: int) -> Result(void, OsErr):
     if _has_nul(p) or len(p) == 0:
         return Err(BadPath)
@@ -373,6 +374,7 @@ fn _bad_temp_prefix(prefix: string) -> bool:
     return false
 
 # A fresh uniquely named file in the system temp directory. The caller owns it.
+# TYCHO_MEMFS=1 creates it virtually with a deterministic name under TMPDIR/.
 fn create_temp_file(prefix: string) -> Option(string):
     if _bad_temp_prefix(prefix):
         return None
