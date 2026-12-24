@@ -179,12 +179,21 @@ objects/binary are reused (`--cache-explain` reports `result=hit`,
 `match=semantic`, `changed=<file>`, `reused-objects=N`, `built-objects=0`).
 Line-shifting edits still rebuild because emitted C embeds `#line` and runtime
 trap line numbers; warning builds rerun the frontend so warnings are
-re-emitted. See [debugging.md](debugging.md)
-for the full soundness rules and manifest format.
+re-emitted. The v3 manifest adds per-file declaration `iface`/`content`
+fingerprints and per-package interface hashes; `--cache-explain` reports
+`interface=unchanged|changed`, per-declaration body/interface/added/removed
+changes, `early-cutoff=body-only`, and optional JSON (`--json`). Interface-
+unchanged body edits leave `hdr.h` and every unaffected package object cached
+(only the edited package is recompiled); `comptime` evaluation results used by
+`const` initialisers also cache in-process and under `DIR/comptime`, with hits
+and misses reported. See [debugging.md](debugging.md) for the full soundness
+rules, manifest format and comptime-cache invalidation key.
 
 Measured on a copy of `compiler/` (32 `.ty` files, the full compiler import
 graph) built with `--fast` against `corelib/`, GCC on this host with a warm
-page cache (cold n=3, others n=4–5; medians in seconds; ±0.02–0.1 s noise):
+page cache (cold n=3, others n=4–5; medians in seconds; ±0.02–0.1 s noise).
+The table records the v2 semantic-cutoff change; v3 keeps those paths and adds
+the declaration/interface pass described above:
 
 | scenario | before v2 | after v2 |
 |----------|-----------|----------|
@@ -203,6 +212,33 @@ emitted C embeds `#line`/trap lines, and only the affected package object is
 recompiled. The new manifest-write fingerprint pass adds ~0.06 s to a cold
 build of this tree. Cold and warm totals are reported, not claimed as
 language-level ratios.
+
+### Comptime-heavy fixture (item 10)
+
+A generated fixture with 24 top-level `const`s each calling a loop `comptime fn`
+(24 distinct calls, ~170k of the 200k shared comptime step budget) was built
+with `--fast`; output parity against a clean single-TU build was checked before
+timing. With real cc (n=5 except stub rows, medians, host noise ±5 ms; one
+comment-only outlier at 24.7 ms was host jitter):
+
+| scenario | real cc ms | compiler-only (stub cc) ms |
+|----------|-----------:|---------------------------:|
+| cold cache build (frontend + eval + cc) | 1066 | 10.2 |
+| warm exact hit (frontend skipped) | 1.0 | 1.5 |
+| comment-only semantic hit (frontend skipped) | 1.0 | 1.3 |
+| non-comptime body edit, frontend rerun, comptime store cleared | 43.2 | 8.6 |
+| non-comptime body edit, frontend rerun, comptime store warm | 40.7 | 6.2 |
+
+The body-edit rows are the persistent comptime cache comparison: clearing
+`DIR/comptime` forces 24 re-evaluations (`comptime-cache-misses=24`), while the
+warm store serves every call from the persistent cache
+(`comptime-cache-misses=0`, `persistent-hits>0`) and saves ~2.4 ms of the
+~40–43 ms frontend/cc path in this bounded fixture (~28% of the stub-cc
+frontend path); the absolute saving is small because the 200k-step evaluator
+bound caps evaluation work and process startup + frontend dominate. Cold and
+warm/comment rows include the same cc cost in both configurations, and cold
+with real cc is dominated by compiling the runtime support unit. Numbers are
+reported as measurements of this fixture, not language-level ratios.
 
 ## Where it costs
 

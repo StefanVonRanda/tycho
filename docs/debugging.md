@@ -138,18 +138,37 @@ resolve them against the binary with `addr2line -e ./program <address>`.
 
 `tychoc --cache DIR file.ty -o out` caches emitted per-package C, object files,
 the runtime/support units and C shims under `DIR`. `DIR/build.manifest` is
-schema `tycho-cache-manifest/v2`: per Tycho source file it stores the exact
+schema `tycho-cache-manifest/v3`: per Tycho source file it stores the exact
 content hash, a normalized token fingerprint (token kind, spelling and order;
 structural `NEWLINE`/`INDENT`/`DEDENT` tokens; attached `# deprecated:` notes —
-the only comments that reach diagnostics) and a source-location digest (the
-line of every non-structural token). It also records exact-only inputs
-(`runtime/tycho_rt.c`, `tycho_rt_split.h`, C shims, every package `deps` file),
-directory listings of loaded package directories, cached artifact paths, and
-whether the successful build printed warnings. Flags/target/PGO/env/cc are in
-the flag key; failures never write the manifest.
+the only comments that reach diagnostics), a source-location digest (the line
+of every non-structural token), and per-file `iface`/`content` hashes. The
+declaration records are per source file and deterministic/sorted into manifest
+lines:
+
+```text
+S|exact|tok|loc|iface|content|path
+Q|kind|name|iface|content|file    # fn/struct/enum/type/handle/const/subscript
+G|iface|content|pkg|dir           # package interface/content
+```
+
+`Q` `iface` hashes the signature or type layout and public interface (function
+parameter/return types, attributes, requires/preconditions, struct fields and
+defaults, enum variants/payloads, const type and value, imports via the file
+hash); function bodies and `# deprecated:` notes are excluded from `iface` and
+included in `content`. All lists are sorted, and entries are canonical over the
+AST (source lines/comments excluded), so identical programs produce identical
+entries. `G` rolls files up per package by directory; the package interface is
+the hash of its files' interface hashes. The manifest also records exact-only
+inputs (`runtime/tycho_rt.c`, `tycho_rt_split.h`, C shims, every package `deps`
+file), directory listings of loaded package directories, cached artifact paths,
+and whether the successful build printed warnings. Flags/target/PGO/env/cc are
+in the flag key; failures never write the manifest. v2 manifests safely miss
+with `manifest-version` and are rewritten as v3.
 
 `--cache-explain` (or `TYCHO_CACHE_EXPLAIN=1`, `--cache` required) prints
-deterministic lines with schema `tycho-cache-explain/v1`:
+deterministic lines with schema `tycho-cache-explain/v1`; new line kinds are
+additive to the v1 text protocol:
 
 ```text
 cache-explain: schema=tycho-cache-explain/v1
@@ -160,7 +179,29 @@ cache-explain: changed=/path/main.ty
 cache-explain: reused-object=/cache/pkg_3_main.o
 cache-explain: reused-objects=4
 cache-explain: built-objects=0
+cache-explain: interface=unchanged            # changed | unknown (cold/old)
+cache-explain: interface-changed-pkg=/path/geom
+cache-explain: decl-body-changed=/path/geom/a.ty:fn:sq
+cache-explain: decl-interface-changed=/path/geom/a.ty:fn:mix
+cache-explain: decl-added=/path/geom/a.ty:fn:extra
+cache-explain: decl-removed=/path/geom/a.ty:fn:old
+cache-explain: early-cutoff=body-only         # interface-unchanged/-changed/unknown
+cache-explain: comptime-cache-hits=7
+cache-explain: comptime-cache-misses=0
+cache-explain: comptime-cache-persistent-hits=2
+cache-explain: comptime-cache-inprocess-hits=1
 ```
+
+Declaration lines are emitted only when a build compares a v3 manifest against
+the freshly parsed AST; a cold/old/malformed manifest reports
+`interface=unknown` and no declaration diff. `--cache-explain --json` emits one
+JSON object instead (schema `tycho-cache-explain-json/v1`) with fields
+`schema`, `result`, `match`, `reason`, `interface`, `earlyCutoff`, `changed`,
+`reusedObjects`, `builtObjects`, `changedPackages`, `declChanges` (objects
+`{file,kind,name,change}`; `change` is `added|removed|interface|body`) and
+`comptimeCache` (`{hits,persistentHits,misses}`); the trailing `built <path>`
+line is unchanged. The text schema remains v1 for compatibility; consumers
+should ignore unknown `cache-explain:` keys, and JSON has its own schema tag.
 
 An **exact hit** (`match=exact`, `reason=all-inputs-match`) skips the
 frontend, emitter, C compiler and linker. A **semantic hit** (`match=semantic`)
@@ -169,6 +210,38 @@ fingerprint and the same token line numbers, and the previous build had no
 warnings; the manifest then refreshes their exact hashes so the following
 build is an exact hit. Comments, trailing whitespace, horizontal spacing and
 trailing blank/comment-only lines therefore cost only the manifest read/hash.
+
+**Early cutoff.** When only a function body changes, the declaration `iface`
+hash and package interface stay equal (`interface=unchanged`,
+`decl-body-changed=...`, `early-cutoff=body-only`). The frontend still parses,
+resolves, typechecks and emits the whole program (iface unchanged does not
+claim incremental typechecking), but the emitted shared header content hash is
+unchanged, so only the changed package's unit is recompiled: `--cache-explain`
+lists its object under `built-object=` and every other package plus support
+under `reused-object=`; the cached header (`hdr.h.hash`) and unchanged package
+`.c`/`.o` keys stay intact, and the final binary matches a clean single-TU
+build. An interface/const/type change changes `iface`, reports
+`interface=changed` and the affected package(s), and rebuilds the `hdr.h`
+dependents.
+
+**Native comptime cache.** `comptime` function results used by top-level
+`const` initialisers are cached in-process for the build and persistently under
+`DIR/comptime/<key>.val` (format `tycho-comptime-cache/v1`, key plus strict
+value record). The key is a hash of the function's full AST fingerprint, the
+encoded argument values, and the unit's comptime+const source fingerprint
+(every `comptime fn` body/signature and every `const` declaration in that
+file, line/comment independent). Changing a comptime function body, a helper
+comptime function it may call, a constant it reads, or an argument therefore
+misses and re-evaluates; editing non-comptime bodies, comments or line numbers
+still hits when the frontend reruns. Malformed/truncated value files fail
+closed as misses and are rewritten; a failing comptime evaluation dies before
+writing any entry, so errors are never cached. Only deterministic scalars and
+arrays of them are stored (floats/voids are evaluated without persistent
+storage); `len`/`str` builtins are not cached, and `derive(Table)` is a direct
+O(members) AST rewrite from the already-parsed declaration rather than an
+evaluated result, so it has no separate cache entry (its enum/struct input is
+in the declaration fingerprints). Comptime cache counts in `--cache-explain`
+are 0 on an exact/semantic hit because the frontend did not run.
 
 Soundness conditions that still rebuild:
 
@@ -192,11 +265,13 @@ Soundness conditions that still rebuild:
   and a removed cache directory (`no-manifest`) all force a rebuild. Old or
   malformed manifests fail safely (`manifest-version`/`manifest-malformed`).
 
-Limits of this slice: the store is per-file, not per declaration; any token or
-location change in the loaded program still reruns parse, resolve, typecheck
-and emit for the whole program before per-package object caching cuts in. The
-`--emit-c` inspection path does not use the cache, and there is no persistent
-daemon/query mode or native comptime cache yet.
+Limits of this slice: declaration fingerprints are used for reporting and
+early-cutoff evidence, not for skipping frontend phases; any token or location
+change still reruns parse, resolve, typecheck and emit for the whole program
+before per-package object caching cuts in. The comptime store covers evaluated
+`comptime` function calls and grows by content key (no background pruning);
+`derive(Table)` generation is not separately cached; the `--emit-c` inspection
+path does not use the cache; there is no persistent daemon/query mode.
 
 ## Which bounds checks survive: `--bounds-report`
 
