@@ -865,6 +865,10 @@ fn _runtime_decls() -> string:
         "declare i64 @ty_ll_str_len(ptr)\n" +
         "declare noalias ptr @ty_ll_str_concat(ptr, ptr)\n" +
         "declare noalias ptr @ty_ll_str_concat_char(ptr, i64)\n" +
+        "declare noalias ptr @ty_ll_str_concat3(ptr, ptr, ptr)\n" +
+        "declare noalias ptr @ty_ll_str_concat4(ptr, ptr, ptr, ptr)\n" +
+        "declare noalias ptr @ty_ll_str_concat5(ptr, ptr, ptr, ptr, ptr)\n" +
+        "declare noalias ptr @ty_ll_str_concat6(ptr, ptr, ptr, ptr, ptr, ptr)\n" +
         "declare noalias ptr @ty_ll_str_slice(ptr, i64, i64, i64, i64)\n" +
         "declare ptr @ty_ll_str_from_c(ptr)\n" +
         "declare ptr @ty_ll_str_cstr(ptr)\n" +
@@ -911,7 +915,10 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_map_ensure(ptr, i64, i64)\n" +
         "declare ptr @ty_ll_map_keyptr(ptr, i64, i64)\n" +
         "declare ptr @ty_ll_map_valptr(ptr, i64, i64)\n" +
-        "declare void @ty_ll_map_del_at(ptr, i64, i64, i64)\n"
+        "declare void @ty_ll_map_del_at(ptr, i64, i64, i64)\n" +
+        "declare i64 @ty_ll_map_find_i(ptr, i64)\n" +
+        "declare ptr @ty_ll_map_slot_i(ptr, i64, i64, i64, ptr)\n" +
+        "declare void @ty_ll_map_del_i(ptr, i64, i64, i64)\n"
 
 fn _new_string_global(g: inout G, s: string) -> string:
     n := len(s)
@@ -1284,7 +1291,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     dbfn := ""
     if g.dbgscope > 0:
         dbfn = " !dbg !" + str(g.dbgscope)
-    return "define " + rt + " @fn_" + str(fi) + "(" + params + ")" + dbfn + " {\n" + g.code + "}\n"
+    return "define internal " + rt + " @fn_" + str(fi) + "(" + params + ") inlinehint" + dbfn +
+        " {\n" + g.code + "}\n"
 
 fn _cond(g: inout G, v: string) -> string:
     t := _newtmp(&g)
@@ -2211,6 +2219,15 @@ fn _compare(g: inout G, op: string, a: string, b: string, ty: string) -> string:
     _line(&g, z + " = zext i1 " + c + " to i32")
     return z
 
+fn _concat_leaves(g: inout G, n: tir.Node, out: inout [string]):
+    if n.op == tir.BIN and n.s == "+" and (n.ty == "string" or n.ty == "bytes") and
+            len(n.kids) == 2 and n.kids[0].ty == n.ty and
+            _base_ty(&g, n.kids[1].ty, 0) != "char":
+        _concat_leaves(&g, n.kids[0], &out)
+        push(out, _expr(&g, n.kids[1]))
+        return
+    push(out, _expr(&g, n))
+
 fn _bin(g: inout G, n: tir.Node) -> string:
     op := n.s
     if op == "and" or op == "or":
@@ -2218,6 +2235,25 @@ fn _bin(g: inout G, n: tir.Node) -> string:
     lt0 := n.kids[0].ty
     rt0 := n.kids[1].ty
     if op == "+" and (n.ty == "string" or n.ty == "bytes"):
+        if _base_ty(&g, rt0, 0) != "char" and lt0 == n.ty:
+            leaves := []string
+            _concat_leaves(&g, n, &leaves)
+            if len(leaves) >= 3 and len(leaves) <= 6:
+                args := "ptr " + leaves[0]
+                for i := 1; i < len(leaves); i += 1:
+                    args = args + ", ptr " + leaves[i]
+                t := _newtmp(&g)
+                _line(&g, t + " = call ptr @ty_ll_str_concat" + str(len(leaves)) + "(" +
+                    args + ")")
+                return t
+            if len(leaves) >= 2:
+                acc := leaves[0]
+                for i := 1; i < len(leaves); i += 1:
+                    t := _newtmp(&g)
+                    _line(&g, t + " = call ptr @ty_ll_str_concat(ptr " + acc +
+                        ", ptr " + leaves[i] + ")")
+                    acc = t
+                return acc
         a := _expr(&g, n.kids[0])
         b := _expr(&g, n.kids[1])
         t := _newtmp(&g)
@@ -2504,14 +2540,14 @@ fn _expr_tag(g: inout G, n: tir.Node) -> string:
     if not _enum_checked(&g, kid.ty, n.line):
         return "0"
     et := _base_ty(&g, kid.ty, 0)
-    v := _expr(&g, kid)
     if _enum_inline(&g, et):
-        lt := _lty(&g, et)
+        cell := _base_addr(&g, kid)
         b := _newtmp(&g)
-        _line(&g, b + " = extractvalue " + lt + " " + v + ", 0")
+        _line(&g, b + " = load i8, ptr " + cell + ", align 1")
         r := _newtmp(&g)
         _line(&g, r + " = zext i8 " + b + " to i64")
         return r
+    v := _expr(&g, kid)
     b := _newtmp(&g)
     _line(&g, b + " = load i32, ptr " + v + ", align 4")
     r := _newtmp(&g)
@@ -2530,16 +2566,12 @@ fn _expr_payload(g: inout G, n: tir.Node) -> string:
     et := _base_ty(&g, kid.ty, 0)
     if not _enum_checked(&g, et, n.line):
         return "0"
-    v := _expr(&g, kid)
-    cell := v
-    tagi := ""
+    cell := ""
     if _enum_inline(&g, et):
-        lt := _lty(&g, et)
-        slot := _newtmp(&g)
-        _line(&g, slot + " = alloca " + lt + ", align 8")
-        _line(&g, "store " + lt + " " + v + ", ptr " + slot + ", align 1")
-        cell = slot
-    tagi = _cell_tag_i32(&g, et, cell)
+        cell = _base_addr(&g, kid)
+    else:
+        cell = _expr(&g, kid)
+    tagi := _cell_tag_i32(&g, et, cell)
     base := _cell_base(&g, et, cell)
     curp := base
     vn := _enum_vnames(&g, et)
@@ -3029,6 +3061,12 @@ fn _zero_ll(g: inout G, ty: string) -> string:
 fn _map_find_fn(g: inout G, mi: int, k: string) -> string:
     tname := "@map_" + str(mi) + "_find"
     kll := _map_key_ll(&g, k)
+    if _map_key_kind(&g, k) == "int":
+        _map_beg(&g)
+        r := _newtmp(&g)
+        _line(&g, r + " = call i64 @ty_ll_map_find_i(ptr %d, i64 %k)")
+        _term(&g, "ret i64 " + r)
+        return "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + g.code + "}\n"
     _map_beg(&g)
     z := _newtmp(&g)
     _line(&g, z + " = icmp eq ptr %d, null")
@@ -3081,6 +3119,17 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     kll := _map_key_ll(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
+    if _map_key_kind(&g, k) == "int":
+        _map_beg(&g)
+        zv := _zero_ll(&g, v)
+        zp := _newtmp(&g)
+        _line(&g, zp + " = alloca " + vll + ", align 8")
+        _line(&g, "store " + vll + " " + zv + ", ptr " + zp + ", align 8")
+        p := _newtmp(&g)
+        _line(&g, p + " = call ptr @ty_ll_map_slot_i(ptr %mvp, i64 %k, i64 8, i64 " +
+            str(vsz) + ", ptr " + zp + ")")
+        _term(&g, "ret ptr " + p)
+        return "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + g.code + "}\n"
     _map_beg(&g)
     d0 := _newtmp(&g)
     _line(&g, d0 + " = load ptr, ptr %mvp, align 8")
@@ -3194,7 +3243,10 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     ldone := _newlbl(&g)
     _term(&g, "br i1 " + yes + ", label %" + lgo + ", label %" + ldone)
     _start(&g, lgo)
-    _line(&g, "call void @ty_ll_map_del_at(ptr " + d + ", i64 " + idx + ", i64 8, i64 " + str(vsz) + ")")
+    dfn := "@ty_ll_map_del_at"
+    if _map_key_kind(&g, k) == "int":
+        dfn = "@ty_ll_map_del_i"
+    _line(&g, "call void " + dfn + "(ptr " + d + ", i64 " + idx + ", i64 8, i64 " + str(vsz) + ")")
     ln := _newtmp(&g)
     _line(&g, ln + " = call i64 @ty_ll_map_len(ptr " + d + ")")
     ln32 := _newtmp(&g)
@@ -5003,6 +5055,15 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         g.file + ":" + str(n.line) + ")")
     return "0"
 
+fn _loop_flat(n: tir.Node) -> bool:
+    op := n.op
+    if op == tir.IF or op == tir.LOOP or op == tir.BREAK or op == tir.CONTINUE:
+        return false
+    for k in n.kids:
+        if not _loop_flat(k):
+            return false
+    return true
+
 fn _stmt0(g: inout G, n: tir.Node):
     g.line = n.line
     op := n.op
@@ -5147,7 +5208,10 @@ fn _stmt0(g: inout G, n: tir.Node):
         _start(&g, pl)
         _stmt(&g, n.kids[2])
         if not g.term:
-            _term(&g, "br label %" + cl + ", !llvm.loop !0")
+            if _loop_flat(n.kids[1]) and _loop_flat(n.kids[2]):
+                _term(&g, "br label %" + cl + ", !llvm.loop !0")
+            else:
+                _term(&g, "br label %" + cl)
             g.used_loop = true
         g.brk = g.brk[0:len(g.brk) - 1]
         g.cont = g.cont[0:len(g.cont) - 1]
@@ -5316,7 +5380,7 @@ fn emit(m: tir.Module) -> (string, [string]):
     globs := ""
     for gl in g.globs:
         globs = globs + gl + "\n"
-    meta := "!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.unroll.disable\"}\n" +
+    meta := "!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.unroll.count\", i32 4}\n" +
         "!2 = !{i32 0, i32 2}\n"
     if g.dbgcu > 0:
         meta = meta + "!llvm.dbg.cu = !{!" + str(g.dbgcu) + "}\n" +

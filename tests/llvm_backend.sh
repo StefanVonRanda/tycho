@@ -1589,7 +1589,127 @@ fn main():
     println(str(f(1)))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn; do
+mk map_int_hash <<'TY'
+fn main():
+    m := []int: int
+    for i := 0; i < 200; i += 1:
+        m[i * 64] = i
+    m[64 * 10] = 999
+    delete m[0]
+    delete m[64 * 199]
+    m[0] = -5
+    delete m[64 * 100]
+    delete m[64 * 100]
+    println(str(len(m)) + " " + str(m.get(64 * 10, -1)) + " " + str(m.get(0, -99)) + " " + str(m.get(64 * 101, -7)))
+    s := 0
+    for k in keys(m):
+        s = (s * 31 + k + m[k]) % 1000000007
+    println(str(s) + " " + str(len(keys(m))))
+    n := []int: int
+    n[0 - 1] = 5
+    n[0 - 9223372036854775807] = 6
+    n[9223372036854775806] = 7
+    n[0] = 8
+    n[1] = 9
+    delete n[0]
+    println(str(n.get(-1, 0)) + " " + str(n.get(0 - 9223372036854775807, 0)) + " " + str(n.get(1, 0)) + " " + str(0 in n) + " " + str(n))
+    a := [1: 10, 2: 20]
+    b := a
+    b[3] = 30
+    b[1] = 11
+    delete a[2]
+    println(str(a) + " | " + str(b) + " " + str(a == b) + " " + str(len(a)) + " " + str(len(b)))
+    v := []int: [int]
+    push(v[5], 1)
+    push(v[5], 2)
+    w := v
+    push(w[5], 3)
+    w[5][0] = 9
+    println(str(v.get(5, []int)) + " " + str(w.get(5, []int)))
+    lit := [1: 1, 2: 2, 3: 3, 4: 4, 5: 5]
+    for i := 6; i < 40; i += 1:
+        lit[i] = i * 2
+    delete lit[20]
+    lit[20] = -20
+    println(str(len(lit)) + " " + str(lit.get(20, 0)) + " " + str(lit.get(4, 0)))
+TY
+
+mk enum_payload_place <<'TY'
+enum Tok:
+    Num(int)
+    Pair(int, int)
+    Nil
+
+struct Box:
+    t: Tok
+    tags: [Tok]
+
+fn describe(t: Tok) -> int:
+    match t:
+        Num(k):
+            k = k + 1
+            return k
+        Pair(a, b): return a * 100 + b
+        Nil: return -1
+
+fn main():
+    b := Box(Num(4), [Pair(1, 2), Num(7), Nil])
+    match b.t:
+        Num(k): println("fnum " + str(k))
+        Pair(a, b2): println("fpair " + str(a) + " " + str(b2))
+        Nil: println("fnone")
+    match b.tags[0]:
+        Pair(a, c): println("in " + str(a + c))
+        _: println("other")
+    match b.tags[1]:
+        Num(k): println("in2 " + str(k))
+        _: println("other")
+    match b.tags[2]:
+        Nil: println("in3 none")
+        _: println("other")
+    println(str(describe(Num(9))) + " " + str(describe(Pair(3, 4))) + " " + str(describe(Nil)))
+    t := Num(5)
+    u := t
+    match u:
+        Num(k):
+            k = k * 2
+            println(str(k))
+        _: pass
+    match t:
+        Num(k): println("orig " + str(k))
+        _: pass
+    tt := (Num(11), 2)
+    match tt.0:
+        Num(k): println("tup " + str(k))
+        _: pass
+TY
+
+mk string_bytes_nul <<'TY'
+fn main():
+    s := "a" + "b" + "c"
+    t := s
+    u := t[1:2]
+    println(s + "|" + t + "|" + u + "|" + str(len(s)) + str(len(u)))
+    e := ""
+    println("[" + e + "]" + str(len(e)) + " " + str(e == ""))
+    n := "x" + chr(0) + "y"
+    println(str(len(n)) + " " + str(n[1] == 0) + " " + n[0:1] + n[2:3] + str(n == "x"))
+    z := "héllo→"
+    println(str(len(z)) + " " + z[1:3] + " " + str(z[0] == 104))
+    b := to_bytes("a" + chr(0) + "z")
+    println(str(len(b)) + " " + str(b[1]) + " " + str(to_str(b) == n))
+    cat := ""
+    for i := 0; i < 5; i += 1:
+        cat = cat + str(i) + ":" + z[i:i + 1]
+    println(cat)
+    p := "prefix" + str(123)
+    q := p
+    r := p[0:6]
+    println(p + "/" + q + "/" + r)
+    println(str("a" < "ab") + str("ab" == "a" + "b") + str("b" > "aa") + str("" < "a"))
+TY
+
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2

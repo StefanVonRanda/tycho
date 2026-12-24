@@ -11,8 +11,9 @@
  *   string, bytes         char * with an 8-byte length header at s - 8
  *   [T], [N]T             struct { void *data; long long len, cap; }
  *
- * Strings are malloc'ed (the prototype does not carry Arena ownership); the
- * emitted IR calls only the helpers declared in compiler/llvm/llvm.ty.
+ * All prototype storage bumps through never-freed zero-page blocks (the
+ * prototype does not carry Arena ownership); the emitted IR calls only the
+ * helpers declared in compiler/llvm/llvm.ty.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -20,6 +21,9 @@
 #include <string.h>
 #include <math.h>
 #include <locale.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 typedef struct {
     void *data;
@@ -32,10 +36,45 @@ static void ty_ll_oom(void) {
     exit(1);
 }
 
+/* Prototype storage is never freed, so allocations bump through large
+ * zero-filled blocks instead of going to malloc one value at a time. */
+static char *ty_bump_cur;
+static char *ty_bump_end;
+
+static void *ty_bump(size_t n) {
+    size_t a = (n + 15u) & ~(size_t)15u;
+    if (a < n) ty_ll_oom();
+    if (!ty_bump_cur || (size_t)(ty_bump_end - ty_bump_cur) < a) {
+        size_t bs = a > (size_t)(8u << 20) ? a : (size_t)(8u << 20);
+        char *blk = NULL;
+#if defined(__linux__)
+        const size_t hp = (size_t)2u << 20;
+        bs = (bs + hp - 1u) & ~(hp - 1u);
+        void *mp = mmap(NULL, bs, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (mp != MAP_FAILED) {
+#ifdef MADV_HUGEPAGE
+            madvise(mp, bs, MADV_HUGEPAGE);
+#endif
+            blk = (char *)mp;
+        }
+#endif
+        if (!blk) {
+            blk = (char *)malloc(bs);
+            if (!blk) ty_ll_oom();
+        }
+        ty_bump_cur = blk;
+        ty_bump_end = blk + bs;
+    }
+    void *p = ty_bump_cur;
+    ty_bump_cur += a;
+    return p;
+}
+
 void *ty_ll_alloc(long long n) {
     if (n < 1) n = 1;
-    void *p = calloc(1, (size_t)n);
-    if (!p) ty_ll_oom();
+    void *p = ty_bump((size_t)n);
+    memset(p, 0, (size_t)n);
     return p;
 }
 
@@ -44,8 +83,7 @@ static char *ty_ll_str_alloc(long long n) {
         fprintf(stderr, "tycho: string length %lld out of range\n", n);
         exit(1);
     }
-    char *base = (char *)malloc((size_t)(8 + n + 1));
-    if (!base) ty_ll_oom();
+    char *base = (char *)ty_bump((size_t)(8 + n + 1));
     *(long long *)base = n;
     char *data = base + 8;
     data[n] = '\0';
@@ -70,6 +108,44 @@ char *ty_ll_str_concat(const char *a, const char *b) {
     if (la > 0) memcpy(r, a, (size_t)la);
     if (lb > 0) memcpy(r + la, b, (size_t)lb);
     return r;
+}
+
+/* Concatenation chains (`a + b + c + ...`, up to six parts) are flattened by
+ * the backend into one call so intermediate strings are never allocated or
+ * copied. */
+static char *ty_ll_str_catv(const char **p, long long n) {
+    long long total = 0;
+    for (long long i = 0; i < n; i++) total += ty_ll_str_len(p[i]);
+    char *r = ty_ll_str_alloc(total);
+    long long off = 0;
+    for (long long i = 0; i < n; i++) {
+        long long l = ty_ll_str_len(p[i]);
+        if (l > 0) memcpy(r + off, p[i], (size_t)l);
+        off += l;
+    }
+    return r;
+}
+
+char *ty_ll_str_concat3(const char *a, const char *b, const char *c) {
+    const char *p[3] = { a, b, c };
+    return ty_ll_str_catv(p, 3);
+}
+
+char *ty_ll_str_concat4(const char *a, const char *b, const char *c, const char *d) {
+    const char *p[4] = { a, b, c, d };
+    return ty_ll_str_catv(p, 4);
+}
+
+char *ty_ll_str_concat5(const char *a, const char *b, const char *c, const char *d,
+                        const char *e) {
+    const char *p[5] = { a, b, c, d, e };
+    return ty_ll_str_catv(p, 5);
+}
+
+char *ty_ll_str_concat6(const char *a, const char *b, const char *c, const char *d,
+                        const char *e, const char *f) {
+    const char *p[6] = { a, b, c, d, e, f };
+    return ty_ll_str_catv(p, 6);
 }
 
 /* C boundary: ingest a bare NUL-terminated char* (NULL stays NULL and reads
@@ -324,16 +400,16 @@ void ty_ll_arr_new(TyArr *out, long long cap, long long esz) {
     if (esz < 1) esz = 1;
     out->len = 0;
     out->cap = cap;
-    out->data = cap > 0 ? malloc((size_t)cap * (size_t)esz) : NULL;
-    if (cap > 0 && !out->data) ty_ll_oom();
+    out->data = cap > 0 ? ty_bump((size_t)cap * (size_t)esz) : NULL;
 }
 
 void ty_ll_arr_push(TyArr *a, const void *elem, long long esz) {
     if (esz < 1) esz = 1;
     if (a->len >= a->cap) {
         long long nc = a->cap ? a->cap * 2 : 4;
-        void *nd = realloc(a->data, (size_t)nc * (size_t)esz);
-        if (!nd) ty_ll_oom();
+        void *nd = ty_bump((size_t)nc * (size_t)esz);
+        if (a->len > 0 && a->data)
+            memcpy(nd, a->data, (size_t)a->len * (size_t)esz);
         a->data = nd;
         a->cap = nc;
     }
@@ -367,8 +443,7 @@ void ty_ll_arr_slice(TyArr *out, const TyArr *src, long long has_start,
     if (esz < 1) esz = 1;
     out->len = n;
     out->cap = n;
-    out->data = n > 0 ? malloc((size_t)n * (size_t)esz) : NULL;
-    if (n > 0 && !out->data) ty_ll_oom();
+    out->data = n > 0 ? ty_bump((size_t)n * (size_t)esz) : NULL;
     if (n > 0 && src->data)
         memcpy(out->data, (const char *)src->data + lo * esz, (size_t)n * (size_t)esz);
 }
@@ -390,18 +465,16 @@ void ty_ll_arr_clone(TyArr *out, const TyArr *src, long long esz) {
     long long n = src->len > 0 ? src->len : 0;
     out->len = n;
     out->cap = n;
-    out->data = n > 0 ? malloc((size_t)n * (size_t)esz) : NULL;
-    if (n > 0 && !out->data) ty_ll_oom();
+    out->data = n > 0 ? ty_bump((size_t)n * (size_t)esz) : NULL;
     if (n > 0 && src->data)
         memcpy(out->data, src->data, (size_t)n * (size_t)esz);
 }
 
-/* SoA field-buffer helpers: fresh malloc'd storage, copied bytes, and no
+/* SoA field-buffer helpers: fresh bump storage, copied bytes, and no
  * free (the prototype's malloc-without-free ownership model, like arr_clone). */
 void *ty_ll_buf_copy(const void *src, long long bytes) {
     if (bytes <= 0) return NULL;
-    void *p = malloc((size_t)bytes);
-    if (!p) ty_ll_oom();
+    void *p = ty_bump((size_t)bytes);
     if (src) memcpy(p, src, (size_t)bytes);
     return p;
 }
@@ -410,8 +483,7 @@ void *ty_ll_buf_grow(const void *old, long long len, long long nc,
                      long long esz) {
     if (nc < 1) nc = 1;
     if (esz < 1) esz = 1;
-    void *p = malloc((size_t)nc * (size_t)esz);
-    if (!p) ty_ll_oom();
+    void *p = ty_bump((size_t)nc * (size_t)esz);
     if (len > 0 && old) memcpy(p, old, (size_t)len * (size_t)esz);
     return p;
 }
@@ -419,8 +491,7 @@ void *ty_ll_buf_grow(const void *old, long long len, long long nc,
 void *ty_ll_buf_slice(const void *src, long long lo, long long n,
                       long long esz) {
     if (n <= 0 || esz < 1) return NULL;
-    void *p = malloc((size_t)n * (size_t)esz);
-    if (!p) ty_ll_oom();
+    void *p = ty_bump((size_t)n * (size_t)esz);
     if (src) memcpy(p, (const char *)src + lo * esz, (size_t)n * (size_t)esz);
     return p;
 }
@@ -437,24 +508,31 @@ void ty_ll_soa_slice_bounds(long long len, long long lo, long long hi,
 
 /* Map storage: a generic insertion-ordered entry array. Keys and values are
  * raw element bytes at their own strides; the generated per-map helpers supply
- * equality/cloning. A NULL data pointer is the empty/zero map. */
+ * equality/cloning. A NULL data pointer is the empty/zero map.
+ *
+ * Integer-keyed maps additionally keep an open-addressed side index (entry
+ * number + 1 in `idx`, -1 tombstone, 0 empty) so lookups do not scan the
+ * insertion-ordered entry array; the entry array itself stays authoritative
+ * for order, deletion shifts and re-insertion at the tail. */
 typedef struct {
     void *keys;
     void *vals;
     long long len;
     long long cap;
+    long long *idx;
+    long long icap;
+    long long itomb;
 } TyMapData;
 
 void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
     if (cap < 0) cap = 0;
     if (ksz < 1) ksz = 1;
     if (vsz < 1) vsz = 1;
-    TyMapData *m = (TyMapData *)calloc(1, sizeof(TyMapData));
-    if (!m) ty_ll_oom();
+    TyMapData *m = (TyMapData *)ty_bump(sizeof(TyMapData));
+    memset(m, 0, sizeof(TyMapData));
     if (cap > 0) {
-        m->keys = malloc((size_t)cap * (size_t)ksz);
-        m->vals = malloc((size_t)cap * (size_t)vsz);
-        if (!m->keys || !m->vals) ty_ll_oom();
+        m->keys = ty_bump((size_t)cap * (size_t)ksz);
+        m->vals = ty_bump((size_t)cap * (size_t)vsz);
         m->cap = cap;
     }
     return m;
@@ -471,20 +549,149 @@ void ty_ll_map_set_len(void *p, long long n) {
     ((TyMapData *)p)->len = n;
 }
 
+static void ty_ll_map_grow(TyMapData *m, long long ksz, long long vsz) {
+    long long nc = m->cap ? m->cap * 2 : 4;
+    void *nk = ty_bump((size_t)nc * (size_t)ksz);
+    void *nv = ty_bump((size_t)nc * (size_t)vsz);
+    if (m->len > 0) {
+        memcpy(nk, m->keys, (size_t)m->len * (size_t)ksz);
+        memcpy(nv, m->vals, (size_t)m->len * (size_t)vsz);
+    }
+    m->keys = nk;
+    m->vals = nv;
+    m->cap = nc;
+}
+
 void ty_ll_map_ensure(void *p, long long ksz, long long vsz) {
     if (!p) return;
     if (ksz < 1) ksz = 1;
     if (vsz < 1) vsz = 1;
     TyMapData *m = (TyMapData *)p;
     if (m->len < m->cap) return;
-    long long nc = m->cap ? m->cap * 2 : 4;
-    void *nk = realloc(m->keys, (size_t)nc * (size_t)ksz);
-    if (!nk) ty_ll_oom();
-    void *nv = realloc(m->vals, (size_t)nc * (size_t)vsz);
-    if (!nv) ty_ll_oom();
-    m->keys = nk;
-    m->vals = nv;
-    m->cap = nc;
+    ty_ll_map_grow(m, ksz, vsz);
+}
+
+/* Odd-multiplier hash: a permutation modulo 2^64, so distinct keys never
+ * collide before the table mask like C's integer map hash. */
+static inline __attribute__((always_inline)) unsigned long long ty_ll_hash_i(long long k) {
+    return (unsigned long long)k * 0x9e3779b97f4a7c15ULL;
+}
+
+static void ty_ll_map_irehash(TyMapData *m, long long want) {
+    long long nc = 16;
+    long long need = want * 2;
+    while (nc < need) nc *= 2;
+    long long *ni = (long long *)calloc((size_t)nc, sizeof(long long));
+    if (!ni) ty_ll_oom();
+    long long *ok = (long long *)m->keys;
+    for (long long i = 0; i < m->len; i++) {
+        long long mask = nc - 1;
+        long long h = (long long)(ty_ll_hash_i(ok[i]) & (unsigned long long)mask);
+        while (ni[h] != 0) h = (h + 1) & mask;
+        ni[h] = i + 1;
+    }
+    free(m->idx);
+    m->idx = ni;
+    m->icap = nc;
+    m->itomb = 0;
+}
+
+static inline __attribute__((always_inline)) long long ty_ll_map_ifind(TyMapData *m, long long k) {
+    if (!m || m->len <= 0) return -1;
+    if (!m->idx || m->icap < m->len * 2 + 2) ty_ll_map_irehash(m, m->len + 1);
+    long long mask = m->icap - 1;
+    long long h = (long long)(ty_ll_hash_i(k) & (unsigned long long)mask);
+    long long *ok = (long long *)m->keys;
+    for (;;) {
+        long long v = m->idx[h];
+        if (v == 0) return -1;
+        if (v > 0 && ok[v - 1] == k) return v - 1;
+        h = (h + 1) & mask;
+    }
+}
+
+static inline __attribute__((always_inline)) void ty_ll_map_iput_idx(TyMapData *m, long long i) {
+    if ((m->len + m->itomb + 1) * 2 > m->icap)
+        ty_ll_map_irehash(m, m->len + 1);
+    long long mask = m->icap - 1;
+    long long k = ((long long *)m->keys)[i];
+    long long h = (long long)(ty_ll_hash_i(k) & (unsigned long long)mask);
+    long long tomb = -1;
+    for (;;) {
+        long long v = m->idx[h];
+        if (v == 0) break;
+        if (v == -1 && tomb < 0) tomb = h;
+        else if (v == i + 1) return;
+        h = (h + 1) & mask;
+    }
+    if (tomb >= 0) {
+        m->idx[tomb] = i + 1;
+        m->itomb -= 1;
+    } else {
+        m->idx[h] = i + 1;
+    }
+}
+
+__attribute__((always_inline)) long long ty_ll_map_find_i(void *p, long long k) {
+    return ty_ll_map_ifind((TyMapData *)p, k);
+}
+
+/* Integer-keyed m[k] place: find or append a key at the tail with the zero
+ * value bytes at `zero`, updating the side index and the `%tycho_map` length. */
+void *ty_ll_map_slot_i(void *mvp, long long k, long long ksz, long long vsz,
+                       const void *zero) {
+    if (ksz < 1) ksz = 1;
+    if (vsz < 1) vsz = 1;
+    TyMapData *m = *(TyMapData **)mvp;
+    if (!m) {
+        m = (TyMapData *)ty_ll_map_new(0, ksz, vsz);
+        *(TyMapData **)mvp = m;
+    }
+    long long i = ty_ll_map_ifind(m, k);
+    if (i >= 0) return (char *)m->vals + (size_t)i * (size_t)vsz;
+    if (m->len >= m->cap) ty_ll_map_grow(m, ksz, vsz);
+    i = m->len;
+    memset((char *)m->keys + (size_t)i * (size_t)ksz, 0, (size_t)ksz);
+    memcpy((char *)m->keys + (size_t)i * (size_t)ksz, &k,
+           (size_t)ksz < 8 ? (size_t)ksz : 8);
+    memcpy((char *)m->vals + (size_t)i * (size_t)vsz, zero, (size_t)vsz);
+    m->len = i + 1;
+    if (!m->idx || (m->len + m->itomb + 1) * 2 > m->icap)
+        ty_ll_map_irehash(m, m->len);
+    else
+        ty_ll_map_iput_idx(m, i);
+    int32_t l32 = (int32_t)m->len;
+    *(int32_t *)((char *)mvp + 8) = l32;
+    return (char *)m->vals + (size_t)i * (size_t)vsz;
+}
+
+void ty_ll_map_del_i(void *p, long long i, long long ksz, long long vsz) {
+    if (!p) return;
+    if (ksz < 1) ksz = 1;
+    if (vsz < 1) vsz = 1;
+    TyMapData *m = (TyMapData *)p;
+    if (i < 0 || i >= m->len) return;
+    long long tail = m->len - i - 1;
+    if (tail > 0) {
+        memmove((char *)m->keys + (size_t)i * (size_t)ksz,
+                (char *)m->keys + (size_t)(i + 1) * (size_t)ksz,
+                (size_t)tail * (size_t)ksz);
+        memmove((char *)m->vals + (size_t)i * (size_t)vsz,
+                (char *)m->vals + (size_t)(i + 1) * (size_t)vsz,
+                (size_t)tail * (size_t)vsz);
+    }
+    m->len = m->len - 1;
+    if (m->idx) {
+        for (long long j = 0; j < m->icap; j++) {
+            long long v = m->idx[j];
+            if (v == i + 1) {
+                m->idx[j] = -1;
+                m->itomb += 1;
+            } else if (v > i + 1) {
+                m->idx[j] = v - 1;
+            }
+        }
+    }
 }
 
 void *ty_ll_map_keyptr(void *p, long long i, long long ksz) {
