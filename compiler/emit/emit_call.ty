@@ -420,6 +420,7 @@ fn _call_with_types(cs: inout C, l: int, q: string, n: string, tas: [ast.Ty], ar
         else:
             if len(args) != np:
                 _bad("'" + n + "' takes " + str(np) + " argument(s)")
+        _req_probe_call(&cs, fi, args)
         # A callee whose RESULT is not heap puts nothing in the arena it is
         # handed, so the caller's own _parent serves and the statement scratch
         # (&_t) stays unmentioned -- which is what lets _uses_t elide it.
@@ -1586,6 +1587,11 @@ fn _own_make(cs: inout C, program: types.Program, fi: int, idx: int):
         vn = fd.name + "__own" + str(idx) + "_" + str(n)
         n += 1
     push(cs.fds, FD(vn, fd.pnames, fd.ptypes, fd.pinout, fd.psink, fd.pvar, fd.ret, fd.psize, fd.err, fd.rret, fd.opos, fd.oret, fd.inl, fd.cold, fd.requires, fd.reqsrc, fd.ovw, fd.bsteps, fd.ballocs, fd.bcopies, fd.line))
+    if fd.name in cs.req_short:
+        cs.req_short[vn] = cs.req_short[fd.name]
+    else:
+        cs.req_short[vn] = fd.name
+    cs.req_bad[vn] = true
     push(cs.own_fd, len(cs.fds) - 1)
     push(cs.own_fns, _own_fn_for(&cs, program, fi))
     push(cs.own_cf, cs.cf)

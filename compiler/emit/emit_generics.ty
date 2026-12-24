@@ -659,6 +659,10 @@ fn _inst_fn(cs: inout C, n: string, targs: [string]) -> int:
     push(cs.fds, FD(mang, pn, pt, pio, psk, pv, rt, psz, "", "", -1, "",
         cs.gf[gi].inl, cs.gf[gi].cold, cs.gf[gi].requires, cs.gf[gi].reqsrc,
         cs.gf[gi].ovw, cs.gf[gi].bsteps, cs.gf[gi].ballocs, cs.gf[gi].bcopies, cs.gf[gi].line))
+    if gn in cs.req_short:
+        cs.req_short[mang] = cs.req_short[gn]
+    else:
+        cs.req_short[mang] = n
     cs.pendk[ii] = len(cs.fds) - 1
     return len(cs.fds) - 1
 

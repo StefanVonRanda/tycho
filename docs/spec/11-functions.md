@@ -103,9 +103,15 @@ signature and are checked once per monomorphized instance, against that
 instance's parameter types and body. Each condition is a **precondition**: the
 compiler emits a deterministic entry check that evaluates it before the body
 and, when false, aborts with the source location and the condition text (a
-`tycho: precondition failed ...` diagnostic and a nonzero exit). The runtime
-check is never disabled by optimization flags or by the bounds-elision escape
-hatch. Preconditions do not change return types or calling syntax.
+`tycho: precondition failed ...` diagnostic and a nonzero exit). The compiler
+MAY omit a function's entry check only when every emitted direct call site
+proves every condition from caller facts with pure actual arguments under
+parameter substitution; unproved call sites, indirect calls through function
+values, recursive functions, spawned calls, unknown/entry calls, and owned
+variants MUST keep the check. The bounds-elision escape hatch
+(`TYCHOC_NO_BOUNDS_ELISION`/`TYCHO_NO_BOUNDS_ELISION`) disables that omission,
+so every precondition check is emitted. Preconditions do not change return
+types or calling syntax.
 
 The bounds/division/shift/nonzero prover MAY use facts established by a
 precondition inside the function body — for example `requires(n >= 0)`,
@@ -113,14 +119,18 @@ precondition inside the function body — for example `requires(n >= 0)`,
 `requires(lo >= 0 and lo <= hi and hi <= len(xs))` — to elide a checked array
 index, array/`soa` slice guard, divisor check, shift-count check, or to emit a
 direct operation. Such facts hold only while the existing invalidation rules
-allow: a write to a parameter or array root, taking an address of a parameter
-or handing an array to a callee, a capturing lambda or spawn, or escaping it
-invalidates the corresponding fact, so the runtime check stays. In the C
-backend the precondition is emitted as an entry `if` calling the same trap
-path as other checked failures (`TYCHO_EXIT_HERE`); it is not a C function
-attribute, so every call (including recursive and generic-instance calls)
-checks it. Prover annotations for facts derived from `requires` are reported
-with source `precondition` in `--prove`.
+allow: a write to a parameter or array root, taking an address of a parameter,
+passing it through a function value/lambda/spawn, a mutating builtin, or
+escaping it invalidates the corresponding fact, so the runtime check stays.
+A plain by-value argument to a direct call is read-only and does not invalidate
+the caller's length/content fact. In the C backend the precondition is emitted
+as an entry `if` calling the same trap path as other checked failures
+(`TYCHO_EXIT_HERE`); it is not a C function attribute, so every call that is not
+proved at all direct call sites (including recursive, indirect and
+generic-instance calls without a proof) checks it. Prover annotations for facts
+derived from `requires` are reported with source `precondition` in `--prove`;
+entry-check obligations are reported in the `requires` category with source
+`call-site` when omitted and `entry-check` when kept.
 
 ## 15.2 Parameter passing modes
 

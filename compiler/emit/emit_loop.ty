@@ -1095,6 +1095,12 @@ fn _block_projection(cs: inout C, body: [ast.Stmt], ind: string, inherit: bool, 
                                 if not spread and n_el > 0 and _is_arr(avt) and not _uns_b(body[i + 1:], "", nm_dr):
                                     push(cs.el_min_a, nm_dr)
                                     push(cs.el_min_n, n_el)
+                            ast.Slice(l_sl, hl_sl, hh_sl, k_sl):
+                                avt := _vtype(&cs, nm_dr)
+                                ml := _slice_static_minlen(&cs, rhs_dr[0])
+                                if ml > 0 and _is_arr(avt) and not _uns_b(body[i + 1:], "", nm_dr):
+                                    push(cs.el_min_a, nm_dr)
+                                    push(cs.el_min_n, ml)
                             ast.Call(l_lc, q_lc, n_lc, ts_lc, args_lc):
                                 if len(q_lc) == 0 and len(ts_lc) == 0 and n_lc == "len" and len(args_lc) == 1:
                                     ln := _len_key_of(&cs, rhs_dr[0])

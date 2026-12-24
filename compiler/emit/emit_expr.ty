@@ -358,7 +358,12 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                     bc2, bt2 := _ex(&cs, k2[0])
                     if _is_soa(bt2):
                         ic3, it3 := _ex(&cs, k2[1])
-                        return _soafld(&cs, bc2, bt2, ic3, f)
+                        ok_rng, rng_src := _rng_proof(&cs, k2[0], k2[1])
+                        if ok_rng:
+                            _bounds_note(&cs, l2, "elided soa", _bounds_cat(&cs, k2[0], rng_src), "proved", rng_src)
+                            return _soafld(&cs, bc2, bt2, ic3, f, false)
+                        _bounds_note(&cs, l2, "kept soa", _bounds_cat(&cs, k2[0], "none"), "kept", "runtime-check")
+                        return _soafld(&cs, bc2, bt2, ic3, f, true)
                 _: pass
             rc, rt := _ex(&cs, r[0])
             lc9, lt9, lok9 := _lane_read(&cs, rc, rt, f)
@@ -384,6 +389,11 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                     return ("((tycho_int)(unsigned char)tycho_str_data(" + rc + ")[" + ic + "])", "int")
                 return ("tycho_str_get(" + rc + ", " + ic + ")", "int")
             if _is_soa(rt):
+                ok_rng, rng_src := _rng_proof(&cs, k[0], k[1])
+                if ok_rng:
+                    _bounds_note(&cs, l, "elided soa", _bounds_cat(&cs, k[0], rng_src), "proved", rng_src)
+                    return (_soa_unchecked(&cs, rc, rt, ic), _selem(&cs, rt))
+                _bounds_note(&cs, l, "kept soa", _bounds_cat(&cs, k[0], "none"), "kept", "runtime-check")
                 return (_spfx(&cs, rt) + "_get(&(" + rc + "), " + ic + ")", _selem(&cs, rt))
             if _is_map(rt):
                 vt := _mval(&cs, rt)
@@ -406,6 +416,11 @@ fn _ex_raw(cs: inout C, e: ast.Expr) -> (string, string):
                 lk := _vlane(&cs, rt, k[1])
                 if lk >= 0:
                     return ("(" + rc + ").v[" + str(lk) + "]", _velem(&cs, rt))
+                ok_rng, rng_src := _vec_proof(&cs, k[1], _vn(&cs, rt))
+                if ok_rng:
+                    _bounds_note(&cs, l, "elided vector", _bounds_cat(&cs, k[0], rng_src), "proved", rng_src)
+                    return ("((" + rc + ").v[" + ic + "])", _velem(&cs, rt))
+                _bounds_note(&cs, l, "kept vector", _bounds_cat(&cs, k[0], "none"), "kept", "runtime-check")
                 return (_u(&cs, _vecf(&cs, rt, "_get")) + "(" + rc + ", " + ic + ")",
                     _velem(&cs, rt))
             if _is_pf(rt):

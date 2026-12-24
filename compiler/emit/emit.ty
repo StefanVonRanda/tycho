@@ -282,6 +282,13 @@ struct C:
     pre_le: int
     pre_nz: int
     pre_nm1: int
+    req_esc: [string: bool]            # source names used as fn values (keep checks)
+    req_code: [string: string]         # fd name -> generated `requires` entry code
+    req_cf: [string: int]              # fd name -> declaring file index for --prove
+    req_calls: [string: int]           # fd name -> proved direct call sites
+    req_srcs: [string: string]         # fd name -> "caller(source); ..." attribution
+    req_bad: [string: bool]            # fd name -> entry check must be kept
+    req_short: [string: string]        # fd name -> source short name
 
 struct _FactMark:
     m_min: int
@@ -295,7 +302,7 @@ struct _FactMark:
     m_le: int
 
 fn _new() -> C:
-    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, false, []ClintSite, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string, []string, []string, []int, []int, []string, []int, []string, []string, []string, false, false, []string, []bool, []bool, []string, []string, []int, []string, []string, []bool, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    return C([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], -1, [], [], [], []ast.Ty, [], [], "", 0, "void", 0, "&_scope", [], false, [], [], [], []string: int, []string: int, []string: int, 0, [], [], [], [], [], [][ast.Param], []ast.Expr, [], 0, "", 0, []int, []ast.Stmt, [], [], [], false, []string: bool, []string: bool, []int, [], [], [], [], "", [], [], [], []string: int, "", [], []bool, "", [], false, [], -1, false, false, -1, "", "", []int, "", false, 0, "", "", "", "", "", []string: string, []string: int, []string: string, []int, []ast.Fn, []bool, false, ast.NullLit(0), []int, false, false, false, []string, []string, []string, []string, []int, []string, false, true, false, []string, false, []string, []string, []int, false, -1, [], []string: int, false, []string, false, []ClintSite, 0, false, []string, []string, []int, []int, []int, []string, []int, []int, false, "", []string, []string, []int, []int, []string, []int, []int, []string, []string, []string, []string, []int, []string, []string, []string, []string, []string, []int, []int, []string, []int, []string, []string, []string, false, false, []string, []bool, []bool, []string, []string, []int, []string, []string, []bool, 0, 0, 0, 0, 0, 0, 0, 0, 0, []string: bool, []string: string, []string: int, []string: int, []string: string, []string: bool, []string: string)
 
 fn _bad(msg: string):
     die("tychoc: " + msg)
@@ -641,15 +648,28 @@ fn _spfx(cs: inout C, t: string) -> string:
 
 # `ps[i].x` -> `((ps).fN[SoaK_bound(&(ps), i)])`. The bound call is emitted per
 # OCCURRENCE, matching ./tychoc: `ps[2].z = ps[2].z + 1` checks twice.
-fn _soafld(cs: inout C, bc: string, bt: string, ic: string, f: string) -> (string, string):
+fn _soafld(cs: inout C, bc: string, bt: string, ic: string, f: string, checked: bool) -> (string, string):
     st := _selem(&cs, bt)
     si := _sidx(&cs, _tname(st))
     for i := 0; i < len(cs.sds[si].fnames); i += 1:
         if cs.sds[si].fnames[i] == f:
-            return ("((" + bc + ").f" + str(i) + "[" + _spfx(&cs, bt) + "_bound(&(" +
-                bc + "), " + ic + ")])", cs.sds[si].ftypes[i])
+            ix := ic
+            if checked:
+                ix = _spfx(&cs, bt) + "_bound(&(" + bc + "), " + ic + ")"
+            return ("((" + bc + ").f" + str(i) + "[" + ix + "])", cs.sds[si].ftypes[i])
     _bad("no field '" + f + "' on " + _tname(st))
     return ("", "")
+
+fn _soa_unchecked(cs: inout C, rc: string, rt: string, ic: string) -> string:
+    et := _selem(&cs, rt)
+    si := _sidx(&cs, _tname(et))
+    tmp := _fresh(&cs, "_so")
+    out := "({ " + _ctyz(&cs, rt) + tmp + " = " + rc + "; (" + _cty(&cs, et) + "){ "
+    for i := 0; i < len(cs.sds[si].fnames); i += 1:
+        if i > 0:
+            out = out + ", "
+        out = out + tmp + ".f" + str(i) + "[" + ic + "]"
+    return out + " }; })" 
 
 # `vector[N]T` is spelled "V~<index>" into cs.vks, "<N>|<elem>". Unlike every
 # other fixed form here it does NOT lower to the dynamic array: the C body is a

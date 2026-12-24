@@ -81,6 +81,7 @@ fn _spawn(cs: inout C, e: ast.Expr) -> (string, string):
             if fi < 0:
                 _bad("spawn requires a direct call to a declared procedure")
             fd := cs.fds[fi]
+            cs.req_bad[fd.name] = true
             rt := fd.ret
             pi := _spslot(&cs)
             id := str(pi)

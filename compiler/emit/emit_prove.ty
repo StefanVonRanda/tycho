@@ -30,7 +30,7 @@ fn _pnote(cs: inout C, l: int, cat: string, verdict: string, src: string, detail
         verdict + "\t" + src + "\t" + detail)
 
 fn _prv_dirs() -> [string]:
-    return ["bounds", "field-path", "safe-load", "slice", "div", "mod", "shift", "nonzero"]
+    return ["bounds", "field-path", "safe-load", "slice", "div", "mod", "shift", "nonzero", "requires"]
 
 fn _prv_less(a: PrvSite, b: PrvSite) -> bool:
     if a.func != b.func:
@@ -102,8 +102,8 @@ fn _prv_sort_agg(ag: [PrvAgg]) -> [PrvAgg]:
 
 fn _prv_counts(sites: [PrvSite]) -> ([int], [int], [PrvAgg], [PrvAgg]):
     dirs := _prv_dirs()
-    cp := [0, 0, 0, 0, 0, 0, 0, 0]
-    ck := [0, 0, 0, 0, 0, 0, 0, 0]
+    cp := [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ck := [0, 0, 0, 0, 0, 0, 0, 0, 0]
     sagg := []PrvAgg
     dagg := []PrvAgg
     for s in sites:
@@ -196,8 +196,8 @@ fn _prv_json(cs: inout C) -> string:
         j := i
         for j < len(sites) and sites[j].func == f:
             j += 1
-        fcp := [0, 0, 0, 0, 0, 0, 0, 0]
-        fck := [0, 0, 0, 0, 0, 0, 0, 0]
+        fcp := [0, 0, 0, 0, 0, 0, 0, 0, 0]
+        fck := [0, 0, 0, 0, 0, 0, 0, 0, 0]
         fp := 0
         fk := 0
         for k := i; k < j; k += 1:

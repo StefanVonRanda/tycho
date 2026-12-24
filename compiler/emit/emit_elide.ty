@@ -1,6 +1,7 @@
 package emit
 
 import "../ast"
+import "../types"
 import "core:strings"
 
 # Move-on-last-use (deep-copy elision) and bounds-check elision for monotone
@@ -55,6 +56,9 @@ fn _bare(es: [ast.Expr], arr: string) -> bool:
             _: pass
     return false
 
+fn _mut_builtin(n: string) -> bool:
+    return n == "push" or n == "pop" or n == "reserve"
+
 fn _pass_e(e: ast.Expr, arr: string) -> bool:
     match e:
         ast.Call(l, q, n, ts, k):
@@ -62,7 +66,22 @@ fn _pass_e(e: ast.Expr, arr: string) -> bool:
                 return true
             if len(q) == 0 and len(ts) == 0 and n == "len" and len(k) == 1:
                 return _pass_e(k[0], arr)
-            return _bare(k, arr) or _pass_l(k, arr)
+            if len(q) == 0 and len(ts) == 0 and _mut_builtin(n):
+                return _pass_l(k, arr)
+            # A plain by-value argument cannot change the caller's array value;
+            # only &place (inout) or a mutating builtin can.
+            for a in k:
+                match a:
+                    ast.Name(l2, n2):
+                        if n2 == arr:
+                            continue
+                    ast.Addr(l2, k2):
+                        if _bare(k2, arr):
+                            return true
+                    _: pass
+                if _pass_e(a, arr):
+                    return true
+            return false
         ast.CallVal(l, k): return _bare(k, arr) or _pass_l(k, arr)
         ast.Field(l, k, f): return _pass_l(k, arr)
         ast.TupIdx(l, k, i): return _pass_l(k, arr)
@@ -523,7 +542,15 @@ fn _uns_pe(e: ast.Expr, path: string) -> bool:
                 return true
             if len(q) > 0 and _btouch(q, path):
                 return true
-            return _uns_pes(args, path)
+            if len(q) == 0 and len(ts) == 0 and _mut_builtin(n):
+                return _uns_pes(args, path)
+            for a in args:
+                tk := _expr_bkey(a)
+                if len(tk) > 0 and tk == path:
+                    continue
+                if _uns_pe(a, path):
+                    return true
+            return false
         ast.CallVal(l, k): return true
         ast.Lambda(l, ps, r, b): return true
         ast.SpawnE(l, k): return true
@@ -1598,45 +1625,40 @@ fn _push_cond_facts(cs: inout C, cond: ast.Expr, pos: bool, scope: [ast.Stmt]) -
                         elif okv and cvz == -1:
                             nm1_map[kr] = true
                 kr := _scalar_key(&cs, rhs)
-                if len(kr) > 0:
-                    cv := _nonneg_const(&cs, lhs)
-                    if cv >= 0 and (op == "<=" or op == "<" or op == "=="):
+                if len(kr) > 0 and (op == "<=" or op == "<" or op == "=="):
+                    okc, cv := _const_int_any(&cs, lhs)
+                    if okc:
                         lv := cv
                         if op == "<":
                             lv = cv + 1
                         if not (kr in lo_map) or lv > lo_map[kr]:
                             lo_map[kr] = lv
-                    elif op == "<":
-                        match lhs:
-                            ast.Unop(lu, opu, ku):
-                                if opu == "-" and len(ku) == 1:
-                                    match ku[0]:
-                                        ast.IntLit(li, vi):
-                                            if vi == 1 and (not (kr in lo_map) or 0 > lo_map[kr]):
-                                                lo_map[kr] = 0
-                                        _: pass
-                            _: pass
+                        if op == "==" and (not (kr in hi_map) or cv < hi_map[kr]):
+                            hi_map[kr] = cv
                 kl := _scalar_key(&cs, lhs)
                 if len(kl) > 0:
-                    cv := _nonneg_const(&cs, rhs)
-                    if cv >= 0 and (op == "<=" or op == "<" or op == "=="):
+                    okc, cv := _const_int_any(&cs, rhs)
+                    if okc and (op == "<=" or op == "<"):
                         hv := cv
                         if op == "<":
                             hv = cv - 1
-                        if hv >= 0 and (not (kl in hi_map) or hv < hi_map[kl]):
+                        if not (kl in hi_map) or hv < hi_map[kl]:
                             hi_map[kl] = hv
-                    if op == "==" and cv >= 0 and (not (kl in lo_map) or cv > lo_map[kl]):
-                        lo_map[kl] = cv
-                    if (op == "<" or op == "<="):
+                    if okc and op == "==":
+                        if not (kl in lo_map) or cv > lo_map[kl]:
+                            lo_map[kl] = cv
+                        if not (kl in hi_map) or cv < hi_map[kl]:
+                            hi_map[kl] = cv
+                    if op == "<" or op == "<=":
                         ln2 := _len_key_of(&cs, rhs)
                         if len(ln2) > 0:
                             has_one[kl + "|" + ln2] = true
             _: pass
     for vn in keys(lo_map):
-        hv := 2147483647
+        hv := 9223372036854775807
         if vn in hi_map:
             hv = hi_map[vn]
-        if lo_map[vn] >= 0 and lo_map[vn] <= hv and not _key_uns(scope, vn):
+        if lo_map[vn] <= hv and not _key_uns(scope, vn):
             push(cs.elr_v, vn)
             push(cs.elr_lo, lo_map[vn])
             push(cs.elr_hi, hv)
@@ -2794,16 +2816,100 @@ fn _slice_src(ss: [string]) -> string:
             return s
     return "static-range"
 
+fn _vec_proof(cs: inout C, idx: ast.Expr, n: int) -> (bool, string):
+    if not _elision_on() or n <= 0:
+        return (false, "")
+    ok, lo, hi := _expr_range(&cs, idx)
+    if ok and lo >= 0 and hi < n:
+        if _range_pre(&cs, idx):
+            return (true, "precondition")
+        return (true, "guard-range")
+    return (false, "")
+
+fn _slice_static_minlen(cs: inout C, e: ast.Expr) -> int:
+    match e:
+        ast.Slice(l, hl, hh, k):
+            base := k[0]
+            bn, bt := _slice_base_ok(&cs, base)
+            if len(bn) == 0 or not _is_arr(bt):
+                return 0
+            a := ast.IntLit(0, 0)
+            b := ast.Call(0, "", "len", []ast.Ty, [base])
+            j := 1
+            if hl:
+                a = k[j]
+                j += 1
+            if hh:
+                b = k[j]
+            oka, alo, ahi, _sa := _req_range(&cs, a)
+            okb, blo, bhi, _sb := _req_range(&cs, b)
+            if not (oka and okb):
+                return 0
+            if ahi < -100000000 or ahi > 100000000 or blo < -100000000 or blo > 100000000:
+                return 0
+            m := blo - ahi
+            if m > 0:
+                return m
+        _: pass
+    return 0
+
+fn _slice_sum_le(cs: inout C, a: ast.Expr, x: ast.Expr, b: ast.Expr) -> bool:
+    oka, alo, ahi, _sa := _req_range(&cs, a)
+    okx, xlo, xhi, _sx := _req_range(&cs, x)
+    okb, blo, bhi, _sb := _req_range(&cs, b)
+    if not (oka and okx and okb):
+        return false
+    if ahi < -100000000 or ahi > 100000000 or xhi < -100000000 or xhi > 100000000:
+        return false
+    return ahi + xhi <= blo
+
+fn _slice_nested_proof(cs: inout C, inner: ast.Expr, has_lo: bool, lo_e: ast.Expr,
+        has_hi: bool, hi_e: ast.Expr) -> (bool, string):
+    match inner:
+        ast.Slice(li, ihl, ihh, ik):
+            ir := ik[0]
+            rbn, rbt := _slice_base_ok(&cs, ir)
+            if len(rbn) == 0 or (not _is_arr(rbt) and not _is_soa(rbt)):
+                return (false, "none")
+            ia := ast.IntLit(0, 0)
+            ib := ast.Call(0, "", "len", []ast.Ty, [ir])
+            j := 1
+            if ihl:
+                ia = ik[j]
+                j += 1
+            if ihh:
+                ib = ik[j]
+            if has_lo:
+                oklo, p1, s1 := _slice_ge0(&cs, lo_e)
+                if not oklo:
+                    return (false, "none")
+            if has_hi and not has_lo:
+                okhi, p2, s2 := _slice_ge0(&cs, hi_e)
+                if not okhi:
+                    return (false, "none")
+            if has_lo and has_hi:
+                okord, p3, s3 := _slice_order(&cs, lo_e, hi_e)
+                if not okord:
+                    return (false, "none")
+            x := hi_e
+            if not has_hi:
+                x = lo_e
+            if not _slice_sum_le(&cs, ia, x, ib):
+                return (false, "none")
+            return (true, "slice-of-slice")
+        _: pass
+    return (false, "none")
+
 # Slice bounds proof: 0 <= lo, lo <= hi, hi <= len(base) from the facts in scope.
 fn _slice_proof(cs: inout C, base: ast.Expr, has_lo: bool, lo_e: ast.Expr,
         has_hi: bool, hi_e: ast.Expr) -> (bool, string):
     if not _elision_on():
         return (false, "none")
-    bn, _bt := _slice_base_ok(&cs, base)
-    if len(bn) == 0:
-        return (false, "none")
     if not has_lo and not has_hi:
         return (true, "whole-slice")
+    bn, _bt := _slice_base_ok(&cs, base)
+    if len(bn) == 0:
+        return _slice_nested_proof(&cs, base, has_lo, lo_e, has_hi, hi_e)
     ss := []string
     ok := true
     pre := false
@@ -4004,3 +4110,505 @@ fn _for3_zero_push(cs: inout C, ip: [ast.Stmt], c: [ast.Expr], b: [ast.Stmt]) ->
     if _expr_has_name(hi_e, iv) or _expr_has_name(hi_e, arr) or len(_pure_hi_code(&cs, hi_e, iv, b)) == 0:
         return (false, "", dum)
     return (true, arr, hi_e)
+
+# --- call-site `requires` proof elision ------------------------------------
+# Every direct call to a function with `requires(cond)` is proved under the
+# caller's facts after substituting formals with the actual arguments. Entry
+# checks are omitted only when every emitted call site proved every condition,
+# arguments are pure, and the function is never used as a value (or recursive,
+# an owned variant, main/entry, or spawned). Anything else keeps the check.
+
+fn _req_src_join(a: string, b: string) -> string:
+    if len(a) == 0:
+        return b
+    if len(b) == 0 or a == b:
+        return a
+    return a + "+" + b
+
+fn _req_sub(e: ast.Expr, pnames: [string], vals: [ast.Expr]) -> ast.Expr:
+    match e:
+        ast.Name(l, n):
+            for i := 0; i < len(pnames) and i < len(vals); i += 1:
+                if pnames[i] == n:
+                    return vals[i]
+            return e
+        ast.FStrLit(l, v, hs):
+            nhs := []ast.Expr
+            for h in hs:
+                push(nhs, _req_sub(h, pnames, vals))
+            return ast.FStrLit(l, v, nhs)
+        _: pass
+    ks := ast.kids(e)
+    if len(ks) == 0:
+        return e
+    nks := []ast.Expr
+    for k in ks:
+        push(nks, _req_sub(k, pnames, vals))
+    return ast.with_kids(e, nks)
+
+fn _req_pure_e(e: ast.Expr) -> bool:
+    match e:
+        ast.IntLit(l, v): return true
+        ast.FloatLit(l, v): return true
+        ast.StrLit(l, v): return true
+        ast.CharLit(l, v): return true
+        ast.BoolLit(l, v): return true
+        ast.NullLit(l): return true
+        ast.Name(l, n): return true
+        ast.EmptyArr(l, ts): return true
+        ast.EmptyMap(l, ts): return true
+        ast.SoaLit(l, ts): return true
+        ast.NoneE(l): return true
+        ast.FStrLit(l, v, hs): return false
+        ast.Call(l, q, n, ts, k): return false
+        ast.CallVal(l, k): return false
+        ast.Lambda(l, p, r, b): return false
+        ast.SpawnE(l, k): return false
+        ast.OrRet(l, b9, k): return false
+        ast.Spread(l, k): return false
+        ast.ChanE(l, t, k): return false
+        ast.Slice(l, a, b, k): return false
+        _: pass
+    for c in ast.kids(e):
+        if not _req_pure_e(c):
+            return false
+    return true
+
+fn _req_len_range(cs: inout C, e: ast.Expr) -> (bool, int, int, string):
+    bn := _len_key_of(&cs, e)
+    if len(bn) == 0:
+        match e:
+            ast.Call(l, q, n, ts, args):
+                if len(q) == 0 and len(ts) == 0 and n == "len" and len(args) == 1:
+                    match args[0]:
+                        ast.ArrLit(la, ks):
+                            for x in ks:
+                                match x:
+                                    ast.Spread(_, _): return (false, 0, 0, "")
+                                    _: pass
+                            return (true, len(ks), len(ks), "const-array")
+                        ast.ArrRep(la, ks):
+                            if len(ks) == 2:
+                                okc, cv := _const_int_any(&cs, ks[1])
+                                if okc and cv >= 0 and cv <= 100000000:
+                                    return (true, cv, cv, "const-array")
+                        _: pass
+            _: pass
+        return (false, 0, 0, "")
+    base := ast.NullLit(0)
+    match e:
+        ast.Call(l, q, n, ts, args):
+            if len(q) == 0 and len(ts) == 0 and n == "len" and len(args) == 1:
+                base = args[0]
+        _: pass
+    cl := _const_arr_len(&cs, base)
+    if cl > 0:
+        return (true, cl, cl, "const-array")
+    fl := _bkey_fixed_len(&cs, bn)
+    if fl > 0:
+        return (true, fl, fl, "fixed-array")
+    ml := _minlen_of(&cs, bn)
+    if ml > 0:
+        src := "dominated-len"
+        if _minlen_pre_ok(&cs, bn, ml - 1):
+            src = "precondition"
+        return (true, ml, 9223372036854775807, src)
+    return (false, 0, 0, "")
+
+fn _req_range(cs: inout C, e: ast.Expr) -> (bool, int, int, string):
+    ok, lo, hi, src := _req_len_range(&cs, e)
+    if ok:
+        return (true, lo, hi, src)
+    ok2, lo2, hi2 := _expr_range(&cs, e)
+    if not ok2:
+        return (false, 0, 0, "")
+    src2 := "static-range"
+    if hi2 == 2147483647:
+        hi2 = 9223372036854775807
+    k := _scalar_key(&cs, e)
+    if len(k) > 0:
+        ns := _nonneg_src(&cs, k)
+        if len(ns) > 0 and lo2 < 0:
+            lo2 = 0
+            src2 = ns
+        ps := _positive_src(&cs, k)
+        if len(ps) > 0 and lo2 < 1:
+            lo2 = 1
+            src2 = ps
+    return (true, lo2, hi2, src2)
+
+fn _req_order_src(cs: inout C, l: ast.Expr, r: ast.Expr, op: string) -> string:
+    match l:
+        ast.Name(l1, n1):
+            match r:
+                ast.Name(l2, n2):
+                    for k := len(cs.le_a) - 1; k >= 0; k -= 1:
+                        if cs.le_a[k] == n1 and cs.le_b[k] == n2:
+                            if op == "<=" or (op == "<" and cs.le_s[k]):
+                                if k < cs.pre_le:
+                                    return "precondition"
+                                return "guard-branch"
+                _: pass
+        _: pass
+    return ""
+
+fn _req_cmp(cs: inout C, op0: string, l0: ast.Expr, r0: ast.Expr) -> (bool, string):
+    op := op0
+    l := l0
+    r := r0
+    if op == ">" or op == ">=":
+        tmp := l
+        l = r
+        r = tmp
+        if op == ">":
+            op = "<"
+        else:
+            op = "<="
+    if op != "<" and op != "<=" and op != "==" and op != "!=":
+        return (false, "")
+    # Direct scalar nonzero / not-(-1) facts for `!=`.
+    if op == "!=":
+        kl := _scalar_key(&cs, l)
+        kr := _scalar_key(&cs, r)
+        if len(kl) > 0:
+            okv, cv := _const_int_any(&cs, r)
+            if okv and cv == 0:
+                s := _nonzero_src(&cs, kl)
+                if len(s) > 0:
+                    return (true, s)
+            elif okv and cv == -1:
+                s := _not_m1_src(&cs, kl)
+                if len(s) > 0:
+                    return (true, s)
+        if len(kr) > 0:
+            okv, cv := _const_int_any(&cs, l)
+            if okv and cv == 0:
+                s := _nonzero_src(&cs, kr)
+                if len(s) > 0:
+                    return (true, s)
+            elif okv and cv == -1:
+                s := _not_m1_src(&cs, kr)
+                if len(s) > 0:
+                    return (true, s)
+    # Index-range proof for `i < len(A)` / `i <= len(A)`.
+    if op == "<" or op == "<=":
+        arr_base := ast.NullLit(0)
+        has_base := false
+        match r:
+            ast.Call(lr, qr, nr, tsr, argsr):
+                if len(qr) == 0 and len(tsr) == 0 and nr == "len" and len(argsr) == 1:
+                    arr_base = argsr[0]
+                    has_base = true
+            _: pass
+        if has_base:
+            okr, rsrc := _rng_proof(&cs, arr_base, l)
+            if okr:
+                return (true, rsrc)
+    # Scalar order facts `a <= b`.
+    if op == "<" or op == "<=":
+        os := _req_order_src(&cs, l, r, op)
+        if len(os) > 0:
+            return (true, os)
+    ok1, llo, lhi, s1 := _req_range(&cs, l)
+    ok2, rlo, rhi, s2 := _req_range(&cs, r)
+    if ok1 and ok2:
+        if op == "<":
+            if lhi < rlo:
+                return (true, _req_src_join(s1, s2))
+            if lhi == 9223372036854775807 and llo < rlo and llo <= rlo:
+                pass
+        elif op == "<=":
+            if lhi <= rlo:
+                return (true, _req_src_join(s1, s2))
+        elif op == "==":
+            if llo == lhi and rlo == rhi and llo == rlo:
+                return (true, _req_src_join(s1, s2))
+        elif op == "!=":
+            if lhi < rlo or rhi < llo:
+                return (true, _req_src_join(s1, s2))
+    return (false, "")
+
+fn _req_prove(cs: inout C, e: ast.Expr, pos: bool) -> (bool, string):
+    match e:
+        ast.BoolLit(l, v):
+            if v == pos:
+                return (true, "static-range")
+            return (false, "")
+        ast.Unop(l, op, k):
+            if op == "not" and len(k) == 1:
+                return _req_prove(&cs, k[0], not pos)
+        ast.Binop(l, op, k):
+            if len(k) == 2 and op == "and":
+                if pos:
+                    ok1, s1 := _req_prove(&cs, k[0], true)
+                    if not ok1:
+                        return (false, "")
+                    ok2, s2 := _req_prove(&cs, k[1], true)
+                    if not ok2:
+                        return (false, "")
+                    return (true, _req_src_join(s1, s2))
+                ok1, s1 := _req_prove(&cs, k[0], false)
+                if ok1:
+                    return (true, s1)
+                ok2, s2 := _req_prove(&cs, k[1], false)
+                if ok2:
+                    return (true, s2)
+                return (false, "")
+            if len(k) == 2 and op == "or":
+                if pos:
+                    ok1, s1 := _req_prove(&cs, k[0], true)
+                    if ok1:
+                        return (true, s1)
+                    ok2, s2 := _req_prove(&cs, k[1], true)
+                    if ok2:
+                        return (true, s2)
+                    return (false, "")
+                ok1, s1 := _req_prove(&cs, k[0], false)
+                if not ok1:
+                    return (false, "")
+                ok2, s2 := _req_prove(&cs, k[1], false)
+                if not ok2:
+                    return (false, "")
+                return (true, _req_src_join(s1, s2))
+            if len(k) == 2:
+                cop := op
+                if not pos:
+                    cop = _flip_cmp(op)
+                if len(cop) > 0:
+                    return _req_cmp(&cs, cop, k[0], k[1])
+        _: pass
+    return (false, "")
+
+fn _req_probe_call(cs: inout C, fi: int, args: [ast.Expr]):
+    reqs := cs.fds[fi].requires
+    if len(reqs) == 0:
+        return
+    nm := cs.fds[fi].name
+    if fi < 0 or fi >= len(cs.fds):
+        return
+    if cs.cfi == fi or (cs.cfi >= 0 and cs.cfi < len(cs.fds) and cs.fds[cs.cfi].name == nm):
+        cs.req_bad[nm] = true
+        return
+    if cs.fds[fi].pvar or len(args) != len(cs.fds[fi].pnames):
+        cs.req_bad[nm] = true
+        return
+    for a in args:
+        if not _req_pure_e(a):
+            cs.req_bad[nm] = true
+            return
+    actuals := []ast.Expr
+    for i := 0; i < len(args); i += 1:
+        a := args[i]
+        if i < len(cs.fds[fi].pinout) and cs.fds[fi].pinout[i]:
+            match a:
+                ast.Addr(l, k):
+                    if len(k) == 1:
+                        push(actuals, k[0])
+                    else:
+                        cs.req_bad[nm] = true
+                        return
+                _:
+                    cs.req_bad[nm] = true
+                    return
+        else:
+            push(actuals, a)
+    srcs := []string
+    for rq in reqs:
+        sub := _req_sub(rq, cs.fds[fi].pnames, actuals)
+        ok, s := _req_prove(&cs, sub, true)
+        if not ok:
+            cs.req_bad[nm] = true
+            return
+        push(srcs, s)
+    src := ""
+    for s in srcs:
+        src = _req_src_join(src, s)
+    cs.req_calls[nm] = cs.req_calls[nm] + 1
+    caller := cs.pname
+    if len(caller) == 0:
+        caller = "?"
+    tok := caller + "(" + src + ")"
+    prev := cs.req_srcs[nm]
+    if not strings.contains(prev, tok + ";"):
+        cs.req_srcs[nm] = prev + tok + "; "
+
+fn _req_elidable(cs: inout C, nm: string) -> bool:
+    if not _elision_on():
+        return false
+    if nm == "main":
+        return false
+    if nm in cs.req_bad:
+        return false
+    if nm in cs.own_idxv:
+        return false
+    if cs.req_calls[nm] <= 0:
+        return false
+    sh := cs.req_short[nm]
+    if len(sh) == 0:
+        sh = nm
+    if sh in cs.req_esc or nm in cs.req_esc:
+        return false
+    return true
+
+fn _req_str_subst(s: string, old: string, rep: string) -> string:
+    out := s
+    for true:
+        ix := find(out, old)
+        if ix < 0:
+            return out
+        out = out[0:ix] + rep + out[ix + len(old):len(out)]
+    return out
+
+fn _req_patch(cs: inout C, s: string) -> string:
+    if not strings.contains(s, "__TYCHO_REQ_"):
+        return s
+    out := s
+    for nm in keys(cs.req_code):
+        ph := "__TYCHO_REQ_" + nm + "__"
+        if not strings.contains(out, ph):
+            continue
+        if _req_elidable(&cs, nm):
+            out = _req_str_subst(out, ph, "")
+        else:
+            out = _req_str_subst(out, ph, cs.req_code[nm])
+    return out
+
+fn _req_record(cs: inout C):
+    if not cs.prv_on:
+        return
+    save_cf := cs.cf
+    save_pn := cs.pname
+    for i := 0; i < len(cs.fds); i += 1:
+        nm := cs.fds[i].name
+        if not (nm in cs.req_code):
+            continue
+        reqs := cs.fds[i].requires
+        if len(reqs) == 0:
+            continue
+        cf := -1
+        if nm in cs.req_cf:
+            cf = cs.req_cf[nm]
+        cs.cf = cf
+        cs.pname = nm
+        el := _req_elidable(&cs, nm)
+        verdict := "kept"
+        src := "entry-check"
+        detail := "requires runtime entry check kept"
+        if el:
+            verdict = "proved"
+            src = "call-site"
+            detail = "entry check elided; call sites: " + cs.req_srcs[nm]
+        for rq in reqs:
+            _pnote(&cs, ast.line_of(rq), "requires", verdict, src, detail)
+    cs.cf = save_cf
+    cs.pname = save_pn
+
+fn _req_scan_e(e: ast.Expr, esc: inout [string: bool]):
+    match e:
+        ast.FStrLit(l, v, hs):
+            _ref_idents(v, &esc)
+            for h in hs:
+                _req_scan_e(h, &esc)
+            return
+        ast.Call(l, q, n, ts, args):
+            for a in args:
+                _req_scan_e(a, &esc)
+            return
+        ast.Name(l, n):
+            esc[n] = true
+            return
+        ast.Field(l, k, f):
+            esc[f] = true
+            for c in k:
+                _req_scan_e(c, &esc)
+            return
+        _: pass
+    for c in ast.kids(e):
+        _req_scan_e(c, &esc)
+
+fn _req_scan_b(b: [ast.Stmt], esc: inout [string: bool]):
+    for s in b:
+        match s:
+            ast.ExprStmt(l, k):
+                for e in k:
+                    _req_scan_e(e, &esc)
+            ast.Decl(l, n, ty, rhs, vb):
+                for e in rhs:
+                    _req_scan_e(e, &esc)
+                _req_scan_b(vb, &esc)
+            ast.MDecl(l, d, ns, rhs):
+                for e in rhs:
+                    _req_scan_e(e, &esc)
+            ast.Assign(l, n, rhs):
+                for e in rhs:
+                    _req_scan_e(e, &esc)
+            ast.PlaceSet(l, k):
+                for e in k:
+                    _req_scan_e(e, &esc)
+            ast.ConstS(l, n, k):
+                for e in k:
+                    _req_scan_e(e, &esc)
+            ast.ReturnS(l, k):
+                for e in k:
+                    _req_scan_e(e, &esc)
+            ast.DeleteS(l, k):
+                for e in k:
+                    _req_scan_e(e, &esc)
+            ast.IfS(l, arms, e2):
+                for a in arms:
+                    for e in a.cond:
+                        _req_scan_e(e, &esc)
+                    _req_scan_b(a.body, &esc)
+                _req_scan_b(e2, &esc)
+            ast.WhileS(l, c, b2, u):
+                for e in c:
+                    _req_scan_e(e, &esc)
+                _req_scan_b(b2, &esc)
+            ast.For3(l, ip, c, b2, u):
+                _req_scan_b(ip, &esc)
+                for e in c:
+                    _req_scan_e(e, &esc)
+                _req_scan_b(b2, &esc)
+            ast.ForIn(l, v, c, b2, zpf, u):
+                for e in c:
+                    _req_scan_e(e, &esc)
+                _req_scan_b(b2, &esc)
+            ast.ForRange(l, v, bd, b2):
+                for e in bd:
+                    _req_scan_e(e, &esc)
+                _req_scan_b(b2, &esc)
+            ast.ParallelS(l, w, b2):
+                for e in w:
+                    _req_scan_e(e, &esc)
+                _req_scan_b(b2, &esc)
+            ast.MatchS(l, subj, arms):
+                for e in subj:
+                    _req_scan_e(e, &esc)
+                for a in arms:
+                    for e in a.ch:
+                        _req_scan_e(e, &esc)
+                    _req_scan_b(a.body, &esc)
+            ast.SelectS(l, arms):
+                for a in arms:
+                    for e in a.ch:
+                        _req_scan_e(e, &esc)
+                    _req_scan_b(a.body, &esc)
+            _: pass
+
+fn _req_scan_escape(cs: inout C, program: types.Program):
+    for file in program.files:
+        for f in file.unit.fns:
+            for rq in f.requires:
+                _req_scan_e(rq, &cs.req_esc)
+            _req_scan_b(f.body, &cs.req_esc)
+        for c in file.unit.consts:
+            _req_scan_e(c.value, &cs.req_esc)
+        for sd in file.unit.subscripts:
+            _req_scan_e(sd.place, &cs.req_esc)
+        for sd in file.unit.structs:
+            for fd in sd.fields:
+                for d in fd.dflt:
+                    _req_scan_e(d, &cs.req_esc)
+        for hd in file.unit.handles:
+            if len(hd.free_fn) > 0:
+                cs.req_esc[hd.free_fn] = true

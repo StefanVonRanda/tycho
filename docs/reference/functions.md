@@ -223,10 +223,15 @@ requires(n >= 0) fn half_base(x: int, n: int) -> int:
 ```
 
 Every call checks each condition at entry and aborts with the source location and
-condition text when false. The optimizer may also use the condition as a fact inside
-the body (for example to elide an array index, slice, divisor-zero or shift-count
-check), until the parameter or array involved is mutated, aliased, or escaped. The
-entry check itself is never removed.
+condition text when false, unless every emitted direct call site proves the
+condition from caller facts under parameter-to-argument substitution. In that case
+the compiler omits the callee's entry check; unproved calls, calls through a
+function value, recursive functions, spawned calls, owned variants, and
+`main`/entry functions keep the check. `TYCHOC_NO_BOUNDS_ELISION=1` (or
+`TYCHO_NO_BOUNDS_ELISION=1`) disables the proof-based omission and keeps every
+entry check. The optimizer may also use the condition as a fact inside the body
+(for example to elide an array index, slice, divisor-zero or shift-count check),
+until the parameter or array involved is mutated, aliased, or escaped.
 
 ## Explicit wrapping and runtime budgets
 

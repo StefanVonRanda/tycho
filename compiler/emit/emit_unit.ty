@@ -47,6 +47,7 @@ fn _collect1(cs: inout C, u: ast.Unit):
                 f.body, f.is_extern, f.lib, f.dnote, f.err, f.line, f.inl, f.cold, f.comptime, f.requires, f.reqsrc,
                 f.ovw, f.bsteps, f.ballocs, f.bcopies))
             push(cs.gff, cs.cf)
+            cs.req_short[p + f.name] = f.name
 
 # A newtype over a LATER newtype is legal -- and, across packages, over one
 # declared in a file collected earlier -- so resolve only the ones whose every
@@ -120,6 +121,7 @@ fn _collect2(cs: inout C, u: ast.Unit):
         if len(f.typarams) > 0:
             continue
         nmf := p + f.name
+        cs.req_short[nmf] = f.name
         pn := []string
         pt := []string
         pio := []bool
@@ -634,8 +636,14 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.pre_le = len(cs.le_a)
     cs.pre_nz = len(cs.el_nz)
     cs.pre_nm1 = len(cs.el_nm1)
-    reqc := _requires_code(&cs, reqs, cs.fds[fi].reqsrc, "    ")
-    b := append_init + _budget_code(&cs, fi, "    ") + reqc + _block(&cs, body, "    ")
+    reqph := ""
+    if len(reqs) > 0:
+        reqc := _requires_code(&cs, reqs, cs.fds[fi].reqsrc, "    ")
+        nmreq := cs.fds[fi].name
+        cs.req_code[nmreq] = reqc
+        cs.req_cf[nmreq] = cs.cf
+        reqph = "__TYCHO_REQ_" + nmreq + "__"
+    b := append_init + _budget_code(&cs, fi, "    ") + reqph + _block(&cs, body, "    ")
     cs.pbody = spb
     cs.fnbase = sfb
     cs.elv = sel
@@ -1278,6 +1286,10 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         _collect2(&cs, program.files[i].unit)
     cs.cf = -1
     _own_find(&cs, program)
+    for fd0 in cs.fds:
+        if len(fd0.requires) > 0:
+            _req_scan_escape(&cs, program)
+            break
     # UNREACHABLE via the driver: driver.ty@check_into resolves before emit_to
     # on both compile paths, and the only two `main` kinds resolve accepts (fn,
     # extern) are exactly the two that reach cs.fds under the spelling _fidx
@@ -1304,7 +1316,7 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         for hd in program.files[i].unit.handles:
             used[hd.free_fn] = true
 
-    fns := ""
+    fns_parts := []string
     protos := ""
     pkg_names := []string
     pkg_chunks := [][string]
@@ -1331,7 +1343,7 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
                     push(pkg_chunks, []string)
                 push(pkg_chunks[pkg_idx[unm]], bc)
             else:
-                fns = fns + bc
+                push(fns_parts, bc)
     # O5: one body per owned variant, sharing the original Fn's AST.
     for k := 0; k < len(cs.own_fd); k += 1:
         cs.cf = cs.own_cf[k]
@@ -1340,7 +1352,7 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         if split_mode:
             push(gen_chunks, bc3)
         else:
-            fns = fns + bc3
+            push(fns_parts, bc3)
     cs.cf = -1
     # Stage 2: every generic instance discovered while emitting -- and every one
     # discovered while emitting THOSE -- gets its own body. The registry only
@@ -1369,7 +1381,21 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         if split_mode:
             push(gen_chunks, bc2)
         else:
-            fns = fns + bc2
+            push(fns_parts, bc2)
+
+    cs.req_bad["main"] = true
+    if len(entry_name) > 0:
+        cs.req_bad[entry_name] = true
+    if len(cs.req_code) > 0:
+        for i := 0; i < len(fns_parts); i += 1:
+            fns_parts[i] = _req_patch(&cs, fns_parts[i])
+        for i := 0; i < len(pkg_chunks); i += 1:
+            for j := 0; j < len(pkg_chunks[i]); j += 1:
+                pkg_chunks[i][j] = _req_patch(&cs, pkg_chunks[i][j])
+        for i := 0; i < len(gen_chunks); i += 1:
+            gen_chunks[i] = _req_patch(&cs, gen_chunks[i])
+        _req_record(&cs)
+    fns := _join_code(fns_parts)
 
     # Order matters in C: opaque typedefs, then the array structs (which name
     # element types only through pointers), then struct bodies in dependency

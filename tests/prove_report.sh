@@ -116,6 +116,7 @@ want_cats = {
     "mod": (1, 1),
     "shift": (2, 1),
     "nonzero": (3, 2),
+    "requires": (0, 0),
 }
 assert cats == want_cats, cats
 names = [f["name"] for f in d["functions"]]
@@ -297,9 +298,9 @@ cmp -s "$tmp/s1.txt" "$tmp/s2.txt" || { echo "prove: slice/requires text not det
 python3 - "$tmp/s1.json" "$tmp/s1.txt" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert d["totals"] == {"proved": 5, "kept": 2, "obligations": 7}, d["totals"]
+assert d["totals"] == {"proved": 8, "kept": 2, "obligations": 10}, d["totals"]
 cats = {k: (v["proved"], v["kept"]) for k, v in d["categories"].items() if v["proved"] + v["kept"] > 0}
-assert cats == {"bounds": (1, 0), "slice": (3, 1), "div": (0, 1), "nonzero": (1, 0)}, cats
+assert cats == {"bounds": (1, 0), "slice": (3, 1), "div": (0, 1), "nonzero": (1, 0), "requires": (3, 0)}, cats
 src = {(s["category"], s["source"]): (s["proved"], s["kept"]) for s in d["sources"]}
 assert src[("slice", "precondition")] == (1, 0), src
 assert src[("slice", "slice-guard")] == (1, 0), src
@@ -308,19 +309,22 @@ assert src[("slice", "runtime-check")] == (0, 1), src
 assert src[("bounds", "precondition")] == (1, 0), src
 assert src[("nonzero", "precondition")] == (1, 0), src
 assert src[("div", "runtime-helper")] == (0, 1), src
+assert src[("requires", "call-site")] == (3, 0), src
 by = {f["name"]: f for f in d["functions"]}
 def fc(nm):
     return {k: (v["proved"], v["kept"]) for k, v in by[nm]["categories"].items() if v["proved"] + v["kept"] > 0}
-assert fc("pre_at") == {"bounds": (1, 0)}, fc("pre_at")
-assert fc("pre_sl") == {"slice": (1, 0)}, fc("pre_sl")
+assert fc("pre_at") == {"bounds": (1, 0), "requires": (1, 0)}, fc("pre_at")
+assert fc("pre_sl") == {"slice": (1, 0), "requires": (1, 0)}, fc("pre_sl")
 assert fc("guard_sl") == {"slice": (1, 0)}, fc("guard_sl")
 assert fc("raw_sl") == {"slice": (0, 1)}, fc("raw_sl")
 assert fc("loop_sl") == {"slice": (1, 0)}, fc("loop_sl")
-assert fc("pre_div") == {"div": (0, 1), "nonzero": (1, 0)}, fc("pre_div")
+assert fc("pre_div") == {"div": (0, 1), "nonzero": (1, 0), "requires": (1, 0)}, fc("pre_div")
 txt = open(sys.argv[2]).read()
 lines = [
-    "prove: 7 obligations (5 proved, 2 kept) [tycho-prove/v1]",
+    "prove: 10 obligations (8 proved, 2 kept) [tycho-prove/v1]",
     "category slice: 3 proved, 1 kept",
+    "category requires: 3 proved, 0 kept",
+    "source requires/call-site: 3 proved, 0 kept",
     "source slice/precondition: 1 proved, 0 kept",
     "source slice/slice-guard: 1 proved, 0 kept",
     "source slice/monotone-loop: 1 proved, 0 kept",
@@ -687,4 +691,4 @@ neg_expect_trap fieldesc "division by zero"
 neg_expect_trap whilemut "out of bounds"
 [ "$("$tmp/fx3/neg/bin" | tr -d '\n')" = "1" ] || { echo "prove: fx3 negative default changed"; exit 1; }
 
-echo "prove-report: ok (10 proved/8 kept across 8 categories; slice/requires proof attribution; new fact families positive/negative/trap/emit-C/NO-toggle; JSON schema/determinism, text summary, bounds-report parity, bad-flag refusals, no codegen change)"
+echo "prove-report: ok (10 proved/8 kept across 9 categories; slice/requires proof attribution; new fact families positive/negative/trap/emit-C/NO-toggle; JSON schema/determinism, text summary, bounds-report parity, bad-flag refusals, no codegen change)"

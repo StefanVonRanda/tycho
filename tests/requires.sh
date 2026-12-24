@@ -163,6 +163,27 @@ requires(d > 0) fn aliased(x: int, d: int) -> int:
 requires(i >= 0 and i < len(xs)) fn escaped(xs: [int], i: int) -> int:
     return sum(xs) + xs[i]
 
+requires(i >= 0 and i < len(xs)) fn at(xs: [int], i: int) -> int:
+    return xs[i]
+
+fn shrink(xs: inout [int]):
+    pop(xs)
+
+fn call_after_shrink(xs: inout [int], i: int) -> int:
+    if i >= 0 and i < len(xs):
+        shrink(&xs)
+        return at(xs, i)
+    return -1
+
+requires(d > 0) fn pos_only(d: int) -> int:
+    return d
+
+fn caller_mutates(d: int) -> int:
+    if d > 0:
+        d = 0 - 1
+        return pos_only(d)
+    return 0
+
 fn main():
     arg := args()
     xs := [1, 2, 3, 4]
@@ -188,6 +209,11 @@ fn main():
         println(str(escaped(xs, 2)))
     elif len(arg) > 1 and arg[1] == "divpos":
         println(str(div_pos(20, 4)))
+    elif len(arg) > 1 and arg[1] == "mutcall":
+        println(str(caller_mutates(5)))
+    elif len(arg) > 1 and arg[1] == "shrinkcall":
+        xs2 := [1, 2, 3]
+        println(str(call_after_shrink(&xs2, 2)))
     else:
         println(str(guard_upper_only(xs, 2)) + " " + str(raw_sl(xs, 1, 3)) + " " +
                 str(div_pos(20, 4)))
@@ -237,11 +263,11 @@ python3 - "$T/ok/p1.json" "$T/ok/t1.txt" "$T/ok/pno.json" "$T/ok/on.c" "$T/ok/of
 import json, re, sys
 d = json.load(open(sys.argv[1]))
 assert d["schema"] == "tycho-prove/v1"
-assert d["totals"] == {"proved": 16, "kept": 1, "obligations": 17}, d["totals"]
+assert d["totals"] == {"proved": 23, "kept": 4, "obligations": 27}, d["totals"]
 cats = {k: (v["proved"], v["kept"]) for k, v in d["categories"].items() if v["proved"] + v["kept"] > 0}
 assert cats == {
     "bounds": (4, 0), "slice": (8, 0), "div": (1, 1), "shift": (1, 0),
-    "nonzero": (2, 0),
+    "nonzero": (2, 0), "requires": (7, 3),
 }, cats
 src = {(s["category"], s["source"]): (s["proved"], s["kept"]) for s in d["sources"]}
 assert src[("slice", "precondition")] == (3, 0), src
@@ -253,22 +279,25 @@ assert src[("bounds", "precondition")] == (3, 0), src
 assert src[("div", "precondition")] == (1, 0), src
 assert src[("nonzero", "precondition")] == (2, 0), src
 assert src[("shift", "precondition")] == (1, 0), src
+assert src[("requires", "call-site")] == (7, 0), src
+assert src[("requires", "entry-check")] == (0, 3), src
 by = {f["name"]: f for f in d["functions"]}
 want_fn = {
-    "at": {"bounds": (1, 0)},
-    "sl": {"slice": (1, 0), "bounds": (1, 0)},
-    "gat__int__int": {"bounds": (1, 0)},
-    "gat__string__string": {"bounds": (1, 0)},
+    "at": {"bounds": (1, 0), "requires": (1, 0)},
+    "sl": {"slice": (1, 0), "bounds": (1, 0), "requires": (1, 0)},
+    "gat__int__int": {"bounds": (1, 0), "requires": (1, 0)},
+    "gat__string__string": {"bounds": (1, 0), "requires": (1, 0)},
     "guard_sl": {"slice": (1, 0)},
     "loop_sl": {"slice": (1, 0)},
     "min_sl": {"slice": (1, 0)},
     "field_sl": {"slice": (1, 0)},
-    "soa_sl": {"slice": (1, 0)},
+    "soa_sl": {"slice": (1, 0), "requires": (0, 1)},
     "whole_sl": {"slice": (1, 0)},
-    "ssl": {"slice": (1, 0)},
-    "div_pos": {"div": (1, 0), "nonzero": (1, 0)},
-    "div_nz": {"div": (0, 1), "nonzero": (1, 0)},
-    "shl": {"shift": (1, 0)},
+    "ssl": {"slice": (1, 0), "requires": (0, 1)},
+    "div_pos": {"div": (1, 0), "nonzero": (1, 0), "requires": (1, 0)},
+    "div_nz": {"div": (0, 1), "nonzero": (1, 0), "requires": (1, 0)},
+    "shl": {"shift": (1, 0), "requires": (1, 0)},
+    "rsum": {"requires": (0, 1)},
 }
 for nm, w in want_fn.items():
     assert nm in by, (nm, list(by))
@@ -276,15 +305,17 @@ for nm, w in want_fn.items():
     assert got == w, (nm, got, w)
 
 txt = open(sys.argv[2]).read()
-assert txt.startswith("prove: 17 obligations (16 proved, 1 kept) [tycho-prove/v1]\n"), txt[:100]
+assert txt.startswith("prove: 27 obligations (23 proved, 4 kept) [tycho-prove/v1]\n"), txt[:100]
 assert "category slice: 8 proved, 0 kept" in txt, txt
 assert "source slice/precondition: 3 proved, 0 kept" in txt, txt
 assert "source div/precondition: 1 proved, 0 kept" in txt, txt
 assert "source nonzero/precondition: 2 proved, 0 kept" in txt, txt
 assert "source shift/precondition: 1 proved, 0 kept" in txt, txt
+assert "source requires/call-site: 7 proved, 0 kept" in txt, txt
+assert "source requires/entry-check: 0 proved, 3 kept" in txt, txt
 
 dn = json.load(open(sys.argv[3]))
-assert dn["totals"] == {"proved": 0, "kept": 17, "obligations": 17}, dn["totals"]
+assert dn["totals"] == {"proved": 0, "kept": 27, "obligations": 27}, dn["totals"]
 for f in dn["functions"]:
     for s in f["sites"]:
         assert s["verdict"] == "kept", s
@@ -306,17 +337,20 @@ for nm in ("h_guard_sl", "h_loop_sl", "h_min_sl", "h_field_sl",
            "h_soa_sl", "h_whole_sl"):
     b = body(off, nm)
     assert "out of bounds" in b, (nm, b)
-assert "precondition failed at" in body(on, "h_at")
-assert "precondition failed at" in body(off, "h_at")
-assert "precondition failed at" in body(on, "h_gat__int__int")
-assert "precondition failed at" in body(on, "h_gat__string__string")
-assert "requires(" in body(on, "h_sl")
+# proved direct calls elide the entry check; unproved/recursive keep it.
+for nm in ("h_at", "h_gat__int__int", "h_gat__string__string", "h_sl", "h_div_pos",
+           "h_div_nz", "h_shl"):
+    assert "precondition failed at" not in body(on, nm), nm
+    assert "precondition failed at" in body(off, nm), nm
+for nm in ("h_soa_sl", "h_ssl", "h_rsum"):
+    assert "precondition failed at" in body(on, nm), nm
+assert "requires(" in body(on, "h_soa_sl")
 assert "tycho_idiv" not in body(on, "h_div_pos") and " / " in body(on, "h_div_pos")
 assert "tycho_idiv" in body(on, "h_div_nz")
 assert "tycho_shift_count" not in body(on, "h_shl") and "tycho_shl_i" not in body(on, "h_shl")
 assert "tycho_shl_i" in body(off, "h_shl")
 assert "tycho_idiv" in body(off, "h_div_pos")
-# precondition check is never disabled by the elision toggle
+# TYCHOC_NO_BOUNDS_ELISION disables requires call-site elision too.
 assert "precondition failed at" in body(off, "h_shl")
 
 bb = json.load(open(sys.argv[6]))
@@ -362,6 +396,10 @@ expect_fail generic "requires(i >= 0 and i < len(xs))"
 expect_fail upper "tycho: slice [0:-1] out of bounds"
 expect_fail raw "tycho: slice [3:1] out of bounds"
 expect_fail divzero "tycho: division by zero"
+expect_fail mutcall "precondition failed at"
+expect_fail mutcall "requires(d > 0)"
+expect_fail shrinkcall "precondition failed at"
+expect_fail shrinkcall "requires(i >= 0 and i < len(xs))"
 [ "$("$T/trap/bin" alias)" = "-8" ] || fail "aliased branch changed"
 [ "$("$T/trap/bin" escape)" = "13" ] || fail "escaped branch changed"
 [ "$("$T/trap/bin" divpos)" = "5" ] || fail "divpos branch changed"
@@ -372,12 +410,14 @@ d = json.load(open(sys.argv[1]))
 by = {f["name"]: f for f in d["functions"]}
 def cats(nm):
     return {k: (v["proved"], v["kept"]) for k, v in by[nm]["categories"].items()}
-assert cats("mutated") == {"div": (0, 1), "nonzero": (0, 1)}, cats("mutated")
-assert cats("aliased") == {"div": (0, 1), "nonzero": (0, 1)}, cats("aliased")
-assert cats("escaped") == {"bounds": (0, 1)}, cats("escaped")
+assert cats("mutated") == {"div": (0, 1), "nonzero": (0, 1), "requires": (1, 0)}, cats("mutated")
+assert cats("aliased") == {"div": (0, 1), "nonzero": (0, 1), "requires": (1, 0)}, cats("aliased")
+assert cats("escaped") == {"bounds": (1, 0), "requires": (1, 0)}, cats("escaped")
+assert cats("at").get("requires") == (0, 1), cats("at")
+assert cats("pos_only").get("requires") == (0, 1), cats("pos_only")
 assert cats("guard_upper_only").get("slice") == (0, 1), cats("guard_upper_only")
 assert cats("raw_sl") == {"slice": (0, 1)}, cats("raw_sl")
-assert cats("sl").get("slice") == (1, 0), cats("sl")
+assert cats("sl").get("requires") == (0, 1), cats("sl")
 src = open(sys.argv[2]).read()
 def body(name):
     m = re.search(r"static [^{]*\b" + name + r"\([^)]*\)\s*\{(.*?)\n\}", src, re.S)
@@ -386,8 +426,189 @@ def body(name):
 assert "out of bounds" in body("h_raw_sl")
 assert "out of bounds" in body("h_guard_upper_only")
 assert "out of bounds" not in body("h_sl")
-assert "precondition failed at" in body("h_mutated")
-assert "precondition failed at" in body("h_aliased")
+assert "precondition failed at" not in body("h_mutated")
+assert "precondition failed at" not in body("h_aliased")
+assert "precondition failed at" in body("h_at")
+assert "precondition failed at" in body("h_pos_only")
+PY
+
+# --- call-site proof: generics, fn values, slice-of-slice, vector/SoA --------
+mkdir -p "$T/call" "$T/calltrap"
+cat >"$T/call/main.ty" <<'TY'
+package main
+
+struct P:
+    x: int
+    y: int
+
+requires(n >= 0) fn gneed(x: $T, n: int) -> $T:
+    return x
+
+requires(n >= 0 and n < 64) fn only_nonneg(n: int) -> int:
+    return n + 1
+
+requires(i >= 0 and i < len(xs)) fn at(xs: [int], i: int) -> int:
+    return xs[i]
+
+requires(n >= 0) fn value_only(n: int) -> int:
+    return n + 2
+
+requires(n >= 0) fn rec(n: int) -> int:
+    if n <= 0:
+        return 1
+    return n + rec(n - 1)
+
+fn prove_generic() -> int:
+    a := gneed(7, 3)
+    b := gneed("ok", 0)
+    return a + len(b)
+
+fn proof_slice() -> int:
+    xs := [1, 2, 3, 4, 5]
+    p := xs[1:4][0:2]
+    q := xs[0:4][0:4]
+    r := xs[1:][0:2]
+    return len(p) + len(q) + len(r)
+
+fn assigned_slice() -> int:
+    xs := [1, 2, 3, 4, 5]
+    p := xs[1:4]
+    q := p[0:2]
+    return len(q)
+
+fn direct_at() -> int:
+    xs := [1, 2, 3, 4]
+    return at(xs, 2)
+
+fn vec_ok(v: vector[2]float) -> int:
+    s := 0.0
+    for i := 0; i < 2; i += 1:
+        s += v[i]
+    return to_int(s)
+
+fn vec_guard(v: vector[2]float, i: int) -> int:
+    if i >= 0 and i < 2:
+        return to_int(v[i])
+    return 0
+
+fn soa_ok(ps: soa [P]) -> int:
+    s := 0
+    for i := 0; i < len(ps); i += 1:
+        s += ps[i].x + ps[i].y
+    return s
+
+fn soa_guard(ps: soa [P], i: int) -> int:
+    if i >= 0 and i < len(ps):
+        return ps[i].x
+    return 0
+
+fn via_value() -> int:
+    f: fn(int) -> int = value_only
+    return f(4)
+
+fn main():
+    v: vector[2]float = [1.0, 2.0]
+    ps := soa []P
+    push(ps, P(1, 2))
+    push(ps, P(3, 4))
+    println(str(prove_generic()) + " " + str(proof_slice()) + " " +
+            str(assigned_slice()) + " " + str(direct_at()) + " " +
+            str(vec_ok(v)) + " " + str(vec_guard(v, 1)) + " " +
+            str(soa_ok(ps)) + " " + str(soa_guard(ps, 1)) + " " +
+            str(via_value()) + " " + str(rec(3)) + " " + str(only_nonneg(5)))
+TY
+
+cat >"$T/calltrap/main.ty" <<'TY'
+package main
+
+requires(n >= 0) fn need(n: int) -> int:
+    return n + 1
+
+requires(n >= 0) fn gneg(x: $T, n: int) -> $T:
+    return x
+
+requires(i >= 0 and i < len(xs)) fn at(xs: [int], i: int) -> int:
+    return xs[i]
+
+fn rectrap(n: int) -> int:
+    if n > 0:
+        return need(n - 100)
+    return 0
+
+fn main():
+    a := args()
+    if len(a) > 1 and a[1] == "need":
+        println(str(need(-1)))
+    elif len(a) > 1 and a[1] == "rec":
+        println(str(rectrap(1)))
+    elif len(a) > 1 and a[1] == "at":
+        xs := [1, 2, 3]
+        println(str(at(xs, 3)))
+    elif len(a) > 1 and a[1] == "gen":
+        println(str(gneg("x", 0 - 1)))
+    else:
+        println(str(1))
+TY
+
+"$TYCHOC" "$T/call/main.ty" -o "$T/call/bin" >/dev/null
+[ "$("$T/call/bin")" = "9 8 2 3 3 2 10 3 6 7 6" ] || fail "call-site fixture output '$("$T/call/bin")'"
+"$TYCHOC" --prove --json "$T/call/main.ty" >"$T/call/p.json"
+TYCHOC_NO_BOUNDS_ELISION=1 "$TYCHOC" --prove --json "$T/call/main.ty" >"$T/call/pno.json"
+"$TYCHOC" --emit-c "$T/call/main.ty" -o "$T/call/c" >/dev/null
+TYCHOC_NO_BOUNDS_ELISION=1 "$TYCHOC" --emit-c "$T/call/main.ty" -o "$T/call/cno" >/dev/null
+"$TYCHOC" --bounds-report --json "$T/call/main.ty" >"$T/call/b.json"
+
+"$TYCHOC" "$T/calltrap/main.ty" -o "$T/calltrap/bin" >/dev/null
+[ "$("$T/calltrap/bin")" = "1" ] || fail "calltrap default branch changed"
+for m in need rec at gen; do
+    if "$T/calltrap/bin" "$m" >"$T/calltrap/out" 2>"$T/calltrap/err"; then
+        fail "calltrap mode $m did not fail"
+    fi
+    grep -qF "precondition failed at" "$T/calltrap/err" || { cat "$T/calltrap/err"; fail "calltrap $m missing precondition trap"; }
+done
+grep -qF "requires(n >= 0)" "$T/calltrap/err" || fail "calltrap gen missing condition text"
+
+python3 - "$T/call/p.json" "$T/call/pno.json" "$T/call/c.c" "$T/call/cno.c" "$T/call/b.json" <<'PY'
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+by = {f["name"]: f for f in d["functions"]}
+def cats(nm):
+    return {k: (v["proved"], v["kept"]) for k, v in by[nm]["categories"].items() if v["proved"] + v["kept"]}
+assert cats("gneed__int__int")["requires"] == (1, 0), cats("gneed__int__int")
+assert cats("gneed__string__string")["requires"] == (1, 0), cats("gneed__string__string")
+assert cats("only_nonneg")["requires"] == (1, 0), cats("only_nonneg")
+assert cats("at")["requires"] == (1, 0), cats("at")
+assert cats("value_only")["requires"] == (0, 1), cats("value_only")
+assert cats("rec")["requires"] == (0, 1), cats("rec")
+assert cats("proof_slice")["slice"] == (6, 0), cats("proof_slice")
+assert cats("assigned_slice")["slice"] == (2, 0), cats("assigned_slice")
+for nm in ("vec_ok", "vec_guard", "soa_ok", "soa_guard"):
+    assert cats(nm).get("bounds", (0, 0))[1] == 0 and cats(nm).get("bounds", (0, 0))[0] > 0, (nm, cats(nm))
+src = {(s["category"], s["source"]): (s["proved"], s["kept"]) for s in d["sources"]}
+assert src.get(("slice", "slice-of-slice"), (0, 0))[0] >= 1, src
+assert src.get(("requires", "call-site"), (0, 0))[0] == 4, src
+assert src.get(("requires", "entry-check"), (0, 0))[1] == 2, src
+b = json.load(open(sys.argv[5]))
+bb = {f["name"]: (f["kept"], f["elided"]) for f in b["functions"]}
+for nm in ("vec_ok", "vec_guard", "soa_ok", "soa_guard"):
+    assert nm in bb and bb[nm][0] == 0 and bb[nm][1] > 0, (nm, bb.get(nm))
+dn = json.load(open(sys.argv[2]))
+for f in dn["functions"]:
+    for s in f["sites"]:
+        if s["category"] in ("requires", "bounds", "slice"):
+            assert s["verdict"] == "kept", s
+def body(src, name):
+    m = re.search(r"static [^{]*\b" + name + r"\([^)]*\)\s*\{(.*?)\n\}", src, re.S)
+    assert m, f"missing body {name}"
+    return m.group(1)
+on = open(sys.argv[3]).read()
+off = open(sys.argv[4]).read()
+for nm in ("h_gneed__int__int", "h_gneed__string__string", "h_only_nonneg", "h_at"):
+    assert "precondition failed at" not in body(on, nm), nm
+    assert "precondition failed at" in body(off, nm), nm
+for nm in ("h_value_only", "h_rec"):
+    assert "precondition failed at" in body(on, nm), nm
+    assert "precondition failed at" in body(off, nm), nm
 PY
 
 # --- invalid declarations ---------------------------------------------------
@@ -449,4 +670,4 @@ fn main():
     println(str(f(1)))
 '
 
-echo "requires: ok (slice bounds proof/elision, requires preconditions, runtime traps, invalidation, generics, strict GCC+Clang, prove parity/determinism)"
+echo "requires: ok (slice bounds proof/elision incl. nested/assigned, requires preconditions and call-site elision, vector/SoA obligations, runtime traps, invalidation, generics, fn values, strict GCC+Clang, prove parity/determinism)"

@@ -217,8 +217,10 @@ fn gather:
 the verdicts with `# bounds: keep` / `# bounds: elide` on its lines;
 `scripts/bounds_report_check.sh [compiler] [fixture]` fails if the report
 disagrees with them or reports an unannotated line (default fixture:
-`tests/bounds_report/main.ty`). Strings, maps, `soa` and `vector[N]T` reads are
-not listed; they use their own checked accessors.
+`tests/bounds_report/main.ty`). Maps, string/bytes reads and constant vector
+lanes are not listed; dynamic `vector[N]T` and `soa` checked reads/projections
+are listed and can be elided by a range proof (sources `guard-range`,
+`monotone-loop`, `static-range`, `precondition`).
 
 **Safe fixed-width loads:** a dominating guard `if pos >= 0 and pos + N <=
 len(data):` proves `data[pos + k]` for `0 <= k < N` (and the equivalent
@@ -276,7 +278,8 @@ Categories:
   three facts follow from branch guards, monotone loops, fixed/minimum-length
   facts, or `requires` preconditions (sources `guard-branch`, `slice-guard`,
   `monotone-loop`, `safe-load`, `dominated-len`, `fixed-array`, `const-array`,
-  `precondition`, or `whole-slice` for `xs[:]`); `kept` keeps the runtime guard
+  `precondition`, `slice-of-slice` for nested `base[a:b][c:d]`, or `whole-slice`
+  for `xs[:]`); `kept` keeps the runtime guard
   (`runtime-check`). String/bytes slices clamp instead of trapping, so their
   bounds are reported `proved` when the clamp is provably a no-op and `kept`
   (`clamp-helper`) otherwise; their lowering always clamps.
@@ -294,10 +297,13 @@ Proof sources name the fact that discharged a site: `monotone-loop`,
 `strided-loop`, `versioned-loop`, `guard-branch`, `guard-strided`, `safe-load`,
 `const-array`, `dominated-len`, `fixed-array`, `hoisted`, `guard-range`,
 `guard-nonzero`, `const-divisor`, `const-count`, `range-guard`,
-`slice-guard`, `whole-slice`, `precondition`, `clamp-helper`,
-`runtime-check`, `runtime-helper`. A site discharged by a `requires(cond)`
+`slice-guard`, `slice-of-slice`, `whole-slice`, `precondition`, `clamp-helper`,
+`runtime-check`, `runtime-helper`, `call-site`, `entry-check`. A site discharged by a `requires(cond)`
 precondition is attributed to source `precondition` in every category
-(bounds/slice/div/mod/shift/nonzero). The JSON schema is:
+(bounds/slice/div/mod/shift/nonzero). `requires` entry checks are reported in
+their own category with source `call-site` when every direct call site proved
+the condition (detail names callers and proof sources) and `entry-check` when
+the check is kept. The JSON schema is:
 
 ```json
 {"schema":"tycho-prove/v1",
@@ -312,10 +318,12 @@ precondition is attributed to source `precondition` in every category
 ```
 
 `TYCHOC_NO_BOUNDS_ELISION=1` (or `TYCHO_NO_BOUNDS_ELISION=1`) turns every
-bounds/field-path/safe-load and slice `proved` site into `kept`; `--prove` and
-`--bounds-report` stay in agreement, and `requires` entry checks are never
-disabled. `tests/prove_report.sh` and `tests/requires.sh` pin slice/requires
-elision, counts, JSON/text determinism and runtime trap parity.
+bounds/field-path/safe-load, slice and vector/SoA `proved` site into `kept`,
+and disables `requires` call-site omission so every entry check stays emitted;
+`--prove` and `--bounds-report` stay in agreement. `tests/prove_report.sh` and
+`tests/requires.sh` pin slice/requires elision (nested/assigned slices,
+generics, function values), vector/SoA obligations, counts, JSON/text
+determinism and runtime trap parity.
 
 The deterministic fact set also covers: scalar lower/upper/nonzero bounds on
 field and element places (`b.n`, nested `o.b.n`, `a[i]`) for div/mod and array
@@ -325,20 +333,25 @@ package integer constants (`pkg.K`) in divisors, loop bounds, steps, offsets
 and index ranges; additive range terms (`c + 12 + j`) over monotone-loop
 margins; and the true condition of a `for cond:` loop inside its body,
 including monotone counter loops whose counter declaration is not immediately
-adjacent. Every fact follows the invalidation rules above: mutation, rebind or
-shadow of the root or an index variable, passing a place or its ancestor to a
-call, taking an address, aliasing/escape, lambda/spawn, or a length-changing
-array operation keeps the runtime check. `len(x)` is a pure length read and
+adjacent. Signed constant comparisons produce negative/positive scalar ranges
+(`x >= -5 and x < 3`), negated comparisons (`not (x < 0)`) use the flipped
+operator, and a disjunction proves when either disjunct proves. Every fact
+follows the invalidation rules above: mutation, rebind or shadow of the root or
+an index variable, passing `&place`, a mutating builtin (`push`/`pop`/`reserve`),
+a function-value call, lambda/spawn, or a length-changing array operation keeps
+the runtime check. A plain by-value argument to a direct call is read-only and
+does not invalidate length/content facts. `len(x)` is a pure length read and
 does not invalidate a length fact, and reading the exact scalar field path does
 not invalidate a scalar bound on that field.
 
 Limits: this is a report over the emitter's existing proof sites, not an SMT
-solver; maps, vectors, negation wrap and array element-wise/lane arithmetic
-are not yet tracked as individual scalar obligations, slice bases must be a
-plain/field path rather than a computed slice expression, and `requires` facts
-only feed bounds, slice, divisor/nonzero and shift proofs. Slice guards are
-elided for arrays and `soa`; string/bytes slices always clamp by language
-semantics.
+solver; maps, negation wrap and array element-wise/lane arithmetic are not
+tracked as individual scalar obligations (maps have no bounds trap, so none is
+invented), and `requires` facts only feed bounds, slice, divisor/nonzero and
+shift proofs. Slice guards are elided for arrays and `soa`; string/bytes slices
+always clamp by language semantics. Nested slice expressions and assigned
+slices whose endpoints/static length are known are proved; arbitrary symbolic
+relations (`c <= d - a` across independent guards) still fall back to kept.
 
 ## Invocation budgets (`budget(...)`)
 
