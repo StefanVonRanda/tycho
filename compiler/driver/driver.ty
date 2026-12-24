@@ -11,6 +11,7 @@ import "../lex"
 import "../parse"
 import "../types"
 import "../tir"
+import "../llvm"
 
 # The compile pipeline, and the one place that knows where the runtime source
 # lives. src/tychoc.c embeds runtime/tycho_rt.c at BUILD time via an awk-made
@@ -1963,6 +1964,111 @@ fn _read(src_path: string) -> string:
         Ok(s): return s
         Err(e): die("tychoc: cannot read '" + src_path + "'")
     return ""
+
+# --llvm lowering helper: the typed IR plus the prototype LLVM emitter's
+# diagnostics. The C path never calls this.
+fn _bypass_lower(src_path: string, argv0: string) -> tir.Module:
+    p := types.Program([]types.File, "", "", "", "")
+    types.load_into(src_path, argv0, &p)
+    rs := types.resolve(p)
+    if len(rs.errs) > 0:
+        out := ""
+        for e in rs.errs:
+            out = out + e + "\n"
+        eprint(out)
+        exit(1)
+    m := types.lower(p)
+    if len(m.errs) > 0:
+        out2 := ""
+        for e in m.errs:
+            out2 = out2 + e + "\n"
+        eprint(out2)
+        exit(1)
+    return m
+
+fn _llvm_errs(errs: [string]):
+    out := ""
+    for e in errs:
+        out = out + e + "\n"
+    eprint(out)
+    exit(1)
+
+# --emit-llvm: textual LLVM IR for the supported typed-IR subset, or why not.
+fn emit_llvm(src_path: string, argv0: string, out_ll: string):
+    m := _bypass_lower(src_path, argv0)
+    ir, errs := llvm.emit(m)
+    if len(errs) > 0:
+        _llvm_errs(errs)
+    if len(out_ll) == 0:
+        print(ir)
+        return
+    match io.write_text(out_ll, ir):
+        Ok: print("wrote " + out_ll + "\n")
+        Err(e): die("tychoc: cannot write '" + out_ll + "'")
+
+fn _llvm_rt_candidates(argv0: string) -> [string]:
+    d := types.exe_dir_of(argv0)
+    return ["runtime/tycho_llvm_rt.c", d + "/runtime/tycho_llvm_rt.c",
+            d + "/../runtime/tycho_llvm_rt.c",
+            d + "/../share/tycho/runtime/tycho_llvm_rt.c"]
+
+fn _find_llvm_rt(argv0: string) -> string:
+    for c in _llvm_rt_candidates(argv0):
+        if io.exists(c):
+            return c
+    return ""
+
+# --backend=llvm: emit the textual IR and let clang assemble/link it beside
+# the minimal runtime. Kept separate from the C build path so the default C
+# pipeline stays byte-for-byte unchanged.
+fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
+              xtra: [string], nat: bool, dbg: bool, tgt: string, fast: bool):
+    m := _bypass_lower(src_path, argv0)
+    ir, errs := llvm.emit(m)
+    if len(errs) > 0:
+        _llvm_errs(errs)
+    ll_path := base + ".ll"
+    match io.write_text(ll_path, ir):
+        Ok: pass
+        Err(e): die("tychoc: cannot write '" + ll_path + "'")
+    rtp := _find_llvm_rt(argv0)
+    if len(rtp) == 0:
+        die("tychoc: cannot read runtime 'runtime/tycho_llvm_rt.c'")
+    opt := "-O2"
+    if fast:
+        opt = "-O1"
+    if dbg:
+        opt = "-O0"
+    argv := [cc9, "-x", "ir", opt]
+    if nat:
+        push(argv, "-march=native")
+    if len(tgt) > 0 and tgt != "baseline":
+        push(argv, "-march=" + tgt)
+    if dbg:
+        push(argv, "-g")
+    push(argv, "-Wno-override-module")
+    push(argv, ll_path)
+    push(argv, "-x")
+    push(argv, "c")
+    push(argv, rtp)
+    push(argv, "-o")
+    push(argv, base)
+    push(argv, "-lm")
+    for x in xtra:
+        push(argv, x)
+    cmd := ""
+    for ik := 0; ik < len(argv); ik += 1:
+        if ik > 0:
+            cmd = cmd + " "
+        cmd = cmd + _shq(argv[ik])
+    r9 := os.run(cmd)
+    if r9.code != 0:
+        eprint("tychoc: LLVM compilation failed\n")
+        exit(1)
+    match io.remove(ll_path):
+        Ok(b): pass
+        Err(e): pass
+    print("built " + base + "\n")
 
 # --emit-tir: the typed IR of the script subset (compiler/tir), or why there is none.
 fn emit_tir(src_path: string, argv0: string):

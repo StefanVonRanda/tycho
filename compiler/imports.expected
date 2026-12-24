@@ -2,6 +2,7 @@ comptime -> ast
 driver -> ast
 driver -> emit
 driver -> lex
+driver -> llvm
 driver -> parse
 driver -> tir
 driver -> types
@@ -9,6 +10,7 @@ emit -> ast
 emit -> lex
 emit -> parse
 emit -> types
+llvm -> tir
 main -> driver
 parse -> ast
 parse -> comptime

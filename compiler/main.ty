@@ -36,6 +36,8 @@ fn _help() -> string:
         "                     starts with '-' (put -o and other flags BEFORE it)\n" +
         "  --emit-c           stop at the C; to stdout unless -o names a file\n" +
         "  --emit-tir         print the typed IR of the script subset (compiler/tir)\n" +
+        "  --emit-llvm        print the LLVM IR of the typed-IR subset (prototype)\n" +
+        "  --backend=<name>   backend: c (default) or llvm (prototype IR via clang)\n" +
         "  -g                 build with debug information\n" +
         "  --fast             build at -O1 without LTO for faster iteration\n" +
         "  --cache <dir>      incremental per-package build with cached .o files in <dir>\n" +
@@ -111,6 +113,9 @@ fn main():
     out_set := false
     rt := "runtime/tycho_rt.c"
     emit_c := false
+    emit_llvm_flag := false
+    backend := "c"
+    cc_set := false
     cc9 := "cc"
     xtra := []string
     shim9 := []string
@@ -138,6 +143,18 @@ fn main():
             src = a
         elif a == "--emit-c":
             emit_c = true
+        elif a == "--emit-llvm":
+            emit_llvm_flag = true
+        elif a == "--backend" or strings.starts_with(a, "--backend="):
+            if a == "--backend":
+                i += 1
+                if i >= len(av):
+                    die("tychoc: --backend: missing name (want c or llvm)")
+                backend = av[i]
+            else:
+                backend = a[10:]
+            if backend != "c" and backend != "llvm":
+                die("tychoc: --backend: unknown backend '" + backend + "' (want one of: c llvm)")
         elif a == "--dump-tokens":
             mode = "dump"
         elif a == "--round-trip":
@@ -258,6 +275,7 @@ fn main():
             if i >= len(av):
                 usage()
             cc9 = av[i]
+            cc_set = true
         elif a == "--link":
             i += 1
             if i >= len(av):
@@ -305,6 +323,8 @@ fn main():
         die("tychoc: -o needs a non-empty output name")
     if cache_explain and len(cache_dir) == 0:
         die("tychoc: --cache-explain requires --cache <dir>")
+    if emit_c and emit_llvm_flag:
+        die("tychoc: --emit-c and --emit-llvm cannot be combined")
     if cache_explain:
         match os.set_env("TYCHO_CACHE_EXPLAIN", "1"):
             Ok: pass
@@ -375,6 +395,21 @@ fn main():
         return
     if mode == "copy_lint":
         driver.copy_lint(src, av[0], tgt, nat, json_out)
+        return
+    if emit_llvm_flag:
+        if len(out) == 0:
+            driver.emit_llvm(src, av[0], "")
+        else:
+            driver.emit_llvm(src, av[0], out + ".ll")
+        return
+    if backend == "llvm":
+        base := out
+        if len(base) == 0:
+            base = _strip_ext(src)
+        lcc := cc9
+        if not cc_set:
+            lcc = "clang"
+        driver.build_llvm(src, base, av[0], lcc, xtra, nat, dbg, tgt, fast)
         return
     if not emit_c:
         # The default is a BINARY: emit the C beside it, run cc, remove the C.

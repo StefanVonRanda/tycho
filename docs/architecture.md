@@ -6,9 +6,11 @@ and what's a decided non-goal. The argument for the model is in
 
 ## The pieces
 
-**One compiler ships.** `compiler/` is 44,871 lines of Tycho across 32 files,
-built as `tychoc1` and installed as `tychoc`. Seven packages: `lex`, `parse`,
-`ast`, `tir`, `types`, `emit`, `driver`. The [spec](spec/) is normative; the compiler
+**One compiler ships.** `compiler/` is 46,557 lines of Tycho across 33 files,
+built as `tychoc1` and installed as `tychoc`. Eight packages: `lex`, `parse`,
+`ast`, `tir`, `types`, `emit`, `llvm`, `driver`. The alternate LLVM IR
+prototype backend is described in
+[internals/llvm-backend.md](internals/llvm-backend.md). The [spec](spec/) is normative; the compiler
 is the reference implementation in practice, and every suite here defaults to
 it (`tests/run.sh:183@TYCHOC`).
 

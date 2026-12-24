@@ -3,7 +3,7 @@
 
 Parses the `import` lines of compiler/main.ty and compiler/*/*.ty, keeps
 only edges between compiler-internal packages (main, lex, parse, ast, tir,
-types, emit, driver), prints them sorted as `a -> b`, and compares the set
+types, emit, llvm, driver), prints them sorted as `a -> b`, and compares the set
 against the recorded golden compiler/imports.expected. Import spellings in
 the tree are relative (`../ast`) for sibling packages and bare (`driver`)
 for main.ty's driver import; `core:*` imports are not compiler-internal and
@@ -14,7 +14,7 @@ import os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GOLDEN = os.path.join(ROOT, "compiler", "imports.expected")
-INTERNAL = {"main", "lex", "parse", "ast", "comptime", "tir", "types", "emit", "driver"}
+INTERNAL = {"main", "lex", "parse", "ast", "comptime", "tir", "types", "emit", "driver", "llvm"}
 IMPORT_RE = re.compile(r'^\s*import\s+"([^"]+)"')
 PACKAGE_RE = re.compile(r"^package\s+(\w+)")
 
