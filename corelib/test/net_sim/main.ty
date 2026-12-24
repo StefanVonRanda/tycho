@@ -1,0 +1,259 @@
+package main
+
+import "core:conc"
+import "core:net"
+import "core:result"
+import "core:time"
+
+fn why(e: net.NetErr) -> string:
+    if e == net.Eof:
+        return "Eof"
+    if e == net.Timeout:
+        return "Timeout"
+    if e == net.BadAddr:
+        return "BadAddr"
+    return "Failed"
+
+fn nerr(r: Result(int, net.NetErr)) -> string:
+    match r:
+        Ok(_): return "Ok"
+        Err(e): return why(e)
+
+fn berr(r: Result(bytes, net.NetErr)) -> string:
+    match r:
+        Ok(b): return "Ok[" + to_str(b) + "]"
+        Err(e): return why(e)
+
+fn poll_str(r: Result([int], net.NetErr), fds: [int]) -> string:
+    match r:
+        Ok(rd):
+            s := ""
+            for x in rd:
+                for i := 0; i < len(fds); i += 1:
+                    if fds[i] == x:
+                        if s != "":
+                            s = s + ","
+                        s = s + "c" + str(i)
+            return "[" + s + "]"
+        Err(net.Timeout): return "Timeout"
+        Err(net.BadAddr): return "BadAddr"
+        Err(_): return "Failed"
+
+fn poll_until(fds: [int], want: string) -> string:
+    sw := time.start()
+    got := ""
+    for true:
+        got = poll_str(net.wait_readable(fds, 100), fds)
+        if got == want:
+            return got
+        if time.elapsed_ms(sw) >= 5000:
+            return got
+        time.sleep_ms(5)
+    return got
+
+fn serve_conc(fd: int) -> int:
+    match net.accept(fd):
+        Ok(conn):
+            got := ""
+            match net.read(conn, 64):
+                Ok(b): got = to_str(b)
+                Err(_): pass
+            sent := false
+            match net.write(conn, to_bytes("ok")):
+                Ok(n):
+                    if n == 2:
+                        sent = true
+                Err(_): pass
+            peer_ok := false
+            match net.peer_addr(conn):
+                Ok(a):
+                    if a == "127.0.0.1":
+                        peer_ok = true
+                Err(_): pass
+            net.close_fd(conn)
+            if got == "conc" and sent and peer_ok:
+                return 0
+            return 1
+        Err(_): return 2
+
+fn client_conc(port: int) -> int:
+    match net.connect("127.0.0.1", port):
+        Ok(fd):
+            sent := false
+            match net.write(fd, to_bytes("conc")):
+                Ok(n):
+                    if n == 4:
+                        sent = true
+                Err(_): pass
+            got := ""
+            match net.read(fd, 16):
+                Ok(b): got = to_str(b)
+                Err(_): pass
+            net.close_fd(fd)
+            if sent and got == "ok":
+                return 0
+            return 1
+        Err(_): return 3
+
+fn main():
+    # TCP connect/accept/write/read/exchange/close/EOF.
+    srv := result.unwrap_or(net.listen("127.0.0.1", 0), -1)
+    port := result.unwrap_or(net.port_of(srv), -1)
+    println("listen=" + str(srv >= 0 and port > 0))
+    cli := result.unwrap_or(net.connect("127.0.0.1", port), -1)
+    println("connect=" + str(cli >= 0))
+    conn := result.unwrap_or(net.accept(srv), -1)
+    println("accept=" + str(conn >= 0))
+    println("peer=" + result.unwrap_or(net.peer_addr(conn), "ERR"))
+    println("accepted_port_is_listen=" + str(result.unwrap_or(net.port_of(conn), -1) == port))
+    println("write=" + str(result.unwrap_or(net.write(cli, to_bytes("ping")), -1)))
+    match net.read(conn, 64):
+        Ok(b): println("read=[" + to_str(b) + "]")
+        Err(e): println("read=ERR:" + why(e))
+    println("echo=" + str(result.unwrap_or(net.write(conn, to_bytes("pong")), -1)))
+    match net.read(cli, 64):
+        Ok(b): println("back=[" + to_str(b) + "]")
+        Err(e): println("back=ERR:" + why(e))
+    net.close_fd(cli)
+    match net.read(conn, 64):
+        Ok(_): println("eof=unexpected")
+        Err(e): println("eof=" + why(e))
+    net.close_fd(conn)
+    net.close_fd(srv)
+
+    # accept_wait timeout and success, plus read timeout.
+    asrv := result.unwrap_or(net.listen("127.0.0.1", 0), -1)
+    aport := result.unwrap_or(net.port_of(asrv), -1)
+    tw := time.start()
+    println("accept_wait_timeout=" + nerr(net.accept_wait(asrv, 60)))
+    println("accept_wait_waited=" + str(time.elapsed_ms(tw) >= 30))
+    println("accept_wait_badfd=" + nerr(net.accept_wait(-1, 10)))
+    println("accept_wait_negms=" + nerr(net.accept_wait(asrv, -1)))
+    acli := result.unwrap_or(net.connect("127.0.0.1", aport), -1)
+    match net.accept_wait(asrv, 1000):
+        Ok(ac):
+            println("accept_wait_ok=" + str(ac >= 0))
+            println("arm_read=" + str(net.set_read_timeout_ms(ac, 50)))
+            println("read_timeout=" + nerr_of_read(net.read(ac, 16)))
+            net.close_fd(ac)
+        Err(_): println("accept_wait_ok=false")
+    net.close_fd(acli)
+    net.close_fd(asrv)
+
+    # Nonblocking accept and read fail closed without sleeping.
+    nb := result.unwrap_or(net.listen("127.0.0.1", 0), -1)
+    println("nonblock_set=" + str(net.set_nonblocking(nb, true)))
+    println("nonblock_accept=" + nerr(net.accept(nb)))
+    net.close_fd(nb)
+    nsrv := result.unwrap_or(net.listen("127.0.0.1", 0), -1)
+    nport := result.unwrap_or(net.port_of(nsrv), -1)
+    ncli := result.unwrap_or(net.connect("127.0.0.1", nport), -1)
+    nconn := result.unwrap_or(net.accept(nsrv), -1)
+    net.set_nonblocking(nconn, true)
+    println("nonblock_read=" + nerr_of_read(net.read(nconn, 16)))
+    net.close_fd(ncli)
+    net.close_fd(nconn)
+    net.close_fd(nsrv)
+
+    # Client/server over core:conc worker tasks around blocking net calls.
+    csrv := result.unwrap_or(net.listen("127.0.0.1", 0), -1)
+    cport := result.unwrap_or(net.port_of(csrv), -1)
+    tok := conc.token_new()
+    fsrv := fn(t: conc.Token) -> int: serve_conc(csrv)
+    fcli := fn(t: conc.Token) -> int: client_conc(cport)
+    rs := conc.all([fsrv, fcli], tok)
+    conc.token_free(tok)
+    println("conc_echo=" + str(len(rs) == 2 and rs[0] == 0 and rs[1] == 0))
+    net.close_fd(csrv)
+
+    # UDP bind/send/recv_from, zero-length datagram and timeout.
+    ua := result.unwrap_or(net.udp_bind_checked("127.0.0.1", 0), -1)
+    ub := result.unwrap_or(net.udp_bind_checked("127.0.0.1", 0), -1)
+    uap := result.unwrap_or(net.port_of(ua), -1)
+    ubp := result.unwrap_or(net.port_of(ub), -1)
+    println("udp_bind=" + str(ua >= 0 and ub >= 0 and uap > 0 and ubp > 0))
+    println("udp_send=" + str(result.unwrap_or(net.udp_send_checked(ua, "127.0.0.1", ubp, to_bytes("dg")), -1) == 2))
+    match net.udp_recv_from(ub, 64):
+        Ok(d): println("udp_from=[" + to_str(d.data) + "] host=" + d.host + " port_is_ua=" + str(d.port == uap))
+        Err(_): println("udp_from=ERR")
+    println("udp_timeout_arm=" + str(net.set_read_timeout_ms(ub, 50)))
+    println("udp_timeout=" + berr(net.udp_read_checked(ub, 64)))
+    println("udp_timeout_clear=" + str(net.set_read_timeout_ms(ub, 0)))
+    net.udp_send(ua, "127.0.0.1", ubp, to_bytes(""))
+    match net.udp_read_checked(ub, 64):
+        Ok(b): println("udp_zero=" + str(len(b) == 0))
+        Err(_): println("udp_zero=false")
+    net.udp_send(ua, "127.0.0.1", ubp, to_bytes("poll"))
+    println("udp_poll=" + poll_until([ub], "[c0]"))
+    net.udp_read(ub, 64)
+    net.close_fd(ua)
+    net.close_fd(ub)
+
+    # poll_readable readiness, EOF-as-ready, and caller-bug failures.
+    psrv := result.unwrap_or(net.listen("127.0.0.1", 0), -1)
+    pport := result.unwrap_or(net.port_of(psrv), -1)
+    pcli := result.unwrap_or(net.connect("127.0.0.1", pport), -1)
+    pconn := result.unwrap_or(net.accept(psrv), -1)
+    pconns := [pconn]
+    tw2 := time.start()
+    println("poll_idle=" + poll_str(net.wait_readable(pconns, 60), pconns))
+    println("poll_idle_waited=" + str(time.elapsed_ms(tw2) >= 30))
+    _ := net.write(pcli, to_bytes("a"))
+    println("poll_data=" + poll_until(pconns, "[c0]"))
+    match net.read(pconn, 8):
+        Ok(b): println("poll_data_read=[" + to_str(b) + "]")
+        Err(_): println("poll_data_read=ERR")
+    net.close_fd(pcli)
+    println("poll_eof=" + poll_until(pconns, "[c0]"))
+    match net.read(pconn, 8):
+        Ok(_): println("poll_eof_read=unexpected")
+        Err(e): println("poll_eof_read=" + why(e))
+    println("poll_empty=" + poll_str(net.wait_readable([]int, 10), pconns))
+    println("poll_negfd=" + poll_str(net.wait_readable([pconn, -1], 10), pconns))
+    println("poll_negms=" + poll_str(net.wait_readable(pconns, -1), pconns))
+    net.close_fd(pconn)
+    net.close_fd(psrv)
+
+    # resolve fixed numeric/localhost mapping, fixed interfaces list.
+    match net.resolve("127.0.0.1"):
+        Ok(xs): println("resolve_numeric=" + str(len(xs) == 1 and xs[0] == "127.0.0.1"))
+        Err(_): println("resolve_numeric=false")
+    match net.resolve("localhost"):
+        Ok(xs): println("resolve_localhost=" + str(len(xs) > 0))
+        Err(_): println("resolve_localhost=false")
+    println("resolve_bad=" + nerr_of_str(net.resolve("no-such-host.invalid")))
+    match net.interfaces():
+        Ok(xs):
+            loop := false
+            for i in xs:
+                if i.addr == "127.0.0.1" or i.addr == "::1":
+                    loop = true
+            println("interfaces=" + str(len(xs) > 0) + " loopback=" + str(loop))
+        Err(_): println("interfaces=ERR")
+
+    # Closed/invalid handles and invalid addresses fail closed.
+    println("bad_listen=" + nerr(net.listen("127.0.0.1", -1)))
+    bl := result.unwrap_or(net.listen("127.0.0.1", 0), -1)
+    bp := result.unwrap_or(net.port_of(bl), -1)
+    println("bind_conflict=" + nerr(net.listen("127.0.0.1", bp)))
+    net.close_fd(bl)
+    println("connect_refused=" + nerr(net.connect("127.0.0.1", bp)))
+    println("bad_connect_port=" + nerr(net.connect("localhost", 70000)))
+    println("bad_ops=" + nerr(net.port_of(-1)) + "," + nerr_of_string(net.peer_addr(-1)) + "," + nerr(net.write(-1, to_bytes("x"))) + "," + nerr(net.accept(-1)) + "," + berr(net.udp_read_checked(-1, 8)))
+    println("bad_timeout=" + str(net.set_read_timeout_ms(-1, 10)) + "," + str(net.set_write_timeout_ms(-1, 10)))
+    println("net_sim-ok")
+
+fn nerr_of_read(r: Result(bytes, net.NetErr)) -> string:
+    match r:
+        Ok(_): return "Ok"
+        Err(e): return why(e)
+
+fn nerr_of_str(r: Result([string], net.NetErr)) -> string:
+    match r:
+        Ok(_): return "Ok"
+        Err(e): return why(e)
+
+fn nerr_of_string(r: Result(string, net.NetErr)) -> string:
+    match r:
+        Ok(_): return "Ok"
+        Err(e): return why(e)
