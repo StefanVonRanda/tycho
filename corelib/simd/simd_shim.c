@@ -119,17 +119,69 @@ tycho_int simdx_find_seq(const unsigned char *p, tycho_int len,
 }
 
 
-/* --- U8x16 / U8x32 byte vectors and lane masks ----------------------------- */
-static void simdx_emit(const unsigned char *p, tycho_int n,
-                       unsigned char **out, tycho_int *outlen) {
-    *out = NULL;
-    *outlen = 0;
-    unsigned char *q = (unsigned char *)malloc((size_t)n);
-    if (!q) return;
-    memcpy(q, p, (size_t)n);
-    *out = q;
-    *outlen = n;
-}
+/* --- U8x16 / U8x32 byte vectors and lane masks -----------------------------
+ * The Tycho side bridges a packed struct to a private POD struct of 16/32
+ * scalar u8 fields (S_simd___P16_ / S_simd___P32_); that crosses by value as
+ * `unsigned char` fields with no bytes allocation, no arena, and no free.
+ * Keep these two C layouts in field order with corelib/simd/simd.ty. */
+struct S_simd___P16_ {
+    unsigned char f_a0;
+    unsigned char f_a1;
+    unsigned char f_a2;
+    unsigned char f_a3;
+    unsigned char f_a4;
+    unsigned char f_a5;
+    unsigned char f_a6;
+    unsigned char f_a7;
+    unsigned char f_a8;
+    unsigned char f_a9;
+    unsigned char f_a10;
+    unsigned char f_a11;
+    unsigned char f_a12;
+    unsigned char f_a13;
+    unsigned char f_a14;
+    unsigned char f_a15;
+};
+typedef struct S_simd___P16_ S_simd___P16;
+struct S_simd___P32_ {
+    unsigned char f_a0;
+    unsigned char f_a1;
+    unsigned char f_a2;
+    unsigned char f_a3;
+    unsigned char f_a4;
+    unsigned char f_a5;
+    unsigned char f_a6;
+    unsigned char f_a7;
+    unsigned char f_a8;
+    unsigned char f_a9;
+    unsigned char f_a10;
+    unsigned char f_a11;
+    unsigned char f_a12;
+    unsigned char f_a13;
+    unsigned char f_a14;
+    unsigned char f_a15;
+    unsigned char f_a16;
+    unsigned char f_a17;
+    unsigned char f_a18;
+    unsigned char f_a19;
+    unsigned char f_a20;
+    unsigned char f_a21;
+    unsigned char f_a22;
+    unsigned char f_a23;
+    unsigned char f_a24;
+    unsigned char f_a25;
+    unsigned char f_a26;
+    unsigned char f_a27;
+    unsigned char f_a28;
+    unsigned char f_a29;
+    unsigned char f_a30;
+    unsigned char f_a31;
+};
+typedef struct S_simd___P32_ S_simd___P32;
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(S_simd___P16) == 16, "simd P16 layout");
+_Static_assert(sizeof(S_simd___P32) == 32, "simd P32 layout");
+#endif
 
 #if defined(__GNUC__) || defined(__clang__)
 typedef unsigned char simdx_v16 __attribute__((vector_size(16)));
@@ -139,18 +191,19 @@ typedef unsigned char simdx_v32 __attribute__((vector_size(32)));
 #define SIMDX_HAS_VEC 0
 #endif
 
-static uint32_t simdx_cmp_scalar(const unsigned char *a, tycho_int alen,
-                                 const unsigned char *b, tycho_int blen,
-                                 int n, int op) {
+#if !defined(__AVX2__) && !defined(__SSE2__) && !defined(__ARM_NEON) && !defined(__aarch64__)
+static uint32_t simdx_cmp_scalar(const void *ap, const void *bp, int n, int op) {
+    const unsigned char *a = (const unsigned char *)ap;
+    const unsigned char *b = (const unsigned char *)bp;
     uint32_t m = 0;
     for (int i = 0; i < n; i++) {
-        if (!a || i >= alen || !b || i >= blen) continue;
         unsigned av = a[i], bv = b[i];
         int ok = (op == 0) ? (av == bv) : (op == 1) ? (av < bv) : (av > bv);
         if (ok) m |= (uint32_t)1u << i;
     }
     return m;
 }
+#endif
 
 #if defined(__ARM_NEON) || defined(__aarch64__)
 static uint16_t simdx_neon_mask16(uint8x16_t v) {
@@ -172,6 +225,11 @@ static __m128i simdx_lt_epu8_128(__m128i a, __m128i b) {
 static __m128i simdx_gt_epu8_128(__m128i a, __m128i b) {
     return simdx_lt_epu8_128(b, a);
 }
+static __m128i simdx_p16_load(S_simd___P16 a) {
+    __m128i v;
+    memcpy(&v, &a, sizeof v);
+    return v;
+}
 #endif
 #if defined(__AVX2__)
 static __m256i simdx_lt_epu8_256(__m256i a, __m256i b) {
@@ -182,125 +240,121 @@ static __m256i simdx_lt_epu8_256(__m256i a, __m256i b) {
 static __m256i simdx_gt_epu8_256(__m256i a, __m256i b) {
     return simdx_lt_epu8_256(b, a);
 }
+static __m256i simdx_p32_load(S_simd___P32 a) {
+    __m256i v;
+    memcpy(&v, &a, sizeof v);
+    return v;
+}
 #endif
 
-uint16_t simdx_u8x16_cmpeq(const unsigned char *a, tycho_int alen,
-                           const unsigned char *b, tycho_int blen) {
-    if (!a || !b || alen < 16 || blen < 16)
-        return (uint16_t)simdx_cmp_scalar(a, alen, b, blen, 16, 0);
+uint16_t simdx_u8x16_cmpeq(S_simd___P16 a, S_simd___P16 b) {
 #if defined(__AVX2__) || defined(__SSE2__)
-    __m128i va = _mm_loadu_si128((const __m128i *)(const void *)a);
-    __m128i vb = _mm_loadu_si128((const __m128i *)(const void *)b);
-    return (uint16_t)(unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(va, vb));
+    return (uint16_t)(unsigned)_mm_movemask_epi8(
+        _mm_cmpeq_epi8(simdx_p16_load(a), simdx_p16_load(b)));
 #elif defined(__ARM_NEON) || defined(__aarch64__)
-    return simdx_neon_mask16(vceqq_u8(vld1q_u8(a), vld1q_u8(b)));
+    return simdx_neon_mask16(vceqq_u8(vld1q_u8((const unsigned char *)&a),
+                                    vld1q_u8((const unsigned char *)&b)));
 #else
-    return (uint16_t)simdx_cmp_scalar(a, alen, b, blen, 16, 0);
+    return (uint16_t)simdx_cmp_scalar(&a, &b, 16, 0);
 #endif
 }
 
-uint16_t simdx_u8x16_cmplt(const unsigned char *a, tycho_int alen,
-                           const unsigned char *b, tycho_int blen) {
-    if (!a || !b || alen < 16 || blen < 16)
-        return (uint16_t)simdx_cmp_scalar(a, alen, b, blen, 16, 1);
+uint16_t simdx_u8x16_cmplt(S_simd___P16 a, S_simd___P16 b) {
 #if defined(__AVX2__) || defined(__SSE2__)
-    __m128i va = _mm_loadu_si128((const __m128i *)(const void *)a);
-    __m128i vb = _mm_loadu_si128((const __m128i *)(const void *)b);
-    return (uint16_t)(unsigned)_mm_movemask_epi8(simdx_lt_epu8_128(va, vb));
+    return (uint16_t)(unsigned)_mm_movemask_epi8(
+        simdx_lt_epu8_128(simdx_p16_load(a), simdx_p16_load(b)));
 #elif defined(__ARM_NEON) || defined(__aarch64__)
-    return simdx_neon_mask16(vcgtq_u8(vld1q_u8(b), vld1q_u8(a)));
+    return simdx_neon_mask16(vcgtq_u8(vld1q_u8((const unsigned char *)&b),
+                                     vld1q_u8((const unsigned char *)&a)));
 #else
-    return (uint16_t)simdx_cmp_scalar(a, alen, b, blen, 16, 1);
+    return (uint16_t)simdx_cmp_scalar(&a, &b, 16, 1);
 #endif
 }
 
-uint16_t simdx_u8x16_cmpgt(const unsigned char *a, tycho_int alen,
-                           const unsigned char *b, tycho_int blen) {
-    if (!a || !b || alen < 16 || blen < 16)
-        return (uint16_t)simdx_cmp_scalar(a, alen, b, blen, 16, 2);
+uint16_t simdx_u8x16_cmpgt(S_simd___P16 a, S_simd___P16 b) {
 #if defined(__AVX2__) || defined(__SSE2__)
-    __m128i va = _mm_loadu_si128((const __m128i *)(const void *)a);
-    __m128i vb = _mm_loadu_si128((const __m128i *)(const void *)b);
-    return (uint16_t)(unsigned)_mm_movemask_epi8(simdx_gt_epu8_128(va, vb));
+    return (uint16_t)(unsigned)_mm_movemask_epi8(
+        simdx_gt_epu8_128(simdx_p16_load(a), simdx_p16_load(b)));
 #elif defined(__ARM_NEON) || defined(__aarch64__)
-    return simdx_neon_mask16(vcgtq_u8(vld1q_u8(a), vld1q_u8(b)));
+    return simdx_neon_mask16(vcgtq_u8(vld1q_u8((const unsigned char *)&a),
+                                     vld1q_u8((const unsigned char *)&b)));
 #else
-    return (uint16_t)simdx_cmp_scalar(a, alen, b, blen, 16, 2);
+    return (uint16_t)simdx_cmp_scalar(&a, &b, 16, 2);
 #endif
 }
 
-uint32_t simdx_u8x32_cmpeq(const unsigned char *a, tycho_int alen,
-                           const unsigned char *b, tycho_int blen) {
-    if (!a || !b || alen < 32 || blen < 32)
-        return simdx_cmp_scalar(a, alen, b, blen, 32, 0);
+uint32_t simdx_u8x32_cmpeq(S_simd___P32 a, S_simd___P32 b) {
 #if defined(__AVX2__)
-    __m256i va = _mm256_loadu_si256((const __m256i *)(const void *)a);
-    __m256i vb = _mm256_loadu_si256((const __m256i *)(const void *)b);
-    return (uint32_t)(unsigned)_mm256_movemask_epi8(_mm256_cmpeq_epi8(va, vb));
+    return (uint32_t)(unsigned)_mm256_movemask_epi8(
+        _mm256_cmpeq_epi8(simdx_p32_load(a), simdx_p32_load(b)));
 #elif defined(__SSE2__)
-    __m128i a0 = _mm_loadu_si128((const __m128i *)(const void *)a);
-    __m128i b0 = _mm_loadu_si128((const __m128i *)(const void *)b);
-    __m128i a1 = _mm_loadu_si128((const __m128i *)(const void *)(a + 16));
-    __m128i b1 = _mm_loadu_si128((const __m128i *)(const void *)(b + 16));
-    uint32_t m0 = (uint32_t)(unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(a0, b0));
-    uint32_t m1 = (uint32_t)(unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(a1, b1));
+    const unsigned char *pa = (const unsigned char *)&a;
+    const unsigned char *pb = (const unsigned char *)&b;
+    uint32_t m0 = (uint32_t)(unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(
+        _mm_loadu_si128((const __m128i *)(const void *)pa),
+        _mm_loadu_si128((const __m128i *)(const void *)pb)));
+    uint32_t m1 = (uint32_t)(unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(
+        _mm_loadu_si128((const __m128i *)(const void *)(pa + 16)),
+        _mm_loadu_si128((const __m128i *)(const void *)(pb + 16))));
     return m0 | (m1 << 16);
 #elif defined(__ARM_NEON) || defined(__aarch64__)
-    uint32_t m0 = simdx_neon_mask16(vceqq_u8(vld1q_u8(a), vld1q_u8(b)));
-    uint32_t m1 = simdx_neon_mask16(vceqq_u8(vld1q_u8(a + 16), vld1q_u8(b + 16)));
+    const unsigned char *pa = (const unsigned char *)&a;
+    const unsigned char *pb = (const unsigned char *)&b;
+    uint32_t m0 = simdx_neon_mask16(vceqq_u8(vld1q_u8(pa), vld1q_u8(pb)));
+    uint32_t m1 = simdx_neon_mask16(vceqq_u8(vld1q_u8(pa + 16), vld1q_u8(pb + 16)));
     return m0 | (m1 << 16);
 #else
-    return simdx_cmp_scalar(a, alen, b, blen, 32, 0);
+    return simdx_cmp_scalar(&a, &b, 32, 0);
 #endif
 }
 
-uint32_t simdx_u8x32_cmplt(const unsigned char *a, tycho_int alen,
-                           const unsigned char *b, tycho_int blen) {
-    if (!a || !b || alen < 32 || blen < 32)
-        return simdx_cmp_scalar(a, alen, b, blen, 32, 1);
+uint32_t simdx_u8x32_cmplt(S_simd___P32 a, S_simd___P32 b) {
 #if defined(__AVX2__)
-    __m256i va = _mm256_loadu_si256((const __m256i *)(const void *)a);
-    __m256i vb = _mm256_loadu_si256((const __m256i *)(const void *)b);
-    return (uint32_t)(unsigned)_mm256_movemask_epi8(simdx_lt_epu8_256(va, vb));
+    return (uint32_t)(unsigned)_mm256_movemask_epi8(
+        simdx_lt_epu8_256(simdx_p32_load(a), simdx_p32_load(b)));
 #elif defined(__SSE2__)
-    __m128i a0 = _mm_loadu_si128((const __m128i *)(const void *)a);
-    __m128i b0 = _mm_loadu_si128((const __m128i *)(const void *)b);
-    __m128i a1 = _mm_loadu_si128((const __m128i *)(const void *)(a + 16));
-    __m128i b1 = _mm_loadu_si128((const __m128i *)(const void *)(b + 16));
-    uint32_t m0 = (uint32_t)(unsigned)_mm_movemask_epi8(simdx_lt_epu8_128(a0, b0));
-    uint32_t m1 = (uint32_t)(unsigned)_mm_movemask_epi8(simdx_lt_epu8_128(a1, b1));
+    const unsigned char *pa = (const unsigned char *)&a;
+    const unsigned char *pb = (const unsigned char *)&b;
+    uint32_t m0 = (uint32_t)(unsigned)_mm_movemask_epi8(simdx_lt_epu8_128(
+        _mm_loadu_si128((const __m128i *)(const void *)pa),
+        _mm_loadu_si128((const __m128i *)(const void *)pb)));
+    uint32_t m1 = (uint32_t)(unsigned)_mm_movemask_epi8(simdx_lt_epu8_128(
+        _mm_loadu_si128((const __m128i *)(const void *)(pa + 16)),
+        _mm_loadu_si128((const __m128i *)(const void *)(pb + 16))));
     return m0 | (m1 << 16);
 #elif defined(__ARM_NEON) || defined(__aarch64__)
-    uint32_t m0 = simdx_neon_mask16(vcgtq_u8(vld1q_u8(b), vld1q_u8(a)));
-    uint32_t m1 = simdx_neon_mask16(vcgtq_u8(vld1q_u8(b + 16), vld1q_u8(a + 16)));
+    const unsigned char *pa = (const unsigned char *)&a;
+    const unsigned char *pb = (const unsigned char *)&b;
+    uint32_t m0 = simdx_neon_mask16(vcgtq_u8(vld1q_u8(pb), vld1q_u8(pa)));
+    uint32_t m1 = simdx_neon_mask16(vcgtq_u8(vld1q_u8(pb + 16), vld1q_u8(pa + 16)));
     return m0 | (m1 << 16);
 #else
-    return simdx_cmp_scalar(a, alen, b, blen, 32, 1);
+    return simdx_cmp_scalar(&a, &b, 32, 1);
 #endif
 }
 
-uint32_t simdx_u8x32_cmpgt(const unsigned char *a, tycho_int alen,
-                           const unsigned char *b, tycho_int blen) {
-    if (!a || !b || alen < 32 || blen < 32)
-        return simdx_cmp_scalar(a, alen, b, blen, 32, 2);
+uint32_t simdx_u8x32_cmpgt(S_simd___P32 a, S_simd___P32 b) {
 #if defined(__AVX2__)
-    __m256i va = _mm256_loadu_si256((const __m256i *)(const void *)a);
-    __m256i vb = _mm256_loadu_si256((const __m256i *)(const void *)b);
-    return (uint32_t)(unsigned)_mm256_movemask_epi8(simdx_gt_epu8_256(va, vb));
+    return (uint32_t)(unsigned)_mm256_movemask_epi8(
+        simdx_gt_epu8_256(simdx_p32_load(a), simdx_p32_load(b)));
 #elif defined(__SSE2__)
-    __m128i a0 = _mm_loadu_si128((const __m128i *)(const void *)a);
-    __m128i b0 = _mm_loadu_si128((const __m128i *)(const void *)b);
-    __m128i a1 = _mm_loadu_si128((const __m128i *)(const void *)(a + 16));
-    __m128i b1 = _mm_loadu_si128((const __m128i *)(const void *)(b + 16));
-    uint32_t m0 = (uint32_t)(unsigned)_mm_movemask_epi8(simdx_gt_epu8_128(a0, b0));
-    uint32_t m1 = (uint32_t)(unsigned)_mm_movemask_epi8(simdx_gt_epu8_128(a1, b1));
+    const unsigned char *pa = (const unsigned char *)&a;
+    const unsigned char *pb = (const unsigned char *)&b;
+    uint32_t m0 = (uint32_t)(unsigned)_mm_movemask_epi8(simdx_gt_epu8_128(
+        _mm_loadu_si128((const __m128i *)(const void *)pa),
+        _mm_loadu_si128((const __m128i *)(const void *)pb)));
+    uint32_t m1 = (uint32_t)(unsigned)_mm_movemask_epi8(simdx_gt_epu8_128(
+        _mm_loadu_si128((const __m128i *)(const void *)(pa + 16)),
+        _mm_loadu_si128((const __m128i *)(const void *)(pb + 16))));
     return m0 | (m1 << 16);
 #elif defined(__ARM_NEON) || defined(__aarch64__)
-    uint32_t m0 = simdx_neon_mask16(vcgtq_u8(vld1q_u8(a), vld1q_u8(b)));
-    uint32_t m1 = simdx_neon_mask16(vcgtq_u8(vld1q_u8(a + 16), vld1q_u8(b + 16)));
+    const unsigned char *pa = (const unsigned char *)&a;
+    const unsigned char *pb = (const unsigned char *)&b;
+    uint32_t m0 = simdx_neon_mask16(vcgtq_u8(vld1q_u8(pa), vld1q_u8(pb)));
+    uint32_t m1 = simdx_neon_mask16(vcgtq_u8(vld1q_u8(pa + 16), vld1q_u8(pb + 16)));
     return m0 | (m1 << 16);
 #else
-    return simdx_cmp_scalar(a, alen, b, blen, 32, 2);
+    return simdx_cmp_scalar(&a, &b, 32, 2);
 #endif
 }
 
@@ -324,70 +378,76 @@ tycho_int simdx_u8x32_popcount(uint32_t m) {
 #endif
 }
 
-uint16_t simdx_u8x16_movemask(const unsigned char *a, tycho_int alen) {
-    if (!a || alen < 16) return 0;
+uint16_t simdx_u8x16_movemask(S_simd___P16 a) {
 #if defined(__AVX2__) || defined(__SSE2__)
-    return (uint16_t)(unsigned)_mm_movemask_epi8(
-        _mm_loadu_si128((const __m128i *)(const void *)a));
+    return (uint16_t)(unsigned)_mm_movemask_epi8(simdx_p16_load(a));
 #elif defined(__ARM_NEON) || defined(__aarch64__)
-    uint8x16_t v = vld1q_u8(a);
+    uint8x16_t v = vld1q_u8((const unsigned char *)&a);
     return simdx_neon_mask16(vcltq_s8(vreinterpretq_s8_u8(v), vdupq_n_s8(0)));
 #else
+    const unsigned char *p = (const unsigned char *)&a;
     uint16_t m = 0;
     for (int i = 0; i < 16; i++)
-        if (a[i] & 0x80u) m = (uint16_t)(m | (uint16_t)(1u << i));
+        if (p[i] & 0x80u) m = (uint16_t)(m | (uint16_t)(1u << i));
     return m;
 #endif
 }
 
-uint32_t simdx_u8x32_movemask(const unsigned char *a, tycho_int alen) {
-    if (!a || alen < 32) return 0;
+uint32_t simdx_u8x32_movemask(S_simd___P32 a) {
 #if defined(__AVX2__)
-    return (uint32_t)(unsigned)_mm256_movemask_epi8(
-        _mm256_loadu_si256((const __m256i *)(const void *)a));
+    return (uint32_t)(unsigned)_mm256_movemask_epi8(simdx_p32_load(a));
 #elif defined(__SSE2__)
+    const unsigned char *p = (const unsigned char *)&a;
     uint32_t m0 = (uint32_t)(unsigned)_mm_movemask_epi8(
-        _mm_loadu_si128((const __m128i *)(const void *)a));
+        _mm_loadu_si128((const __m128i *)(const void *)p));
     uint32_t m1 = (uint32_t)(unsigned)_mm_movemask_epi8(
-        _mm_loadu_si128((const __m128i *)(const void *)(a + 16)));
+        _mm_loadu_si128((const __m128i *)(const void *)(p + 16)));
     return m0 | (m1 << 16);
 #elif defined(__ARM_NEON) || defined(__aarch64__)
-    uint8x16_t lo = vld1q_u8(a);
-    uint8x16_t hi = vld1q_u8(a + 16);
-    uint32_t m0 = simdx_neon_mask16(vcltq_s8(vreinterpretq_s8_u8(lo), vdupq_n_s8(0)));
-    uint32_t m1 = simdx_neon_mask16(vcltq_s8(vreinterpretq_s8_u8(hi), vdupq_n_s8(0)));
+    const unsigned char *p = (const unsigned char *)&a;
+    uint32_t m0 = simdx_neon_mask16(vcltq_s8(vreinterpretq_s8_u8(vld1q_u8(p)), vdupq_n_s8(0)));
+    uint32_t m1 = simdx_neon_mask16(vcltq_s8(vreinterpretq_s8_u8(vld1q_u8(p + 16)), vdupq_n_s8(0)));
     return m0 | (m1 << 16);
 #else
+    const unsigned char *p = (const unsigned char *)&a;
     uint32_t m = 0;
     for (int i = 0; i < 32; i++)
-        if (a[i] & 0x80u) m |= (uint32_t)1u << i;
+        if (p[i] & 0x80u) m |= (uint32_t)1u << i;
     return m;
 #endif
 }
 
 #if SIMDX_HAS_VEC
 #define SIMDX_BIT_RAW16(NAME, OP) \
-static void simdx_bit16_##NAME(const unsigned char *a, const unsigned char *b, unsigned char *r) { \
+static S_simd___P16 simdx_bit16_##NAME(S_simd___P16 a, S_simd___P16 b) { \
     simdx_v16 va, vb, vr; \
-    memcpy(&va, a, 16); memcpy(&vb, b, 16); \
+    memcpy(&va, &a, 16); memcpy(&vb, &b, 16); \
     vr = va OP vb; \
-    memcpy(r, &vr, 16); \
+    S_simd___P16 r; memcpy(&r, &vr, 16); return r; \
 }
 #define SIMDX_BIT_RAW32(NAME, OP) \
-static void simdx_bit32_##NAME(const unsigned char *a, const unsigned char *b, unsigned char *r) { \
+static S_simd___P32 simdx_bit32_##NAME(S_simd___P32 a, S_simd___P32 b) { \
     simdx_v32 va, vb, vr; \
-    memcpy(&va, a, 32); memcpy(&vb, b, 32); \
+    memcpy(&va, &a, 32); memcpy(&vb, &b, 32); \
     vr = va OP vb; \
-    memcpy(r, &vr, 32); \
+    S_simd___P32 r; memcpy(&r, &vr, 32); return r; \
 }
 #else
 #define SIMDX_BIT_RAW16(NAME, OP) \
-static void simdx_bit16_##NAME(const unsigned char *a, const unsigned char *b, unsigned char *r) { \
-    for (int i = 0; i < 16; i++) r[i] = (unsigned char)(a[i] OP b[i]); \
+static S_simd___P16 simdx_bit16_##NAME(S_simd___P16 a, S_simd___P16 b) { \
+    const unsigned char *pa = (const unsigned char *)&a; \
+    const unsigned char *pb = (const unsigned char *)&b; \
+    unsigned char r[16]; \
+    for (int i = 0; i < 16; i++) r[i] = (unsigned char)(pa[i] OP pb[i]); \
+    S_simd___P16 o; memcpy(&o, r, 16); return o; \
 }
 #define SIMDX_BIT_RAW32(NAME, OP) \
-static void simdx_bit32_##NAME(const unsigned char *a, const unsigned char *b, unsigned char *r) { \
-    for (int i = 0; i < 32; i++) r[i] = (unsigned char)(a[i] OP b[i]); \
+static S_simd___P32 simdx_bit32_##NAME(S_simd___P32 a, S_simd___P32 b) { \
+    const unsigned char *pa = (const unsigned char *)&a; \
+    const unsigned char *pb = (const unsigned char *)&b; \
+    unsigned char r[32]; \
+    for (int i = 0; i < 32; i++) r[i] = (unsigned char)(pa[i] OP pb[i]); \
+    S_simd___P32 o; memcpy(&o, r, 32); return o; \
 }
 #endif
 
@@ -398,150 +458,106 @@ SIMDX_BIT_RAW32(and, &)
 SIMDX_BIT_RAW32(or, |)
 SIMDX_BIT_RAW32(xor, ^)
 
-#define SIMDX_DEF_BITWISE16(NAME) \
-void simdx_u8x16_bit_##NAME(const unsigned char *a, tycho_int alen, \
-                            const unsigned char *b, tycho_int blen, \
-                            unsigned char **out, tycho_int *outlen) { \
-    unsigned char r[16]; \
-    if (!a || !b || alen < 16 || blen < 16) { memset(r, 0, sizeof r); simdx_emit(r, 16, out, outlen); return; } \
-    simdx_bit16_##NAME(a, b, r); \
-    simdx_emit(r, 16, out, outlen); \
-}
-#define SIMDX_DEF_BITWISE32(NAME) \
-void simdx_u8x32_bit_##NAME(const unsigned char *a, tycho_int alen, \
-                            const unsigned char *b, tycho_int blen, \
-                            unsigned char **out, tycho_int *outlen) { \
-    unsigned char r[32]; \
-    if (!a || !b || alen < 32 || blen < 32) { memset(r, 0, sizeof r); simdx_emit(r, 32, out, outlen); return; } \
-    simdx_bit32_##NAME(a, b, r); \
-    simdx_emit(r, 32, out, outlen); \
-}
-SIMDX_DEF_BITWISE16(and)
-SIMDX_DEF_BITWISE16(or)
-SIMDX_DEF_BITWISE16(xor)
-SIMDX_DEF_BITWISE32(and)
-SIMDX_DEF_BITWISE32(or)
-SIMDX_DEF_BITWISE32(xor)
+S_simd___P16 simdx_u8x16_bit_and(S_simd___P16 a, S_simd___P16 b) { return simdx_bit16_and(a, b); }
+S_simd___P16 simdx_u8x16_bit_or(S_simd___P16 a, S_simd___P16 b) { return simdx_bit16_or(a, b); }
+S_simd___P16 simdx_u8x16_bit_xor(S_simd___P16 a, S_simd___P16 b) { return simdx_bit16_xor(a, b); }
+S_simd___P32 simdx_u8x32_bit_and(S_simd___P32 a, S_simd___P32 b) { return simdx_bit32_and(a, b); }
+S_simd___P32 simdx_u8x32_bit_or(S_simd___P32 a, S_simd___P32 b) { return simdx_bit32_or(a, b); }
+S_simd___P32 simdx_u8x32_bit_xor(S_simd___P32 a, S_simd___P32 b) { return simdx_bit32_xor(a, b); }
 
-void simdx_u8x16_bit_not(const unsigned char *a, tycho_int alen,
-                         unsigned char **out, tycho_int *outlen) {
-    unsigned char r[16];
-    if (!a || alen < 16) {
-        memset(r, 0, sizeof r);
-        simdx_emit(r, 16, out, outlen);
-        return;
-    }
+S_simd___P16 simdx_u8x16_bit_not(S_simd___P16 a) {
+    S_simd___P16 r;
+    unsigned char *pr = (unsigned char *)&r;
+    const unsigned char *pa = (const unsigned char *)&a;
 #if SIMDX_HAS_VEC
     simdx_v16 va, vr;
-    memcpy(&va, a, 16);
+    memcpy(&va, &a, 16);
     vr = ~va;
-    memcpy(r, &vr, 16);
+    memcpy(pr, &vr, 16);
 #else
-    for (int i = 0; i < 16; i++) r[i] = (unsigned char)~a[i];
+    for (int i = 0; i < 16; i++) pr[i] = (unsigned char)~pa[i];
 #endif
-    simdx_emit(r, 16, out, outlen);
+    (void)pa;
+    return r;
 }
 
-void simdx_u8x32_bit_not(const unsigned char *a, tycho_int alen,
-                         unsigned char **out, tycho_int *outlen) {
-    unsigned char r[32];
-    if (!a || alen < 32) {
-        memset(r, 0, sizeof r);
-        simdx_emit(r, 32, out, outlen);
-        return;
-    }
+S_simd___P32 simdx_u8x32_bit_not(S_simd___P32 a) {
+    S_simd___P32 r;
+    unsigned char *pr = (unsigned char *)&r;
+    const unsigned char *pa = (const unsigned char *)&a;
 #if SIMDX_HAS_VEC
     simdx_v32 va, vr;
-    memcpy(&va, a, 32);
+    memcpy(&va, &a, 32);
     vr = ~va;
-    memcpy(r, &vr, 32);
+    memcpy(pr, &vr, 32);
 #else
-    for (int i = 0; i < 32; i++) r[i] = (unsigned char)~a[i];
+    for (int i = 0; i < 32; i++) pr[i] = (unsigned char)~pa[i];
 #endif
-    simdx_emit(r, 32, out, outlen);
+    (void)pa;
+    return r;
 }
 
-void simdx_u8x16_select(uint16_t mask, const unsigned char *a, tycho_int alen,
-                        const unsigned char *b, tycho_int blen,
-                        unsigned char **out, tycho_int *outlen) {
-    unsigned char r[16];
-    if (!a || !b || alen < 16 || blen < 16) {
-        memset(r, 0, sizeof r);
-        simdx_emit(r, 16, out, outlen);
-        return;
-    }
+S_simd___P16 simdx_u8x16_select(uint16_t mask, S_simd___P16 a, S_simd___P16 b) {
     unsigned char m[16];
     for (int i = 0; i < 16; i++)
         m[i] = (unsigned char)(((mask >> i) & 1u) ? 0xFFu : 0u);
 #if SIMDX_HAS_VEC
     simdx_v16 va, vb, vm, vr;
-    memcpy(&va, a, 16); memcpy(&vb, b, 16); memcpy(&vm, m, 16);
+    memcpy(&va, &a, 16); memcpy(&vb, &b, 16); memcpy(&vm, m, 16);
     vr = (vm & va) | (~vm & vb);
-    memcpy(r, &vr, 16);
+    S_simd___P16 r; memcpy(&r, &vr, 16); return r;
 #else
-    for (int i = 0; i < 16; i++) r[i] = m[i] ? a[i] : b[i];
+    const unsigned char *pa = (const unsigned char *)&a;
+    const unsigned char *pb = (const unsigned char *)&b;
+    unsigned char r[16];
+    for (int i = 0; i < 16; i++) r[i] = m[i] ? pa[i] : pb[i];
+    S_simd___P16 o; memcpy(&o, r, 16); return o;
 #endif
-    simdx_emit(r, 16, out, outlen);
 }
 
-void simdx_u8x32_select(uint32_t mask, const unsigned char *a, tycho_int alen,
-                        const unsigned char *b, tycho_int blen,
-                        unsigned char **out, tycho_int *outlen) {
-    unsigned char r[32];
-    if (!a || !b || alen < 32 || blen < 32) {
-        memset(r, 0, sizeof r);
-        simdx_emit(r, 32, out, outlen);
-        return;
-    }
+S_simd___P32 simdx_u8x32_select(uint32_t mask, S_simd___P32 a, S_simd___P32 b) {
     unsigned char m[32];
     for (int i = 0; i < 32; i++)
         m[i] = (unsigned char)(((mask >> i) & 1u) ? 0xFFu : 0u);
 #if SIMDX_HAS_VEC
     simdx_v32 va, vb, vm, vr;
-    memcpy(&va, a, 32); memcpy(&vb, b, 32); memcpy(&vm, m, 32);
+    memcpy(&va, &a, 32); memcpy(&vb, &b, 32); memcpy(&vm, m, 32);
     vr = (vm & va) | (~vm & vb);
-    memcpy(r, &vr, 32);
+    S_simd___P32 r; memcpy(&r, &vr, 32); return r;
 #else
-    for (int i = 0; i < 32; i++) r[i] = m[i] ? a[i] : b[i];
+    const unsigned char *pa = (const unsigned char *)&a;
+    const unsigned char *pb = (const unsigned char *)&b;
+    unsigned char r[32];
+    for (int i = 0; i < 32; i++) r[i] = m[i] ? pa[i] : pb[i];
+    S_simd___P32 o; memcpy(&o, r, 32); return o;
 #endif
-    simdx_emit(r, 32, out, outlen);
 }
 
-void simdx_u8x16_swizzle(const unsigned char *v, tycho_int vlen,
-                         const unsigned char *idx, tycho_int ilen,
-                         unsigned char **out, tycho_int *outlen) {
+S_simd___P16 simdx_u8x16_swizzle(S_simd___P16 v, S_simd___P16 idx) {
+    const unsigned char *pv = (const unsigned char *)&v;
+    const unsigned char *pi = (const unsigned char *)&idx;
     unsigned char r[16];
-    if (!v || !idx || vlen < 16 || ilen < 16) {
-        memset(r, 0, sizeof r);
-        simdx_emit(r, 16, out, outlen);
-        return;
-    }
 #if defined(__SSSE3__) || defined(__AVX2__)
-    __m128i vv = _mm_loadu_si128((const __m128i *)(const void *)v);
+    __m128i vv = _mm_loadu_si128((const __m128i *)(const void *)pv);
     __m128i ii = _mm_and_si128(
-        _mm_loadu_si128((const __m128i *)(const void *)idx),
+        _mm_loadu_si128((const __m128i *)(const void *)pi),
         _mm_set1_epi8(15));
     __m128i rr = _mm_shuffle_epi8(vv, ii);
     _mm_storeu_si128((__m128i *)(void *)r, rr);
 #elif defined(__aarch64__)
-    uint8x16_t vv = vld1q_u8(v);
-    uint8x16_t ii = vandq_u8(vld1q_u8(idx), vdupq_n_u8(15));
+    uint8x16_t vv = vld1q_u8(pv);
+    uint8x16_t ii = vandq_u8(vld1q_u8(pi), vdupq_n_u8(15));
     vst1q_u8(r, vqtbl1q_u8(vv, ii));
 #else
-    for (int i = 0; i < 16; i++) r[i] = v[idx[i] & 15u];
+    for (int i = 0; i < 16; i++) r[i] = pv[pi[i] & 15u];
 #endif
-    simdx_emit(r, 16, out, outlen);
+    S_simd___P16 o; memcpy(&o, r, 16); return o;
 }
 
-void simdx_u8x32_swizzle(const unsigned char *v, tycho_int vlen,
-                         const unsigned char *idx, tycho_int ilen,
-                         unsigned char **out, tycho_int *outlen) {
+S_simd___P32 simdx_u8x32_swizzle(S_simd___P32 v, S_simd___P32 idx) {
+    const unsigned char *pv = (const unsigned char *)&v;
+    const unsigned char *pi = (const unsigned char *)&idx;
     unsigned char r[32];
-    if (!v || !idx || vlen < 32 || ilen < 32) {
-        memset(r, 0, sizeof r);
-        simdx_emit(r, 32, out, outlen);
-        return;
-    }
-    for (int i = 0; i < 32; i++) r[i] = v[idx[i] & 31u];
-    simdx_emit(r, 32, out, outlen);
+    for (int i = 0; i < 32; i++) r[i] = pv[pi[i] & 31u];
+    S_simd___P32 o; memcpy(&o, r, 32); return o;
 }

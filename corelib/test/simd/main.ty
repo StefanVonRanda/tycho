@@ -427,6 +427,30 @@ fn main():
                     want = simd.lane32(tv32, k - pos)
                 if to_int(dst2[k]) != want:
                     mism += 1
+            lv16 := tv16
+            got_into16 := simd.load16_into(raw, pos, &lv16)
+            checks += 1
+            if got_into16 != ok16:
+                mism += 1
+            for k := 0; k < 16; k += 1:
+                checks += 1
+                want := simd.lane16(tv16, k)
+                if ok16:
+                    want = raw[pos + k]
+                if simd.lane16(lv16, k) != want:
+                    mism += 1
+            lv32 := tv32
+            got_into32 := simd.load32_into(raw, pos, &lv32)
+            checks += 1
+            if got_into32 != ok32:
+                mism += 1
+            for k := 0; k < 32; k += 1:
+                checks += 1
+                want := simd.lane32(tv32, k)
+                if ok32:
+                    want = raw[pos + k]
+                if simd.lane32(lv32, k) != want:
+                    mism += 1
 
     vmixed := to_bytes([0, 255, 128, 127, 1, 0, 254, 255]) + to_bytes("abcdefghijklmnopqrstuvwxyz0123456789")
     for off in [0, 1, 2, 3, 7, 8, 15, 16, 24, 31, 32, 40]:

@@ -310,7 +310,8 @@ upper bound and would read before the array, and an access past the margin
 checked. `tests/bounds_safe_load.sh` pins the elided/kept verdicts and verifies
 that the refused loads still trap. `core:simd`'s `U8x16`/`U8x32` loads use this
 pattern where array indexing is emitted; a `bytes` slice clamps rather than
-trapping, so `load16`/`load32` return `None` explicitly outside the bound.
+trapping, so `load16`/`load32` return `None` and `load16_into`/`load32_into`
+return false explicitly outside the bound.
 
 ## What the prover discharged: `--prove`
 

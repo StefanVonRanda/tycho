@@ -1,0 +1,174 @@
+# U8x16/U8x32 hot-path microbenchmark using the zero-allocation load16_into
+# fast path: per-workload ns, scalar reference loops, and a parity digest.
+package main
+import "core:simd"
+
+fn gen(seed: int, n: int) -> bytes:
+    xs := []int
+    reserve(xs, n)
+    x := seed
+    for i := 0; i < n; i += 1:
+        x = (x * 1103515245 + 12345) % 2147483648
+        push(xs, (x / 65536) % 256)
+    return to_bytes(xs)
+
+fn mk16(cs: [int]) -> simd.U8x16:
+    v := simd.zero16()
+    n := len(cs)
+    if n > 16:
+        n = 16
+    for i := 0; i < n; i += 1:
+        v = simd.with_lane16(v, i, cs[i])
+    return v
+
+fn ref_find_count(raw: bytes, n: int, needle: int) -> int:
+    c := 0
+    for i := 0; i < n; i += 1:
+        if raw[i] == needle:
+            c += 1
+    return c
+
+fn ref_class_ok(raw: bytes, n: int, us: int) -> int:
+    okc := 0
+    for i := 0; i + 16 <= n; i += 16:
+        good := true
+        for k := 0; k < 16; k += 1:
+            b := raw[i + k]
+            up := b >= 65 and b < 91
+            dg := b >= 48 and b < 58
+            if not (up or dg or b == us):
+                good = false
+        if good:
+            okc += 1
+    return okc
+
+fn main():
+    n := 4096
+    raw := gen(1234567, n)
+    dst := from_bytes$([u8])(raw)
+    idx := mk16([15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+    csum := 0
+    v := simd.zero16()
+    v32 := simd.zero32()
+    cA := simd.splat16(65)
+    cZ1 := simd.splat16(91)
+    c0 := simd.splat16(48)
+    c91 := simd.splat16(58)
+    t0 := clock()
+    c := 0
+    for r := 0; r < 2000; r += 1:
+        pat := simd.splat16(65 + (r & 7))
+        for pos := 0; pos + 16 <= n; pos += 16:
+            if simd.load16_into(raw, pos, &v):
+                c += simd.count16(simd.cmpeq16(v, pat))
+    t1 := clock()
+    csum += c
+    println("time cmpeq16_count " + str(t1 - t0) + " " + str(c))
+    t0 = clock()
+    c2 := 0
+    for r := 0; r < 2000; r += 1:
+        p32 := simd.splat32(65 + (r & 7))
+        for pos := 0; pos + 32 <= n; pos += 32:
+            if simd.load32_into(raw, pos, &v32):
+                c2 += simd.count32(simd.cmpeq32(v32, p32))
+    t1 = clock()
+    csum += c2
+    println("time cmpeq32_count " + str(t1 - t0) + " " + str(c2))
+    t0 = clock()
+    sacc := 0
+    for r := 0; r < 1500; r += 1:
+        pat := simd.splat16(65 + (r & 7))
+        other := simd.splat16(90 + (r & 3))
+        for pos := 0; pos + 16 <= n; pos += 16:
+            if simd.load16_into(raw, pos, &v):
+                m := simd.cmplt16(v, pat)
+                w := simd.select16(m, v, other)
+                if simd.store16(&dst, pos, w):
+                    sacc += simd.lane16(w, 0)
+                else:
+                    sacc += 0
+        sacc += to_int(dst[(r * 7) % n])
+    t1 = clock()
+    csum += sacc
+    println("time select_store16 " + str(t1 - t0) + " " + str(sacc))
+    t0 = clock()
+    bacc := 0
+    for r := 0; r < 1500; r += 1:
+        pat := simd.splat16(65 + (r & 7))
+        other := simd.splat16(90 + (r & 3))
+        for pos := 0; pos + 16 <= n; pos += 16:
+            if simd.load16_into(raw, pos, &v):
+                w := simd.bit_xor16(simd.bit_and16(v, pat), simd.bit_or16(simd.bit_not16(other), v))
+                if simd.store16(&dst, pos, w):
+                    bacc += to_int(simd.movemask16(w))
+                else:
+                    bacc += 0
+        bacc += to_int(dst[(r * 7) % n])
+    t1 = clock()
+    csum += bacc
+    println("time bitwise16 " + str(t1 - t0) + " " + str(bacc))
+    t0 = clock()
+    wacc := 0
+    for r := 0; r < 1500; r += 1:
+        idxr := simd.with_lane16(idx, 0, r & 15)
+        for pos := 0; pos + 16 <= n; pos += 16:
+            if simd.load16_into(raw, pos, &v):
+                w := simd.swizzle16(v, idxr)
+                if simd.store16(&dst, pos, w):
+                    wacc += simd.lane16(w, 0)
+                else:
+                    wacc += 0
+        wacc += to_int(dst[(r * 7) % n])
+    t1 = clock()
+    csum += wacc
+    println("time swizzle16 " + str(t1 - t0) + " " + str(wacc))
+    t0 = clock()
+    okc := 0
+    badc := 0
+    for r := 0; r < 1500; r += 1:
+        cu := simd.splat16(95 + (r & 3))
+        for pos := 0; pos + 16 <= n; pos += 16:
+            if simd.load16_into(raw, pos, &v):
+                upper := simd.mask_and16(simd.mask_not16(simd.cmplt16(v, cA)), simd.cmplt16(v, cZ1))
+                digit := simd.mask_and16(simd.mask_not16(simd.cmplt16(v, c0)), simd.cmplt16(v, c91))
+                ok := simd.mask_or16(simd.mask_or16(upper, digit), simd.cmpeq16(v, cu))
+                if simd.all16(ok):
+                    okc += 1
+                else:
+                    badc += 1
+    t1 = clock()
+    csum += okc + badc
+    println("time class_ok16 " + str(t1 - t0) + " " + str(okc) + " " + str(badc))
+    t0 = clock()
+    okc64 := 0
+    for r := 0; r < 1000; r += 1:
+        cu := simd.splat16(95 + (r & 3))
+        for pos := 0; pos + 64 <= n; pos += 64:
+            good := true
+            for k := 0; k < 4; k += 1:
+                if simd.load16_into(raw, pos, &v):
+                    upper := simd.mask_and16(simd.mask_not16(simd.cmplt16(v, cA)), simd.cmplt16(v, cZ1))
+                    digit := simd.mask_and16(simd.mask_not16(simd.cmplt16(v, c0)), simd.cmplt16(v, c91))
+                    ok := simd.mask_or16(simd.mask_or16(upper, digit), simd.cmpeq16(v, cu))
+                    if not simd.all16(ok):
+                        good = false
+            if good:
+                okc64 += 1
+    t1 = clock()
+    csum += okc64
+    println("time class_ok64 " + str(t1 - t0) + " " + str(okc64))
+    t0 = clock()
+    rf := 0
+    for r := 0; r < 2000; r += 1:
+        rf += ref_find_count(raw, n, 65 + (r & 7))
+    t1 = clock()
+    csum += rf
+    println("time ref_count " + str(t1 - t0) + " " + str(rf))
+    t0 = clock()
+    rk := 0
+    for r := 0; r < 1500; r += 1:
+        rk += ref_class_ok(raw, n, 95 + (r & 3))
+    t1 = clock()
+    csum += rk
+    println("time ref_class_ok16 " + str(t1 - t0) + " " + str(rk))
+    println("digest " + str(csum) + " " + str(len(dst)) + " " + str(to_int(dst[0])))

@@ -148,8 +148,11 @@ expression-bodied; pass a named function where you need a multi-line body.
   `find_seq_bytes`. `U8x16` and `U8x32` are packed 16/32-byte values (field `b: [16]u8`/`[32]u8`,
   `size_of$` exact, `to_bytes` little-endian); construct with `zero16`/`zero32` and
   `splat16`/`splat32`, load/store bounded byte buffers with `load16`/`load32` (returning
-  `Option`, `None` when `pos < 0` or `pos + N > len(data)`) and `store16`/`store32` (on `inout [u8]`,
-  returning false without writing when out of bounds), and read or replace a lane with
+  `Option`, `None` when `pos < 0` or `pos + N > len(data)`), the zero-allocation fast path
+  `load16_into(data, pos, dst)`/`load32_into(data, pos, dst)` (on `inout U8x16`/`inout U8x32`,
+  returning true after writing, or false without touching `dst` when out of bounds) and
+  `store16`/`store32` (on `inout [u8]`, returning false without writing when out of bounds),
+  and read or replace a lane with
   `lane16`/`lane32` and `with_lane16`/`with_lane32`. Unsigned lane comparisons
   `cmpeq16`/`cmpeq32`, `cmplt16`/`cmplt32` and `cmpgt16`/`cmpgt32` return a `u16`/`u32` lane-bit
   mask; mask predicates are `any16`/`any32`, `all16`/`all32`, `bitmask16`/`bitmask32` (zero-extended
@@ -158,9 +161,12 @@ expression-bodied; pass a named function where you need a multi-line body.
   (mask bit set picks `a`, clear picks `b`); lane permutation is `swizzle16`/`swizzle32` with
   indices masked by 15/31; vector bitwise ops are `bit_and16`/`bit_and32`, `bit_or16`/`bit_or32`,
   `bit_xor16`/`bit_xor32`, `bit_not16`/`bit_not32`, and `movemask16`/`movemask32` extracts the
-  high bit of each lane. The shim uses SSE2/AVX2/ARM NEON guarded paths where present, GCC/Clang
-  vector extensions for bytewise ops, and scalar fallbacks; the safe-load guard `if pos >= 0 and pos + N <= len(data)` (and the matching `for` guard) is
-  recognised by `--bounds-report` (see `docs/debugging.md`).
+  high bit of each lane. Value-level vector ops cross to the C shim through private POD
+  scalar-field bridge structs passed by value (`_P16`/`_P32`, the same 16/32 byte layout), so
+  each call is direct SIMD with no `bytes` packing, arena allocation or free; the shim uses
+  SSE2/AVX2/ARM NEON guarded paths where present, GCC/Clang vector extensions for bytewise ops,
+  and scalar fallbacks. The safe-load guard `if pos >= 0 and pos + N <= len(data)` (and the
+  matching `for` guard) is recognised by `--bounds-report` (see `docs/debugging.md`).
 - **`glob`** — shell-style wildcard matching. `matches(pattern, s)` treats `*`
   and `?` as matching any byte including `/`; `matches_path` stops them at `/`
   but lets `**` cross it. Both support `[abc]`, `[a-z]` and `[!…]`/`[^…]`

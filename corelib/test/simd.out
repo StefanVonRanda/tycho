@@ -30,4 +30,4 @@ ok builtin find long
 ok u8 vec layout
 ok u8 vec splat
 ok u8 vec mask edges
-prop checks=54509 mismatches=0
+prop checks=83759 mismatches=0
