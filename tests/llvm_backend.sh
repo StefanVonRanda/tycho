@@ -2190,6 +2190,225 @@ fn main():
         exit(3)
 TY
 
+mk map_composite_keys <<'TY'
+enum Col:
+    Red
+    Blue
+
+struct Pt:
+    x: int
+    y: int
+
+struct Named:
+    name: string
+    p: Pt
+
+fn main():
+    m := []Pt: int
+    m[Pt(1, 2)] = 10
+    m[Pt(1, 2)] += 5
+    m[Pt(3, 4)] = 20
+    println(str(len(m)) + " " + str(m.get(Pt(1, 2), -1)) + " " + str(Pt(3, 4) in m))
+    ks := keys(m)
+    println(str(ks[0]) + " " + str(ks[1]) + " " + str(m))
+    delete m[Pt(1, 2)]
+    println(str(len(m)) + " " + str(not (Pt(1, 2) in m)) + " " + str(m[Pt(3, 4)]))
+
+    em := []Col: string
+    em[Red] = "r"
+    em[Blue] = "b"
+    em[Red] = "r2"
+    println(str(len(em)) + " " + em.get(Blue, "?") + " " + str(keys(em)[0]) + " " + str(em))
+
+    tm := [](int, string): int
+    tm[(1, "a")] = 7
+    tm[(1, "b")] = 8
+    tm[(1, "a")] += 1
+    println(str(tm.get((1, "a"), 0)) + " " + str(tm.get((1, "b"), 0)) + " " + str((1, "b") in tm))
+
+    am := [][int]: int
+    am[[1, 2]] = 1
+    am[[2, 1]] = 2
+    am[[1, 2]] = am[[1, 2]] + 10
+    println(str(len(am)) + " " + str(am[[1, 2]]) + " " + str(am[[2, 1]]))
+
+    fm := [][2]int: string
+    k: [2]int = [3, 4]
+    fm[k] = "x"
+    println(str(len(fm)) + " " + str(fm[k]))
+
+    v1: vector[4]float = [1.0, 2.0, 3.0, 4.0]
+    v2: vector[4]float = [4.0, 3.0, 2.0, 1.0]
+    vm := []vector[4]float: int
+    vm[v1] = 1
+    vm[v2] = 2
+    println(str(len(vm)) + " " + str(vm[v1]) + " " + str(vm[v2]))
+
+    nm := []Named: int
+    n := Named("alice", Pt(1, 2))
+    nm[n] = 3
+    n.name = "bob"
+    n.p.x = 9
+    println(str(nm.get(Named("alice", Pt(1, 2)), -1)) + " " + str(keys(nm)[0].name))
+
+    a := []Pt: int
+    a[Pt(1, 2)] = 4
+    b := []Pt: int
+    b[Pt(1, 2)] = 4
+    print(str(a == b))
+    c := a
+    c[Pt(3, 4)] = 5
+    println(" " + str(len(a)) + " " + str(len(c)))
+
+    rm := []Pt: int
+    reserve(rm, 8)
+    rm[Pt(7, 8)] = 9
+    println(str(len(rm)) + " " + str(rm[Pt(7, 8)]))
+TY
+
+mk hash_builtin <<'TY'
+enum Col:
+    Red
+    Green
+
+struct Pt:
+    x: int
+    y: int
+
+struct Mix:
+    f: float
+    b: bool
+    s: string
+    a: [int]
+
+packed struct PK:
+    x: i32
+    y: f32
+
+fn main():
+    println(str(hash(0)) + " " + str(hash(1)) + " " + str(hash(-7)) + " " + str(hash(4000000000)))
+    println(str(hash("abc")) + " " + str(hash("")))
+    println(str(hash(Red)) + " " + str(hash(Green)))
+    println(str(hash(Pt(1, 2))) + " " + str(hash(Pt(1, 3))))
+    println(str(hash((1, "x"))) + " " + str(hash((2, 2))))
+    println(str(hash([1, 2, 3])) + " " + str(hash([3, 2, 1])))
+    println(str(hash(["a", "b"])) + " " + str(hash([1.5, 2.5])))
+    println(str(hash([Pt(1, 2), Pt(3, 4)])))
+    println(str(hash(Mix(0.0, true, "k", [1, 2]))) + " " + str(hash(Mix(-0.0, true, "k", [1, 2]))))
+    v: vector[4]float = [1.0, 2.0, 3.0, 4.0]
+    println(str(hash(v)))
+    k: [2]int = [7, 8]
+    println(str(hash(k)))
+    q := []int
+    println(str(hash(q)))
+TY
+
+mk packed_bytes <<'TY'
+packed struct Head:
+    tag: u8
+    n: u32
+    on: bool
+
+packed struct Rec:
+    id: u8
+    c: vector[4]f32
+    d: vector[2]float
+    xs: [3]i16
+
+packed struct Frame:
+    magic: u32
+    h: Head
+    r: Rec
+
+fn main():
+    h := Head(to_u8(200), to_u32(83886080), true)
+    b := to_bytes(h)
+    println(str(len(b)) + " " + str(size_of$(Head)) + " " + str(b[0]) + " " + str(b[1]) + " " + str(b[4]))
+    h2 := from_bytes$(Head)(b)
+    println(str(h2.tag) + " " + str(h2.n) + " " + str(h2.on) + " " + str(h == h2))
+
+    xs := []Head
+    push(xs, h)
+    push(xs, Head(to_u8(1), to_u32(0), false))
+    ab := to_bytes(xs)
+    ys := from_bytes$([Head])(ab)
+    println(str(len(ys)) + " " + str(ys == xs) + " " + str(ys[1].tag))
+    e := to_bytes([]Head)
+    zs := from_bytes$([Head])(to_bytes(""))
+    println(str(len(e)) + " " + str(len(zs)))
+
+    ids: [u32] = [to_u32(16909060), to_u32(4294967295)]
+    ib := to_bytes(ids)
+    println(str(len(ib)) + " " + str(ib[0]) + " " + str(ib[3]) + " " + str(from_bytes$([u32])(ib)))
+    bits: [f32] = [to_f32(1.5), to_f32(-2.25)]
+    bb := to_bytes(bits)
+    println(str(len(bb)) + " " + str(from_bytes$([f32])(bb)))
+    fs: [float] = [0.5, -0.25]
+    fb := to_bytes(fs)
+    println(str(len(fb)) + " " + str(from_bytes$([float])(fb)))
+
+    r := Rec(to_u8(7), [1.0, 2.0, 3.0, 4.0], [5.0, 6.0], [to_i16(-1), to_i16(2), to_i16(-3)])
+    rb := to_bytes(r)
+    r2 := from_bytes$(Rec)(rb)
+    println(str(size_of$(Rec)) + " " + str(len(rb)) + " " + str(r == r2))
+    f := Frame(to_u32(1234), h, r)
+    f2 := from_bytes$(Frame)(to_bytes(f))
+    println(str(size_of$(Frame)) + " " + str(f == f2) + " " + str(f2.r.xs[0]) + " " + str(f2.r.c))
+
+    a := [7]
+    push(a, to_bytes([65, 255]))
+    println(str(a))
+    pi := []int
+    for i := 0; i < 20; i += 1:
+        push(pi, to_bytes("xyz"))
+    println(str(len(pi)) + " " + str(pi[59]))
+    u := []u8
+    push(u, to_bytes("AB"))
+    push(u, to_u8(0))
+    push(u, to_bytes("CD"))
+    println(str(len(u)) + " " + str(u[0]) + " " + str(u[4]) + " " + str(len(to_bytes(u))))
+    push(u, to_bytes([]u8))
+    println(str(len(u)))
+TY
+
+mk traps_from_bytes_len <<'TY'
+packed struct P:
+    a: i32
+    b: i32
+fn main():
+    b := to_bytes("abc")
+    p := from_bytes$(P)(b)
+    println(str(p.a))
+TY
+
+mk traps_from_bytes_arr_len <<'TY'
+packed struct P:
+    a: i32
+    b: i32
+fn main():
+    b := to_bytes("abcdefg")
+    xs := from_bytes$([P])(b)
+    println(str(len(xs)))
+TY
+
+mk float_hooks <<'TY'
+extern fn tycho_test_make_locale_hostile() -> int
+extern fn tycho_test_float_roundtrip(x: float) -> int
+extern fn tycho_test_float_roundtrip_prec(x: float, prec: int) -> int
+
+fn show(x: float):
+    println(str(x) + " " + str(tycho_test_float_roundtrip(x)) + " " +
+        str(tycho_test_float_roundtrip_prec(x, 15)))
+
+fn main():
+    xs := [0.1, 1.5, 0.0, -0.0, 1e300, 1e-300, 9007199254740992.0, 5e-324]
+    for x in xs:
+        show(x)
+    println(str(tycho_test_make_locale_hostile()))
+    for x in xs:
+        show(x)
+TY
+
 # Concurrency cases complete quickly and deterministically; bound each run
 # with a wall-clock timeout where the host has one so a scheduler bug cannot
 # hang the suite (conc_stream's cap-1 channel and select retry would block).
@@ -2200,7 +2419,7 @@ elif command -v gtimeout >/dev/null 2>&1; then
     RUN="gtimeout 30"
 fi
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext; do
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -2891,28 +3110,24 @@ fi
 
 # Unsupported constructs must fail closed with a diagnostic naming the subset,
 # and the default C backend must still build and run the same program.
-mk unsupported_map_key <<'TY'
-struct K:
-    a: int
-
+mk unsupported_map_ptr_str <<'TY'
 fn main():
-    m := [K(1): "x", K(2): "y"]
-    println(m.get(K(1), "?"))
+    println(str(["k": to_ptr(0)]))
 TY
-if "$TY" --emit-llvm "$T/unsupported_map_key.ty" >"$T/u.out" 2>"$T/u.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a composite-key map" >&2
+if "$TY" --emit-llvm "$T/unsupported_map_ptr_str.ty" >"$T/u.out" 2>"$T/u.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted str() of a ptr-valued map" >&2
     bad=1
-elif ! grep -q "map key type" "$T/u.err" ||
+elif ! grep -q "str() of type" "$T/u.err" ||
         ! grep -q "not in the LLVM backend subset" "$T/u.err"; then
-    echo "FAIL llvm-backend: unsupported map-key diagnostic did not name the subset" >&2
+    echo "FAIL llvm-backend: unsupported map-value str diagnostic did not name the subset" >&2
     cat "$T/u.err" >&2
     bad=1
 else
     pass=$((pass + 1))
 fi
-if ! "$TY" "$T/unsupported_map_key.ty" -o "$T/um_c" >"$T/um_c.build" 2>&1 ||
-        [ "$("$T/um_c")" != "x" ]; then
-    echo "FAIL llvm-backend: C fallback for an unsupported map key did not run" >&2
+if ! "$TY" "$T/unsupported_map_ptr_str.ty" -o "$T/um_c" >"$T/um_c.build" 2>&1 ||
+        [ "$("$T/um_c")" != "[k: <ptr>]" ]; then
+    echo "FAIL llvm-backend: C fallback for an unsupported map-value str did not run" >&2
     bad=1
 else
     pass=$((pass + 1))
@@ -2971,19 +3186,16 @@ fi
 # An enum whose payload str() is outside the subset still fails closed, and
 # C still builds and prints the same program.
 mk unsupported_enum_str <<'TY'
-struct K:
-    a: int
-
 enum Box:
     Empty
-    Has([K: int])
+    Has(ptr)
 
 fn main():
-    b: Box = Has([])
+    b: Box = Has(to_ptr(0))
     println(str(b))
 TY
 if "$TY" --emit-llvm "$T/unsupported_enum_str.ty" >"$T/ue.out" 2>"$T/ue.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted enum str() over an unsupported map payload" >&2
+    echo "FAIL llvm-backend: --emit-llvm accepted enum str() over an unsupported ptr payload" >&2
     bad=1
 elif ! grep -q "not in the LLVM backend subset" "$T/ue.err"; then
     echo "FAIL llvm-backend: enum refusal diagnostic did not name the subset" >&2
@@ -2993,41 +3205,8 @@ else
     pass=$((pass + 1))
 fi
 if ! "$TY" "$T/unsupported_enum_str.ty" -o "$T/ue_c" >"$T/ue_c.build" 2>&1 ||
-        [ "$("$T/ue_c")" != "Has([])" ]; then
+        [ "$("$T/ue_c")" != "Has(<ptr>)" ]; then
     echo "FAIL llvm-backend: C fallback for enum str() did not run" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
-
-# A SoA over a struct whose field type stays outside the LLVM subset still fails
-# closed, and the C fallback runs.
-mk unsupported_soa_map <<'TY'
-struct K:
-    a: int
-
-struct M:
-    m: [K: string]
-
-fn probe(ps: soa [M]) -> int:
-    return len(ps[0].m)
-
-fn main():
-    println(str(1))
-TY
-if "$TY" --emit-llvm "$T/unsupported_soa_map.ty" >"$T/us.out" 2>"$T/us.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a soa with an unsupported map field" >&2
-    bad=1
-elif ! grep -q "not in the LLVM backend subset" "$T/us.err"; then
-    echo "FAIL llvm-backend: soa unsupported-map-field refusal diagnostic did not name the subset" >&2
-    cat "$T/us.err" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
-if ! "$TY" "$T/unsupported_soa_map.ty" -o "$T/us_c" >"$T/us_c.build" 2>&1 ||
-        [ "$("$T/us_c")" != "1" ]; then
-    echo "FAIL llvm-backend: C fallback for soa map field did not run" >&2
     bad=1
 else
     pass=$((pass + 1))
@@ -3058,35 +3237,6 @@ fi
 if ! "$TY" "$T/unsupported_closure_cap.ty" -o "$T/uc_c" >"$T/uc_c.build" 2>&1 ||
         [ "$("$T/uc_c")" != "2" ]; then
     echo "FAIL llvm-backend: C fallback for closure capture did not run" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
-
-mk unsupported_chan_elem <<'TY'
-struct K:
-    a: int
-
-fn main():
-    ch := channel([K: string], 1)
-    send(ch, [K(1): "x"])
-    match recv(ch):
-        Some(m): println(m.get(K(1), "?"))
-        None: println("none")
-TY
-if "$TY" --emit-llvm "$T/unsupported_chan_elem.ty" >"$T/uch.out" 2>"$T/uch.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a channel with an unsupported element type" >&2
-    bad=1
-elif ! grep -q "not in the LLVM backend subset" "$T/uch.err"; then
-    echo "FAIL llvm-backend: channel element refusal diagnostic missing" >&2
-    cat "$T/uch.err" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
-if ! "$TY" "$T/unsupported_chan_elem.ty" -o "$T/uch_c" >"$T/uch_c.build" 2>&1 ||
-        [ "$("$T/uch_c")" != "x" ]; then
-    echo "FAIL llvm-backend: C fallback for channel of composite-key map did not run" >&2
     bad=1
 else
     pass=$((pass + 1))
@@ -3426,12 +3576,5 @@ elif ! grep -q "cannot be combined" "$T/ee.err"; then
 else
     pass=$((pass + 1))
 fi
-if "$TY" --emit-llvm "$T/unsupported_map_key.ty" -o "$T/um" >"$T/um.out" 2>&1; then
-    echo "FAIL llvm-backend: unsupported map program produced IR" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
-
 [ "$bad" -eq 0 ] || exit 1
 echo "llvm-backend: $diff_pass differential cases + CLI/metadata checks pass (C vs LLVM IR byte-identical)"

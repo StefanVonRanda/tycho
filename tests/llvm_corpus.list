@@ -14,8 +14,9 @@
 # file/list_dir programs, locale/float-roundtrip fixtures that need the C
 # runtime's test hooks, *_scale/large-loop performance fixtures, and the rest
 # of the 355-file flat corpus (a bounded curated slice, not the whole corpus).
-# `skipped` lines name the category per unselected file. Known out-of-subset
-# programs at the end exercise the FALLBACK path (C remains the reference).
+# `skipped` lines name the category per unselected file. The full flat
+# `tests/*.ty` sweep (with refusals/hooks/special inputs classified) is
+# `tests/llvm_corpus.sh --all`.
 
 # --- LLVM-backend fixes covered by this corpus slice
 array_arith
@@ -122,9 +123,18 @@ variadic
 trie
 while_loop
 
-# --- known out-of-subset fixtures: must report FALLBACK, never fail
+# --- composite/enum/vector map keys, packed bytes bridge, push(bytes), hash
 enum_key
+generic_hashable
+generic_map_key
+map_float_zero_key
+map_literal_composite_key
+maparraykey
 mapstructkey
+maptuplekey
+vector_map_key
+packed_array_bytes
+packed_fixed_array
 packed_struct
 push_bytes
 shadow_builtin_selection
