@@ -1,4 +1,5 @@
 package emit
+const NEEDS = "fs os"
 
 import "../ast"
 import "../types"

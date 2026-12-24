@@ -2538,7 +2538,7 @@ fn _lw_fv(lw: Lw, e: ast.Expr, bs: [string], out: inout [string]):
 
 # A lambda: a Func of this module (its captures are its leading locals) plus the
 # CLOSURE that builds one from the enclosing frame's values. The body is ONE
-# expression (compiler/parse/parse.ty:515), so its frame has no statements.
+# expression (compiler/parse/parse.ty:516), so its frame has no statements.
 fn _lw_lambda(cs: inout C, lw: inout Lw, l: int, ps: [ast.Param], rtys: [ast.Ty], body: [ast.Expr], want: string) -> tir.Node:
     cs.line = l
     ft := _ex2(&cs, ast.Lambda(l, ps, rtys, body), want)

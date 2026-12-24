@@ -1,4 +1,5 @@
 package driver
+const NEEDS = "fs os"
 
 import "core:io"
 import "core:os"

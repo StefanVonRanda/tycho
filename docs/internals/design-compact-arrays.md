@@ -462,7 +462,7 @@ gate.
 
 The regeneration sequence. The checked-in bootstrap carries its own old-ABI
 array body, and it copies `runtime/tycho_rt.c` from disk into what it emits
-(`compiler/driver/driver.ty:26-31`, generated at
+(`compiler/driver/driver.ty:27-32`, generated at
 `bootstrap/tycho_compiler.c:90959`). It therefore cannot emit a stage 1
 against the new runtime: the stage-1 compiler body would use the old field
 accesses and the new header type at once. The working sequence is:

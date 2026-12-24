@@ -4062,7 +4062,7 @@ fn _root_ident(e: ast.Expr) -> string:
     return ""
 
 # src/tychoc.c:9847 tests `s->expr->lhs == s->target` by POINTER, which the
-# desugar at compiler/parse/parse.ty:1448 guarantees for `place op= v`. There is
+# desugar at compiler/parse/parse.ty:1449 guarantees for `place op= v`. There is
 # no pointer identity here, so the two places are compared structurally instead
 # -- a literal or a name key, which is every key the desugar can reproduce.
 fn _same_place(a: ast.Expr, b: ast.Expr) -> bool:

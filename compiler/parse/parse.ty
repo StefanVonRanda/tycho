@@ -1,4 +1,5 @@
 package parse
+const NEEDS = "fs"
 
 import "../ast"
 import "core:io"

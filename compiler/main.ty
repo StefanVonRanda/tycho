@@ -1,4 +1,5 @@
 package main
+const NEEDS = "os"
 
 import "core:strings"
 import "core:os"
