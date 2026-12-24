@@ -373,8 +373,9 @@ are in the subset pass through because the checker monomorphises them.
   pair until the first task spawn sets a release flag, then every thread uses
   its own `__thread` pair, so spawned tasks allocate safely in parallel
   without locking while single-threaded programs avoid the Darwin
-  `tlv_get_addr` call on every allocation. All such memory is still never
-  freed, matching the prototype's no-free policy.
+  `tlv_get_addr` call on every allocation. Loop scratch regions (below) are
+  per-thread too and stay inside a thread; everything outside an eligible
+  loop remains never-freed bump or malloc storage.
 - `inout` parameters cross as `ptr`. Trapping helpers take the source file and
   line so array/string bounds, bounded `push` capacity, division/modulo by zero,
   empty `pop`, negative shifts, `chr` range and float-to-int range diagnostics
@@ -514,29 +515,85 @@ the C backend's evaluation order. Emitted user functions get `internal`
 linkage and `inlinehint` (matching the C emitter's `static inline`) so small
 helpers like `apply` inline into hot loop bodies as they do on the C side.
 
-Ownership is the prototype's bump-allocated, never-freed model: all allocations
-(strings, arrays, SoA buffers, map storage, closure environments, `ty_ll_alloc`)
-bump through 8 MiB zero-page blocks (mmap + `MADV_HUGEPAGE` on Linux, malloc
-fallback elsewhere); clone helpers allocate fresh storage and prototype storage
-is never arena-reset, recycled or freed, so memory use stays higher than the C
-emitter's arena-scoped output and long-running loops leak copies. Bump
-allocation removes per-value malloc overhead and page-fault churn (the
-no-free policy is unchanged: memory still grows). The bump pair is a single
-process-global pointer before the first task spawn and switches every thread
-to `__thread` storage on spawn, so the single-threaded common case has no TLS
-lookup on Darwin while concurrent programs keep independent lock-free
-allocators. Map backing arrays and map value tables use the same policy (no C
-CoW sharing or arena recycle); map copies allocate fresh entry arrays and
-deep-clone owning values, so observable semantics match the C backend.
-Move-on-last-use and arena recycling are not implemented; copying every value
-is observably identical to C's sound elisions, just larger. Peak RSS reflects
-that: `strings` holds its accumulated ~224 MiB of temporary strings (Linux
-`/usr/bin/time -v`: C 1.9 MiB vs LLVM 302 MiB; macOS `time -l`: C 1.9 MiB vs
-LLVM 316 MiB), while `arrays_vectors` (9.9 vs 12.3 MiB Linux, 10.0 vs 9.8 MiB
-macOS) and `map_string` (1.9 vs 3.8 MiB Linux, 2.0 vs 1.8 MiB macOS) stay much
-closer because the index arrays reuse the bump blocks. This slice does not
-redesign ownership; the C arena/scratch reset path remains the memory model
-to port.
+## Ownership and memory
+
+Value semantics and copy rules are the C emitter's deep value model (above):
+every owning copy clones recursively, strings/bytes and closure environments
+are immutable/shared after construction, and `inout`/place writes address the
+original storage. Region reclamation is layered under that model and never
+changes observable behavior.
+
+The allocator keeps the single-thread fast path: all storage bumps through
+zero-page blocks (`mmap` + `MADV_HUGEPAGE` on Linux, `malloc` elsewhere) with
+a 32-byte header; blocks are recycled through a per-thread pool. Before the
+first task spawn the allocator state and pool are plain globals, so the common
+one-thread path has no TLS lookup; the first spawn flips a release flag and
+every thread (including the spawner) uses its own `__thread` state and pool
+thereafter, preserving lock-free concurrent allocation. Thread pools retain at
+most the blocks they have used for the process lifetime.
+
+### Loop scratch regions
+
+`compiler/llvm/llvm.ty` runs a conservative TIR escape check on each `tir.LOOP`
+(`_loop_safe_node`, `_loop_alloc_node`, `_loop_scratch`). An eligible loop
+emits `@ty_ll_reg_push` before the loop, `@ty_ll_reg_reset` at the top of every
+body iteration, and `@ty_ll_reg_pop` on the normal exit and on `break`. The
+runtime records the marked block and bump offset at push, restores them on
+reset, and returns every block allocated since the push to the thread pool;
+repeated iterations of the same loop reuse that pool instead of growing RSS.
+`continue` branches through the post block back to the condition and the next
+body reset; `break` emits its pop before its exit branch. `return`, calls and
+the other effects listed below are rejected, so no return path can bypass an
+active region.
+
+A loop is eligible only when its condition, body and post satisfy all of:
+
+- no `CALL`, `EXTERN`, `CALLVAL`, `SPAWN`, `PARFOR`, `SELECT`, `RETURN` or
+  `ADDR` node, and no channel/task builtins (`channel`, `send`, `recv`,
+  `try_recv`, `close`, `wait`); this keeps callee/FFI/channel/task effects and
+  inout aliasing out of the reset scope;
+- every `SET`, `MAPDEL`, `push`, `pop` and `reserve` whose place is rooted in a
+  local declared outside the loop targets a local whose type carries no heap
+  storage (scalars, vectors, scalar-only inline aggregates/structs/tuples). A
+  write through a heap-bearing outer variable, field, element, map slot, slice
+  or container disables the reset for that loop, so a loop value can never be
+  stored into an outer place, container, map, SoA, struct field, closure
+  capture or channel;
+- the loop may actually allocate (string concatenation/slice, array/map/SoA
+  construction, heap enum/Option/Result cells, closure environments, heap
+  clones); scalar-only hot loops pay no reset call at all.
+
+Nested loops are analyzed independently; outer-loop local slots are included
+in the collected declaration set, and an inner loop that writes a heap-bearing
+outer loop-local variable fails the inner check, so the value is not freed by
+the inner reset and the outer region owns it until the outer iteration ends.
+Loops failing any rule fall back to the original never-freed bump path, which
+is always safe. A reset region only frees allocations made inside its loop;
+the runtime's region stack is per-thread and ignores stale regions if a spawn
+changes allocation mode inside one (leaking that loop at worst, never freeing
+a live value).
+
+### What still uses durable never-freed storage
+
+Allocations outside eligible loops remain on the never-freed bump path:
+function-scope temporaries; values in loops that fail the escape gate
+(escaping pushes/slices/maps/fields/closures, returns, calls/externs,
+channels/tasks, spawn/parallel); arrays, SoA buffers and maps grown in place
+(their old buffers are not recycled or CoW-shared yet); map side-index arrays
+are `malloc`/`calloc` per map and freed only with the process; closure
+environments and all strings allocated outside a reset loop; worker task
+threads keep their final blocks in TLS until process exit because returned
+values may point into them. Move-on-last-use / sink moves, buffer recycling on
+container growth (`arena_recycle` parity) and per-arena CoW remain open;
+copying every value is observably identical to C's sound elisions.
+
+Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
+`strings` 1.99 MiB (C) vs 4.13 MiB (LLVM), down from 308.9 MiB before the
+loop region (previously ~302 MiB in the table below); `arrays_vectors`
+9.62 vs 12.32 MiB; `map_string` 1.91 vs 3.82 MiB; the other workloads sit at
+~1.9 MiB C vs ~3.8-4.1 MiB LLVM (the 8 MiB mmap block floor). `tests/llvm_own.sh`
+and `tests/llvm_mem.sh` lock the differential behavior and the bounded-RSS
+result (limit C + 64 MiB; the old path leaked ~300 MiB).
 
 ## Tests
 
@@ -632,6 +689,17 @@ declarations, the FFI ABI declarations and bytes/array runtime calls,
 `%tycho_map` layout and map runtime/helper calls). It skips loudly if `clang`
 is absent.
 
+`tests/llvm_own.sh` (`make llvm-own`, wired into `make test`) is the focused
+ownership/region differential lane: 14 fixtures covering non-escaping loop
+string/slice/container temporaries with break/continue, escaping outer
+string/array pushes, slice/array escapes, outer map/struct/closure assignment,
+returns from loops, nested loops (both reset and outer-local escape), spawn
+loops, escaping return containers and the large temp loop, plus two IR
+contracts (eligible loop emits `@ty_ll_reg_push/reset/pop`; an escaping push
+loop emits none). `tests/llvm_mem.sh` (`make llvm-mem`) runs the large temp
+loop under `/usr/bin/time -v` on Linux or `time -l` on macOS, requires output
+parity and fails if LLVM peak RSS exceeds C's by more than 64 MiB.
+
 ## Corpus differential lane
 
 `tests/llvm_corpus.sh` (also `make llvm-corpus`, standalone, ~93 s on the
@@ -701,8 +769,8 @@ the C path: `-O3 -fwrapv -ffp-contract=off -flto` (LTO probed with
 
 The comparison is of the whole backend pipelines, not isolated codegen: the C
 backend emits C and uses the arena/CoW runtime, while the prototype LLVM
-backend emits IR directly and links the malloc-without-free runtime
-(`runtime/tycho_llvm_rt.c`).
+backend emits IR directly and links the loop-region bump runtime
+(`runtime/tycho_llvm_rt.c`; see Ownership and memory).
 
 Measured 2026-12-24 on Linux x86_64, clang 23.1.6 (x86_64-redhat-linux-gnu).
 The table is `LLVM_PERF_REPS=12 taskset -c 20 sh tests/llvm_perf.sh` (12 ABBA
@@ -714,15 +782,15 @@ a row showing a median above 1.0x there is host noise, not LLVM loss.
 
 | workload | C median | LLVM median | LLVM/C | delta | C min | LLVM min |
 |---|---:|---:|---:|---:|---:|---:|
-| arith | 59.60 ms | 59.69 ms | 1.00x | +0.1% | 59.34 | 59.52 |
-| recursion | 66.64 ms | 66.63 ms | 1.00x | -0.0% | 66.14 | 66.22 |
-| arrays_vectors | 71.81 ms | 70.01 ms | 0.97x | -2.5% | 71.39 | 69.54 |
-| enums_match | 47.90 ms | 44.02 ms | 0.92x | -8.1% | 47.26 | 43.11 |
-| map_int | 54.04 ms | 43.65 ms | 0.81x | -19.2% | 53.29 | 43.26 |
-| map_string | 114.95 ms | 56.89 ms | 0.49x | -50.5% | 111.04 | 56.34 |
-| closures | 56.08 ms | 51.38 ms | 0.92x | -8.4% | 55.89 | 51.11 |
-| soa | 52.13 ms | 52.11 ms | 1.00x | -0.0% | 51.99 | 51.97 |
-| strings | 48.91 ms | 49.10 ms | 1.00x | +0.4% | 48.45 | 48.76 |
+| arith | 59.48 ms | 59.52 ms | 1.00x | +0.1% | 59.03 | 59.02 |
+| recursion | 66.04 ms | 66.72 ms | 1.01x | +1.0% | 65.63 | 65.69 |
+| arrays_vectors | 71.23 ms | 69.28 ms | 0.97x | -2.7% | 70.61 | 68.96 |
+| enums_match | 47.60 ms | 45.31 ms | 0.95x | -4.8% | 47.22 | 44.84 |
+| map_int | 52.74 ms | 43.83 ms | 0.83x | -16.9% | 52.20 | 42.92 |
+| map_string | 113.78 ms | 55.78 ms | 0.49x | -51.0% | 111.23 | 55.48 |
+| closures | 55.57 ms | 51.03 ms | 0.92x | -8.2% | 55.46 | 50.72 |
+| soa | 52.00 ms | 52.01 ms | 1.00x | +0.0% | 51.92 | 51.91 |
+| strings | 48.06 ms | 42.52 ms | 0.88x | -11.5% | 47.98 | 42.45 |
 
 Measured 2026-12-24 on macOS arm64, Apple clang 21.0.0
 (arm64-apple-darwin27.2.0, M4 Pro), `LLVM_PERF_REPS=12 sh tests/llvm_perf.sh`
@@ -792,13 +860,12 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
 recursive entry alignment, target attribute probing). All 87 differential
-cases stay byte-identical on Linux and macOS. Memory ownership was not
-redesigned in this slice: the bump allocator still never frees, so peak RSS
-stays higher on allocation-heavy rows (see the Ownership section above;
-`strings` grows to ~300-316 MiB while C's scratch arena reuses ~2 MiB, while
-`arrays_vectors`, `map_string`, `map_int` and `enums_match` are within a few
-MiB). Peak RSS was measured with `/usr/bin/time -v` on Linux and `time -l` on
-macOS and the never-freed model is unchanged.
+cases stay byte-identical on Linux and macOS. The loop-region slice (see
+Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
+308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
+12.32 MiB), `map_string` (1.91 vs 3.82 MiB) and the other rows stay within a
+few MiB of C; `tests/llvm_own.sh` and `tests/llvm_mem.sh` lock the parity and
+bounded-RSS contract.
 
 ## Remaining Phase 3 work
 
@@ -818,10 +885,13 @@ can therefore round differently than C's multi-chunk schedule), the channel-form
 plain expression before the sequential drain loop), and finer select
 fairness/blocking (the C retry ladder is mirrored).
 Also open: Urani differential runs (the macOS arm64 run now passes the 87
-differential cases and curated corpus), arena/ownership parity
-(move-on-last-use, recycling and string/env ownership rather than the bump,
-never-freed allocator), source loop attributes (`unroll(N)`/`unroll(never)` are
-not carried by TIR), aggregate `str()` of types outside the subset (for
+differential cases and curated corpus), the rest of arena/ownership parity
+(loop scratch reset exists for provably non-escaping loops; still open are
+function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
+on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
+owning parent arena instead of never-freed bump, per-task thread arena
+teardown, and freeing closure environments outside reset loops), source loop
+attributes (`unroll(N)`/`unroll(never)` are not carried by TIR), aggregate `str()` of types outside the subset (for
 example a `ptr` enum payload or ptr-valued map fails closed), exact vector
 integer-division trap line parity noted above, debug scopes/lines for
 synthesised helpers and `dbg.value` lifecycle/parameter lines, per-function
