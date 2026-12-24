@@ -1,12 +1,13 @@
 #!/bin/sh
 # Build the corelib fast-path fixture against a baseline git revision and the
 # current tree, verify parity, then report median per-kernel times.
-# Usage: sh bench/corelib_fast/run.sh [baseline-rev]   (default: HEAD~1)
+# Usage: sh bench/corelib_fast/run.sh [baseline-rev] [bench-source]   (default: HEAD~1, bench/corelib_fast/main.ty)
 set -eu
 cd "$(dirname "$0")/../.." || exit 2
 TYCHOC="${TYCHOC:-./tychoc1}"
 [ -x "$TYCHOC" ] || { echo "no $TYCHOC -- run 'make' first" >&2; exit 2; }
 BASE_REF="${1:-HEAD~1}"
+SRC="${2:-bench/corelib_fast/main.ty}"
 REPS="${REPS:-5}"
 
 T="$(mktemp -d)"
@@ -17,12 +18,12 @@ git archive "$BASE_REF" corelib | tar -x -C "$T/base" || {
     echo "corelib_fast: cannot archive corelib from $BASE_REF" >&2; exit 2;
 }
 
-if ! TYCHO_CORELIB="$T/base/corelib" "$TYCHOC" bench/corelib_fast/main.ty -o "$T/before" >"$T/before.build" 2>&1; then
+if ! TYCHO_CORELIB="$T/base/corelib" "$TYCHOC" "$SRC" -o "$T/before" >"$T/before.build" 2>&1; then
     echo "corelib_fast: baseline build failed" >&2
     cat "$T/before.build" >&2
     exit 2
 fi
-if ! TYCHO_CORELIB="$PWD/corelib" "$TYCHOC" bench/corelib_fast/main.ty -o "$T/after" >"$T/after.build" 2>&1; then
+if ! TYCHO_CORELIB="$PWD/corelib" "$TYCHOC" "$SRC" -o "$T/after" >"$T/after.build" 2>&1; then
     echo "corelib_fast: current build failed" >&2
     cat "$T/after.build" >&2
     exit 2

@@ -1,0 +1,196 @@
+package main
+import "core:csv"
+import "core:json"
+import "core:scanner"
+import "core:hash"
+
+fn gen_csv_doc(rows: int) -> string:
+    doc := ""
+    for r := 0; r < rows; r += 1:
+        if r > 0:
+            doc = doc + "\n"
+        doc = doc + str(r) + ","
+        doc = doc + "\"row " + str(r) + ", \"\"q\"\" tail\","
+        p := r % 26
+        s := ""
+        for j := 0; j < 300; j += 1:
+            s = s + chr(97 + ((j * 7 + p) % 26))
+        doc = doc + s + ","
+        q := ""
+        for j := 0; j < 260; j += 1:
+            q = q + chr(65 + ((j * 11 + r) % 26))
+        doc = doc + "\"" + q + ", mid \"\"x\"\"\nsecond " + str(r) + "\","
+        doc = doc + "\"a\"\"b\"\"c\","
+        doc = doc + str(r * 1000003)
+        doc = doc + ",\"\""
+    return doc
+
+fn csv_sum(doc: string) -> int:
+    rows := csv.parse(doc)
+    u := len(rows)
+    for r := 0; r < len(rows); r += 1:
+        row := rows[r]
+        u += len(row)
+        for c := 0; c < len(row); c += 1:
+            f := row[c]
+            u += len(f)
+            if len(f) > 0:
+                u += f[0]
+    return u
+
+fn gen_json_flat_doc(rows: int) -> string:
+    doc := "[\n"
+    for r := 0; r < rows; r += 1:
+        if r > 0:
+            doc = doc + ",\n"
+        doc = doc + "  {\"id\": " + str(r) + ", \"cat\": " + str(r % 32) + ", \"amt\": " + str((r * 1009) % 1000)
+        doc = doc + ", \"name\": \"user_" + str(r % 1000) + "\""
+        s := ""
+        for j := 0; j < 280; j += 1:
+            s = s + chr(97 + ((j * 13 + r) % 26))
+        doc = doc + ", \"bio\": \"" + s + "\""
+        doc = doc + ", \"tag\": \"g" + str(r % 17) + "\"}"
+    doc = doc + "\n]"
+    return doc
+
+fn gen_json_general_doc(rows: int) -> string:
+    doc := "{\"meta\":{\"version\":1,\"ok\":true},\n \"items\":["
+    for r := 0; r < rows; r += 1:
+        if r > 0:
+            doc = doc + ","
+        doc = doc + "\n  {\n    \"id\": " + str(r * 7 + 3)
+        doc = doc + ",\n    \"name\": \"item \\\"" + str(r) + "\\\"\""
+        doc = doc + ",\n    \"note\": \"line1\\nline2\\t\\u00e9\\\\end\""
+        long := ""
+        for j := 0; j < 220; j += 1:
+            long = long + chr(97 + ((j * 5 + r) % 26))
+        doc = doc + ",\n    \"desc\": \"" + long + "\""
+        doc = doc + ",\n    \"ratio\": 0.5"
+        doc = doc + "\n  }"
+    doc = doc + "\n ]\n}"
+    return doc
+
+fn gen_scan_doc(lines: int) -> string:
+    doc := ""
+    for i := 0; i < lines; i += 1:
+        if i > 0:
+            doc = doc + "\n"
+        doc = doc + "    token_" + str(i * 131 + 7)
+        doc = doc + "   -" + str(i * 100003 + 9)
+        doc = doc + " \tident_" + str(i % 97) + "_x"
+        doc = doc + "    " + str(i * 7 % 10000) + "   "
+        w := ""
+        for j := 0; j < 110; j += 1:
+            w = w + chr(97 + ((j + i) % 26))
+        doc = doc + w
+    return doc
+
+fn scan_sum(doc: string) -> int:
+    s := scanner.new(doc)
+    u := 0
+    for not scanner.eof(s):
+        match scanner.read_line(&s):
+            Some(line):
+                u += len(line)
+                t := scanner.new(line)
+                for not scanner.eof(t):
+                    scanner.skip_ws(&t)
+                    if scanner.eof(t):
+                        break
+                    id := scanner.read_ident(&t)
+                    if len(id) > 0:
+                        u += len(id) + id[0]
+                    else:
+                        match scanner.read_int(&t):
+                            Some(v):
+                                u += v & 4095
+                            None:
+                                match scanner.next(&t):
+                                    Some(c): u += c
+                                    None: pass
+            None:
+                break
+    return u
+
+fn jval(r: Result(json.Json, json.JsonErr)) -> json.Json:
+    match r:
+        Ok(v): return v
+        Err(_): return json.JNull
+
+fn json_fold(j: json.Json) -> int:
+    u := json.len_of(j)
+    if u > 0:
+        u += json.as_num(json.get(json.at(j, 0), "id"))
+    return u
+
+fn main():
+    csvdoc := gen_csv_doc(200)
+    csvrows := csv.parse(csvdoc)
+    flatdoc := gen_json_flat_doc(240)
+    gendoc := gen_json_general_doc(160)
+    scandoc := gen_scan_doc(360)
+    flat_tree := json.parse_checked(flatdoc)
+    gen_tree := json.parse_checked(gendoc)
+    t0 := clock()
+    t1 := clock()
+    u := 0
+
+    println("digest csv=" + str(len(csvrows)) + "," + str(hash.adler32(csv.stringify(csvrows))) + "," + str(len(csvdoc)))
+    println("digest json=" + str(hash.adler32(flatdoc)) + "," + str(len(json.stringify(jval(flat_tree)))) + "," + str(len(json.stringify(jval(gen_tree)))))
+
+    t0 = clock()
+    u = 0
+    for r := 0; r < 900; r += 1:
+        u += csv_sum(csvdoc)
+    t1 = clock()
+    println("time csv_parse " + str(t1 - t0) + " " + str(u))
+
+    t0 = clock()
+    u = 0
+    for r := 0; r < 480; r += 1:
+        out := csv.stringify(csvrows)
+        u += len(out) + out[0] + out[len(out) - 1]
+    t1 = clock()
+    println("time csv_stringify " + str(t1 - t0) + " " + str(u))
+
+    t0 = clock()
+    u = 0
+    for r := 0; r < 640; r += 1:
+        match json.parse_checked(flatdoc):
+            Ok(v): u += json_fold(v)
+            Err(_): u += 1
+    t1 = clock()
+    println("time json_parse_flat " + str(t1 - t0) + " " + str(u))
+
+    t0 = clock()
+    u = 0
+    for r := 0; r < 360; r += 1:
+        match json.parse_checked(gendoc):
+            Ok(v): u += json_fold(json.get(v, "items")) + json.as_num(json.get(json.get(v, "meta"), "version"))
+            Err(_): u += 1
+    t1 = clock()
+    println("time json_parse_general " + str(t1 - t0) + " " + str(u))
+
+    t0 = clock()
+    u = 0
+    for r := 0; r < 140; r += 1:
+        out := json.stringify(jval(flat_tree))
+        u += len(out) + out[0] + out[len(out) - 1]
+    t1 = clock()
+    println("time json_stringify " + str(t1 - t0) + " " + str(u))
+
+    t0 = clock()
+    u = 0
+    for r := 0; r < 240; r += 1:
+        out := json.stringify(jval(gen_tree))
+        u += len(out) + out[0] + out[len(out) - 1]
+    t1 = clock()
+    println("time json_stringify_esc " + str(t1 - t0) + " " + str(u))
+
+    t0 = clock()
+    u = 0
+    for r := 0; r < 1200; r += 1:
+        u += scan_sum(scandoc)
+    t1 = clock()
+    println("time scanner_scan " + str(t1 - t0) + " " + str(u))
+

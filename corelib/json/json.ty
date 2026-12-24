@@ -4,6 +4,103 @@ import "core:strings"
 fn _json_intern(s: string) -> string:
     return s
 
+# Byte classes: RFC 8259 whitespace, string stops, depth tokens, escapes.
+const _WS: [256]u8 = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+# 0 plain ASCII, 1 quote, 2 backslash, 3 control, 4 non-ASCII.
+const _STR_STOP: [256]u8 = [
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4
+]
+
+const _DEPTH: [256]u8 = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 2, 4, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 4, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+const _ESC_KIND: [256]u8 = [
+    8, 8, 8, 8, 8, 8, 8, 8, 3, 7, 5, 8, 4, 6, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+const _DIGIT: [256]u8 = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
 enum Json:
     JNull
     JBool(bool)
@@ -179,8 +276,8 @@ fn err_str(e: JsonErr) -> string:
 
 # ---- parser (recursive descent; `pos` and `ecode` are threaded by inout) ----
 
-fn _skip_ws(s: string, n: int, pos: inout int):
-    for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
+inline(always) fn _skip_ws(s: string, n: int, pos: inout int):
+    for pos < n and _WS[s[pos] & 255] != 0:
         pos = pos + 1
 
 # ---- \uXXXX: hex, UTF-8, and the surrogate pair ----------------------------
@@ -290,115 +387,105 @@ fn _utf8_len(s: string, pos: int, n: int) -> int:
         return 4
     return -1                       # F5-FF: above U+10FFFF
 
-fn _mkobj(ks: [string], vs: [Json]) -> Json:
-    fs := []JsonField
-    for i := 0; i < len(ks); i += 1:
-        push(fs, JsonField(ks[i], vs[i]))
-    return JObj(fs)
-
 fn _parse_string(s: string, n: int, pos: inout int, ecode: inout int) -> string:
     pos = pos + 1                              # skip opening "
     start := pos
-    # Fast path: scan the escape-free span up to the closing " or the first '\'.
-    # The common JSON string has no escapes, so this takes it in one substr --
-    # one allocation instead of a chr()+append per character (parse_string was
-    # ~20% of a parse's CPU; the per-char append + chr() temp dominated it).
-    # `s[pos] >= 32` is the RFC 8259 s7 rule: unescaped is %x20-21 / %x23-5B /
-    # %x5D-10FFFF, so a raw control byte ends the span and is an error below.
-    for pos < n and s[pos] != 34 and s[pos] != 92 and s[pos] >= 32:
-        if s[pos] >= 128:                      # a raw byte must be part of a
-            k := _utf8_len(s, pos, n)           # well-formed UTF-8 sequence (s8.1)
-            if k < 0:
-                ecode = JE_UTF8
-                return substr(s, start, pos)
-            pos = pos + k
-        else:
+    for pos < n:
+        for pos < n and _STR_STOP[s[pos] & 255] == 0:
             pos = pos + 1
-    r := substr(s, start, pos)                 # the escape-free prefix (the whole string in the common case)
+        if pos >= n:
+            break
+        if _STR_STOP[s[pos] & 255] != 4:
+            break
+        j := _utf8_len(s, pos, n)
+        if j < 0:
+            ecode = JE_UTF8
+            return substr(s, start, pos)
+        pos = pos + j
+    r := substr(s, start, pos)
     if pos >= n:
-        ecode = JE_TRUNC                       # ran off the end with no closing "
+        ecode = JE_TRUNC
         return r
-    if s[pos] < 32:
-        ecode = JE_CTRL                        # `"a<TAB>b"` -- must be escaped
+    k0 := _STR_STOP[s[pos] & 255]
+    if k0 == 3:
+        ecode = JE_CTRL
         return r
-    if s[pos] == 34:
-        pos = pos + 1                          # skip closing "
+    if k0 == 1:
+        pos = pos + 1
         return r
-    # Slow path: an escape is present. `r` holds the [start, pos) prefix; continue
-    # char-by-char from the first backslash (rare, so the append cost is fine here).
-    for pos < n and s[pos] != 34:              # until closing "
-        if s[pos] == 92:                       # backslash escape
+    for pos < n and s[pos] != 34:
+        k := _STR_STOP[s[pos] & 255]
+        if k == 0:
+            run := pos
             pos = pos + 1
-            if pos >= n:
-                ecode = JE_TRUNC               # `"a\` -- the escape has no body
+            for pos < n and _STR_STOP[s[pos] & 255] == 0:
+                pos = pos + 1
+            r = r + substr(s, run, pos)
+            continue
+        if k == 3:
+            ecode = JE_CTRL
+            return r
+        if k == 4:
+            j := _utf8_len(s, pos, n)
+            if j < 0:
+                ecode = JE_UTF8
                 return r
-            e := s[pos]
-            if e == 110:                       # \n
-                r = r + "\n"
-            elif e == 116:                     # \t
-                r = r + "\t"
-            elif e == 34:                      # \"
-                r = r + "\""
-            elif e == 92:                      # backslash
-                r = r + "\\"
-            elif e == 47:                      # \/ -- legal JSON, means '/'
-                r = r + "/"
-            elif e == 98:                      # \b
-                r = r + chr(8)
-            elif e == 102:                     # \f
-                r = r + chr(12)
-            elif e == 114:                     # \r
-                r = r + chr(13)
-            elif e == 117:                     # \uXXXX -- decoded to UTF-8
-                ustart := pos                  # the `u`; the byte JE_SURR names
-                cp := _hex4(s, n, &pos, &ecode)
-                if ecode != JE_OK:
-                    return r
-                if cp >= SURR_HI_LO and cp <= SURR_HI_HI:
-                    # A LEADING surrogate. The trailing half must follow at once
-                    # as a second `\u`. Anything else -- end of input, a literal
-                    # character, some other escape, a second leading surrogate --
-                    # is a LONE surrogate and an error. `pos` rewinds to this
-                    # escape's `u` so the offset names what is unpaired.
-                    if pos + 2 >= n or s[pos + 1] != 92 or s[pos + 2] != 117:
-                        pos = ustart
-                        ecode = JE_SURR
-                        return r
-                    pos = pos + 2              # onto the second escape's `u`
-                    lo := _hex4(s, n, &pos, &ecode)
-                    if ecode != JE_OK:
-                        return r
-                    if lo < SURR_LO_LO or lo > SURR_LO_HI:
-                        pos = ustart
-                        ecode = JE_SURR
-                        return r
-                    cp = 65536 + (cp - SURR_HI_LO) * 1024 + (lo - SURR_LO_LO)
-                elif cp >= SURR_LO_LO and cp <= SURR_LO_HI:
-                    pos = ustart               # a TRAILING surrogate, no leader
+            r = r + substr(s, pos, pos + j)
+            pos = pos + j
+            continue
+        pos = pos + 1
+        if pos >= n:
+            ecode = JE_TRUNC
+            return r
+        e := s[pos]
+        if e == 110:
+            r = r + "\n"
+        elif e == 116:
+            r = r + "\t"
+        elif e == 34:
+            r = r + "\""
+        elif e == 92:
+            r = r + "\\"
+        elif e == 47:
+            r = r + "/"
+        elif e == 98:
+            r = r + chr(8)
+        elif e == 102:
+            r = r + chr(12)
+        elif e == 114:
+            r = r + chr(13)
+        elif e == 117:
+            ustart := pos
+            cp := _hex4(s, n, &pos, &ecode)
+            if ecode != JE_OK:
+                return r
+            if cp >= SURR_HI_LO and cp <= SURR_HI_HI:
+                if pos + 2 >= n or s[pos + 1] != 92 or s[pos + 2] != 117:
+                    pos = ustart
                     ecode = JE_SURR
                     return r
-                r = r + utf8(cp)
-            else:
-                ecode = JE_ESCAPE
-                return r
-        else:
-            if s[pos] < 32:                    # the same RFC 8259 s7 rule as the
-                ecode = JE_CTRL                # fast path, on the slow path too
-                return r
-            if s[pos] >= 128:                  # raw UTF-8: validate the sequence
-                k := _utf8_len(s, pos, n)
-                if k < 0:
-                    ecode = JE_UTF8
+                pos = pos + 2
+                lo := _hex4(s, n, &pos, &ecode)
+                if ecode != JE_OK:
                     return r
-                r = r + substr(s, pos, pos + k)
-                pos = pos + k
-                continue
-            r = r + chr(s[pos])
+                if lo < SURR_LO_LO or lo > SURR_LO_HI:
+                    pos = ustart
+                    ecode = JE_SURR
+                    return r
+                cp = 65536 + (cp - SURR_HI_LO) * 1024 + (lo - SURR_LO_LO)
+            elif cp >= SURR_LO_LO and cp <= SURR_LO_HI:
+                pos = ustart
+                ecode = JE_SURR
+                return r
+            r = r + utf8(cp)
+        else:
+            ecode = JE_ESCAPE
+            return r
         pos = pos + 1
     if pos >= n:
-        ecode = JE_TRUNC                       # no closing " after the escape
+        ecode = JE_TRUNC
         return r
-    pos = pos + 1                              # skip closing "
+    pos = pos + 1
     return r
 
 const INT_MAX_DIV10 = 922337203685477580
@@ -425,13 +512,13 @@ fn _parse_number(s: string, n: int, pos: inout int, ecode: inout int) -> Json:
     # RFC 8259: `int = zero / (digit1-9 *DIGIT)`. A `0` may be the WHOLE integer
     # part (`0`, `-0`, `0.5`, `0e1` are all fine) but may not be followed by
     # another digit. The offset names the zero, which is the byte to delete.
-    if s[dstart] == 48 and dstart + 1 < n and s[dstart + 1] >= 48 and s[dstart + 1] <= 57:
+    if s[dstart] == 48 and dstart + 1 < n and _DIGIT[s[dstart + 1] & 255] != 0:
         pos = dstart
         ecode = JE_ZERO
         return JNull
     v := 0
     ovf := false                               # the value left the int range
-    for pos < n and s[pos] >= 48 and s[pos] <= 57:
+    for pos < n and _DIGIT[s[pos] & 255] != 0:
         d := s[pos] - 48
         if ovf or v > INT_MAX_DIV10 or (v == INT_MAX_DIV10 and d > INT_MAX_LAST):
             ovf = true                         # stop accumulating; keep scanning
@@ -444,7 +531,7 @@ fn _parse_number(s: string, n: int, pos: inout int, ecode: inout int) -> Json:
         isfloat = true
         pos = pos + 1
         fd := 0
-        for pos < n and s[pos] >= 48 and s[pos] <= 57:
+        for pos < n and _DIGIT[s[pos] & 255] != 0:
             pos = pos + 1
             fd = fd + 1
         if fd == 0:                            # `1.` -- a point NEEDS digits
@@ -456,7 +543,7 @@ fn _parse_number(s: string, n: int, pos: inout int, ecode: inout int) -> Json:
         if pos < n and (s[pos] == 43 or s[pos] == 45):
             pos = pos + 1
         ed := 0
-        for pos < n and s[pos] >= 48 and s[pos] <= 57:
+        for pos < n and _DIGIT[s[pos] & 255] != 0:
             pos = pos + 1
             ed = ed + 1
         if ed == 0:                            # `1e`, `1e+`
@@ -517,48 +604,54 @@ fn _parse_array(s: string, n: int, pos: inout int, ecode: inout int) -> Json:
 
 fn _parse_object(s: string, n: int, pos: inout int, ecode: inout int) -> Json:
     pos = pos + 1                              # skip {
-    ks := []string
-    vs := []Json
+    fs := []JsonField
     slots := []string: int
+    use_map := false
     _skip_ws(s, n, &pos)
     for pos < n and s[pos] != 125 and ecode == JE_OK:  # until }
         before := pos
         if s[pos] != 34:                       # a member must start with a key
             ecode = JE_KEY
-            return _mkobj(ks, vs)
+            return JObj(fs)
         k := _parse_string(s, n, &pos, &ecode)
         if ecode != JE_OK:
-            return _mkobj(ks, vs)
+            return JObj(fs)
         _skip_ws(s, n, &pos)
         if pos >= n:
             ecode = JE_TRUNC
-            return _mkobj(ks, vs)
+            return JObj(fs)
         if s[pos] != 58:                       # :
             ecode = JE_COLON
-            return _mkobj(ks, vs)
+            return JObj(fs)
         pos = pos + 1                          # skip :
-        # DUPLICATE KEYS: last value wins, at the FIRST key's position. RFC 8259
-        # leaves this to the implementation; Python, JavaScript and Go all keep
-        # the last. Keeping both meant `get` returned the FIRST -- the opposite
-        # answer to every mainstream parser, and a filter that read one value
-        # while the consumer downstream read the other.
         kv := _parse_value(s, n, &pos, &ecode)
-        dup := slots.get(k, -1)
-        if dup >= 0:
-            vs[dup] = kv
+        dup := -1
+        if use_map:
+            dup = slots.get(k, -1)
         else:
-            slots[k] = len(ks)
-            push(ks, k)
-            push(vs, kv)
+            for si := 0; si < len(fs); si += 1:
+                if fs[si].k == k:
+                    dup = si
+                    break
+        if dup >= 0:
+            fs[dup].v = kv
+        else:
+            push(fs, JsonField(k, kv))
+            if use_map:
+                slots[k] = len(fs) - 1
+            elif len(fs) > 8:
+                use_map = true
+                for si := 0; si < len(fs); si += 1:
+                    slots[fs[si].k] = si
         if ecode != JE_OK:
-            return _mkobj(ks, vs)
+            return JObj(fs)
         if pos == before:                      # cannot happen today -- see above
             ecode = JE_STUCK
-            return _mkobj(ks, vs)
+            return JObj(fs)
         _skip_ws(s, n, &pos)
         if pos >= n:
             ecode = JE_TRUNC
-            return _mkobj(ks, vs)
+            return JObj(fs)
         if s[pos] == 44:                       # ,
             cpos := pos                        # remembered so the error can name it
             pos = pos + 1
@@ -566,17 +659,17 @@ fn _parse_object(s: string, n: int, pos: inout int, ecode: inout int) -> Json:
             if pos < n and s[pos] == 125:      # `{"a":1,}` -- a comma promises a member
                 pos = cpos
                 ecode = JE_COMMA
-                return _mkobj(ks, vs)
+                return JObj(fs)
         elif s[pos] != 125:                    # neither , nor }
             ecode = JE_SEP
-            return _mkobj(ks, vs)
+            return JObj(fs)
     if ecode != JE_OK:
-        return _mkobj(ks, vs)
+        return JObj(fs)
     if pos >= n:
         ecode = JE_TRUNC                       # `{"a":1` -- no closing }
-        return _mkobj(ks, vs)
+        return JObj(fs)
     pos = pos + 1                              # skip }
-    return _mkobj(ks, vs)
+    return JObj(fs)
 
 fn _parse_value(s: string, n: int, pos: inout int, ecode: inout int) -> Json:
     _skip_ws(s, n, &pos)
@@ -626,22 +719,23 @@ fn _depth_of(s: string) -> int:
     m := 0
     in_str := false
     esc := false
-    for i := 0; i < len(s); i += 1:
-        c := s[i]
+    n := len(s)
+    for i := 0; i < n; i += 1:
+        k := _DEPTH[s[i] & 255]
         if in_str:
             if esc:
                 esc = false
-            elif c == 92:                      # a backslash escapes the next byte
+            elif k == 2:                       # a backslash escapes the next byte
                 esc = true
-            elif c == 34:
+            elif k == 1:
                 in_str = false
-        elif c == 34:
+        elif k == 1:
             in_str = true
-        elif c == 91 or c == 123:              # [ {
+        elif k == 3:                           # [ {
             d = d + 1
             if d > m:
                 m = d
-        elif c == 93 or c == 125:              # ] }
+        elif k == 4:                           # ] }
             d = d - 1
     return m
 
@@ -652,67 +746,68 @@ fn _depth_of(s: string) -> int:
 fn _parse_flat_checked(s: string) -> Result(Json, JsonErr):
     n := len(s)
     pos := 0
-    for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-        pos = pos + 1
+    _skip_ws(s, n, &pos)
     if pos >= n or s[pos] != 91:
         return Err(BadByte(pos))
     pos = pos + 1
     xs := []Json
     reserve(xs, 4096)
     seen_keys := []string
-    for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-        pos = pos + 1
+    reserve(seen_keys, 8)
+    _skip_ws(s, n, &pos)
     if pos < n and s[pos] == 93:
         pos = pos + 1
-        for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-            pos = pos + 1
+        _skip_ws(s, n, &pos)
         if pos != n:
             return Err(TrailingText(pos))
         return Ok(JArr(xs))
     for pos < n:
-        for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-            pos = pos + 1
+        _skip_ws(s, n, &pos)
         if pos >= n or s[pos] != 123:
             return Err(BadByte(pos))
         pos = pos + 1
         fs := []JsonField
-        reserve(fs, 4)
-        for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-            pos = pos + 1
+        reserve(fs, 8)
+        _skip_ws(s, n, &pos)
         if pos < n and s[pos] == 125:
             pos = pos + 1
         else:
             for true:
-                for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-                    pos = pos + 1
+                _skip_ws(s, n, &pos)
                 if pos >= n or s[pos] != 34:
                     return Err(BadKey(pos))
                 pos = pos + 1
                 kstart := pos
-                for pos < n and s[pos] != 34:
-                    if s[pos] == 92:
-                        return Err(BadByte(pos))
+                for pos < n and _STR_STOP[s[pos] & 255] == 0:
                     pos = pos + 1
                 if pos >= n:
                     return Err(Truncated(pos))
-                kview := s[kstart:pos]
+                if _STR_STOP[s[pos] & 255] != 1:
+                    return Err(BadByte(pos))
+                klen := pos - kstart
                 k := ""
                 found := false
                 for si := 0; si < len(seen_keys); si += 1:
-                    if seen_keys[si] == kview:
-                        k = seen_keys[si]
-                        found = true
+                    sk := seen_keys[si]
+                    if len(sk) == klen:
+                        same := true
+                        for j := 0; j < klen; j += 1:
+                            if sk[j] != s[kstart + j]:
+                                same = false
+                                break
+                        if same:
+                            k = sk
+                            found = true
+                            break
                 if not found:
                     k = _json_intern(substr(s, kstart, pos))
                     push(seen_keys, k)
                 pos = pos + 1
-                for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-                    pos = pos + 1
+                _skip_ws(s, n, &pos)
                 if pos >= n or s[pos] != 58:
                     return Err(MissingColon(pos))
                 pos = pos + 1
-                for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-                    pos = pos + 1
+                _skip_ws(s, n, &pos)
                 if pos >= n:
                     return Err(Truncated(pos))
                 c := s[pos]
@@ -720,26 +815,36 @@ fn _parse_flat_checked(s: string) -> Result(Json, JsonErr):
                 if c == 34:
                     pos = pos + 1
                     rstart := pos
-                    for pos < n and s[pos] != 34:
-                        if s[pos] == 92:
-                            return Err(BadByte(pos))
+                    for pos < n and _STR_STOP[s[pos] & 255] == 0:
                         pos = pos + 1
                     if pos >= n:
                         return Err(Truncated(pos))
+                    if _STR_STOP[s[pos] & 255] != 1:
+                        return Err(BadByte(pos))
                     r := substr(s, rstart, pos)
                     pos = pos + 1
                     v = JStr(r)
-                elif c == 45 or (c >= 48 and c <= 57):
+                elif c == 45 or _DIGIT[c & 255] != 0:
                     neg := false
                     if c == 45:
                         neg = true
                         pos = pos + 1
-                    iv := 0
-                    if pos >= n or s[pos] < 48 or s[pos] > 57:
+                    if pos >= n or _DIGIT[s[pos] & 255] == 0:
                         return Err(BadNumber(pos))
-                    for pos < n and s[pos] >= 48 and s[pos] <= 57:
-                        iv = iv * 10 + (s[pos] - 48)
+                    dstart := pos
+                    if s[dstart] == 48 and dstart + 1 < n and _DIGIT[s[dstart + 1] & 255] != 0:
+                        return Err(BadByte(dstart))
+                    iv := 0
+                    ovf := false
+                    for pos < n and _DIGIT[s[pos] & 255] != 0:
+                        dg := s[pos] - 48
+                        if ovf or iv > INT_MAX_DIV10 or (iv == INT_MAX_DIV10 and dg > INT_MAX_LAST):
+                            ovf = true
+                        else:
+                            iv = iv * 10 + dg
                         pos = pos + 1
+                    if ovf or (neg and iv == 0):
+                        return Err(BadByte(dstart))
                     if neg:
                         iv = 0 - iv
                     v = JNum(iv)
@@ -758,8 +863,7 @@ fn _parse_flat_checked(s: string) -> Result(Json, JsonErr):
                     if fs[ki].k == k:
                         return Err(BadByte(pos))   # duplicate-key semantics: use generic path
                 push(fs, JsonField(k, v))
-                for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-                    pos = pos + 1
+                _skip_ws(s, n, &pos)
                 if pos < n and s[pos] == 44:
                     pos = pos + 1
                 elif pos < n and s[pos] == 125:
@@ -768,14 +872,12 @@ fn _parse_flat_checked(s: string) -> Result(Json, JsonErr):
                 else:
                     return Err(MissingSep(pos))
         push(xs, JObj(fs))
-        for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-            pos = pos + 1
+        _skip_ws(s, n, &pos)
         if pos < n and s[pos] == 44:
             pos = pos + 1
         elif pos < n and s[pos] == 93:
             pos = pos + 1
-            for pos < n and (s[pos] == 32 or s[pos] == 9 or s[pos] == 10 or s[pos] == 13):
-                pos = pos + 1
+            _skip_ws(s, n, &pos)
             if pos != n:
                 return Err(TrailingText(pos))
             return Ok(JArr(xs))
@@ -836,27 +938,41 @@ fn _hexdig(v: int) -> string:                   # one LOWERCASE hex digit, 0..15
 #               -> parse a FIXED POINT, which is the property that matters.
 #     0x7F      DEL is not a control byte for RFC 8259's purposes; legal raw.
 fn _esc(s: string) -> string:
+    n := len(s)
+    i := 0
+    for i < n and _ESC_KIND[s[i] & 255] == 0:
+        i += 1
+    if i >= n:
+        return s
     out := ""
-    for i := 0; i < len(s); i += 1:
-        c := s[i]
-        if c == 34:                            # "
+    pos := 0
+    for pos < n:
+        start := pos
+        for pos < n and _ESC_KIND[s[pos] & 255] == 0:
+            pos += 1
+        if pos > start:
+            out = out + substr(s, start, pos)
+        if pos >= n:
+            break
+        c := s[pos]
+        k := _ESC_KIND[c & 255]
+        if k == 1:                             # "
             out = out + "\\\""
-        elif c == 92:                          # backslash
+        elif k == 2:                           # backslash
             out = out + "\\\\"
-        elif c == 8:
+        elif k == 3:
             out = out + "\\b"
-        elif c == 12:
+        elif k == 4:
             out = out + "\\f"
-        elif c == 10:
+        elif k == 5:
             out = out + "\\n"
-        elif c == 13:
+        elif k == 6:
             out = out + "\\r"
-        elif c == 9:
+        elif k == 7:
             out = out + "\\t"
-        elif c < 32:                           # every other control byte
+        else:                                  # every other control byte
             out = out + "\\u00" + _hexdig(c / 16) + _hexdig(c % 16)
-        else:
-            out = out + chr(c)
+        pos += 1
     return out
 
 fn stringify(j: Json) -> string:

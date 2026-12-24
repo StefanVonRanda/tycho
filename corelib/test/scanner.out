@@ -5,3 +5,11 @@ line2=[next -7] eof=true
 badint=none badident=[]
 peekat=99
 word=word123_ num=456 eof=true
+edge ws=4,2,3
+edge nul=3,1,-1
+edge int=0,-6930898827444486145,none
+edge intstate=31,1,32
+edge cr=5,2,1
+edge eof=true,none,none
+edge accept=true,3,2,2
+scanfuzz cases=1200 ops=14400 mismatch=0

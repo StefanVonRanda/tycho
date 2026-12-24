@@ -19,3 +19,12 @@ empty-row back=1
 two-empty wire=, back=2
 inj_verbatim=true
 inj_roundtrip=true
+edge nul=a\x00b|c
+edge crlf=a|b ; c|d
+edge trailing=a|b|
+edge malformed=unterm,x\ny,z
+edge postquote=ab|c
+edge tab=a|b|c\td
+edge quote=a\"b|\"
+edge oneempty=\"\"\n
+csvfuzz cases=900 parse_bad=0 stringify_bad=0 roundtrip_bad=0

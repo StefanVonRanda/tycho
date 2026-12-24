@@ -35,6 +35,227 @@ fn dump(rows: [[string]]) -> string:           # rows joined by " ; ", fields by
 fn show(label: string, s: string):
     println(label + dump(csv.parse(s)))
 
+
+# ---- reference CSV: the original scalar implementation, for parity ----
+
+fn ref_parse_row(s: string, n: int, pos: inout int, d: int) -> [string]:
+    fields := []string
+    field := ""
+    done := false
+    if pos < n and (s[pos] == 10 or s[pos] == 13):
+        if s[pos] == 13:
+            pos = pos + 1
+            if pos < n and s[pos] == 10:
+                pos = pos + 1
+        else:
+            pos = pos + 1
+        return fields
+    for not done:
+        if pos < n and s[pos] == 34:
+            pos = pos + 1
+            for pos < n:
+                if s[pos] == 34:
+                    if pos + 1 < n and s[pos + 1] == 34:
+                        field = field + "\""
+                        pos = pos + 2
+                    else:
+                        pos = pos + 1
+                        break
+                else:
+                    qstart := pos
+                    for pos < n and s[pos] != 34:
+                        pos = pos + 1
+                    field = field + substr(s, qstart, pos)
+        fstart := pos
+        for pos < n and s[pos] != d and s[pos] != 10 and s[pos] != 13:
+            pos = pos + 1
+        field = field + substr(s, fstart, pos)
+        push(fields, field)
+        field = ""
+        if pos >= n:
+            done = true
+        elif s[pos] == d:
+            pos = pos + 1
+        else:
+            if s[pos] == 13:
+                pos = pos + 1
+                if pos < n and s[pos] == 10:
+                    pos = pos + 1
+            else:
+                pos = pos + 1
+            done = true
+    return fields
+
+fn ref_parse_delim(s: string, d: int) -> [[string]]:
+    rows := [][string]
+    n := len(s)
+    pos := 0
+    for pos < n:
+        row := ref_parse_row(s, n, &pos, d)
+        push(rows, row)
+    return rows
+
+fn ref_needs_quote(f: string, d: int) -> bool:
+    for i := 0; i < len(f); i += 1:
+        c := f[i]
+        if c == d or c == 34 or c == 10 or c == 13:
+            return true
+    return false
+
+fn ref_quote_field(f: string) -> string:
+    cs := []int
+    push(cs, 34)
+    for i := 0; i < len(f); i += 1:
+        c := f[i]
+        if c == 34:
+            push(cs, 34)
+            push(cs, 34)
+        else:
+            push(cs, c)
+    push(cs, 34)
+    return to_str(to_bytes(cs))
+
+fn ref_stringify_delim(rows: [[string]], d: int) -> string:
+    out := ""
+    for r := 0; r < len(rows); r += 1:
+        row := rows[r]
+        for c := 0; c < len(row); c += 1:
+            if c > 0:
+                out = out + chr(d)
+            f := row[c]
+            if ref_needs_quote(f, d) or (len(row) == 1 and f == ""):
+                out = out + ref_quote_field(f)
+            else:
+                out = out + f
+        out = out + "\n"
+    return out
+
+fn eq_rows(a: [[string]], b: [[string]]) -> bool:
+    if len(a) != len(b):
+        return false
+    for r := 0; r < len(a); r += 1:
+        if len(a[r]) != len(b[r]):
+            return false
+        for c := 0; c < len(a[r]); c += 1:
+            if a[r][c] != b[r][c]:
+                return false
+    return true
+
+fn hexd(c: int) -> string:
+    d := "0123456789abcdef"
+    return substr(d, c / 16, c / 16 + 1) + substr(d, c % 16, c % 16 + 1)
+
+fn visx(s: string) -> string:
+    out := ""
+    for i := 0; i < len(s); i += 1:
+        c := s[i]
+        if c == 10:
+            out = out + "\\n"
+        elif c == 13:
+            out = out + "\\r"
+        elif c == 9:
+            out = out + "\\t"
+        elif c == 34:
+            out = out + "\\\""
+        elif c == 92:
+            out = out + "\\\\"
+        elif c < 32 or c >= 127:
+            out = out + "\\x" + hexd(c)
+        else:
+            out = out + chr(c)
+    return out
+
+fn dumpx(rows: [[string]]) -> string:
+    out := ""
+    for r := 0; r < len(rows); r += 1:
+        if r > 0:
+            out = out + " ; "
+        for c := 0; c < len(rows[r]); c += 1:
+            if c > 0:
+                out = out + "|"
+            out = out + visx(rows[r][c])
+    return out
+
+fn crand(x: inout int, n: int) -> int:
+    x = (x * 1103515245 + 12345) % 2147483648
+    return (x / 65536) % n
+
+fn gen_csv_bytes(x: inout int, maxn: int) -> string:
+    n := crand(&x, maxn + 1)
+    cs := []int
+    for i := 0; i < n; i += 1:
+        k := crand(&x, 14)
+        if k == 0:
+            push(cs, 44)
+        elif k == 1:
+            push(cs, 34)
+        elif k == 2:
+            push(cs, 10)
+        elif k == 3:
+            push(cs, 13)
+        elif k == 4:
+            push(cs, 9)
+        elif k == 5:
+            push(cs, 32)
+        elif k == 6:
+            push(cs, 0)
+        elif k == 7:
+            push(cs, 255)
+        elif k == 8:
+            push(cs, 233)
+        elif k == 9:
+            push(cs, 59)
+        elif k == 10:
+            push(cs, 124)
+        else:
+            push(cs, 97 + crand(&x, 26))
+    return to_str(to_bytes(cs))
+
+fn fuzz_csv() -> (int, int, int, int):
+    x := 2026122411
+    parse_bad := 0
+    str_bad := 0
+    rt_bad := 0
+    cases := 900
+    for ci := 0; ci < cases; ci += 1:
+        doc := gen_csv_bytes(&x, 80)
+        ds := [44, 9, 59, 124]
+        d := ds[crand(&x, 4)]
+        if not eq_rows(csv.parse_delim(doc, d), ref_parse_delim(doc, d)):
+            parse_bad += 1
+        if d == 44 and not eq_rows(csv.parse(doc), ref_parse_delim(doc, 44)):
+            parse_bad += 1
+        rows := [][string]
+        nr := crand(&x, 5)
+        for r := 0; r < nr; r += 1:
+            row := []string
+            nf := crand(&x, 5)
+            for c := 0; c < nf; c += 1:
+                f := gen_csv_bytes(&x, 12)
+                push(row, f)
+            push(rows, row)
+        got := csv.stringify_delim(rows, d)
+        want := ref_stringify_delim(rows, d)
+        if got != want:
+            str_bad += 1
+        if csv.stringify(rows) != ref_stringify_delim(rows, 44):
+            str_bad += 1
+        if not eq_rows(csv.parse_delim(got, d), rows):
+            rt_bad += 1
+    return (cases, parse_bad, str_bad, rt_bad)
+
+fn edge_csv():
+    println("edge nul=" + dumpx(csv.parse("a" + chr(0) + "b,c")))
+    println("edge crlf=" + dumpx(csv.parse("a,b\r\nc,d\r\n")))
+    println("edge trailing=" + dumpx(csv.parse("a,b,\n")))
+    println("edge malformed=" + dumpx(csv.parse("\"unterm,x\ny,z")))
+    println("edge postquote=" + dumpx(csv.parse("\"a\"b,c")))
+    println("edge tab=" + dumpx(csv.parse_delim("a\tb\t\"c\td\"", 9)))
+    println("edge quote=" + dumpx(csv.parse("\"a\"\"b\",\"\"\"\"")))
+    rows := [][string]
+    push(rows, [""])
+    println("edge oneempty=" + visx(csv.stringify(rows)))
+
 fn main():
     # ---- every documented input shape ----
     simple := "a,b,c"
@@ -112,3 +333,8 @@ fn main():
     print("inj_verbatim=" + str(txt == "=cmd|' /c calc'!A1\n+1\n-2\n@SUM(1)\n") + "\n")
     irt := csv.parse(txt)
     print("inj_roundtrip=" + str(len(irt) == 4 and irt[0][0] == inj[0][0] and irt[3][0] == inj[3][0]) + "\n")
+
+    edge_csv()
+    res := fuzz_csv()
+    println("csvfuzz cases=" + str(res.0) + " parse_bad=" + str(res.1) +
+        " stringify_bad=" + str(res.2) + " roundtrip_bad=" + str(res.3))

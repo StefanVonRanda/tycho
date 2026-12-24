@@ -11,6 +11,286 @@ fn shows(o: Option(string)) -> string:
         Some(v): return "[" + v + "]"
         None: return "none"
 
+
+# ---- reference scanner: the original scalar loops, for exact parity ----
+
+struct Ref:
+    src: string
+    pos: int
+    line: int
+    col: int
+
+fn rnew(s: string) -> Ref:
+    return Ref(s, 0, 1, 1)
+
+fn r_advance(r: inout Ref):
+    c := r.src[r.pos]
+    r.pos += 1
+    if c == 10:
+        r.line += 1
+        r.col = 1
+    else:
+        r.col += 1
+
+fn r_ws(c: int) -> bool:
+    return c == 32 or c == 9 or c == 10 or c == 13
+
+fn rskip_ws(r: inout Ref):
+    for r.pos < len(r.src) and r_ws(r.src[r.pos]):
+        r_advance(&r)
+
+fn r_ident_start(c: int) -> bool:
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+
+fn r_ident_cont(c: int) -> bool:
+    return r_ident_start(c) or (c >= 48 and c <= 57)
+
+fn rread_ident(r: inout Ref) -> string:
+    if r.pos >= len(r.src) or not r_ident_start(r.src[r.pos]):
+        return ""
+    start := r.pos
+    for r.pos < len(r.src) and r_ident_cont(r.src[r.pos]):
+        r_advance(&r)
+    return r.src[start:r.pos]
+
+fn rread_int(r: inout Ref) -> Option(int):
+    save_pos := r.pos
+    save_line := r.line
+    save_col := r.col
+    neg := false
+    if r.pos < len(r.src) and r.src[r.pos] == 45:
+        neg = true
+        r_advance(&r)
+    if r.pos >= len(r.src) or r.src[r.pos] < 48 or r.src[r.pos] > 57:
+        r.pos = save_pos
+        r.line = save_line
+        r.col = save_col
+        return None
+    v := 0
+    for r.pos < len(r.src) and r.src[r.pos] >= 48 and r.src[r.pos] <= 57:
+        v = v * 10 + (r.src[r.pos] - 48)
+        r_advance(&r)
+    if neg:
+        return Some(0 - v)
+    return Some(v)
+
+fn rread_line(r: inout Ref) -> Option(string):
+    if r.pos >= len(r.src):
+        return None
+    start := r.pos
+    for r.pos < len(r.src) and r.src[r.pos] != 10:
+        r_advance(&r)
+    line := r.src[start:r.pos]
+    if len(line) > 0 and line[len(line) - 1] == 13:
+        line = line[0:len(line) - 1]
+    if r.pos < len(r.src):
+        r_advance(&r)
+    return Some(line)
+
+fn rnext(r: inout Ref) -> Option(int):
+    if r.pos >= len(r.src):
+        return None
+    c := r.src[r.pos]
+    r_advance(&r)
+    return Some(c)
+
+fn rpeek(r: Ref) -> Option(int):
+    if r.pos >= len(r.src):
+        return None
+    return Some(r.src[r.pos])
+
+fn rpeek_at(r: Ref, n: int) -> Option(int):
+    if n < 0 or r.pos + n >= len(r.src):
+        return None
+    return Some(r.src[r.pos + n])
+
+fn r_starts(r: Ref, lit: string) -> bool:
+    return r.pos + len(lit) <= len(r.src) and r.src[r.pos:r.pos + len(lit)] == lit
+
+fn raccept(r: inout Ref, lit: string) -> bool:
+    if not r_starts(r, lit):
+        return false
+    i := 0
+    for i < len(lit):
+        r_advance(&r)
+        i += 1
+    return true
+
+fn eq_opt_i(a: Option(int), b: Option(int)) -> bool:
+    match a:
+        Some(x):
+            match b:
+                Some(y): return x == y
+                None: return false
+        None:
+            match b:
+                Some(y): return false
+                None: return true
+    return false
+
+fn eq_opt_s(a: Option(string), b: Option(string)) -> bool:
+    match a:
+        Some(x):
+            match b:
+                Some(y): return x == y
+                None: return false
+        None:
+            match b:
+                Some(y): return false
+                None: return true
+    return false
+
+fn srand(x: inout int, n: int) -> int:
+    x = (x * 1103515245 + 12345) % 2147483648
+    return (x / 65536) % n
+
+fn gen_scan_str(x: inout int) -> string:
+    n := srand(&x, 90)
+    cs := []int
+    for i := 0; i < n; i += 1:
+        k := srand(&x, 18)
+        if k == 0:
+            push(cs, 32)
+        elif k == 1:
+            push(cs, 9)
+        elif k == 2:
+            push(cs, 10)
+        elif k == 3:
+            push(cs, 13)
+        elif k == 4:
+            push(cs, 45)
+        elif k == 5:
+            push(cs, 48)
+        elif k == 6:
+            push(cs, 57)
+        elif k == 7:
+            push(cs, 65)
+        elif k == 8:
+            push(cs, 90)
+        elif k == 9:
+            push(cs, 95)
+        elif k == 10:
+            push(cs, 97)
+        elif k == 11:
+            push(cs, 122)
+        elif k == 12:
+            push(cs, 0)
+        elif k == 13:
+            push(cs, 128)
+        elif k == 14:
+            push(cs, 255)
+        elif k == 15:
+            push(cs, 46)
+        elif k == 16:
+            push(cs, 43)
+        else:
+            push(cs, 48 + srand(&x, 10))
+    return to_str(to_bytes(cs))
+
+fn state_bad(a: scanner.Scanner, r: Ref) -> bool:
+    if scanner.pos(a) != r.pos:
+        return true
+    if scanner.line(a) != r.line:
+        return true
+    if scanner.col(a) != r.col:
+        return true
+    if scanner.eof(a) != (r.pos >= len(r.src)):
+        return true
+    return false
+
+fn fuzz_scanner() -> (int, int, int):
+    x := 2026122407
+    bad := 0
+    ops := 0
+    for ci := 0; ci < 1200; ci += 1:
+        src := gen_scan_str(&x)
+        a := scanner.new(src)
+        r := rnew(src)
+        for step := 0; step < 12; step += 1:
+            op := srand(&x, 9)
+            ops += 1
+            if op == 0:
+                scanner.skip_ws(&a)
+                rskip_ws(&r)
+            elif op == 1:
+                if scanner.read_ident(&a) != rread_ident(&r):
+                    bad += 1
+            elif op == 2:
+                if not eq_opt_i(scanner.read_int(&a), rread_int(&r)):
+                    bad += 1
+            elif op == 3:
+                if not eq_opt_s(scanner.read_line(&a), rread_line(&r)):
+                    bad += 1
+            elif op == 4:
+                if not eq_opt_i(scanner.next(&a), rnext(&r)):
+                    bad += 1
+            elif op == 5:
+                if not eq_opt_i(scanner.peek(a), rpeek(r)):
+                    bad += 1
+            elif op == 6:
+                n := srand(&x, 7) - 2
+                if not eq_opt_i(scanner.peek_at(a, n), rpeek_at(r, n)):
+                    bad += 1
+            elif op == 7:
+                k := srand(&x, 5)
+                lit := ""
+                if k == 0:
+                    lit = "="
+                elif k == 1:
+                    lit = "let"
+                elif k == 2:
+                    lit = "\n"
+                elif k == 3:
+                    lit = "a\r\n"
+                else:
+                    lit = ""
+                if scanner.accept(&a, lit) != raccept(&r, lit):
+                    bad += 1
+            else:
+                if scanner.expect(&a, "ab") != raccept(&r, "ab"):
+                    bad += 1
+            if state_bad(a, r):
+                bad += 1
+    return (1200, ops, bad)
+
+fn bp(o: Option(int)) -> string:
+    match o:
+        Some(v): return str(v)
+        None: return "none"
+    return "none"
+
+fn ont(o: Option(string)) -> int:
+    match o:
+        Some(v): return len(v)
+        None: return -1
+    return -1
+
+fn edge_scanner():
+    s := scanner.new("\r\n\t x")
+    scanner.skip_ws(&s)
+    println("edge ws=" + str(scanner.pos(s)) + "," + str(scanner.line(s)) + "," + str(scanner.col(s)))
+    z := scanner.new("a" + chr(0) + "b\r\nc")
+    l1 := scanner.read_line(&z)
+    l2 := scanner.read_line(&z)
+    l3 := scanner.read_line(&z)
+    println("edge nul=" + str(ont(l1)) + "," + str(ont(l2)) + "," + str(ont(l3)))
+    n := scanner.new("-0 999999999999999999999999999 -")
+    i1 := scanner.read_int(&n)
+    scanner.skip_ws(&n)
+    i2 := scanner.read_int(&n)
+    scanner.skip_ws(&n)
+    i3 := scanner.read_int(&n)
+    println("edge int=" + bp(i1) + "," + bp(i2) + "," + bp(i3))
+    println("edge intstate=" + str(scanner.pos(n)) + "," + str(scanner.line(n)) + "," + str(scanner.col(n)))
+    c := scanner.new("ab\rcd\n")
+    l := scanner.read_line(&c)
+    println("edge cr=" + str(ont(l)) + "," + str(scanner.line(c)) + "," + str(scanner.col(c)))
+    e := scanner.new("")
+    println("edge eof=" + str(scanner.eof(e)) + "," + bp(scanner.peek(e)) + "," + bp(scanner.read_int(&e)))
+    acc := scanner.new("x\ny")
+    ok := scanner.accept(&acc, "x\ny")
+    println("edge accept=" + str(ok) + "," + str(scanner.pos(acc)) + "," + str(scanner.line(acc)) + "," + str(scanner.col(acc)))
+
 fn main():
     s := scanner.new("let x = 42\nnext -7")
     println("init=" + str(scanner.pos(s)) + "," + str(scanner.line(s)) + "," + str(scanner.col(s)))
@@ -35,3 +315,7 @@ fn main():
     scanner.skip_ws(&t)
     n2 := scanner.read_int(&t)
     println("word=" + w + " num=" + showb(n2) + " eof=" + str(scanner.eof(t)))
+
+    edge_scanner()
+    res := fuzz_scanner()
+    println("scanfuzz cases=" + str(res.0) + " ops=" + str(res.1) + " mismatch=" + str(res.2))

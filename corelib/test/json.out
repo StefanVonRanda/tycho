@@ -194,3 +194,12 @@ depth_2000_ok=true
 depth_2001_refused=true
 brackets_in_string_ok=true
 large_object=20000,19999
+edge flat_lz  = err number has a leading zero at byte 6
+edge flat_ctl = err raw control byte inside a string at byte 8
+edge flat_big = arr [{"a":9223372036854775808}] identical=yes
+edge flat_neg0= arr [{"a":-0}] identical=yes
+edge u2028raw = e2 80 a8
+edge u2028esc = e2 80 a8
+edge prefixes bad=0 n=40
+jsonedge cases=197 mismatch=0 digest=49062141
+jsonfuzz cases=1400 mismatch=0 digest=370673989
