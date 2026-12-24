@@ -332,4 +332,359 @@ for ln in lines:
     assert ln in txt, ln
 PY
 
-echo "prove-report: ok (10 proved/8 kept across 8 categories; slice/requires proof attribution; JSON schema/determinism, text summary, bounds-report parity, bad-flag refusals, no codegen change)"
+# Deterministic fact families: minlen facts survive later `len(x)` reads,
+# local array-literal lengths, len() aliases, package constant folding in
+# strided loops/divisors, field-path scalar ranges for div/mod/index, additive
+# range terms on monotone loops and condition facts in `for cond:` loops. The
+# negative fixture proves invalidation still keeps the runtime check and traps.
+mkdir -p "$tmp/fx3/lib" "$tmp/fx3/app" "$tmp/fx3/neg"
+cat >"$tmp/fx3/lib/lib.ty" <<'TY'
+package lib
+const STEP = 4
+TY
+cat >"$tmp/fx3/app/main.ty" <<'TY'
+package main
+import "../lib"
+
+struct Box:
+    n: int
+
+fn len_guard_reuse(xs: [int]) -> int:
+    if len(xs) < 4 or len(xs) > 8:
+        return 0
+    s := xs[1]
+    if len(xs) >= 6:
+        s += xs[5]
+    return s
+
+fn arr_lit_ok() -> int:
+    a := [10, 20, 30, 40]
+    return a[0] + a[3]
+
+fn arr_lit_neg(k: int) -> int:
+    a := [10, 20, 30, 40]
+    return a[k]
+
+fn len_alias_ok(xs: [int]) -> int:
+    n := len(xs)
+    s := 0
+    for i := 0; i < n; i += 1:
+        s += xs[i]
+    if n > 0:
+        s += len(xs[0:n])
+    return s
+
+fn const_strided(a: [int]) -> int:
+    s := 0
+    for c := 0; c + lib.STEP - 1 < len(a); c += lib.STEP:
+        s += a[c]
+        s += a[c + lib.STEP - 1]
+    return s
+
+fn const_divmod(x: int) -> int:
+    return x / lib.STEP + x % lib.STEP
+
+fn nested_j(a: [int]) -> int:
+    s := 0
+    for c := 0; c + 3 < len(a); c += 4:
+        for j in 0..<4:
+            s += a[c + j]
+    return s
+
+fn field_divmod(b: Box) -> int:
+    if b.n <= 0:
+        return 0
+    return 100 / b.n + 100 % b.n
+
+fn field_index_ok(b: Box) -> int:
+    a := [10, 20, 30]
+    if b.n < 0 or b.n > 2:
+        return 0
+    return a[b.n]
+
+fn while_len(xs: [int]) -> int:
+    s := 0
+    for len(xs) > 0:
+        s += xs[0]
+        break
+    return s
+
+fn while_counter(xs: [int]) -> int:
+    i := 0
+    s := 0
+    for i < len(xs):
+        s += xs[i]
+        i += 1
+    return s
+
+fn main():
+    xs := [1, 2, 3, 4, 5, 6]
+    println(str(len_guard_reuse(xs)) + " " + str(arr_lit_ok()) +
+            " " + str(arr_lit_neg(2)) + " " + str(len_alias_ok(xs)) +
+            " " + str(const_strided([1,2,3,4,5,6,7,8])) +
+            " " + str(const_divmod(10)) +
+            " " + str(nested_j([1,2,3,4])) +
+            " " + str(field_divmod(Box(4))) +
+            " " + str(field_index_ok(Box(2))) +
+            " " + str(while_len(xs)) + " " + str(while_counter(xs)))
+TY
+cat >"$tmp/fx3/neg/main.ty" <<'TY'
+package main
+import "../lib"
+
+struct Box:
+    n: int
+
+fn zero_box(p: inout Box):
+    p.n = 0
+
+fn len_guard_rebind(xs: [int]) -> int:
+    if len(xs) < 4:
+        return 0
+    xs = []
+    return xs[1]
+
+fn arr_lit_neg(k: int) -> int:
+    a := [10, 20, 30, 40]
+    return a[k]
+
+fn arr_lit_grow(k: int) -> int:
+    a := [10, 20, 30]
+    push(a, 40)
+    return a[k]
+
+fn len_alias_rebound(xs: [int]) -> int:
+    n := len(xs)
+    xs = []
+    return len(xs[0:n])
+
+fn const_strided_oob(a: [int]) -> int:
+    s := 0
+    for c := 0; c + lib.STEP - 1 < len(a); c += lib.STEP:
+        s += a[c + lib.STEP]
+    return s
+
+fn nested_j_oob(a: [int]) -> int:
+    s := 0
+    for c := 0; c + 3 < len(a); c += 4:
+        for j in 0..<4:
+            s += a[c + 4 + j]
+    return s
+
+fn field_index_neg(b: Box, a: [int]) -> int:
+    return a[b.n]
+
+fn field_mutated(b: Box) -> int:
+    if b.n <= 0:
+        return 0
+    b.n = 0
+    return 100 / b.n
+
+fn field_escaped(b: Box) -> int:
+    if b.n <= 0:
+        return 0
+    zero_box(&b)
+    return 100 / b.n
+
+fn while_counter_mutated(xs: [int]) -> int:
+    i := 0
+    s := 0
+    for i < len(xs):
+        s += xs[i]
+        if i == 0:
+            xs = []
+        i += 1
+    return s
+
+fn while_len_mut(xs: [int]) -> int:
+    s := 0
+    for len(xs) > 0:
+        xs = []
+        s += xs[0]
+        break
+    return s
+
+fn main():
+    arg := args()
+    mode := ""
+    if len(arg) > 1:
+        mode = arg[1]
+    xs := [1, 2, 3, 4]
+    if mode == "rebind":
+        println(str(len_guard_rebind(xs)))
+    elif mode == "arrlit":
+        println(str(arr_lit_neg(4)))
+    elif mode == "grow":
+        println(str(arr_lit_grow(4)))
+    elif mode == "slice":
+        println(str(len_alias_rebound(xs)))
+    elif mode == "strided":
+        println(str(const_strided_oob([1,2,3,4,5,6,7,8])))
+    elif mode == "nested":
+        println(str(nested_j_oob(xs)))
+    elif mode == "field":
+        println(str(field_index_neg(Box(7), [10, 20, 30])))
+    elif mode == "fieldmut":
+        println(str(field_mutated(Box(2))))
+    elif mode == "fieldesc":
+        println(str(field_escaped(Box(2))))
+    elif mode == "whilemut":
+        println(str(while_len_mut([9])))
+    else:
+        println(str(while_counter_mutated([1, 2])))
+TY
+
+want3="8 50 30 27 18 4 10 25 30 1 21"
+./tychoc "$tmp/fx3/app/main.ty" -o "$tmp/fx3/app/bin" >/dev/null 2>/dev/null
+[ "$("$tmp/fx3/app/bin")" = "$want3" ] || { echo "prove: fx3 runtime got '$("$tmp/fx3/app/bin")'"; exit 1; }
+TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc "$tmp/fx3/app/main.ty" -o "$tmp/fx3/app/bin_no" >/dev/null 2>/dev/null
+[ "$("$tmp/fx3/app/bin_no")" = "$want3" ] || { echo "prove: fx3 no-elide runtime changed"; exit 1; }
+./tychoc --prove --json "$tmp/fx3/app/main.ty" >"$tmp/fx3/p1.json"
+./tychoc --prove --json "$tmp/fx3/app/main.ty" >"$tmp/fx3/p2.json"
+cmp -s "$tmp/fx3/p1.json" "$tmp/fx3/p2.json" || { echo "prove: fx3 JSON not deterministic"; exit 1; }
+./tychoc --prove "$tmp/fx3/app/main.ty" >"$tmp/fx3/t1.txt"
+./tychoc --prove "$tmp/fx3/app/main.ty" >"$tmp/fx3/t2.txt"
+cmp -s "$tmp/fx3/t1.txt" "$tmp/fx3/t2.txt" || { echo "prove: fx3 text not deterministic"; exit 1; }
+TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc --prove --json "$tmp/fx3/app/main.ty" >"$tmp/fx3/pno.json"
+./tychoc --emit-c "$tmp/fx3/app/main.ty" -o "$tmp/fx3/c_on" >/dev/null
+TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc --emit-c "$tmp/fx3/app/main.ty" -o "$tmp/fx3/c_no" >/dev/null
+./tychoc --prove --json "$tmp/fx3/neg/main.ty" >"$tmp/fx3/n.json"
+./tychoc "$tmp/fx3/neg/main.ty" -o "$tmp/fx3/neg/bin" >/dev/null 2>/dev/null
+python3 - "$tmp/fx3/p1.json" "$tmp/fx3/t1.txt" "$tmp/fx3/pno.json" "$tmp/fx3/n.json" "$tmp/fx3/c_on.c" "$tmp/fx3/c_no.c" <<'PY'
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+assert d["totals"] == {"proved": 17, "kept": 1, "obligations": 18}, d["totals"]
+cats = {k: (v["proved"], v["kept"]) for k, v in d["categories"].items() if v["proved"] + v["kept"] > 0}
+assert cats == {"bounds": (10, 1), "slice": (1, 0), "div": (2, 0),
+                "mod": (2, 0), "nonzero": (2, 0)}, cats
+src = {(s["category"], s["source"]): (s["proved"], s["kept"])
+       for s in d["sources"]}
+for k, want in [
+    (("bounds", "dominated-len"), (5, 0)),
+    (("bounds", "monotone-loop"), (5, 0)),
+    (("bounds", "runtime-check"), (0, 1)),
+    (("slice", "slice-guard"), (1, 0)),
+    (("div", "const-divisor"), (1, 0)),
+    (("div", "guard-range"), (1, 0)),
+    (("mod", "const-divisor"), (1, 0)),
+    (("mod", "guard-range"), (1, 0)),
+    (("nonzero", "const-divisor"), (1, 0)),
+    (("nonzero", "guard-range"), (1, 0)),
+]:
+    assert src[k] == want, (k, src[k], want)
+by = {f["name"]: f for f in d["functions"]}
+def fc(nm):
+    return {k: (v["proved"], v["kept"]) for k, v in by[nm]["categories"].items()
+            if v["proved"] + v["kept"] > 0}
+want_fn = {
+    "len_guard_reuse": {"bounds": (2, 0)},
+    "arr_lit_ok": {"bounds": (1, 0)},
+    "arr_lit_neg": {"bounds": (0, 1)},
+    "len_alias_ok": {"bounds": (1, 0), "slice": (1, 0)},
+    "const_strided": {"bounds": (2, 0)},
+    "const_divmod": {"div": (1, 0), "mod": (1, 0), "nonzero": (1, 0)},
+    "nested_j": {"bounds": (1, 0)},
+    "field_divmod": {"div": (1, 0), "mod": (1, 0), "nonzero": (1, 0)},
+    "field_index_ok": {"bounds": (1, 0)},
+    "while_len": {"bounds": (1, 0)},
+    "while_counter": {"bounds": (1, 0)},
+}
+for nm, w in want_fn.items():
+    assert fc(nm) == w, (nm, fc(nm), w)
+
+txt = open(sys.argv[2]).read()
+assert txt.startswith("prove: 18 obligations (17 proved, 1 kept) [tycho-prove/v1]\n"), txt[:100]
+for ln in [
+    "category bounds: 10 proved, 1 kept",
+    "category slice: 1 proved, 0 kept",
+    "category div: 2 proved, 0 kept",
+    "category mod: 2 proved, 0 kept",
+    "category nonzero: 2 proved, 0 kept",
+    "source bounds/dominated-len: 5 proved, 0 kept",
+    "source bounds/monotone-loop: 5 proved, 0 kept",
+    "source slice/slice-guard: 1 proved, 0 kept",
+    "source div/const-divisor: 1 proved, 0 kept",
+    "source div/guard-range: 1 proved, 0 kept",
+    "source nonzero/const-divisor: 1 proved, 0 kept",
+    "source nonzero/guard-range: 1 proved, 0 kept",
+]:
+    assert ln in txt, ln
+
+dn = json.load(open(sys.argv[3]))
+assert dn["totals"] == {"proved": 3, "kept": 16, "obligations": 19}, dn["totals"]
+for cat in ("bounds", "field-path", "safe-load", "slice"):
+    assert dn["categories"][cat]["proved"] == 0, (cat, dn["categories"][cat])
+nb = {f["name"]: f for f in dn["functions"]}
+def nfc(nm):
+    return {k: (v["proved"], v["kept"]) for k, v in nb[nm]["categories"].items()
+            if v["proved"] + v["kept"] > 0}
+assert nfc("len_alias_ok") == {"bounds": (0, 1), "slice": (0, 1)}, nfc("len_alias_ok")
+assert nfc("field_divmod") == {"div": (0, 1), "mod": (0, 1), "nonzero": (0, 2)}, nfc("field_divmod")
+assert nfc("const_divmod") == {"div": (1, 0), "mod": (1, 0), "nonzero": (1, 0)}, nfc("const_divmod")
+
+dn_neg = json.load(open(sys.argv[4]))
+nby = {f["name"]: f for f in dn_neg["functions"]}
+def negc(nm):
+    return {k: (v["proved"], v["kept"]) for k, v in nby[nm]["categories"].items()
+            if v["proved"] + v["kept"] > 0}
+want_neg = {
+    "len_guard_rebind": {"bounds": (0, 1)},
+    "arr_lit_neg": {"bounds": (0, 1)},
+    "arr_lit_grow": {"bounds": (0, 1)},
+    "len_alias_rebound": {"slice": (0, 1)},
+    "const_strided_oob": {"bounds": (0, 1)},
+    "nested_j_oob": {"bounds": (1, 1)},
+    "field_index_neg": {"bounds": (0, 1)},
+    "field_mutated": {"div": (0, 1), "nonzero": (0, 1)},
+    "field_escaped": {"div": (0, 1), "nonzero": (0, 1)},
+    "while_counter_mutated": {"bounds": (0, 1)},
+    "while_len_mut": {"bounds": (0, 1)},
+}
+for nm, w in want_neg.items():
+    assert negc(nm) == w, (nm, negc(nm), w)
+
+def body(src, name):
+    m = re.search(r"static [^{]*\b" + name + r"\([^)]*\)\s*\{(.*?)\n\}", src, re.S)
+    assert m, f"missing body {name}"
+    return m.group(1)
+
+on = open(sys.argv[5]).read()
+off = open(sys.argv[6]).read()
+for nm in ("h_len_guard_reuse", "h_arr_lit_ok", "h_len_alias_ok",
+           "h_const_strided", "h_const_divmod", "h_nested_j",
+           "h_field_divmod", "h_field_index_ok", "h_while_len",
+           "h_while_counter"):
+    b = body(on, nm)
+    assert "tycho_arr_int_get" not in b, (nm, b)
+    assert "tycho_idiv" not in b and "tycho_imod" not in b, (nm, b)
+assert "tycho_arr_int_get" in body(on, "h_arr_lit_neg")
+for nm in ("h_len_guard_reuse", "h_arr_lit_ok", "h_len_alias_ok",
+           "h_const_strided", "h_nested_j", "h_field_index_ok",
+           "h_while_len", "h_while_counter"):
+    assert "tycho_arr_int_get" in body(off, nm), nm
+assert "out of bounds" in body(off, "h_len_alias_ok")
+assert "tycho_idiv" in body(off, "h_field_divmod")
+assert "tycho_imod" in body(off, "h_field_divmod")
+assert "tycho_idiv" not in body(off, "h_const_divmod")
+assert "tycho_imod" not in body(off, "h_const_divmod")
+PY
+
+neg_expect_trap() {
+    if "$tmp/fx3/neg/bin" "$1" >"$tmp/fx3/no" 2>"$tmp/fx3/ne"; then
+        echo "prove: fx3 negative mode $1 did not trap"; exit 1
+    fi
+    grep -qF "$2" "$tmp/fx3/ne" || { cat "$tmp/fx3/ne"; echo "prove: fx3 negative $1 missing '$2'"; exit 1; }
+}
+neg_expect_trap rebind "out of bounds"
+neg_expect_trap arrlit "out of bounds"
+neg_expect_trap grow "out of bounds"
+neg_expect_trap slice "out of bounds"
+neg_expect_trap strided "out of bounds"
+neg_expect_trap nested "out of bounds"
+neg_expect_trap field "out of bounds"
+neg_expect_trap fieldmut "division by zero"
+neg_expect_trap fieldesc "division by zero"
+neg_expect_trap whilemut "out of bounds"
+[ "$("$tmp/fx3/neg/bin" | tr -d '\n')" = "1" ] || { echo "prove: fx3 negative default changed"; exit 1; }
+
+echo "prove-report: ok (10 proved/8 kept across 8 categories; slice/requires proof attribution; new fact families positive/negative/trap/emit-C/NO-toggle; JSON schema/determinism, text summary, bounds-report parity, bad-flag refusals, no codegen change)"
