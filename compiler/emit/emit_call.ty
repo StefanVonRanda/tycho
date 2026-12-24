@@ -1571,7 +1571,7 @@ fn _own_fn_for(cs: inout C, program: types.Program, fi: int) -> ast.Fn:
             if _fidx(&cs, f.name) == fi:
                 return f
     _bad("internal error: an owned variant has no source function")
-    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0, 0, false, false, []ast.Expr, []string)
+    return ast.Fn("", []ast.Param, []ast.Ty, []string, []string, []ast.Stmt, false, "", "", "", 0, 0, false, false, []ast.Expr, []string, false, 0, 0, 0)
 
 fn _own_make(cs: inout C, program: types.Program, fi: int, idx: int):
     fd := cs.fds[fi]
@@ -1585,7 +1585,7 @@ fn _own_make(cs: inout C, program: types.Program, fi: int, idx: int):
             break
         vn = fd.name + "__own" + str(idx) + "_" + str(n)
         n += 1
-    push(cs.fds, FD(vn, fd.pnames, fd.ptypes, fd.pinout, fd.psink, fd.pvar, fd.ret, fd.psize, fd.err, fd.rret, fd.opos, fd.oret, fd.inl, fd.cold, fd.requires, fd.reqsrc))
+    push(cs.fds, FD(vn, fd.pnames, fd.ptypes, fd.pinout, fd.psink, fd.pvar, fd.ret, fd.psize, fd.err, fd.rret, fd.opos, fd.oret, fd.inl, fd.cold, fd.requires, fd.reqsrc, fd.ovw, fd.bsteps, fd.ballocs, fd.bcopies, fd.line))
     push(cs.own_fd, len(cs.fds) - 1)
     push(cs.own_fns, _own_fn_for(&cs, program, fi))
     push(cs.own_cf, cs.cf)

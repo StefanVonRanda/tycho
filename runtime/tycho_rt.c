@@ -376,6 +376,64 @@ static TYCHO_UNUSED const int tycho_sl = 0;
 
 static void tycho_oom(void) { fprintf(stderr, "tycho: out of memory\n"); TYCHO_EXIT(); }
 
+/* Function invocation budgets (`budget(...)` on a Tycho fn). The active stack
+ * is thread-local; a counted event during nested annotated calls charges every
+ * active frame. One never-taken branch guards each runtime hot path. */
+typedef struct TychoBudget {
+    struct TychoBudget *prev;
+    const char *fn;
+    const char *file;
+    int line;
+    long long max_steps, steps;
+    long long max_allocs, allocs;
+    long long max_copies, copies;
+} TychoBudget;
+
+__thread TychoBudget *tycho_budget_top = NULL;
+
+static TYCHO_NOINLINE void tycho_budget_exceeded(const TychoBudget *b, const char *metric, long long limit) {
+    fprintf(stderr, "tycho: budget exceeded at %s:%d: function '%s' exceeded %s limit %lld\n",
+            b->file ? b->file : "?", b->line, b->fn ? b->fn : "?", metric, limit);
+    exit(1);
+}
+
+static TYCHO_UNUSED void tycho_budget_leave(TychoBudget *b) {
+    if (tycho_budget_top == b) { tycho_budget_top = b->prev; return; }
+    TychoBudget **pp = &tycho_budget_top;
+    while (*pp) {
+        if (*pp == b) { *pp = b->prev; return; }
+        pp = &(*pp)->prev;
+    }
+}
+
+static TYCHO_UNUSED void tycho_budget_enter(TychoBudget *b, const char *fn, const char *file, int line,
+                               long long max_steps, long long max_allocs, long long max_copies) {
+    b->prev = tycho_budget_top;
+    b->fn = fn; b->file = file; b->line = line;
+    b->max_steps = max_steps; b->steps = 0;
+    b->max_allocs = max_allocs; b->allocs = 0;
+    b->max_copies = max_copies; b->copies = 0;
+    tycho_budget_top = b;
+}
+
+static inline TYCHO_UNUSED void tycho_budget_step(void) {
+    for (TychoBudget *b = tycho_budget_top; b; b = b->prev)
+        if (b->max_steps > 0 && ++b->steps > b->max_steps)
+            tycho_budget_exceeded(b, "max_steps", b->max_steps);
+}
+
+static inline TYCHO_UNUSED void tycho_budget_alloc(void) {
+    for (TychoBudget *b = tycho_budget_top; b; b = b->prev)
+        if (b->max_allocs > 0 && ++b->allocs > b->max_allocs)
+            tycho_budget_exceeded(b, "max_heap_allocs", b->max_allocs);
+}
+
+static inline TYCHO_UNUSED void tycho_budget_copy(void) {
+    for (TychoBudget *b = tycho_budget_top; b; b = b->prev)
+        if (b->max_copies > 0 && ++b->copies > b->max_copies)
+            tycho_budget_exceeded(b, "max_buffer_copies", b->max_copies);
+}
+
 /* Integer division/modulo guard. The int-overflow contract
  * defines signed overflow as two's-complement
  * wrapping via -fwrapv -- but division is the one arithmetic op -fwrapv does NOT
@@ -1161,6 +1219,7 @@ static void *arena_alloc_refill(Arena *a, size_t n) {
 }
 
 static inline void *arena_alloc_i(Arena *a, size_t n) {
+    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_alloc();
     n = (n + 7u) & ~(size_t)7u;
     HBlock *h = a->head;
     size_t k = n >> 3;
@@ -1882,6 +1941,7 @@ char *tycho_str_copy(Arena *a, const char *s) {
     if (tycho_str_is_view(s)) {
         tycho_int vn = tycho_str_view_of(s)->len;
         const char *vd = tycho_str_view_of(s)->data;
+        if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
         char *vr = tycho_str_alloc(a, vn);
         if (vn > 0) tycho_mcpy(vr, vd, vn);
         return vr;
@@ -1897,6 +1957,7 @@ char *tycho_str_copy(Arena *a, const char *s) {
     /* 1..7, so the 16.9% that carry NO bytes fall out of the SAME compare rather
      * than costing the short path a branch (844.5e6 Ir this way, 853.8e6 nested). */
     if ((uint64_t)(n - 1) <= 6u) {
+        if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
         char *base = (char *)arena_alloc(a, 16u);   /* round8(8 + n + 1), constant for 1 <= n <= 7 */
         *(tycho_int *)base = n;
         char *r = base + 8;
@@ -1909,6 +1970,7 @@ char *tycho_str_copy(Arena *a, const char *s) {
      * in-place writers (tycho_str_append/_append_char) reach an accumulator at
      * fresh append state and grow into their own buffer before any store. */
     if (n == 0) return (char *)ty_str_empty.z;
+    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
     char *r = tycho_str_alloc(a, n);
     tycho_mcpy(r, s, n);
     return r;
@@ -3484,6 +3546,7 @@ void tycho_arr_int_grow(Arena *a, tycho_int **data, tycho_int *cap, tycho_int le
 
 /* value-semantic copy: independent buffer in arena `a` */
 TychoArrInt tycho_arr_int_copy(Arena *a, TychoArrInt src) {
+    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
     TychoArrInt r = tycho_arr_int_with_cap(a, src.len);
     r.len = src.len;
     if (src.len) memcpy(r.data, src.data, (size_t)src.len * sizeof(tycho_int));
@@ -3578,6 +3641,7 @@ void tycho_arr_float_set_at(TychoArrFloat *xs, tycho_int i, double v, const char
 void tycho_arr_float_set(TychoArrFloat *xs, tycho_int i, double v) { tycho_arr_float_set_at(xs, i, v, 0, 0); }
 
 TychoArrFloat tycho_arr_float_copy(Arena *a, TychoArrFloat src) {
+    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
     TychoArrFloat r = tycho_arr_float_with_cap(a, src.len);
     r.len = src.len;
     if (src.len) memcpy(r.data, src.data, (size_t)src.len * sizeof(double));
@@ -3734,6 +3798,7 @@ void tycho_arr_str_set(Arena *a, TychoArrStr *xs, tycho_int i, const char *v) { 
 
 /* value-semantic copy: independent buffer AND independent element bytes in a */
 TychoArrStr tycho_arr_str_copy(Arena *a, TychoArrStr src) {
+    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
     TychoArrStr r = tycho_arr_str_with_cap(a, src.len);
     r.len = src.len;
     for (tycho_int i = 0; i < src.len; i++) r.data[i] = tycho_str_copy(a, src.data[i]);
@@ -4200,6 +4265,7 @@ void tycho_map_si_del(TychoMapSI *m, const char *k) {
     }
 }
 TychoMapSI tycho_map_si_copy(Arena *a, TychoMapSI src) {
+    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
     TychoMapSI r = tycho_map_si_with_cap(a, src.len ? src.len : 0);
     for (tycho_int e = 0; e < src.ecount; e++) if (src.elive[e]) tycho_map_si_put(a, &r, src.ekeys[e], src.evals[e]);
     return r;
@@ -4361,6 +4427,7 @@ void tycho_map_sf_del(TychoMapSF *m, const char *k) {
     }
 }
 TychoMapSF tycho_map_sf_copy(Arena *a, TychoMapSF src) {
+    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
     TychoMapSF r = tycho_map_sf_with_cap(a, src.len ? src.len : 0);
     for (tycho_int e = 0; e < src.ecount; e++) if (src.elive[e]) tycho_map_sf_put(a, &r, src.ekeys[e], src.evals[e]);
     return r;
@@ -4589,6 +4656,7 @@ void tycho_map_ii_del(TychoMapII *m, tycho_int k) {
     }
 }
 TychoMapII tycho_map_ii_copy(Arena *a, TychoMapII src) {
+    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
     TychoMapII r = tycho_map_ii_with_cap(a, src.len ? src.len : 0);
     for (tycho_int e = 0; e < src.ecount; e++) if (src.elive[e]) tycho_map_ii_put(a, &r, src.ekeys[e], src.evals[e]);
     return r;
@@ -4745,6 +4813,7 @@ void tycho_map_if_del(TychoMapIF *m, tycho_int k) {
     }
 }
 TychoMapIF tycho_map_if_copy(Arena *a, TychoMapIF src) {
+    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();
     TychoMapIF r = tycho_map_if_with_cap(a, src.len ? src.len : 0);
     for (tycho_int e = 0; e < src.ecount; e++) if (src.elive[e]) tycho_map_if_put(a, &r, src.ekeys[e], src.evals[e]);
     return r;
@@ -5180,6 +5249,7 @@ static TYCHO_UNUSED void *arena_alloc_zero(Arena *a, size_t n) {
     size_t rn = (n + 7u) & ~(size_t)7u;
     if (rn > a->blocksz) {
         uint64_t t_os = g_arena_stats ? st_now_ns() : 0;
+        if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_alloc();
         HBlock *b = (HBlock *)calloc(1, sizeof(HBlock) + rn);
         if (!b) tycho_oom();
         if (g_arena_stats) {

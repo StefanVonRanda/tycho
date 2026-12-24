@@ -212,6 +212,10 @@ struct Fn:
     comptime: bool                     # `comptime` declaration attribute: pure, evaluable at compile time
     requires: [Expr]                   # `requires(cond)` preconditions, in source order
     reqsrc: [string]                   # each precondition's source spelling
+    ovw: bool                          # `overflow(wrap)` explicit wrapping policy assertion
+    bsteps: int                        # `budget(max_steps=N)`: 0 unset
+    ballocs: int                       # `budget(max_heap_allocs=N)`: 0 unset
+    bcopies: int                       # `budget(max_buffer_copies=N)`: 0 unset
 
 struct FieldD:
     name: string

@@ -71,9 +71,9 @@ RUNTIME = os.path.join(ROOT, "runtime", "tycho_rt.c")
 # capability disappearing, an entry appearing unlisted is a capability nobody
 # wrote down.
 
-# runtime/tycho_rt.c:869@TYCHO_ARENA_STATS, runtime/tycho_rt.c:877@TYCHO_BLOCK,
-# runtime/tycho_rt.c:1343@TYCHO_MAX_TASKS, runtime/tycho_rt.c:1623@TYCHO_THREADS,
-# runtime/tycho_rt.c:2228@TYCHO_MEMFS, runtime/tycho_rt.c:2931@TYCHO_FIXED_CLOCK_NS --
+# runtime/tycho_rt.c:927@TYCHO_ARENA_STATS, runtime/tycho_rt.c:935@TYCHO_BLOCK,
+# runtime/tycho_rt.c:1402@TYCHO_MAX_TASKS, runtime/tycho_rt.c:1682@TYCHO_THREADS,
+# runtime/tycho_rt.c:2290@TYCHO_MEMFS, runtime/tycho_rt.c:2993@TYCHO_FIXED_CLOCK_NS --
 # the literal getenv() names in the
 # runtime. The wrapper Tycho code calls takes a runtime string (getenv(name)), so
 # a user program's own env reads cannot land here.
@@ -87,7 +87,7 @@ EXPECT_ENV = {
     "TYCHO_FIXED_CLOCK_NS", # fixed tycho_clock/tycho_now for deterministic test runs
 }
 
-# The TYCHO_ARENA_STATS report's row labels (runtime/tycho_rt.c:411-448).
+# The TYCHO_ARENA_STATS report's row labels (runtime/tycho_rt.c:469-506).
 EXPECT_ROWS = {
     "arenas",
     "block reuse",
@@ -110,11 +110,11 @@ EXPECT_MSG_RUNTIME = {
     r"tycho: [string:float] map exceeds 2^31 entries\n",
     r"tycho: [string:int] map exceeds 2^31 entries\n",
     # Both from `51dcb45b` (packed): from_bytes() validates the layout at RUN
-    # time rather than reinterpreting the bytes. runtime/tycho_rt.c:3295@width, runtime/tycho_rt.c:3299@sum.
+    # time rather than reinterpreting the bytes. runtime/tycho_rt.c:3357@width, runtime/tycho_rt.c:3361@sum.
     r"tycho: a packed field width is not 1, 2, 4 or 8",
     r"tycho: a packed struct's field widths do not sum to its size",
     # The bytes bridge: an append length and a packed array's byte size cannot
-    # wrap int64. runtime/tycho_rt.c:3415@overflow, runtime/tycho_rt.c:3352@range.
+    # wrap int64. runtime/tycho_rt.c:3477@overflow, runtime/tycho_rt.c:3414@range.
     r"tycho: array length overflow",
     r"tycho: packed array size out of range",
     r"tycho: channel already closed\n",

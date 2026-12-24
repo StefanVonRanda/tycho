@@ -29,7 +29,7 @@ identifiers, §3.7), `extern` (contextual, when not immediately followed by `(`)
 preceded by the contextual `packed` or `align(N)`, §17.1a), `enum`, `handle`,
 `type` each select their declaration; anything else begins a function
 (optionally preceded by the contextual function attributes `inline(...)`,
-`cold`, `comptime`, or `requires(cond)`, §15.1).
+`cold`, `comptime`, `requires(cond)`, `overflow(wrap)`, or `budget(...)`, §15.1).
 
 ```ebnf
 PackageDecl ::= "package" IDENT NEWLINE
@@ -50,6 +50,9 @@ visibility, and merging are specified in §28.
 ```ebnf
 Fn         ::= FnAttr* "fn" IDENT "(" ParamList? ")" ( "->" Type )? WhereClause? ":" NEWLINE Block
 FnAttr     ::= "inline" "(" ( "always" | "never" ) ")" | "cold" | "comptime" | "requires" "(" Expr ")"
+             | "overflow" "(" "wrap" ")"
+             | "budget" "(" BudgetOpt ( "," BudgetOpt )* ")"
+BudgetOpt  ::= ( "max_steps" | "max_heap_allocs" | "max_buffer_copies" ) "=" INT
 ParamList  ::= Param ( "," Param )*
 Param      ::= IDENT ":" ( "inout" | "sink" )? "..."? Type
 ```

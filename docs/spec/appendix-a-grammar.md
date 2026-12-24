@@ -69,7 +69,10 @@ PackageDecl ::= "package" IDENT NEWLINE
 ImportDecl  ::= "import" IDENT? STR NEWLINE
 ConstDecl   ::= "const" IDENT "=" ConstExpr NEWLINE
 Fn         ::= FnAttr* "fn" IDENT "(" ParamList? ")" ( "->" Type )? WhereClause? ":" NEWLINE Block
-FnAttr     ::= "inline" "(" ( "always" | "never" ) ")" | "cold" | "comptime"
+FnAttr     ::= "inline" "(" ( "always" | "never" ) ")" | "cold" | "comptime" | "requires" "(" Expr ")"
+             | "overflow" "(" "wrap" ")"
+             | "budget" "(" BudgetOpt ( "," BudgetOpt )* ")"
+BudgetOpt  ::= ( "max_steps" | "max_heap_allocs" | "max_buffer_copies" ) "=" INT
 ParamList  ::= Param ( "," Param )*
 Param      ::= IDENT ":" ( "inout" | "sink" )? "..."? Type
 WhereClause ::= "where" Constraint ( "," Constraint )*

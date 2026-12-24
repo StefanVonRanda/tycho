@@ -721,6 +721,7 @@ fn _split_view(cs: inout C, n: string, c: [ast.Expr], b: [ast.Stmt], ind: string
         ind + "    const char *" + vp + " = " + pc + ";\n" +
         ind + "    tycho_int " + vk + " = 0;\n" + ind + "    TychoStrView " + vv + ";\n" + opens + fos +
         ind + "    while (tycho_str_split_next(" + vs + ", " + vp + ", &" + vk + ", &" + vv + ")) {\n" + ress +
+        _budget_step_line(&cs, ind + "        ") +
         ind + "        char *" + pcn + " = (char *)((uintptr_t)&" + vv + " | (uintptr_t)1);\n" +
         bds + ind + "    }\n" + fcs + closs + ind + "}\n"
     _restore(&cs, ms)

@@ -34,6 +34,64 @@ attributes before the return type on both prototype and definition; `comptime`
 does not alter the run-time signature or body, so a `comptime fn` remains
 callable at run time like any other function.
 
+A `fn` MAY also carry the `overflow(wrap)` attribute immediately before `fn`,
+in any order with the other attributes. `overflow(wrap)` is an explicit policy
+assertion: signed integer arithmetic in the function wraps as two's-complement
+(exactly as the language requires for `int`). `wrap` is the only accepted
+policy; missing parentheses or another policy, a repeated `overflow`, and
+`overflow` on `main` are refused at the declaration. The attribute does not
+change emitted code (the C backend already compiles with the wrapping
+contract); it is a forward-compatible declaration of the arithmetic policy.
+
+A `fn` MAY carry one `budget(...)` attribute immediately before `fn`, in any
+order with the other attributes. It takes a non-empty comma-separated subset of
+`max_steps=N`, `max_heap_allocs=N`, and `max_buffer_copies=N`, where each `N`
+is a positive integer literal. Options may be written in any order and are
+stored in the canonical order `(max_steps, max_heap_allocs, max_buffer_copies)`.
+An unknown option, duplicate option, repeated `budget` attribute, zero,
+negative, or non-literal value, an empty list, `budget` on an `extern fn` or
+non-`fn` declaration, `budget` on `main`, and `budget` on a `comptime fn`
+(which evaluates under the compile-time evaluator's own limits, §15.7) are
+refused at the declaration.
+
+A `budget(...)` attribute adds runtime enforcement to each invocation of the
+annotated function, without changing its type or calling syntax. Each entry
+pushes a thread-local frame; every normal exit (including early returns from
+nested blocks or loops) pops it, and each thread's stack is isolated. Counted
+events during an active invocation are charged to every active frame, so nested
+annotated calls count against both their own and enclosing budgets. Exceeding a
+limit writes `tycho: budget exceeded at <file>:<line>: function '<name>'
+exceeded <metric> limit <N>` to standard error and exits nonzero. The metrics
+are deterministic and independent of thread timing:
+
+- `max_steps`: one step on annotated-function entry plus one for every
+  iteration of a sequential loop body inside the annotated function (`while`,
+  three-clause `for`, `for`-`in` over a collection, and `for`-`in` over a split
+  view, including the desugared range loop). Loop-condition evaluation, post
+  clauses, and returns are not separate steps; a zero-iteration loop adds none.
+  Steps of an annotated callee are charged to the active frames. Work run on
+  spawned or `parallel for` worker threads has no inherited frame and is outside
+  the spawning thread's budget.
+- `max_heap_allocs`: one for every Tycho arena allocation request while the
+  invocation is active — both bump and recycled-buffer paths, including
+  allocations made by unannotated callees. Runtime `malloc`/`calloc` for
+  internal tables, task/channel control blocks, and OS block headers is not an
+  arena allocation and is not counted.
+- `max_buffer_copies`: one for every Tycho value-copy helper invocation while
+  active: a `tycho_str_copy` that materializes bytes (not a NULL/interned/empty
+  shared return), runtime array/map copy helpers, generated array/map/`soa`/
+  struct/enum/tuple/closure-environment copy helpers. Deep copies count each
+  nested helper invocation (for example an array of `n` owned strings counts the
+  array copy plus each string copy). C-level aggregate/scalar copies that need
+  no helper (inline fixed arrays, POD structs), string concatenation/slicing/
+  appending, element insertion, and other allocating constructions are not
+  buffer-copy events (they are counted by `max_heap_allocs`, not here).
+
+Unannotated function declarations emit identical C; the runtime and generated
+helpers carry only a predicted-not-taken thread-local check when no budget is
+active. Budget enforcement is independent of optimization and of
+`TYCHOC_NO_BOUNDS_ELISION`.
+
 A `fn` MAY also carry one or more `requires(cond)` attributes immediately
 before `fn`, in any order with the other attributes. `cond` is an expression
 type-checked as `bool` in the function's parameter scope (parameters are in

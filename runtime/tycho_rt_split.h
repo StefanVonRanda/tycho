@@ -6,6 +6,11 @@
  *     inline accessors, and extern prototypes against support.o. */
 #ifdef TYCHO_SPLIT_SUPPORT
 
+void _tyx_budget_enter(TychoBudget *b, const char *fn, const char *file, int line,
+                       long long ms, long long ma, long long mc) { tycho_budget_enter(b, fn, file, line, ms, ma, mc); }
+void _tyx_budget_leave(TychoBudget *b) { tycho_budget_leave(b); }
+void _tyx_budget_step(void) { tycho_budget_step(); }
+void _tyx_budget_copy(void) { tycho_budget_copy(); }
 void _tyx_trap_at(const char *file, int line) { tycho_trap_at(file, line); }
 void _tyx_trap_note(void) { tycho_trap_note(); }
 tycho_int _tyx_idiv_at(tycho_int a, tycho_int b, const char *f, int l) { return tycho_idiv_at(a, b, f, l); }
@@ -98,6 +103,16 @@ struct HBlock {
     uintptr_t thr;
 };
 typedef struct { HBlock *head; size_t blocksz; FreeNode **bkt; FreeNode **lbkt; const char *name; } Arena;
+typedef struct TychoBudget {
+    struct TychoBudget *prev;
+    const char *fn;
+    const char *file;
+    int line;
+    long long max_steps, steps;
+    long long max_allocs, allocs;
+    long long max_copies, copies;
+} TychoBudget;
+extern __thread TychoBudget *tycho_budget_top;
 #ifdef _WIN32
 typedef struct { void *th; Arena root; void *ret; int done; } HTask;
 #else
@@ -118,6 +133,15 @@ typedef struct { tycho_int *ekeys; double *evals; unsigned char *elive; int *idx
 static TYCHO_UNUSED const char *const tycho_sf = 0;
 static TYCHO_UNUSED const int tycho_sl = 0;
 
+extern void _tyx_budget_enter(TychoBudget *b, const char *fn, const char *file, int line,
+                               long long ms, long long ma, long long mc);
+extern void _tyx_budget_leave(TychoBudget *b);
+extern void _tyx_budget_step(void);
+extern void _tyx_budget_copy(void);
+#define tycho_budget_enter _tyx_budget_enter
+#define tycho_budget_leave _tyx_budget_leave
+#define tycho_budget_step _tyx_budget_step
+#define tycho_budget_copy _tyx_budget_copy
 extern void _tyx_trap_at(const char *file, int line);
 extern void _tyx_trap_note(void);
 #define tycho_trap_at _tyx_trap_at

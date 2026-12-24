@@ -228,6 +228,34 @@ the body (for example to elide an array index, slice, divisor-zero or shift-coun
 check), until the parameter or array involved is mutated, aliased, or escaped. The
 entry check itself is never removed.
 
+## Explicit wrapping and runtime budgets
+
+`overflow(wrap)` before `fn` states the arithmetic policy explicitly: signed
+`int` arithmetic wraps two's-complement. `wrap` is the only accepted policy;
+the attribute is refused on `main` and an `extern fn`, and does not change
+emitted code ([spec §15.1](../spec/11-functions.md#151-declarations)).
+
+`budget(max_steps=N, max_heap_allocs=M, max_buffer_copies=K)` before `fn`
+enforces invocation-scoped limits at run time. Any non-empty subset of the
+three positive-integer options may be given, in any order; duplicates, unknown
+options, non-positive/non-literal values, `main`, `extern fn`, and `comptime fn`
+are refused. The frame is thread-local and nesting-safe; early returns pop it
+through a C cleanup attribute, and a counted event while nested annotated calls
+are active is charged to every active frame. On overflow the program prints
+`tycho: budget exceeded at <file>:<line>: function '<name>' exceeded <metric> limit <N>`
+to stderr and exits nonzero.
+
+- `max_steps`: function entry plus one per sequential loop-body iteration in
+  the annotated function (callee steps count when the callee is annotated).
+- `max_heap_allocs`: each Tycho arena allocation request while active.
+- `max_buffer_copies`: each Tycho value-copy helper call while active (string
+  materialization, array/map, generated struct/enum/tuple/`soa`/closure copies;
+  nested deep copies count each helper). Concatenation, slicing, and plain
+  inline/POD copies are not copy-helper events.
+
+Unannotated functions emit unchanged C; unannotated runs pay only an inactive
+thread-local branch on allocation and copy-helper hot paths.
+
 ---
 
 How this is implemented — capture copies, how escaping closures carry their environment,

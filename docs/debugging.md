@@ -323,6 +323,29 @@ computed slice expression, and `requires` facts only feed bounds, slice,
 divisor/nonzero and shift proofs. Slice guards are elided for arrays and `soa`;
 string/bytes slices always clamp by language semantics.
 
+## Invocation budgets (`budget(...)`)
+
+A `budget(max_steps=N, max_heap_allocs=M, max_buffer_copies=K)` attribute on a
+function aborts the program when an invocation exceeds an active limit. The
+diagnostic is deterministic: `tycho: budget exceeded at <file>:<line>: function
+'<name>' exceeded <metric> limit <N>`. The frame stack is thread-local; nested
+annotated calls charge all active frames, and a normal early return pops the
+frame. `max_steps` counts function entry plus each sequential loop-body
+iteration in the annotated function; `max_heap_allocs` counts Tycho arena
+allocation requests; `max_buffer_copies` counts Tycho value-copy helper
+invocations (string materialization, array/map and generated aggregate/closure
+copy helpers). Work on spawned or `parallel for` worker threads has its own
+empty stack and is not charged to the spawning thread. Limits and exact counted
+operations are specified in [§15.1](spec/11-functions.md#151-declarations).
+
+In emitted C the prologue calls `tycho_budget_enter(...)` and declares a
+`TychoBudget` frame cleaned up by `tycho_budget_leave`; loop bodies in a
+`budget(max_steps=...)` function call `tycho_budget_step()`. The runtime and
+generated copy helpers guard the other two counters with
+`tycho_budget_top != NULL`, so unannotated programs pay only that inactive
+branch. `TYCHOC_NO_BOUNDS_ELISION=1` changes bounds-elision decisions only and
+never removes budget instrumentation.
+
 ## Where copies, moves and recycles happen: `--copy-report`
 
 `tychoc --copy-report file.ty` emits the program and prints every heap-value

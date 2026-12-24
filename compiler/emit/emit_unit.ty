@@ -44,7 +44,8 @@ fn _collect1(cs: inout C, u: ast.Unit):
     for f in u.fns:
         if len(f.typarams) > 0:
             push(cs.gf, ast.Fn(p + f.name, f.params, f.ret, f.typarams, f.wheres,
-                f.body, f.is_extern, f.lib, f.dnote, f.err, f.line, f.inl, f.cold, f.comptime, f.requires, f.reqsrc))
+                f.body, f.is_extern, f.lib, f.dnote, f.err, f.line, f.inl, f.cold, f.comptime, f.requires, f.reqsrc,
+                f.ovw, f.bsteps, f.ballocs, f.bcopies))
             push(cs.gff, cs.cf)
 
 # A newtype over a LATER newtype is legal -- and, across packages, over one
@@ -161,7 +162,8 @@ fn _collect2(cs: inout C, u: ast.Unit):
             if s.err == "neg" or s.err == "null":
                 rret = s.rawret
             push(cs.fds, FD(nmf, s.pnames, pt, pio, psk, pv, rt, psz,
-                s.err, rret, s.opos, _abity(&cs, s.outt), 0, false, []ast.Expr, []string))
+                s.err, rret, s.opos, _abity(&cs, s.outt), 0, false, []ast.Expr, []string,
+                false, 0, 0, 0, f.line))
             continue
         opos := -1
         oret := ""
@@ -182,7 +184,7 @@ fn _collect2(cs: inout C, u: ast.Unit):
             push(pio, pp.is_inout)
             push(psk, pp.is_sink)
             push(psz, _sizep_of(pp.ty))
-        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, "", "", opos, oret, f.inl, f.cold, f.requires, f.reqsrc))
+        push(cs.fds, FD(nmf, pn, pt, pio, psk, pv, _tyo(&cs, f.ret), psz, "", "", opos, oret, f.inl, f.cold, f.requires, f.reqsrc, f.ovw, f.bsteps, f.ballocs, f.bcopies, f.line))
     for c in u.consts:
         if len(c.ty) == 1:
             at := _ty(&cs, c.ty[0])
@@ -633,7 +635,7 @@ fn _fnbody(cs: inout C, fi: int, body: [ast.Stmt]) -> (string, string):
     cs.pre_nz = len(cs.el_nz)
     cs.pre_nm1 = len(cs.el_nm1)
     reqc := _requires_code(&cs, reqs, cs.fds[fi].reqsrc, "    ")
-    b := append_init + reqc + _block(&cs, body, "    ")
+    b := append_init + _budget_code(&cs, fi, "    ") + reqc + _block(&cs, body, "    ")
     cs.pbody = spb
     cs.fnbase = sfb
     cs.elv = sel

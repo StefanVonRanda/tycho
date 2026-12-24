@@ -702,6 +702,40 @@ fn _unroll_emit(cs: inout C, ind: string, unr: int, b: [ast.Stmt]) -> string:
         return _loop_pragma(ind, unr)
     return _unroll_hint(&cs, ind, b)
 
+# Function invocation budgets: emitted prologue pushes a thread-local budget
+# frame cleaned up at every exit; steps count entry and each sequential loop
+# body iteration; allocation/copy hooks live in the runtime and generated
+# copy helpers.
+fn _budget_steps_on(cs: inout C) -> bool:
+    if cs.cfi < 0 or cs.cfi >= len(cs.fds):
+        return false
+    return cs.fds[cs.cfi].bsteps > 0
+
+fn _budget_step_line(cs: inout C, ind: string) -> string:
+    if not _budget_steps_on(&cs):
+        return ""
+    return ind + "tycho_budget_step();\n"
+
+fn _budget_copy_stmt() -> string:
+    return "    if (__builtin_expect(tycho_budget_top != NULL, 0)) tycho_budget_copy();\n"
+
+fn _budget_code(cs: inout C, fi: int, ind: string) -> string:
+    if fi < 0 or fi >= len(cs.fds):
+        return ""
+    fd := cs.fds[fi]
+    if fd.bsteps == 0 and fd.ballocs == 0 and fd.bcopies == 0:
+        return ""
+    path := "?"
+    if cs.cf >= 0 and cs.cf < len(cs.fpath):
+        path = cs.fpath[cs.cf]
+    out := ind + "TychoBudget _tycho_budget __attribute__((cleanup(tycho_budget_leave)));\n" +
+        ind + "tycho_budget_enter(&_tycho_budget, \"" + _c_escape_path(fd.name) + "\", \"" +
+        _c_escape_path(path) + "\", " + str(fd.line) + ", " + str(fd.bsteps) + ", " +
+        str(fd.ballocs) + ", " + str(fd.bcopies) + ");\n"
+    if fd.bsteps > 0:
+        out = out + ind + "tycho_budget_step();\n"
+    return out
+
 # Emits the cursor declarations for every fusible array in `b`; returns the code
 # and how many were opened, which _fuse_close pops.
 fn _fuse_open(cs: inout C, b: [ast.Stmt], ind: string, guard: [ast.Expr], post: [ast.Stmt]) -> (string, int):

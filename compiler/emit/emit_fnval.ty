@@ -160,6 +160,7 @@ fn _fn_defs(cs: inout C) -> string:
         "    if (!tycho_fn_is_heap(call)) return;\n" +
         "    void *env = (void *)*slot;\n" +
         "    if (!env) return;\n" +
+        _budget_copy_stmt() +
         "    *slot = (tycho_int)((TychoEnvHdr *)env)[-1].copy(a, env);\n}\n" +
         "static void tycho_fn_recycle(Arena *a, void *call, tycho_int *slot) {\n" +
         "    if (!tycho_fn_is_heap(call)) return;\n" +

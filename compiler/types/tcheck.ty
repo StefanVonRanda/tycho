@@ -143,6 +143,10 @@ struct FSig:
     rawret: string                     # the type the foreign fn ACTUALLY returns
     requires: [ast.Expr]               # `requires(cond)` preconditions (generic templates too)
     reqsrc: [string]                   # each precondition's source spelling
+    ovw: bool                          # `overflow(wrap)` explicit policy assertion
+    bsteps: int                        # `budget(max_steps=N)`: 0 unset
+    ballocs: int                       # `budget(max_heap_allocs=N)`: 0 unset
+    bcopies: int                       # `budget(max_buffer_copies=N)`: 0 unset
 
 struct VBind:
     name: string
@@ -936,7 +940,7 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
     return FSig(nm, fd.lib, cs.file, fd.line, pn, pt, pf, rt,
                 gen, false,
                 pats, fd.ret, tps, fd.wheres, prefix, szs, bd, fd.err, outt, opos, rawret,
-                fd.requires, fd.reqsrc)
+                fd.requires, fd.reqsrc, fd.ovw, fd.bsteps, fd.ballocs, fd.bcopies)
 
 fn _addsig(cs: inout C, s: FSig):
     if s.name in cs.sindex:
@@ -950,7 +954,7 @@ fn _bsig(cs: inout C, name: string, ret: string, ps: [string]):
     for i := 0; i < len(ps); i += 1:
         push(pn, "x")
         push(pf, "")
-    _addsig(&cs, FSig(name, "", "", 0, pn, ps, pf, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, "", "", -1, ret, []ast.Expr, []string))
+    _addsig(&cs, FSig(name, "", "", 0, pn, ps, pf, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, "", "", -1, ret, []ast.Expr, []string, false, 0, 0, 0))
 
 # src/tychoc.c@register_builtins, verbatim: the fixed-signature table, and ONLY
 # that table. The shape-directed builtins (len/push/keys/str/to_*/...) bypass it
@@ -5024,8 +5028,12 @@ fn _fn_attr_check(cs: inout C, pfx: string, fd: ast.Fn):
     if pfx + fd.name == "main":
         if fd.inl != 0:
             _cerr(&cs, "'inline' cannot be applied to 'main' -- the entry point is called from C, not from a Tycho call site")
-        else:
+        elif fd.cold:
             _cerr(&cs, "'cold' cannot be applied to 'main' -- the entry point is called once by the C runtime")
+        if fd.ovw:
+            _cerr(&cs, "'overflow' cannot be applied to 'main' -- the entry point has no Tycho callers to assert a policy for")
+        if fd.bsteps > 0 or fd.ballocs > 0 or fd.bcopies > 0:
+            _cerr(&cs, "'budget' cannot be applied to 'main' -- the entry point is called once by the C runtime")
         return
     if fd.inl == 1 and _self_call_bs(fd.body, fd.name):
         _cerr(&cs, "'inline(always)' cannot be applied to recursive function '" + fd.name + "' -- a function cannot be inlined into itself")
@@ -5072,8 +5080,6 @@ fn check_on2(p: Program, syms: bool, tgt: string) -> C:
     for f in p.files:
         cs.file = f.path
         for fd in f.unit.fns:
-            if fd.inl == 0 and not fd.cold:
-                continue
             cs.line = fd.line
             _fn_attr_check(&cs, f.prefix, fd)
     for f in p.files:

@@ -88,6 +88,7 @@ fn _soa_defs(cs: inout C) -> (string, string):
         fb = fb + "static " + et + " " + ct + "_get(" + ct + " *s, tycho_int ix) {\n" +
             "    tycho_int _i = " + ct + "_bound(s, ix);\n    return (" + et + "){ " + gath + " };\n}\n"
         fb = fb + "static " + ct + " " + ct + "_copy(Arena *a, " + ct + " s) {\n" +
+            _budget_copy_stmt() +
             "    " + ct + " r; r.len = s.len; r.cap = s.len;\n" + cpy + "    return r;\n}\n"
         fb = fb + "static int " + ct + "_eq(" + ct + " a, " + ct + " b) {\n" +
             "    if (a.len != b.len) return 0;\n" +
@@ -184,6 +185,7 @@ fn _arr_defs(cs: inout C) -> (string, string, string, string):
             wc := _u(&cs, p + "_with_cap")
             pr = pr + "static " + ct + " " + p + "_copy(Arena *, " + ct + ");\n"
             fb = fb + "static " + ct + " " + p + "_copy(Arena *a, " + ct + " src) {\n" +
+                _budget_copy_stmt() +
                 "    " + ct + " r = " + wc + "(a, src.len); r.len = src.len;\n" +
                 "    for (tycho_int i = 0; i < src.len; i++) r.data[i] = " +
                 _copy(&cs, "src.data[i]", e, "a") + ";\n    return r;\n}\n"
@@ -393,6 +395,7 @@ fn _tup_defs(cs: inout C) -> (string, string, string, string):
         if docp:
             pr = pr + "static " + ct + " tycho_copy_T" + str(i) + "(Arena *, " + ct + ");\n"
             cp := "static " + ct + " tycho_copy_T" + str(i) + "(Arena *a, " + ct + " v) {\n" +
+                _budget_copy_stmt() +
                 "    " + ct + " r = v;\n"
             for j := 0; j < len(es); j += 1:
                 if _heap(&cs, es[j]):
@@ -569,6 +572,7 @@ fn _map_defs(cs: inout C) -> (string, string, string, string):
                 "    if (m->ecap >= 0) m->ecap = ~m->ecap; " + vc + " v = m->evals[e]; " + vs2 + "; return v;\n}\n"
         fb = fb +
             "static " + ct + " " + p + "_copy(Arena *a, " + ct + " src) {\n" +
+            _budget_copy_stmt() +
             "    if (!src.d) return " + p + "_with_cap(a, 0);\n" +
             "    " + ct + " r = " + p + "_with_cap(a, src.len ? src.len : 0);\n" +
             "    for (tycho_int e = 0; e < src.ecount; e++) if (src.elive[e]) " + p +
@@ -1046,6 +1050,7 @@ fn _struct_support(cs: inout C) -> (string, string):
         if docp:
             proto = proto + "static S_" + n + " tycho_copy_S_" + n + "(Arena *, S_" + n + ");\n"
             cp := "static S_" + n + " tycho_copy_S_" + n + "(Arena *a, S_" + n + " v) {\n" +
+                _budget_copy_stmt() +
                 "    S_" + n + " r = v;\n"
             for j := 0; j < len(cs.sds[i].fnames); j += 1:
                 f := cs.sds[i].fnames[j]
@@ -1140,7 +1145,7 @@ fn _enum_support(cs: inout C) -> (string, string, string):
                 proto = proto + "static char *tycho_str_E_" + n + "(Arena *, E_" + n + " *);\n"
         cp := ""
         if docp:
-            cp = "static E_" + n + " *tycho_copy_E_" + n + "(Arena *a, E_" + n + " *v) {\n"
+            cp = "static E_" + n + " *tycho_copy_E_" + n + "(Arena *a, E_" + n + " *v) {\n" + _budget_copy_stmt()
         eq := ""
         if doeq:
             if inl:
@@ -1173,6 +1178,7 @@ fn _enum_support(cs: inout C) -> (string, string, string):
             pty := _vpaytype(n, pvn)
             if docp:
                 c2 := "static E_" + n + " *tycho_copy_E_" + n + "(Arena *a, E_" + n + " *v) {\n" +
+                    _budget_copy_stmt() +
                     "    if (!v) return v;\n" +
                     "    " + pty + " *d = (" + pty + " *)arena_alloc(a, sizeof(" + pty + "));\n"
                 for j := 0; j < len(pps); j += 1:

@@ -846,10 +846,10 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 bdw = _replace(bdw, "arena_free(&" + idw + "); ", "")
             fcw := _fuse_close(&cs, fnw, ind + "    ")
             return ind + "{\n" + openw + fow + _unroll_emit(&cs, ind, unr, b) + ind + "    while (" + cc + ") {\n" + resw +
-                bdw + ind + "    }\n" + fcw + closw + ind + "}\n"
+                _budget_step_line(&cs, ind + "        ") + bdw + ind + "    }\n" + fcw + closw + ind + "}\n"
         ast.For3(l, ip, c, b, unr):
             z_ok, z_arr, z_hi := _for3_zero_push(&cs, ip, c, b)
-            if z_ok and unr == 0:
+            if z_ok and unr == 0 and not _budget_steps_on(&cs):
                 hi_c, hi_t := _ex(&cs, z_hi)
                 if hi_t == "int":
                     et := _elem(_vtype(&cs, z_arr))
@@ -1003,10 +1003,12 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                     ind + "    tycho_int " + vhi_id + " = " + vp.hi_c + ";\n" +
                     ind + "    if (__builtin_expect(" + vguard_c + ", 1)) {\n" + vd_decl +
                     _unroll_hint(&cs, ind + "    ", b) + ind + "        while (" + cc + ") {\n" + res3 +
+                    _budget_step_line(&cs, ind + "            ") +
                     ind + "            {\n" + bd_fast + ind + "            }\n" + lab_f + post_fast +
                     ind + "        }\n" +
                     ind + "    } else {\n" +
                     ind + "        while (" + cc + ") {\n" + res3 +
+                    _budget_step_line(&cs, ind + "            ") +
                     ind + "            {\n" + bd_slow + ind + "            }\n" + lab_s + post_slow +
                     ind + "        }\n" +
                     ind + "    }\n" + fc3 + clos3 + ind + "}\n"
@@ -1071,6 +1073,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
             fc3 := _fuse_close(&cs, fn3, ind + "    ")
             out := ind + "{\n" + ind + "    " + _trim_nl(init) + open3 + fo3 + ed3 +
                 _unroll_emit(&cs, ind, unr, b) + ind + "    while (" + cc + ") {\n" + res3 +
+                _budget_step_line(&cs, ind + "        ") +
                 ind + "        {\n" + bd3 + ind + "        }\n" + lab3 + post +
                 ind + "    }\n" + fc3 + clos3 + ind + "}\n"
             _restore(&cs, m)
@@ -1122,6 +1125,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                     opens + fos + urp +
                     ind + "    for (tycho_int " + fj + " = 0; " + fj +
                     " < " + fn_s + "; " + fj + " += 1) {\n" + ress +
+                    _budget_step_line(&cs, ind + "        ") +
                     ind + "        tycho_int " + scn + " = (tycho_int)" + fd_s + "[" + fj + "];\n" +
                     bds + ind + "    }\n" + fcs + closs + ind + "}\n"
                 _restore(&cs, ms)
@@ -1163,6 +1167,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 outa := ind + "{\n" + ind + "    " + _ctyz(&cs, ct) + "" + fc +
                     " = " + cc2 + ";\n" + opena + foa + urp +
                     ind + "    for (tycho_int " + fi + " = 0; " + fi + " < " + fc + ".len; " + fi + " += 1) {\n" + resa +
+                    _budget_step_line(&cs, ind + "        ") +
                     ind + "        " + _ctyz(&cs, et) + "" + fcn + " = " + _spfx(&cs, ct) +
                     "_get(&(" + fc + "), " + fi + ");\n" + bda + ind + "    }\n" + fna2 + closa + ind + "}\n"
                 _restore(&cs, m)
@@ -1233,6 +1238,7 @@ fn _stmt(cs: inout C, s: ast.Stmt, ind: string) -> string:
                 " = " + cc2 + ";\n" + opena + foa + urp +
                 ind + "    for (tycho_int " + fi + " = 0; " + fi + " < " + fbound +
                 "; " + fi + " += 1) {\n" + resa +
+                _budget_step_line(&cs, ind + "        ") +
                 ind + "        " + _ctyz(&cs, et) + "" + fcn + " = " + fslot + ";\n" + statea +
                 bda + ind + "    }\n" + _fuse_close(&cs, fna, ind + "    ") + closa + ind + "}\n"
             _restore(&cs, m)

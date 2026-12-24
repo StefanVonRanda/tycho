@@ -73,6 +73,11 @@ struct FD:
     cold: bool                         # `cold` declaration attribute
     requires: [ast.Expr]               # `requires(cond)` preconditions
     reqsrc: [string]                   # each precondition's source spelling
+    ovw: bool                          # `overflow(wrap)` explicit policy assertion
+    bsteps: int                        # `budget(max_steps=N)`: 0 unset
+    ballocs: int                       # `budget(max_heap_allocs=N)`: 0 unset
+    bcopies: int                       # `budget(max_buffer_copies=N)`: 0 unset
+    line: int                          # source line, for budget abort diagnostics
 
 struct C:
     sds: [SD]

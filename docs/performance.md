@@ -86,6 +86,23 @@ default 64 KiB block:
 knob: across 8–256 KiB, peak live is identical, slack moves by ≤4%, and wall
 time is flat, so the 64 KiB default stands.
 
+## Invocation budgets and the inactive path
+
+`budget(max_steps=N, max_heap_allocs=M, max_buffer_copies=K)` is flow-sensitive
+instrumentation, not a global runtime mode. An unannotated function has
+identical emitted C; the shared runtime allocation fast path and generated copy
+helpers each add one thread-local null check predicted not to be taken, and the
+step counter exists only in loops of a function with `max_steps`. A 20-million
+iteration allocation/copy benchmark, with identical emitted function bodies
+before and after the hooks, measured 0.270s baseline versus 0.273s hooked
+(median of 9, 1.05%; best-of-9 0.15%). The extra checks sit beside the existing
+arena-stats and recycle checks. With a frame active, each counted
+event walks the active (usually one-frame) thread-local stack and increments
+the matching counter; copy and allocation hooks also run for unannotated
+callees while an annotated caller is on the stack. See
+[debugging.md](debugging.md#invocation-budgets-budget) for the counted events
+and limits and [§15.1](spec/11-functions.md#151-declarations) for the contract.
+
 ## Per-frame temporaries in a long-lived arena
 
 Every allocation belongs to the arena of the scope it is created in, or to the
