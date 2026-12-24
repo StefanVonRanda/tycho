@@ -987,7 +987,232 @@ fn main():
     println(str(a[0]))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob; do
+mk match_payload_mut <<'TY'
+enum Wrap:
+    W([int])
+    Empty
+
+fn main():
+    w := W([1, 2, 3])
+    got := 0
+    match w:
+        W(xs):
+            xs[0] = 50
+            push(xs, 4)
+            got = xs[0] + len(xs)
+        Empty:
+            got = 0 - 1
+    chk := 0
+    match w:
+        W(ys):
+            chk = ys[0] * 100 + len(ys)
+        Empty:
+            chk = 0 - 1
+    println("enum got=" + str(got) + " w-intact=" + str(chk))
+    o := Some([7, 8])
+    og := 0
+    match o:
+        Some(zs):
+            zs[0] = 99
+            og = zs[0]
+        None:
+            og = 0 - 1
+    oc := 0
+    match o:
+        Some(ws):
+            oc = ws[0]
+        None:
+            oc = 0 - 1
+    println("opt og=" + str(og) + " o-intact=" + str(oc))
+    r: Result([int], string) = Ok([5, 6])
+    rg := 0
+    match r:
+        Ok(xs):
+            xs[0] = 44
+            rg = xs[0]
+        Err(_):
+            rg = 0 - 1
+    rc := 0
+    match r:
+        Ok(ys):
+            rc = ys[0]
+        Err(_):
+            rc = 0 - 1
+    println("res rg=" + str(rg) + " r-intact=" + str(rc))
+TY
+
+mk copy_semantics <<'TY'
+struct Bag:
+    xs: [int]
+    tag: int
+
+enum Wrap:
+    W([int])
+    N(([int], int))
+    Empty
+
+fn pack(xs: [int]) -> Bag:
+    return Bag(xs, 0)
+
+fn idbag(b: Bag) -> Bag:
+    return b
+
+fn copy_arg(xs: [int]) -> [int]:
+    y := xs
+    y[0] = 99
+    push(y, 5)
+    return y
+
+fn make() -> [int]:
+    xs := [1, 2]
+    return xs
+
+fn bump(v: inout [int]):
+    v[0] += 100
+
+fn swap(a: inout [int], b: inout [int]):
+    t := a
+    a = b
+    b = t
+
+fn main():
+    a := [1, 2, 3]
+    b := a
+    b[0] = 9
+    push(b, 4)
+    println("arr " + str(a) + " " + str(b))
+    z := copy_arg(a)
+    println("arg " + str(a) + " " + str(z))
+    pk := pack(a)
+    pk.xs[0] = 55
+    println("pack " + str(a) + " " + str(pk))
+    ib := idbag(Bag(a, 1))
+    ib.xs[0] = 66
+    println("idbag " + str(a) + " " + str(ib))
+    bd: bounded[4]int = [1, 2]
+    bd2 := bd
+    push(bd2, 3)
+    bd2[0] = 8
+    println("bnd " + str(bd) + " " + str(bd2))
+    fx: [3]int = [4, 5, 6]
+    fx2 := fx
+    fx2[1] = 0
+    println("fix " + str(fx) + " " + str(fx2))
+    na := [[1, 2], [3]]
+    nb := na
+    nb[0][0] = 9
+    push(nb[1], 4)
+    println("nested " + str(na) + " " + str(nb))
+    bag := Bag([1, 2], 7)
+    bag2 := bag
+    bag2.xs[0] = 5
+    println("bag " + str(bag) + " " + str(bag2))
+    ta := [1, 2]
+    t1 := (ta, 3)
+    ta[0] = 77
+    println("tup " + str(t1) + " " + str(ta))
+    w := W([10, 20])
+    w2 := w
+    got := 0
+    match w:
+        W(xs):
+            xs[0] = 50
+            push(xs, 30)
+            got = xs[0] + len(xs)
+        N(_): got = 0
+        Empty: got = 0
+    chk := 0
+    match w2:
+        W(ys): chk = ys[0] * 100 + len(ys)
+        N(_): chk = 0
+        Empty: chk = 0
+    println("wrap got=" + str(got) + " intact=" + str(chk))
+    n := N(([4, 5], 6))
+    nn := n
+    got2 := 0
+    match n:
+        W(xs):
+            xs[0] = 7
+            got2 = xs[0]
+        N(p):
+            q := p.0
+            q[0] = 12
+            got2 = q[0] * 10 + p.1
+        Empty: got2 = 0
+    chk2 := 0
+    match nn:
+        W(_): chk2 = 0
+        N(r): chk2 = r.0[0] * 10 + r.1
+        Empty: chk2 = 0
+    println("nest got=" + str(got2) + " intact=" + str(chk2))
+    o := Some([7, 8])
+    og := 0
+    match o:
+        Some(zs):
+            zs[0] = 99
+            og = zs[0]
+        None: og = -1
+    oc := 0
+    match o:
+        Some(ws): oc = ws[0]
+        None: oc = -1
+    println("opt og=" + str(og) + " o-intact=" + str(oc))
+    r := make()
+    r2 := r
+    r2[0] = 8
+    println("ret " + str(r) + " " + str(r2))
+    bump(&a)
+    println("inout " + str(a))
+    c := a
+    bump(&c)
+    println("inoutcopy " + str(a) + " " + str(c))
+    x := [1, 2]
+    y := [3, 4]
+    swap(&x, &y)
+    println("swap " + str(x) + " " + str(y))
+    sl := na[0:2]
+    sl[0][0] = 123
+    println("slice " + str(na) + " " + str(sl))
+TY
+
+mk closure_capture_copy <<'TY'
+struct Bag:
+    xs: [int]
+    tag: int
+
+fn main():
+    cap := [1, 2]
+    cl := fn() -> int: cap[0] + len(cap)
+    cap[0] = 9
+    push(cap, 3)
+    println("cap " + str(cl()))
+    cbag := Bag([4, 5], 1)
+    cb := fn() -> int: cbag.xs[0] + cbag.tag
+    cbag.xs[0] = 8
+    println("capbag " + str(cb()))
+    cn := [[1], [2, 3]]
+    cnl := fn() -> int: cn[0][0] + len(cn[1])
+    cn[0][0] = 7
+    push(cn[1], 9)
+    println("capnest " + str(cnl()))
+    cfix: [2]int = [1, 2]
+    cfixf := fn() -> int: cfix[0] + cfix[1]
+    cfix[0] = 8
+    println("capfix " + str(cfixf()))
+    cbd: bounded[3]int = [5, 6]
+    cbdf := fn() -> int: cbd[0] + len(cbd)
+    cbd[0] = 8
+    push(cbd, 7)
+    println("capbnd " + str(cbdf()))
+    ca := [1, 2]
+    ct := (ca, 3)
+    ctf := fn() -> int: ct.0[0] + len(ct.0)
+    ca[0] = 9
+    push(ca, 5)
+    println("captup " + str(ctf()))
+TY
+
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -1206,8 +1431,8 @@ else
     pass=$((pass + 1))
 fi
 
-# SoA and uncopyable closure captures stay outside the LLVM subset: fail closed,
-# C still runs.
+# SoA and recursive-aggregate closure captures stay outside the LLVM subset: fail
+# closed, C still runs.
 mk unsupported_soa <<'TY'
 struct P:
     x: int
@@ -1236,12 +1461,14 @@ else
 fi
 
 mk unsupported_closure_cap <<'TY'
-struct Bag:
-    xs: [int]
+struct Node:
+    v: int
+    kids: [Node]
 
 fn main():
-    b := Bag([1, 2])
-    f := fn() -> int: len(b.xs)
+    n := Node(1, [])
+    push(n.kids, Node(2, []))
+    f := fn() -> int: n.v + len(n.kids)
     println(str(f()))
 TY
 if "$TY" --emit-llvm "$T/unsupported_closure_cap.ty" >"$T/uc.out" 2>"$T/uc.err"; then
@@ -1258,6 +1485,32 @@ fi
 if ! "$TY" "$T/unsupported_closure_cap.ty" -o "$T/uc_c" >"$T/uc_c.build" 2>&1 ||
         [ "$("$T/uc_c")" != "2" ]; then
     echo "FAIL llvm-backend: C fallback for closure capture did not run" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+
+mk unsupported_chan <<'TY'
+fn main():
+    ch := channel(int, 2)
+    send(ch, 7)
+    match recv(ch):
+        Some(v): println(str(v))
+        None: println("none")
+TY
+if "$TY" --emit-llvm "$T/unsupported_chan.ty" >"$T/uch.out" 2>"$T/uch.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted a channel program" >&2
+    bad=1
+elif ! grep -q "not in the LLVM backend subset" "$T/uch.err"; then
+    echo "FAIL llvm-backend: channel refusal diagnostic missing" >&2
+    cat "$T/uch.err" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+if ! "$TY" "$T/unsupported_chan.ty" -o "$T/uch_c" >"$T/uch_c.build" 2>&1 ||
+        [ "$("$T/uch_c")" != "7" ]; then
+    echo "FAIL llvm-backend: C fallback for channel did not run" >&2
     bad=1
 else
     pass=$((pass + 1))
@@ -1328,7 +1581,7 @@ if ! "$TY" --emit-llvm "$T/fnmeta.ty" >"$T/fnmeta.ll" 2>"$T/fnmeta.err"; then
     bad=1
 else
     for pat in '%tycho_fn = type { ptr, i64, i64 }' 'ptr %env' '%Env_' \
-            '@fnref_' '@ty_ll_arr_clone' '@ty_ll_fn_null_die' \
+            '@fnref_' '@ty_ll_arr_clone' '@clone_' '@ty_ll_fn_null_die' \
             'getelementptr (%Env_'; do
         if ! grep -qF "$pat" "$T/fnmeta.ll"; then
             echo "FAIL llvm-backend: closure IR lacks: $pat" >&2

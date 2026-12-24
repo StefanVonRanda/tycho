@@ -49,6 +49,8 @@ struct G:
     strf: [string: string]
     strl: [string: int]
     fnrefs: [string]
+    cltypes: [string]
+    clidx: [string: int]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -59,7 +61,8 @@ fn _newg(m: tir.Module) -> G:
         []string: int, []string: int, []string, []string, []string: int,
         []string: int, []string: string, []string: int,
         0, 0, 0, 0, 0, []string: int, []string: int, []string,
-        []string, []string: int, []string: string, []string: int, []string)
+        []string, []string: int, []string: string, []string: int, []string,
+        []string, []string: int)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -1137,7 +1140,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             an := "%slot" + str(i)
             _line(&g, an + " = alloca " + lt + ", align 8")
             if i < f.nparams:
-                _line(&g, "store " + lt + " %arg" + str(i) + ", ptr " + an + ", align 8")
+                av := _clone_val(&g, l.ty, "%arg" + str(i))
+                _line(&g, "store " + lt + " " + av + ", ptr " + an + ", align 8")
             push(g.addrs, an)
     if len(f.body.kids) > 0 or f.body.op != tir.BLOCK:
         _stmt(&g, f.body)
@@ -2186,6 +2190,7 @@ fn _expr_array(g: inout G, n: tir.Node) -> string:
     elt := _lty(&g, et)
     for i := 0; i < cnt; i += 1:
         v := _expr(&g, n.kids[i])
+        v = _clone_val(&g, et, v)
         p := _newtmp(&g)
         _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
             ", i64 " + str(i))
@@ -2207,6 +2212,7 @@ fn _expr_new(g: inout G, n: tir.Node) -> string:
     for k := 0; k < len(n.kids) and k < len(s.fields); k += 1:
         v := _expr(&g, n.kids[k])
         f := s.fields[k]
+        v = _clone_val(&g, f.ty, v)
         ft := _lty(&g, f.ty)
         li := _field_llidx(&g, si, k)
         t := _newtmp(&g)
@@ -2228,6 +2234,7 @@ fn _expr_tuple(g: inout G, n: tir.Node) -> string:
     cur := "zeroinitializer"
     for k := 0; k < len(n.kids); k += 1:
         v := _expr(&g, n.kids[k])
+        v = _clone_val(&g, n.kids[k].ty, v)
         ft := _lty(&g, n.kids[k].ty)
         li := _tuple_field_llidx(&g, t, k)
         tmp := _newtmp(&g)
@@ -2334,6 +2341,7 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
                 str(_enum_base_off(&g, et)))
             for k := 0; k < len(pays); k += 1:
                 pv := _expr(&g, n.kids[k])
+                pv = _clone_val(&g, pays[k], pv)
                 plt := _lty(&g, pays[k])
                 fp := _newtmp(&g)
                 _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
@@ -2357,6 +2365,7 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
         _line(&g, base + " = getelementptr inbounds i8, ptr " + cell + ", i64 " + str(boff))
         for k := 0; k < len(pays); k += 1:
             pv := _expr(&g, n.kids[k])
+            pv = _clone_val(&g, pays[k], pv)
             plt := _lty(&g, pays[k])
             fp := _newtmp(&g)
             _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
@@ -2450,65 +2459,322 @@ fn _arr_elt(bt: string) -> string:
             return a[0]
     return ""
 
-fn _plain_ty(g: inout G, t0: string) -> bool:
+fn _needs_clone(g: inout G, t0: string) -> bool:
     t := _base_ty(&g, t0, 0)
-    if t == "bool" or t == "float" or t == "f32" or t == "string" or t == "bytes" or
-            t == "ptr" or _is_int(t):
-        return true
+    if len(t) == 0:
+        return false
+    if t == "string" or t == "bytes" or t == "ptr":
+        return false
+    if _is_int(t) or t == "bool" or t == "float" or t == "f32":
+        return false
     h := _head(t)
-    if h == "fun":
+    if h == "arr" or h == "fix" or h == "bnd":
+        return true
+    if h == "vec":
+        return false
+    if h == "fun" or h == "map" or h == "soa" or h == "chan" or h == "task":
+        return false
+    if _enum_shape(t) or h == "opt" or h == "res":
         return true
     if h == "tup":
-        ok := true
         for a in _targs(t):
-            if not _plain_ty(&g, a):
-                ok = false
-        return ok
+            if _needs_clone(&g, a):
+                return true
+        return false
     if len(t) > 0 and t[0] == 64:
         nm := t[1:]
         if nm in g.sidx:
             s := g.m.structs[g.sidx[nm]]
-            ok2 := true
             for f in s.fields:
-                if not _plain_ty(&g, f.ty):
-                    ok2 = false
-            return ok2
+                if _needs_clone(&g, f.ty):
+                    return true
+            return false
         if nm in g.eidx:
             if _enum_inline(&g, t):
-                return true
-            e := g.m.enums[g.eidx[nm]]
-            for v in e.variants:
-                if len(v.payload) > 0:
-                    return false
+                return false
             return true
     return false
 
-fn _cap_ok(g: inout G, t: string) -> bool:
-    bt := _base_ty(&g, t, 0)
-    h := _head(bt)
-    if h == "arr" or h == "fix" or h == "bnd":
-        et := _arr_elt(bt)
-        if len(et) == 0:
-            return false
-        return _plain_ty(&g, et)
-    return _plain_ty(&g, t)
+fn _reg_cl(g: inout G, t0: string):
+    t := _base_ty(&g, t0, 0)
+    if not _needs_clone(&g, t):
+        return
+    if t in g.clidx:
+        return
+    g.clidx[t] = len(g.cltypes)
+    push(g.cltypes, t)
 
-fn _copy_capture(g: inout G, v: string, t: string) -> string:
-    bt := _base_ty(&g, t, 0)
-    h := _head(bt)
+fn _clone_val(g: inout G, ty: string, v: string) -> string:
+    t := _base_ty(&g, ty, 0)
+    if not _needs_clone(&g, t):
+        return v
+    _reg_cl(&g, t)
+    idx := g.clidx[t]
+    h := _head(t)
+    r := _newtmp(&g)
     if h == "arr" or h == "fix" or h == "bnd":
-        et := _arr_elt(bt)
-        sp := _newtmp(&g)
-        _line(&g, sp + " = alloca %tycho_arr, align 8")
-        _line(&g, "store %tycho_arr " + v + ", ptr " + sp + ", align 1")
-        dp := _newtmp(&g)
-        _line(&g, dp + " = alloca %tycho_arr, align 8")
-        _line(&g, "call void @ty_ll_arr_clone(ptr " + dp + ", ptr " + sp +
-            ", i64 " + str(_sizeof(&g, et)) + ")")
-        r := _newtmp(&g)
-        _line(&g, r + " = load %tycho_arr, ptr " + dp + ", align 1")
+        _line(&g, r + " = call %tycho_arr @clone_" + str(idx) + "(%tycho_arr " + v + ")")
+        return r
+    if _is_enum_t(&g, t):
+        _line(&g, r + " = call ptr @clone_" + str(idx) + "(ptr " + v + ")")
+        return r
+    if h == "tup":
+        lt := _lty(&g, t)
+        _line(&g, r + " = call " + lt + " @clone_" + str(idx) + "(" + lt + " " + v + ")")
+        return r
+    if len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
+        lt := _lty(&g, t)
+        _line(&g, r + " = call " + lt + " @clone_" + str(idx) + "(" + lt + " " + v + ")")
         return r
     return v
+
+fn _rec_ty(g: inout G, t0: string, path: string) -> bool:
+    t := _base_ty(&g, t0, 0)
+    key := "\u{1}" + t + "\u{1}"
+    if _contains(path, key):
+        return true
+    p2 := path + key
+    h := _head(t)
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(t)
+        if len(et) > 0:
+            return _rec_ty(&g, et, p2)
+        return false
+    if h == "tup" or h == "opt" or h == "res" or h == "fun":
+        for a in _targs(t):
+            if _rec_ty(&g, a, p2):
+                return true
+        return false
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            for f in g.m.structs[g.sidx[nm]].fields:
+                if _rec_ty(&g, f.ty, p2):
+                    return true
+            return false
+        if nm in g.eidx:
+            for v in g.m.enums[g.eidx[nm]].variants:
+                for p in v.payload:
+                    if p != "void" and _rec_ty(&g, p, p2):
+                        return true
+            return false
+    return false
+
+fn _cap_rec(g: inout G, t0: string, d: int) -> bool:
+    if d > 64:
+        return false
+    t := _base_ty(&g, t0, 0)
+    h := _head(t)
+    if h == "map" or h == "soa" or h == "chan" or h == "task":
+        return false
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(t)
+        if len(et) == 0:
+            return false
+        return _cap_rec(&g, et, d + 1)
+    if h == "tup" or h == "opt" or h == "res" or h == "fun":
+        for a in _targs(t):
+            if not _cap_rec(&g, a, d + 1):
+                return false
+        return true
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            for f in g.m.structs[g.sidx[nm]].fields:
+                if not _cap_rec(&g, f.ty, d + 1):
+                    return false
+            return true
+        if nm in g.eidx:
+            for v in g.m.enums[g.eidx[nm]].variants:
+                for p in v.payload:
+                    if p != "void" and not _cap_rec(&g, p, d + 1):
+                        return false
+            return true
+    return true
+
+fn _cap_ok(g: inout G, t: string) -> bool:
+    bt := _base_ty(&g, t, 0)
+    if not _cap_rec(&g, bt, 0):
+        return false
+    if _rec_ty(&g, bt, "\u{1}"):
+        return false
+    return true
+
+fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
+    g.tmp = 0
+    g.lbl = 0
+    g.term = false
+    g.dbgscope = 0
+    g.ret = t
+    g.brk = []string
+    g.cont = []string
+    g.addrs = []string
+    g.cur = "entry"
+    g.code = "entry:\n"
+    h := _head(t)
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(t)
+        elt := _lty(&g, et)
+        esz := _sizeof(&g, et)
+        sp := _newtmp(&g)
+        _line(&g, sp + " = alloca %tycho_arr, align 8")
+        _line(&g, "store %tycho_arr %arg0, ptr " + sp + ", align 8")
+        dp := _newtmp(&g)
+        _line(&g, dp + " = alloca %tycho_arr, align 8")
+        if not _needs_clone(&g, et):
+            _line(&g, "call void @ty_ll_arr_clone(ptr " + dp + ", ptr " + sp +
+                ", i64 " + str(esz) + ")")
+            r := _newtmp(&g)
+            _line(&g, r + " = load %tycho_arr, ptr " + dp + ", align 8")
+            _term(&g, "ret %tycho_arr " + r)
+        else:
+            ln := _newtmp(&g)
+            _line(&g, ln + " = extractvalue %tycho_arr %arg0, 1")
+            _line(&g, "call void @ty_ll_arr_new(ptr " + dp + ", i64 " + ln +
+                ", i64 " + str(esz) + ")")
+            sdata := _newtmp(&g)
+            _line(&g, sdata + " = extractvalue %tycho_arr %arg0, 0")
+            dt := _newtmp(&g)
+            _line(&g, dt + " = load %tycho_arr, ptr " + dp + ", align 8")
+            ddata := _newtmp(&g)
+            _line(&g, ddata + " = extractvalue %tycho_arr " + dt + ", 0")
+            ip := _newtmp(&g)
+            _line(&g, ip + " = alloca i64, align 8")
+            _line(&g, "store i64 0, ptr " + ip + ", align 8")
+            lp := _newlbl(&g)
+            bd := _newlbl(&g)
+            dn := _newlbl(&g)
+            _term(&g, "br label %" + lp)
+            _start(&g, lp)
+            iv := _newtmp(&g)
+            _line(&g, iv + " = load i64, ptr " + ip + ", align 8")
+            cnd := _newtmp(&g)
+            _line(&g, cnd + " = icmp slt i64 " + iv + ", " + ln)
+            _term(&g, "br i1 " + cnd + ", label %" + bd + ", label %" + dn)
+            _start(&g, bd)
+            ep := _newtmp(&g)
+            _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + sdata +
+                ", i64 " + iv)
+            ev := _newtmp(&g)
+            _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1")
+            cv := _clone_val(&g, et, ev)
+            xp := _newtmp(&g)
+            _line(&g, xp + " = getelementptr inbounds " + elt + ", ptr " + ddata +
+                ", i64 " + iv)
+            _line(&g, "store " + elt + " " + cv + ", ptr " + xp + ", align 1")
+            ni := _newtmp(&g)
+            _line(&g, ni + " = add i64 " + iv + ", 1")
+            _line(&g, "store i64 " + ni + ", ptr " + ip + ", align 8")
+            _term(&g, "br label %" + lp)
+            _start(&g, dn)
+            r := _newtmp(&g)
+            _line(&g, r + " = load %tycho_arr, ptr " + dp + ", align 8")
+            rl := _newtmp(&g)
+            _line(&g, rl + " = insertvalue %tycho_arr " + r + ", i64 " + ln + ", 1")
+            _term(&g, "ret %tycho_arr " + rl)
+        return "define %tycho_arr @clone_" + str(idx) + "(%tycho_arr %arg0) {\n" + g.code + "}\n"
+    if _is_enum_t(&g, t):
+        boff := _enum_base_off(&g, t)
+        csz := boff + _enum_maxpay(&g, t)
+        al := _enum_pay_align(&g, t)
+        if al < 4:
+            al = 4
+        csz = _up(csz, al)
+        is0 := _newtmp(&g)
+        _line(&g, is0 + " = icmp eq ptr %arg0, null")
+        rl := _newlbl(&g)
+        al0 := _newlbl(&g)
+        _term(&g, "br i1 " + is0 + ", label %" + rl + ", label %" + al0)
+        _start(&g, rl)
+        _term(&g, "ret ptr %arg0")
+        _start(&g, al0)
+        cell := _newtmp(&g)
+        _line(&g, cell + " = call ptr @ty_ll_alloc(i64 " + str(csz) + ")")
+        tg := _newtmp(&g)
+        _line(&g, tg + " = load i32, ptr %arg0, align 4")
+        _line(&g, "store i32 " + tg + ", ptr " + cell + ", align 4")
+        vn := _enum_vnames(&g, t)
+        if len(vn) == 0:
+            _term(&g, "ret ptr " + cell)
+        else:
+            dn := _newlbl(&g)
+            vls := []string
+            for vi := 0; vi < len(vn); vi += 1:
+                push(vls, _newlbl(&g))
+            sw := "switch i32 " + tg + ", label %" + dn + " ["
+            for vi := 0; vi < len(vn); vi += 1:
+                sw = sw + " i32 " + str(vi) + ", label %" + vls[vi]
+            sw = sw + " ]"
+            _term(&g, sw)
+            for vi := 0; vi < len(vn); vi += 1:
+                _start(&g, vls[vi])
+                pays := _enum_pays(&g, t, vi)
+                if len(pays) == 0:
+                    _term(&g, "ret ptr " + cell)
+                else:
+                    sz, offs := _payload_layout(&g, pays)
+                    bs := _newtmp(&g)
+                    _line(&g, bs + " = getelementptr inbounds i8, ptr %arg0, i64 " +
+                        str(boff))
+                    bd2 := _newtmp(&g)
+                    _line(&g, bd2 + " = getelementptr inbounds i8, ptr " + cell +
+                        ", i64 " + str(boff))
+                    for k := 0; k < len(pays); k += 1:
+                        sp := _newtmp(&g)
+                        _line(&g, sp + " = getelementptr inbounds i8, ptr " + bs +
+                            ", i64 " + str(offs[k]))
+                        dpp := _newtmp(&g)
+                        _line(&g, dpp + " = getelementptr inbounds i8, ptr " + bd2 +
+                            ", i64 " + str(offs[k]))
+                        plt := _lty(&g, pays[k])
+                        pv := _newtmp(&g)
+                        _line(&g, pv + " = load " + plt + ", ptr " + sp + ", align 1" +
+                            _bool_rng(&g, pays[k]))
+                        cv := _clone_val(&g, pays[k], pv)
+                        _line(&g, "store " + plt + " " + cv + ", ptr " + dpp + ", align 1")
+                    _term(&g, "ret ptr " + cell)
+            _start(&g, dn)
+            _term(&g, "ret ptr " + cell)
+        return "define ptr @clone_" + str(idx) + "(ptr %arg0) {\n" + g.code + "}\n"
+    if h == "tup":
+        st := "%T_" + str(g.tupidx[t])
+        args := _targs(t)
+        cur := "%arg0"
+        for k := 0; k < len(args); k += 1:
+            if not _needs_clone(&g, args[k]):
+                continue
+            li := _tuple_field_llidx(&g, t, k)
+            fv := _newtmp(&g)
+            _line(&g, fv + " = extractvalue " + st + " " + cur + ", " + str(li))
+            cv := _clone_val(&g, args[k], fv)
+            nx := _newtmp(&g)
+            _line(&g, nx + " = insertvalue " + st + " " + cur + ", " + _lty(&g, args[k]) +
+                " " + cv + ", " + str(li))
+            cur = nx
+        _term(&g, "ret " + st + " " + cur)
+        return "define " + st + " @clone_" + str(idx) + "(" + st + " %arg0) {\n" + g.code + "}\n"
+    if len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
+        si := g.sidx[t[1:]]
+        st := "%S_" + str(si)
+        s := g.m.structs[si]
+        cur := "%arg0"
+        for k := 0; k < len(s.fields); k += 1:
+            ft := s.fields[k].ty
+            if not _needs_clone(&g, ft):
+                continue
+            li := _field_llidx(&g, si, k)
+            fv := _newtmp(&g)
+            _line(&g, fv + " = extractvalue " + st + " " + cur + ", " + str(li))
+            cv := _clone_val(&g, ft, fv)
+            nx := _newtmp(&g)
+            _line(&g, nx + " = insertvalue " + st + " " + cur + ", " + _lty(&g, ft) + " " +
+                cv + ", " + str(li))
+            cur = nx
+        _term(&g, "ret " + st + " " + cur)
+        return "define " + st + " @clone_" + str(idx) + "(" + st + " %arg0) {\n" + g.code + "}\n"
+    _err(&g, "llvm: clone helper for '" + t + "' is not in the LLVM backend subset")
+    _term(&g, "ret ptr null")
+    return ""
 
 fn _fnval(g: inout G, n: tir.Node) -> string:
     if len(n.s) == 0:
@@ -2541,7 +2807,7 @@ fn _closure(g: inout G, n: tir.Node) -> string:
     for i := 0; i < f.ncaps and i < len(f.locals); i += 1:
         if not _cap_ok(&g, f.locals[i].ty):
             _err(&g, "llvm: closure capture of type '" + f.locals[i].ty +
-                "' is not in the LLVM backend subset (needs a deep-copied aggregate) (" +
+                "' is not in the LLVM backend subset (recursive aggregate) (" +
                 g.file + ":" + str(n.line) + ")")
             return "zeroinitializer"
     if f.ncaps == 0:
@@ -2555,7 +2821,7 @@ fn _closure(g: inout G, n: tir.Node) -> string:
         l := f.locals[i]
         v := _expr(&g, n.kids[i])
         lt := _lty(&g, l.ty)
-        cv := _copy_capture(&g, v, l.ty)
+        cv := _clone_val(&g, l.ty, v)
         ep := _newtmp(&g)
         _line(&g, ep + " = getelementptr inbounds %Env_" + str(fi) + ", ptr " + env +
             ", i32 0, i32 " + str(i))
@@ -2931,6 +3197,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             return ""
         ap := _addr(&g, target)
         v := _expr(&g, n.kids[1])
+        v = _clone_val(&g, et, v)
         elt := _lty(&g, et)
         tmp := _newtmp(&g)
         _line(&g, tmp + " = alloca " + elt + ", align 8")
@@ -3147,6 +3414,38 @@ fn _slice(g: inout G, n: tir.Node) -> string:
             ", i64 " + str(n.line) + ")")
         t := _newtmp(&g)
         _line(&g, t + " = load %tycho_arr, ptr " + oslot + ", align 1")
+        if _needs_clone(&g, et):
+            ln := _newtmp(&g)
+            _line(&g, ln + " = extractvalue %tycho_arr " + t + ", 1")
+            ddata := _newtmp(&g)
+            _line(&g, ddata + " = extractvalue %tycho_arr " + t + ", 0")
+            elt := _lty(&g, et)
+            ip := _newtmp(&g)
+            _line(&g, ip + " = alloca i64, align 8")
+            _line(&g, "store i64 0, ptr " + ip + ", align 8")
+            lp := _newlbl(&g)
+            bd := _newlbl(&g)
+            dn := _newlbl(&g)
+            _term(&g, "br label %" + lp)
+            _start(&g, lp)
+            iv := _newtmp(&g)
+            _line(&g, iv + " = load i64, ptr " + ip + ", align 8")
+            cnd := _newtmp(&g)
+            _line(&g, cnd + " = icmp slt i64 " + iv + ", " + ln)
+            _term(&g, "br i1 " + cnd + ", label %" + bd + ", label %" + dn)
+            _start(&g, bd)
+            ep := _newtmp(&g)
+            _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + ddata +
+                ", i64 " + iv)
+            ev := _newtmp(&g)
+            _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1")
+            cv := _clone_val(&g, et, ev)
+            _line(&g, "store " + elt + " " + cv + ", ptr " + ep + ", align 1")
+            ni := _newtmp(&g)
+            _line(&g, ni + " = add i64 " + iv + ", 1")
+            _line(&g, "store i64 " + ni + ", ptr " + ip + ", align 8")
+            _term(&g, "br label %" + lp)
+            _start(&g, dn)
         return t
     _err(&g, "llvm: slice of '" + subj.ty + "' is not in the LLVM backend subset (" +
         g.file + ":" + str(n.line) + ")")
@@ -3539,6 +3838,7 @@ fn _stmt0(g: inout G, n: tir.Node):
             _expr(&g, n.kids[0])
             return
         v := _expr(&g, n.kids[0])
+        v = _clone_val(&g, n.kids[0].ty, v)
         lt := _lty(&g, n.kids[0].ty)
         addr := _local_addr(&g, n.i)
         _line(&g, "store " + lt + " " + v + ", ptr " + addr + ", align 1")
@@ -3552,6 +3852,7 @@ fn _stmt0(g: inout G, n: tir.Node):
         ty := n.kids[0].ty
         if len(ty) == 0:
             ty = n.kids[1].ty
+        v = _clone_val(&g, ty, v)
         lt := _lty(&g, ty)
         _line(&g, "store " + lt + " " + v + ", ptr " + p + ", align 1")
         return
@@ -3625,6 +3926,7 @@ fn _stmt0(g: inout G, n: tir.Node):
             _term(&g, "ret void")
             return
         v := _expr(&g, n.kids[0])
+        v = _clone_val(&g, g.ret, v)
         lt := _lty(&g, g.ret)
         _term(&g, "ret " + lt + " " + v)
         return
@@ -3704,6 +4006,10 @@ fn emit(m: tir.Module) -> (string, [string]):
         _err(&g, "llvm: no main function")
     else:
         defs = defs + _main_wrapper(&g, mi)
+    ci := 0
+    for ci < len(g.cltypes):
+        defs = defs + _emit_clone_helper(&g, ci, g.cltypes[ci])
+        ci += 1
     ei := 0
     for ei < len(g.eqtypes):
         t := g.eqtypes[ei]

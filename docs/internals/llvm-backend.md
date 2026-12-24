@@ -83,9 +83,9 @@ are in the subset pass through because the checker monomorphises them.
 - Array slices copy the `start..end` elements into a fresh descriptor
   (`@ty_ll_arr_slice`): bounds are checked against `len` and trap with
   `tycho: slice [lo:hi] out of bounds (len N)` at the TIR node line, matching
-  the C emitter; omitted bounds are `0` / `len`. Like other aggregate copies in
-  this prototype the element bytes are copied shallowly, so a slice of a nested
-  mutable array aliases where the C emitter deep-copies.
+  the C emitter; omitted bounds are `0` / `len`. Elements that own heap
+  storage are then deep-cloned in place through the per-type clone helper, so a
+  slice of nested arrays or structs is independent of its source like C.
 - Aggregate `str()` is lowered through per-type `@strH_<n>(ptr)` helpers (the
   same calling pattern as `@eqE_<n>`): structs print `Name(f, ...)`, tuples
   `(a, b, ...)`, arrays `[a, b, ...]`, and enums print the variant name
@@ -139,19 +139,19 @@ are in the subset pass through because the checker monomorphises them.
   indirect call evaluates the callee once, tests the call pointer against null
   before evaluating arguments, and traps via `ty_ll_fn_null_die` with the C
   runtime's exact `tycho: call of a null function value` message and exit 1.
-  Captures are bound by value at closure construction: scalars, strings
-  (immutable in this runtime), pointers, function values, scalar-only
-  structs/tuples and inline/fieldless enums copy by value; arrays, fixed arrays
-  and bounded arrays are cloned with `ty_ll_arr_clone` (fresh buffer, so later
-  mutation of the original is invisible to the closure), and newtypes follow
-  their base. A capture that would need a recursive deep copy of a mutable
-  aggregate (a struct/tuple/enum/array containing an array, or nested arrays)
-  fails closed with `llvm: closure capture of type ... is not in the LLVM
-  backend subset`; C remains the fallback. Environments are malloc'ed and never
-  freed like other prototype storage, so an escaping closure is safe without
-  arena re-homing. A source-level null function value comes only from a map
-  miss today (maps are outside this subset): the emitted null guard is checked
-  in the IR contract and the runtime trap helper is tested directly.
+  Captures are bound by value at closure construction through the same
+  deep-clone helpers used for ordinary copies: scalars, strings (immutable in
+  this runtime), pointers and function values copy by value; arrays, fixed
+  arrays, bounded arrays, structs, tuples, heap enums and newtypes over them
+  are cloned recursively (fresh buffers and cells, so later mutation of the
+  original is invisible to the closure). A capture whose type is a recursive
+  aggregate (a struct/enum that reaches itself through a field, payload or
+  array) still fails closed with `llvm: closure capture of type ... is not in
+  the LLVM backend subset`; C remains the fallback. Environments are malloc'ed
+  and never freed like other prototype storage, so an escaping closure is safe
+  without arena re-homing. A source-level null function value comes only from
+  a map miss today (maps are outside this subset): the emitted null guard is
+  checked in the IR contract and the runtime trap helper is tested directly.
 - `inout` parameters cross as `ptr`. Trapping helpers take the source file and
   line so array/string bounds, bounded `push` capacity, division/modulo by zero,
   empty `pop`, negative shifts, `chr` range and float-to-int range diagnostics
@@ -186,20 +186,35 @@ addressing alignment stays `align 1` where a packed layout or `inout` alias
 might be unaligned; noalias/range are not inferred for user pointers or for
 non-bool integer ranges; no TBAA or memory-profile metadata.
 
-The runtime is deliberately minimal and malloc-based: prototype strings and
-array buffers are not arena-managed or freed, and aggregate assignment copies
-only the descriptor/struct value (shallow array aliasing where the C emitter
-would deep-copy). Trap and conversion semantics are matched; the full Tycho
-value model is not yet: mutating an array reached through an enum/struct/tuple
-payload can alias where the C backend copies (known `match_payload_mut`
-difference), so heap-payload value parity remains Phase 3 work.
+Value semantics match the C emitter's deep value model. A value copy clones
+everything that owns heap storage: `let`/assignment, by-value call arguments
+(deep-copied into the callee frame at entry), returns, array/tuple/struct/enum
+and Option/Result construction, `push`, slice elements and closure captures all
+go through per-type `@clone_<n>` helpers emitted on demand. Array/fixed/bounded
+helpers allocate a fresh buffer of `len` elements through `ty_ll_arr_new` (or
+`ty_ll_arr_clone` when the element type is plain) and clone nested elements;
+struct/tuple helpers rebuild the value cloning heap-bearing fields; heap-enum
+helpers allocate a new cell and clone the active variant's payloads (fieldless
+and inline enums copy by value). `inout` and place writes still address the
+original storage; reads/binds clone, so mutating a `match` payload binding,
+struct/tuple field or `inout` parameter cannot alias another value. Strings
+and bytes are shared because they are immutable in this runtime, and closure
+environments are shared after their captures were cloned (the lambda body
+borrows its frame). Trap and conversion semantics are matched.
+
+Ownership is the prototype's malloc-without-free model: clone helpers allocate
+fresh storage and prototype storage is never arena-reset, recycled or freed, so
+memory use is higher than the C emitter's arena-scoped output and long-running
+loops leak copies. Move-on-last-use and arena recycling are not implemented;
+copying every value is observably identical to C's sound elisions, just
+larger.
 
 ## Tests
 
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (39 differential cases: basics, control flow,
+exit status byte-for-byte (42 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -210,17 +225,20 @@ arrays, two vector suites, aggregate edges, aggregate `str()` over
 structs/tuples/enums/Option/Result/recursion, array slicing, three array-slice
 trap cases, a shim-linked `extern fn` FFI suite covering scalars, strings,
 bool, small/mixed/large POD structs, `out=`, `err=neg` and `err=null`, and a
-package-prefixed enum `str()` case, plus fourteen trap cases including full
-bounded push, slice bounds and vector lane bounds). It then checks fail-closed
-diagnostics and the C fallback for map, enum-`str()` over a map payload, SoA
-and an uncopyable closure capture (struct containing an array), `--emit-llvm`/
-`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion, `--backend=llvm
--g`, emitted IR metadata (`!llvm.loop`, `!range`, debug line/file nodes,
-`noalias`), closure IR contracts (`%tycho_fn`, `%Env_` allocation, `@fnref_`
-adapters, capture clone and null-call guard), the null-function runtime trap
-helper, and new IR contracts (`strH` helpers, `ty_ll_arr_slice` calls,
-canonical `sret`/`byval` extern declarations). It skips loudly if `clang` is
-absent.
+package-prefixed enum `str()` case, plus deep value-semantics cases covering
+`match` payload mutation on arrays for user enums/Option/Result, copy
+independence for arrays/fixed/bounded arrays/nested arrays/structs/tuples and
+closures over those captures, assignment versus `inout`, swaps, returns and
+nested slices, plus fourteen trap cases including full bounded push, slice
+bounds and vector lane bounds). It then checks fail-closed diagnostics and the
+C fallback for map, enum-`str()` over a map payload, SoA, a channel program and
+a recursive-aggregate closure capture, `--emit-llvm`/`-o`, invalid
+`--backend`, `--emit-c`/`--emit-llvm` exclusion, `--backend=llvm -g`, emitted
+IR metadata (`!llvm.loop`, `!range`, debug line/file nodes, `noalias`), closure
+IR contracts (`%tycho_fn`, `%Env_` allocation, `@fnref_` adapters, capture
+clone and null-call guard), the null-function runtime trap helper, and new IR
+contracts (`strH` helpers, `ty_ll_arr_slice` calls, canonical `sret`/`byval`
+extern declarations). It skips loudly if `clang` is absent.
 
 ## Remaining Phase 3 work
 
@@ -228,14 +246,13 @@ The narrower FFI breadth outside the TIR-lowered surface (`bytes`, `ptr`,
 sized ints, arrays, `inout`, callbacks and handles — extending lowering plus
 the runtime boundary would be a separate phase), maps (also the only source of
 a null function value, so the null-call trap has no source-level differential
-case yet), `soa`, channels/tasks/parallel, closure captures that need a
-recursive deep copy of mutable aggregates (struct/tuple/enum/nested arrays),
-and generic breadth beyond the exercised instances remain outside the subset.
-Also open: deep value semantics
-and arena/ownership parity for arrays/bounded arrays and their slices
-(including heap enum payloads), aggregate `str()` of types outside the subset
-(fails closed per payload), exact vector integer-division trap line parity
-noted above, debug variable/type info and exact synthesised-function lines,
-LLVM target-feature/PGO/LTO hooks rather than clang pass-through, differential
-runs over the whole corpus/fuzz/Urani, bootstrapping the compiler with this
-backend, and only then switching the default and retiring the C emitter.
+case yet), `soa`, channels/tasks/parallel, closure captures of recursive
+aggregate types, and generic breadth beyond the exercised instances remain
+outside the subset. Also open: arena/ownership parity (move-on-last-use,
+recycling and string/env ownership rather than malloc-without-free), aggregate
+`str()` of types outside the subset (fails closed per payload), exact vector
+integer-division trap line parity noted above, debug variable/type info and
+exact synthesised-function lines, LLVM target-feature/PGO/LTO hooks rather than
+clang pass-through, differential runs over the whole corpus/fuzz/Urani,
+bootstrapping the compiler with this backend, and only then switching the
+default and retiring the C emitter.
