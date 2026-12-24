@@ -349,6 +349,10 @@ expires. UDP (`udp_bind`, `udp_send`, `udp_read`) is still
 sentinel-based on purpose: a zero-length datagram is a legal success value.
 Source `corelib/net/net.ty`, `corelib/net/net_shim.c`; the catalogue entry in
 [`docs/reference/corelib.md`](../reference/corelib.md) is the full API list.
+For hermetic tests `TYCHO_NET_SIM=1` substitutes a process-local deterministic
+in-memory network service behind the same API (see
+[`docs/debugging.md`](../debugging.md#deterministic-test-substitutions-tycho_memfs-tycho_fixed_clock_ns-tycho_net_sim));
+the default path stays real sockets.
 
 ### 32.25 `bignum`
 

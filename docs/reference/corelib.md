@@ -1108,6 +1108,13 @@ expression-bodied; pass a named function where you need a multi-line body.
   sends the same query over a length-prefixed TCP stream, and
   `dns_query_fallback_on` retries over TCP when the UDP response has the TC bit
   set; `dns_query` uses that fallback automatically.
+  For hermetic tests, `TYCHO_NET_SIM=1` routes every net call to a process-local
+  deterministic network service (virtual fds/ports, ordered TCP queues with
+  EOF/timeouts, accepted/connected queues, UDP datagram queues keyed by
+  IPv4/port, fixed numeric/`localhost` resolve and fixed `lo|127.0.0.1`
+  interfaces, bounded buffers, no OS sockets/DNS). Default unset behaviour is
+  unchanged real sockets; full semantics and limits are in
+  [`docs/debugging.md`](../debugging.md#deterministic-test-substitutions-tycho_memfs-tycho_fixed_clock_ns-tycho_net_sim).
 - **`nbio`** — readiness polling and completion loops. `poll(fds, events,
   timeout_ms) -> Result([Ready], NbioErr)` waits on each fd with an event mask
   of `READ`/`WRITE` (`Ready{fd, events}` carries the revents mask; a negative

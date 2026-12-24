@@ -521,6 +521,92 @@ in [§15.7](spec/11-functions.md#157-compile-time-function-evaluation); a
 compile that exceeds a limit or leaves the subset stops with a
 `comptime: ...` diagnostic naming the limit or construct.
 
+## Deterministic test substitutions: `TYCHO_MEMFS`, `TYCHO_FIXED_CLOCK_NS`, `TYCHO_NET_SIM`
+
+A compiled Tycho program can be made hermetic for a test without changing its
+source or rebuilding it, through three process-local env gates:
+
+- **`TYCHO_MEMFS=1`** replaces the `core:io`/builtin file layer with an
+  in-memory filesystem (`runtime/tycho_rt.c`; full coverage in
+  `tests/memfs_full.sh`). Paths are lexically normalised; nothing touches a real
+  path and nothing persists across processes.
+- **`TYCHO_FIXED_CLOCK_NS=<int64>`** makes `clock()`/`now()` return a fixed
+  instant. Internal runtime timers read `clock_gettime` directly, so sleeping
+  and deadlines are unaffected.
+- **`TYCHO_NET_SIM=1`** replaces every `core:net` socket operation with an
+  in-process deterministic network service (`corelib/net/net_shim.c`). The C
+  shim reads the env once, lazily; any non-empty value other than `0` enables
+  it. When unset, the default real-socket path is the original code, guarded by
+  one cached atomic branch per shim entry point.
+
+### `TYCHO_NET_SIM=1`: supported operations
+
+All `core:net` calls keep their signatures and error mapping; only the backing
+implementation changes.
+
+- **TCP**: `listen`/`connect`/`accept`/`accept_wait`, `port_of`, `peer_addr`,
+  `write`/`read`, `close_fd`, `set_read_timeout_ms`/`set_write_timeout_ms`,
+  `wait_readable` and socket-option setters. IPv4 binds use a numeric address
+  (or `localhost`, mapped to `127.0.0.1`); `port 0` picks a deterministic
+  ephemeral port starting at 49152 and incrementing. Listeners have an ordered
+  accept queue (backlog cap 128); a connect to an unbound address/port fails
+  immediately, and a full queue fails closed. Each connected pair has two
+  ordered byte queues; reads return FIFO prefixes, peer `close_fd` becomes EOF
+  once queued bytes drain, and both send and receive deadlines are honoured
+  with `Err(Timeout)`. A blocked write wakes when the reader drains space or the
+  deadline expires; a non-blocking read/write with no progress returns the
+  non-blocking `Timeout`/failure answer instead of waiting.
+- **UDP**: `udp_bind`/`udp_send`/`udp_read`/`udp_read_status`/`udp_recv_from`.
+  Sockets are keyed by IPv4 host/port (with `0.0.0.0` wildcard receive), keep a
+  FIFO datagram queue including legal zero-length datagrams, preserve the
+  sender's address/port for `recv_from`, and honour receive deadlines and
+  non-blocking mode. Sending to an unbound destination succeeds and drops the
+  datagram, matching UDP semantics; a full receiver queue fails the send.
+  Datagrams are capped at 65507 bytes.
+- **Unix-domain stream sockets**: `unix_listen`/`unix_connect` use a virtual
+  path table in the process, not the filesystem. Existing `net_unix` test
+  behaviour matches except that no filesystem entry exists; `peer_addr` is
+  empty and `port_of` is unsupported for these sockets, matching the real
+  shim's IPv4-only address rendering.
+- **Resolver and interfaces**: `resolve` canonicalises numeric IPv4/IPv6
+  literals locally and maps `localhost` to `127.0.0.1`; every other hostname
+  fails (`Err(Failed)`) without a system resolver or DNS. `interfaces()`
+  returns one fixed deterministic record, `lo|127.0.0.1`.
+- **Socket options**: reuse/nodelay/keepalive/broadcast/non-blocking setters
+  succeed for a valid simulated socket and store the flag where it affects
+  blocking behaviour (non-blocking). `set_read_timeout_ms` also bounds a
+  blocking `accept` on a listener.
+
+### Limits and fail-closed rules
+
+The service is bounded and process-local. Virtual fds start at 1000 and
+increase monotonically; closed fds are never reused, so a stale fd fails rather
+than aliasing a new socket. At most 4096 sockets can be created per process.
+Each TCP direction queues at most 1 MiB and all queued stream/UDP bytes share a
+32 MiB process cap. Each UDP socket queues at most 1024 datagrams / 4 MiB. A
+blocked TCP write waits for space or its send timeout; UDP sends fail when the
+receiver queue or global cap is full. Invalid/closed fds, wrong socket kinds,
+non-numeric hosts other than `localhost`, IPv6 TCP/UDP endpoints (the real shim
+is IPv4-only), ports outside 0..65535, negative lengths and oversized UDP
+datagrams fail closed with the normal `-1`/`NetErr` answer; nothing hangs. Unix
+path names are capped at 107 bytes.
+
+The hook is a test substitution, not a sandbox or a cross-process network:
+processes cannot connect to each other through it, and it performs no OS socket,
+DNS, interface-enumeration or Unix-path syscalls. Given the same operation and
+thread-synchronisation sequence it produces the same fd numbers, ports, byte
+order and results on every run; timeout waits still consume real elapsed time,
+so tests can assert that a deadline actually elapsed. Output that races two
+unsynchronised threads is of course still scheduling-dependent, exactly as on
+real sockets.
+
+Measured on the development host (2026-12-24): `sh tests/net_sim.sh` (new
+fixture default + three sim runs + network-namespace run + the four existing
+`corelib/test/net*` goldens under sim) takes ~9.3 s. The default-mode cost of
+the gate is one cached atomic load/branch per shim call: 100M no-op
+`netx_write(fd, "", 0)` calls took 103–107 ms before the hook and 142–153 ms
+after it, i.e. roughly 0.4 ns per call, negligible beside any real socket call.
+
 ## Limits
 
 - **Package builds.** `-g` emits a `#line` before each statement naming the
