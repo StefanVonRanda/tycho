@@ -1834,6 +1834,362 @@ else
     fi
 fi
 
+# FFI ABI breadth: TIR-lowered externs beyond scalars/strings/plain int-float-bool
+# PODs. Sized ints and f32, bytes (ptr,len) params and returns, array params and
+# [int]/[float] returns, inout scalars/arrays/bytes, sized-field POD structs on
+# both ABIs, err= adapter raws and ptr/Option(ptr). Both backends link the same
+# shim and must agree byte-for-byte on stdout, stderr and exit status.
+mk ffi_abi <<'TY'
+struct FVec:
+    x: i32
+    y: i32
+
+struct F2:
+    x: f32
+    y: f32
+
+extern fn fabi_u8(x: u8) -> u8
+extern fn fabi_u16(x: u16) -> u16
+extern fn fabi_u32(x: u32) -> u32
+extern fn fabi_u64(x: u64) -> u64
+extern fn fabi_i8(x: i8) -> i8
+extern fn fabi_i16(x: i16) -> i16
+extern fn fabi_i32(x: i32) -> i32
+extern fn fabi_i64(x: i64) -> i64
+extern fn fabi_f32(x: f32) -> f32
+extern fn fabi_f64(x: float) -> float
+extern fn fabi_bool(b: bool) -> bool
+extern fn fabi_bsum(b: bytes) -> int
+extern fn fabi_brev(b: bytes) -> bytes
+extern fn fabi_isum(xs: [int]) -> int
+extern fn fabi_favg(xs: [float]) -> float
+extern fn fabi_sfold(v: [string]) -> int
+extern fn fabi_u8sum(xs: [u8]) -> int
+extern fn fabi_u32last(xs: [u32]) -> int
+extern fn fabi_f32sum(xs: [f32]) -> float
+extern fn fabi_iota(n: int) -> [int]
+extern fn fabi_dscale(xs: [float], k: float) -> [float]
+extern fn fabi_f2_add(a: F2, b: F2) -> F2
+extern fn fabi_f2_sum(xs: [F2]) -> f32
+extern fn fabi_vec_add(a: FVec, b: FVec) -> FVec
+extern fn fabi_vec_sum(v: FVec) -> int
+extern fn fabi_vec_arr_sum(vs: [FVec]) -> int
+extern fn fabi_rect_bump(r: inout FVec, dx: int, dy: int)
+extern fn fabi_mut_i32(x: inout i32) -> i32
+extern fn fabi_mut_f32(x: inout f32)
+extern fn fabi_inc_u32_arr(xs: inout [u32])
+extern fn fabi_bump_vec_arr(vs: inout [FVec])
+extern fn fabi_mut_bytes(b: inout bytes)
+extern fn fabi_shift_bytes(b: inout bytes)
+extern fn fabi_empty_bytes(b: inout bytes)
+extern fn fabi_mut_literal(b: inout bytes)
+extern fn fabi_neg_i32(x: i32, err=neg) -> Result(i32, int)
+extern fn fabi_neg_read(fd: int, b: inout bytes, err=neg) -> Result(int, int)
+extern fn fabi_out_i32(v: int, out=i32, err=neg) -> Result(i32, int)
+extern fn fabi_out_f32(v: int, out=f32, err=neg) -> Result(f32, int)
+extern fn fabi_out_vec(v: int, out=FVec, err=neg) -> Result(FVec, int)
+extern fn fabi_null_ptr(key: int, err=null) -> Option(ptr)
+extern fn fabi_ptr_ok(p: ptr) -> int
+extern fn fabi_get_ptr(x: int) -> ptr
+extern fn fabi_ident_ptr(p: ptr) -> ptr
+extern fn fabi_null_str(key: int, err=null) -> Option(string)
+extern fn fabi_inout_ptr(p: inout ptr) -> int
+
+fn optstr(o: Option(string)) -> string:
+    match o:
+        Some(v): return v
+        None: return "<none>"
+
+fn main():
+    println(f"u8={fabi_u8(to_u8(250))} u16={fabi_u16(to_u16(60000))} u32={fabi_u32(to_u32(4000000000))} u64={fabi_u64(to_u64(5000000000))}")
+    println(f"i8={fabi_i8(to_i8(-5))} i16={fabi_i16(to_i16(-300))} i32={fabi_i32(to_i32(-40000))} i64={fabi_i64(to_i64(-7))}")
+    println(f"f32={fabi_f32(to_f32(2.5))} f64={fabi_f64(1.5)} bool={fabi_bool(false)}")
+    b := to_bytes("a" + chr(0) + "b")
+    rev := fabi_brev(b)
+    println(f"bsum={fabi_bsum(b)} brev={to_str(rev)} blen={len(rev)}")
+    println(f"isum={fabi_isum([10, 20, 30])} favg={fabi_favg([2.0, 4.0, 6.0])} sfold={fabi_sfold(["alpha", "be", "c"])}")
+    us := []u32
+    push(us, to_u32(7))
+    push(us, to_u32(4000000000))
+    bs := []u8
+    push(bs, to_u8(200))
+    push(bs, to_u8(100))
+    fs := []f32
+    push(fs, to_f32(1.5))
+    push(fs, to_f32(0.25))
+    println(f"u8sum={fabi_u8sum(bs)} u32last={fabi_u32last(us)} f32sum={fabi_f32sum(fs)}")
+    io := fabi_iota(4)
+    println(f"iota={io[0]},{io[1]},{io[2]},{io[3]}/{len(io)} empty={len(fabi_iota(0))}")
+    ds := fabi_dscale([1.0, 2.0, 3.0], 10.0)
+    println(f"dscale={ds[0]},{ds[1]},{ds[2]}/{len(ds)}")
+    fa := F2(to_f32(1.5), to_f32(2.25))
+    fb := F2(to_f32(0.5), to_f32(-0.25))
+    fc := fabi_f2_add(fa, fb)
+    f2s := [fa]
+    println(f"f2={fc.x}/{fc.y} arr={fabi_f2_sum(f2s)}")
+    va := FVec(to_i32(1), to_i32(2))
+    vb := FVec(to_i32(10), to_i32(20))
+    vc := fabi_vec_add(va, vb)
+    vs := []FVec
+    push(vs, va)
+    push(vs, vb)
+    println(f"vec={vc.x},{vc.y} sum={fabi_vec_sum(vc)} arr={fabi_vec_arr_sum(vs)}")
+    rr := FVec(to_i32(1), to_i32(2))
+    fabi_rect_bump(&rr, 10, 20)
+    x := to_i32(-3)
+    xr := fabi_mut_i32(&x)
+    y := to_f32(1.5)
+    fabi_mut_f32(&y)
+    fabi_inc_u32_arr(&us)
+    fabi_bump_vec_arr(&vs)
+    println(f"rect={rr.x},{rr.y} i32={xr}/{x} f32={y} u32={us[0]},{us[1]} vec={vs[1].x},{vs[1].y}")
+    bm := to_bytes("abcd")
+    fabi_mut_bytes(&bm)
+    bs2 := to_bytes("abcd")
+    fabi_shift_bytes(&bs2)
+    be := to_bytes("")
+    fabi_empty_bytes(&be)
+    bl := to_bytes("abcd")
+    fabi_mut_literal(&bl)
+    println(f"bytes={to_str(bm)}/{len(bm)} shift={to_str(bs2)}/{len(bs2)} empty={len(be)} lit={to_str(bl)}/{len(bl)}")
+    match fabi_neg_i32(to_i32(-5)):
+        Ok(v): println(f"negi32=ok/{v}")
+        Err(e): println(f"negi32=err/{e}")
+    match fabi_neg_i32(to_i32(7)):
+        Ok(v): println(f"negi32_bad=ok/{v}")
+        Err(e): println(f"negi32_bad=err/{e}")
+    nb := to_bytes("cd")
+    match fabi_neg_read(7, &nb):
+        Ok(n): println(f"negread=ok/{n}/{to_str(nb)}")
+        Err(e): println(f"negread=err/{e}")
+    match fabi_out_i32(6):
+        Ok(v): println(f"outi32={v}")
+        Err(e): println(f"outi32=err/{e}")
+    match fabi_out_f32(3):
+        Ok(v): println(f"outf32={v}")
+        Err(e): println(f"outf32=err/{e}")
+    match fabi_out_vec(4):
+        Ok(v): println(f"outvec={v.x},{v.y}")
+        Err(e): println(f"outvec=err/{e}")
+    match fabi_null_ptr(1):
+        Some(p): println(f"nullptr={fabi_ptr_ok(p)}")
+        None: println("nullptr=none")
+    match fabi_null_ptr(0):
+        Some(_): println("nullptr_bad=some")
+        None: println("nullptr_bad=none")
+    gp := fabi_get_ptr(1)
+    qp := null
+    ipr := fabi_inout_ptr(&qp)
+    println(f"ptr={is_null(gp)}/{is_null(qp)}/{ipr} ident={fabi_ident_ptr(gp) == gp} null={is_null(null)}")
+    println(f"nullstr={optstr(fabi_null_str(1))} nullstr0={optstr(fabi_null_str(0))}")
+TY
+
+mk ffi_abi_trap <<'TY'
+extern fn fabi_trap_bytes(b: inout bytes)
+fn main():
+    b := to_bytes("abcd")
+    fabi_trap_bytes(&b)
+    println(to_str(b))
+TY
+
+cat > "$T/ffi_abi_shim.c" <<'C'
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+unsigned char fabi_u8(unsigned char x) { return (unsigned char)(x + 3); }
+unsigned short fabi_u16(unsigned short x) { return (unsigned short)(x + 300); }
+unsigned int fabi_u32(unsigned int x) { return x + 7u; }
+unsigned long long fabi_u64(unsigned long long x) { return x * 3ull; }
+signed char fabi_i8(signed char x) { return (signed char)(x - 1); }
+short fabi_i16(short x) { return (short)(x - 2); }
+int fabi_i32(int x) { return x - 3; }
+long long fabi_i64(long long x) { return x * 2; }
+float fabi_f32(float x) { return x * 1.5f; }
+double fabi_f64(double x) { return x + 0.25; }
+int fabi_bool(int b) { return !b; }
+int64_t fabi_bsum(const unsigned char *p, int64_t n) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < n; i++) s += p[i];
+    return s;
+}
+void fabi_brev(const unsigned char *p, int64_t n, unsigned char **out, int64_t *outlen) {
+    unsigned char *r = (unsigned char *)malloc(n > 0 ? (size_t)n : 1);
+    for (int64_t i = 0; i < n; i++) r[i] = p[n - 1 - i];
+    *out = r; *outlen = n;
+}
+int64_t fabi_isum(const long long *xs, int64_t n) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < n; i++) s += xs[i];
+    return s;
+}
+double fabi_favg(const double *xs, int64_t n) {
+    double s = 0;
+    for (int64_t i = 0; i < n; i++) s += xs[i];
+    return n ? s / (double)n : 0.0;
+}
+int64_t fabi_sfold(const char *const *v, int64_t n) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < n; i++)
+        s += (int64_t)strlen(v[i]) * 10 + (unsigned char)v[i][0];
+    return s;
+}
+int64_t fabi_u8sum(const unsigned char *p, int64_t n) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < n; i++) s += p[i];
+    return s;
+}
+int64_t fabi_u32last(const unsigned int *p, int64_t n) {
+    return n ? (int64_t)p[n - 1] : -1;
+}
+double fabi_f32sum(const float *p, int64_t n) {
+    double s = 0;
+    for (int64_t i = 0; i < n; i++) s += p[i];
+    return s;
+}
+void fabi_iota(int64_t n, long long **out, int64_t *outlen) {
+    if (n < 0) n = 0;
+    long long *p = (long long *)malloc(n ? (size_t)n * sizeof(long long) : 1);
+    for (int64_t i = 0; i < n; i++) p[i] = i * 2;
+    *out = p; *outlen = n;
+}
+void fabi_dscale(const double *xs, int64_t n, double k, double **out, int64_t *outlen) {
+    if (n < 0) n = 0;
+    double *p = (double *)malloc(n ? (size_t)n * sizeof(double) : 1);
+    for (int64_t i = 0; i < n; i++) p[i] = xs[i] * k;
+    *out = p; *outlen = n;
+}
+struct F2 { float x, y; };
+struct FVec { int x, y; };
+struct F2 fabi_f2_add(struct F2 a, struct F2 b) {
+    struct F2 r = { a.x + b.x, a.y + b.y };
+    return r;
+}
+float fabi_f2_sum(const struct F2 *v, int64_t n) {
+    float s = 0;
+    for (int64_t i = 0; i < n; i++) s += v[i].x + v[i].y;
+    return s;
+}
+struct FVec fabi_vec_add(struct FVec a, struct FVec b) {
+    struct FVec r = { a.x + b.x, a.y + b.y };
+    return r;
+}
+int64_t fabi_vec_sum(struct FVec v) { return (int64_t)v.x + v.y; }
+int64_t fabi_vec_arr_sum(const struct FVec *v, int64_t n) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < n; i++) s += (int64_t)v[i].x + v[i].y;
+    return s;
+}
+void fabi_rect_bump(struct FVec *r, int64_t dx, int64_t dy) {
+    r->x += (int)dx; r->y += (int)dy;
+}
+int fabi_mut_i32(int *x) { *x *= 10; return *x; }
+void fabi_mut_f32(float *x) { *x += 2.0f; }
+void fabi_inc_u32_arr(unsigned int *xs, int64_t n) {
+    for (int64_t i = 0; i < n; i++) xs[i] += 10u;
+}
+void fabi_bump_vec_arr(struct FVec *vs, int64_t n) {
+    for (int64_t i = 0; i < n; i++) { vs[i].x += 1; vs[i].y += 2; }
+}
+void fabi_mut_bytes(unsigned char **p, int64_t *n) {
+    if (*p && *n >= 4) { (*p)[0] = 'X'; (*p)[1] = 'Y'; *n = 2; }
+}
+void fabi_shift_bytes(unsigned char **p, int64_t *n) {
+    if (*p && *n >= 2) { *p += 2; *n -= 2; }
+}
+void fabi_empty_bytes(unsigned char **p, int64_t *n) {
+    if (*p && *n >= 2) { *p += 1; *n -= 1; }
+}
+void fabi_mut_literal(unsigned char **p, int64_t *n) {
+    if (*p && *n >= 2) { (*p)[0] = 'Z'; (*p)[1] = 'Z'; }
+}
+void fabi_trap_bytes(unsigned char **p, int64_t *n) {
+    (void)n;
+    if (*p) *p -= 1;
+}
+int fabi_neg_i32(int x) { return x; }
+int64_t fabi_neg_read(int64_t fd, unsigned char **p, int64_t *n) {
+    if (fd < 0) return -9;
+    if (*p && *n >= 2) { (*p)[0] = 'O'; (*p)[1] = 'K'; }
+    return *n;
+}
+int64_t fabi_out_i32(int64_t v, int *out) {
+    if (v < 0) return -3;
+    *out = (int)v * 5;
+    return 0;
+}
+int64_t fabi_out_f32(int64_t v, float *out) {
+    if (v < 0) return -4;
+    *out = (float)v + 0.5f;
+    return 0;
+}
+int64_t fabi_out_vec(int64_t v, struct FVec *out) {
+    if (v < 0) return -5;
+    out->x = (int)v;
+    out->y = (int)v * 2;
+    return 0;
+}
+static int fabi_slot = 9;
+void *fabi_null_ptr(int64_t key) { return key > 0 ? (void *)&fabi_slot : 0; }
+int64_t fabi_ptr_ok(void *p) { return p == (void *)&fabi_slot; }
+void *fabi_get_ptr(int64_t x) { return x ? (void *)&fabi_slot : 0; }
+void *fabi_ident_ptr(void *p) { return p; }
+const char *fabi_null_str(int64_t key) { return key > 0 ? "yes" : 0; }
+int64_t fabi_inout_ptr(void **p) { *p = (void *)0x1234; return 1; }
+C
+if ! "$TY" "$T/ffi_abi.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_c" >"$T/ffi_abi_c.build" 2>&1; then
+    echo "FAIL llvm-backend ffi_abi: C build failed" >&2
+    cat "$T/ffi_abi_c.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm "$T/ffi_abi.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_ll" >"$T/ffi_abi_ll.build" 2>&1; then
+    echo "FAIL llvm-backend ffi_abi: LLVM build failed" >&2
+    cat "$T/ffi_abi_ll.build" >&2
+    bad=1
+else
+    "$T/ffi_abi_c" >"$T/ffi_abi_c.out" 2>"$T/ffi_abi_c.err"; rc_c=$?
+    "$T/ffi_abi_ll" >"$T/ffi_abi_ll.out" 2>"$T/ffi_abi_ll.err"; rc_ll=$?
+    ok=1
+    if [ "$rc_c" != "$rc_ll" ]; then
+        echo "FAIL llvm-backend ffi_abi: exit C=$rc_c LLVM=$rc_ll" >&2
+        ok=0
+    fi
+    if ! cmp -s "$T/ffi_abi_c.out" "$T/ffi_abi_ll.out"; then
+        echo "FAIL llvm-backend ffi_abi: stdout differs" >&2
+        diff -u "$T/ffi_abi_c.out" "$T/ffi_abi_ll.out" | head -30 >&2
+        ok=0
+    fi
+    if ! cmp -s "$T/ffi_abi_c.err" "$T/ffi_abi_ll.err"; then
+        echo "FAIL llvm-backend ffi_abi: stderr differs" >&2
+        diff -u "$T/ffi_abi_c.err" "$T/ffi_abi_ll.err" | head -30 >&2
+        ok=0
+    fi
+    if [ "$ok" = 1 ]; then
+        pass=$((pass + 1))
+    else
+        bad=1
+    fi
+fi
+if ! "$TY" "$T/ffi_abi_trap.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_trap_c" >"$T/ffi_abi_trap_c.build" 2>&1 ||
+        ! "$TY" --backend=llvm "$T/ffi_abi_trap.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_trap_ll" >"$T/ffi_abi_trap_ll.build" 2>&1; then
+    echo "FAIL llvm-backend ffi_abi_trap: build failed" >&2
+    cat "$T/ffi_abi_trap_c.build" "$T/ffi_abi_trap_ll.build" >&2
+    bad=1
+else
+    "$T/ffi_abi_trap_c" >"$T/ffi_abi_trap_c.out" 2>"$T/ffi_abi_trap_c.err"; rc_c=$?
+    "$T/ffi_abi_trap_ll" >"$T/ffi_abi_trap_ll.out" 2>"$T/ffi_abi_trap_ll.err"; rc_ll=$?
+    if [ "$rc_c" != "$rc_ll" ] || ! cmp -s "$T/ffi_abi_trap_c.out" "$T/ffi_abi_trap_ll.out" ||
+            ! cmp -s "$T/ffi_abi_trap_c.err" "$T/ffi_abi_trap_ll.err"; then
+        echo "FAIL llvm-backend ffi_abi_trap: C vs LLVM mismatch" >&2
+        diff -u "$T/ffi_abi_trap_c.err" "$T/ffi_abi_trap_ll.err" | head -20 >&2
+        bad=1
+    elif ! grep -q "callee returned a pointer outside the caller's buffer" "$T/ffi_abi_trap_ll.err"; then
+        echo "FAIL llvm-backend ffi_abi_trap: expected inout bytes commit trap missing" >&2
+        cat "$T/ffi_abi_trap_ll.err" >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+
 # Package-prefixed enum names print with the package prefix, as C does.
 mkdir -p "$T/pkglib/lib"
 cat > "$T/pkglib/lib/lib.ty" <<'TY'
@@ -1917,6 +2273,49 @@ else
     echo "FAIL llvm-backend: extern IR lacks canonical struct ABI declarations" >&2
     bad=1
 fi
+# IR ABI contract for the broader FFI surface: sized scalars/f32, bytes and
+# array (ptr,len)/trailing out-param declarations, inout pointers, POD sized
+# fields, and the runtime helpers that perform the bytes/array copies.
+if "$TY" --emit-llvm "$T/ffi_abi.ty" >"$T/ffi_abi.ll" 2>/dev/null &&
+        grep -qF 'declare i8 @fabi_u8(i8)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare i32 @fabi_i32(i32)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare float @fabi_f32(float)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare i64 @fabi_bsum(ptr, i64)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare void @fabi_brev(ptr, i64, ptr, ptr)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare void @fabi_iota(i64, ptr, ptr)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare void @fabi_dscale(ptr, i64, double, ptr, ptr)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare void @fabi_mut_bytes(ptr, ptr)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare void @fabi_inc_u32_arr(ptr, i64)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare void @fabi_mut_f32(ptr)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare ptr @ty_ll_bytes_mutable(ptr)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare void @ty_ll_bytes_commit(ptr, ptr, ptr, i64)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare ptr @ty_ll_bytes_from_c(ptr, i64)' "$T/ffi_abi.ll" &&
+        grep -qF 'declare ptr @ty_ll_arr_take(ptr, ptr, i64)' "$T/ffi_abi.ll" &&
+        grep -qF 'call ptr @ty_ll_bytes_mutable' "$T/ffi_abi.ll" &&
+        grep -qF 'call void @ty_ll_bytes_commit' "$T/ffi_abi.ll" &&
+        grep -qF 'call ptr @ty_ll_arr_take' "$T/ffi_abi.ll"; then
+    if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
+        if grep -qF 'declare i64 @fabi_vec_add(i64, i64)' "$T/ffi_abi.ll" &&
+                grep -qF 'declare [2 x float] @fabi_f2_add([2 x float], [2 x float])' "$T/ffi_abi.ll"; then
+            pass=$((pass + 1))
+        else
+            echo "FAIL llvm-backend: ffi_abi Darwin arm64 ABI declarations missing" >&2
+            bad=1
+        fi
+    elif grep -qF 'declare i64 @fabi_vec_add(i64, i64)' "$T/ffi_abi.ll" &&
+            grep -qF 'declare i64 @fabi_vec_sum(i64)' "$T/ffi_abi.ll" &&
+            grep -qF 'declare <2 x float> @fabi_f2_add(<2 x float>, <2 x float>)' "$T/ffi_abi.ll" &&
+            grep -qF '%C_0 = type { i32, i32 }' "$T/ffi_abi.ll"; then
+        pass=$((pass + 1))
+    else
+        echo "FAIL llvm-backend: ffi_abi x86_64 SysV ABI declarations missing" >&2
+        bad=1
+    fi
+else
+    echo "FAIL llvm-backend: ffi_abi IR contract missing" >&2
+    bad=1
+fi
+
 if "$TY" --emit-llvm "$T/map_basic.ty" >"$T/map.ll" 2>/dev/null &&
         grep -qF '%tycho_map = type { ptr, i32 }' "$T/map.ll" &&
         grep -qF '@ty_ll_map_new' "$T/map.ll" &&
@@ -1953,6 +2352,56 @@ fi
 if ! "$TY" "$T/unsupported_map_key.ty" -o "$T/um_c" >"$T/um_c.build" 2>&1 ||
         [ "$("$T/um_c")" != "x" ]; then
     echo "FAIL llvm-backend: C fallback for an unsupported map key did not run" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+
+# Callback and handle externs remain outside the TIR-lowered FFI surface: the
+# LLVM path refuses them before codegen, and the default C backend still builds
+# and runs the same program (callback) or handle opener.
+cat > "$T/unsupported_ffi_cb.ty" <<'TY'
+fn inc(x: int) -> int:
+    return x + 1
+extern fn apply_cb(f: fn(int) -> int, x: int) -> int
+fn main():
+    print(str(apply_cb(inc, 4)) + "\n")
+TY
+cat > "$T/unsupported_ffi_cb_shim.c" <<'C'
+#include <stdint.h>
+typedef int64_t (*cb_t)(int64_t);
+int64_t apply_cb(cb_t f, int64_t x) { return f(x); }
+C
+if "$TY" --emit-llvm "$T/unsupported_ffi_cb.ty" >"$T/ucb.out" 2>"$T/ucb.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted a callback extern" >&2
+    bad=1
+elif ! grep -q "not in the script subset" "$T/ucb.err" ||
+        ! grep -q "fn(int) -> int" "$T/ucb.err"; then
+    echo "FAIL llvm-backend: callback extern refusal diagnostic missing" >&2
+    cat "$T/ucb.err" >&2
+    bad=1
+elif ! "$TY" "$T/unsupported_ffi_cb.ty" --shim "$T/unsupported_ffi_cb_shim.c" -o "$T/ucb_c" >"$T/ucb_c.build" 2>&1 ||
+        [ "$("$T/ucb_c")" != "5" ]; then
+    echo "FAIL llvm-backend: C fallback for a callback extern did not run" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
+cat > "$T/unsupported_ffi_handle.ty" <<'TY'
+handle H:
+    free: hc
+extern fn ho(i: int) -> H
+extern fn hc(h: H) -> int
+fn main():
+    h := ho(1)
+    println(str(hc(h)))
+TY
+if "$TY" --emit-llvm "$T/unsupported_ffi_handle.ty" >"$T/uhd.out" 2>"$T/uhd.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted a handle extern" >&2
+    bad=1
+elif ! grep -q "not in the script subset" "$T/uhd.err"; then
+    echo "FAIL llvm-backend: handle extern refusal diagnostic missing" >&2
+    cat "$T/uhd.err" >&2
     bad=1
 else
     pass=$((pass + 1))

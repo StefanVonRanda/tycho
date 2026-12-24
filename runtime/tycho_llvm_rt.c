@@ -102,6 +102,47 @@ long long ty_ll_str_len(const char *s) {
     return n < 0 ? ~n : n;
 }
 
+/* FFI `inout bytes`: a literal has a negative (~n) length header and lives in
+ * read-only storage, so the callee gets a writable copy; an arena block is
+ * already writable and keeps its identity so aliases observe the write. */
+char *ty_ll_bytes_mutable(const char *v) {
+    if (!v) return NULL;
+    long long raw = ((const long long *)v)[-1];
+    if (raw >= 0) return (char *)v;
+    long long n = ~raw;
+    char *r = ty_ll_str_alloc(n);
+    if (n > 0) memcpy(r, v, (size_t)n);
+    return r;
+}
+
+static void ty_ll_ffi_die(const char *msg) {
+    fprintf(stderr, "%s\n", msg);
+    exit(1);
+}
+
+void ty_ll_bytes_commit(char **slot, long long *lenp, char *orig, long long origlen) {
+    long long n = *lenp;
+    char *p = *slot;
+    if (n < 0) ty_ll_ffi_die("extern inout bytes: callee set a negative length");
+    if (!orig) {
+        if (n != 0)
+            ty_ll_ffi_die("extern inout bytes: callee returned a non-empty buffer for an empty input");
+        return;
+    }
+    if (p == orig) {
+        if (n > origlen)
+            ty_ll_ffi_die("extern inout bytes: callee grew the buffer in place");
+        if (n != origlen) ((long long *)orig)[-1] = n;
+        return;
+    }
+    if (!p || (uintptr_t)p < (uintptr_t)orig ||
+            (uintptr_t)p + (uintptr_t)n > (uintptr_t)orig + (uintptr_t)origlen)
+        ty_ll_ffi_die("extern inout bytes: callee returned a pointer outside the caller's buffer");
+    char *r = ty_ll_str_alloc(n);
+    if (n > 0) memcpy(r, p, (size_t)n);
+    *slot = r;
+}
+
 char *ty_ll_str_concat(const char *a, const char *b) {
     long long la = ty_ll_str_len(a), lb = ty_ll_str_len(b);
     char *r = ty_ll_str_alloc(la + lb);
@@ -153,6 +194,31 @@ char *ty_ll_str_concat6(const char *a, const char *b, const char *c, const char 
 char *ty_ll_str_from_c(const char *p) {
     if (!p) return NULL;
     return ty_ll_str_new(p, (long long)strlen(p));
+}
+
+char *ty_ll_bytes_from_c(unsigned char *p, long long n) {
+    if (n < 0) n = 0;
+    long long m = p ? n : 0;
+    char *r = ty_ll_str_alloc(m);
+    if (p) {
+        if (n > 0) memcpy(r, p, (size_t)n);
+        free(p);
+    }
+    return r;
+}
+
+void *ty_ll_arr_take(void *p, long long *lenp, long long esz) {
+    long long n = *lenp;
+    if (!p || n < 0) n = 0;
+    if (esz < 1) esz = 1;
+    void *r = NULL;
+    if (n > 0) {
+        r = ty_bump((size_t)n * (size_t)esz);
+        memcpy(r, p, (size_t)n * (size_t)esz);
+    }
+    if (p) free(p);
+    *lenp = n;
+    return r;
 }
 
 /* C boundary: a Tycho string is NUL-terminated; NULL becomes the empty C

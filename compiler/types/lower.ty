@@ -1832,21 +1832,43 @@ fn _lw_orelse(cs: inout C, lw: inout Lw, l: int, b: string, v: tir.Node, t: stri
     _lw_pre(&lw, test)
     return _lw_armval(&cs, &lw, l, v, t, 1 - bad)
 
-# What may cross to the host: a scalar, a string, or a struct of int, float
-# and bool fields (a record the host copies field by field: a script VM's
-# entity fields).
-fn _lw_cross_ok(cs: C, t: string) -> bool:
-    if t == "int" or t == "float" or t == "bool" or t == "string":
+# An array `[T]` crosses the C boundary as (T *, len) when its element is a
+# scalar C can name: int/float/string/a sized scalar/a POD struct. This is the
+# checker's `_ffi_param_ok` array arm, spelled here without the handle/callback
+# surfaces the IR does not represent.
+fn _lw_ffi_arr_ok(cs: inout C, b: string) -> bool:
+    if _head(b) != "arr":
+        return false
+    el := _elem_of(&cs, b)
+    if el == "int" or el == "float" or el == "string" or _ffi_sized(el):
         return true
-    if len(t) < 2 or t[0] != 64 or not (t[1:len(t)] in cs.tindex):
-        return false
-    td := cs.tds[cs.tindex[t[1:len(t)]]]
-    if td.kind != "struct" or td.generic or len(td.ftypes) == 0:
-        return false
-    for ft in td.ftypes:
-        if ft != "int" and ft != "float" and ft != "bool":
-            return false
-    return true
+    return _ffi_pod_struct(&cs, el)
+
+# A by-value extern parameter the IR can lower: a C scalar (int/char/bool/the
+# sized ints/f32/float/string/ptr), bytes, an array (T *, len), or a plain POD
+# struct. Callbacks and handles stay outside the IR surface and fail in the
+# checker, not here.
+fn _lw_ffi_param_ok(cs: inout C, t: string) -> bool:
+    b := _base(&cs, t)
+    if _ffi_scalar(b) or b == "bytes":
+        return true
+    if _lw_ffi_arr_ok(&cs, b):
+        return true
+    return _ffi_pod_struct(&cs, b)
+
+# What may cross back from the host (the raw C return and an `out=` payload):
+# a scalar, bytes, a POD struct, or an `[int]`/`[float]` array (returned via
+# the trailing (T **, len *) out-parameters). Strings and ptrs included.
+fn _lw_cross_ok(cs: inout C, t: string) -> bool:
+    if t == "void":
+        return true
+    b := _base(&cs, t)
+    if _ffi_scalar(b) or b == "bytes":
+        return true
+    if _head(b) == "arr":
+        el := _elem_of(&cs, b)
+        return el == "int" or el == "float"
+    return _ffi_pod_struct(&cs, b)
 
 # An adapted extern call: C sees `rawret` and, for `out=`, a hidden pointer at
 # `opos`; the declared Result/Option is built here from the test and arms the C
@@ -1870,6 +1892,8 @@ fn _lw_extadapt(cs: inout C, lw: inout Lw, l: int, sg: FSig, args: [ast.Expr]) -
         _lw_pre(&lw, lo)
     raw := tir.node(tir.EXTERN, sg.rawret, l)
     raw.s = sg.name
+    keep_arg := cs.in_arg
+    cs.in_arg = true
     for i := 0; i <= len(args); i += 1:
         if i == sg.opos:
             ad := tir.node(tir.ADDR, sg.outt, l)
@@ -1877,6 +1901,7 @@ fn _lw_extadapt(cs: inout C, lw: inout Lw, l: int, sg: FSig, args: [ast.Expr]) -
             push(raw.kids, ad)
         if i < len(args):
             push(raw.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], sg.ptypes[i]), sg.ptypes[i]))
+    cs.in_arg = keep_arg
     rnm := "$r" + str(len(lw.locals))
     rslot := _lw_local(&lw, rnm, sg.rawret, false)
     lr := tir.node(tir.LET, "", l)
@@ -1941,7 +1966,7 @@ fn _lw_extadapt(cs: inout C, lw: inout Lw, l: int, sg: FSig, args: [ast.Expr]) -
 # like string, with no element type of its own).
 fn _lw_scalar_ok(t: string) -> bool:
     return _is_int(t) or t == "float" or t == "f32" or t == "bool" or
-        t == "char" or t == "string" or t == "bytes" or t == "void"
+        t == "char" or t == "string" or t == "bytes" or t == "ptr" or t == "void"
 
 # Lowers an expression whose context expects `want` ("?" for none).
 fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
@@ -2037,6 +2062,10 @@ fn _lw_ex(cs: inout C, lw: inout Lw, e: ast.Expr, want: string) -> tir.Node:
         ast.StrLit(l2, v):
             n := tir.node(tir.STR, "string", l)
             n.s = v
+            return n
+        ast.NullLit(l2):
+            n := tir.node(tir.INT, "ptr", l)
+            n.i = 0
             return n
         ast.FStrLit(l2, body, hs):
             return _lw_fstr(&cs, &lw, l, body, hs)
@@ -2364,7 +2393,6 @@ fn _lw_inst_ok(cs: inout C, q: string, nm: string) -> bool:
 fn _expr_kind(e: ast.Expr) -> string:
     match e:
         ast.FStrLit(l, s, h): return ""
-        ast.NullLit(l): return "`null`"
         ast.Spread(l, k): return "a spread argument"
         ast.Named(l, n, k): return "a named argument"
         _: return ""
@@ -2682,13 +2710,19 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
             # cross. An adapter's visible Result/Option never does: C sees
             # `rawret`, plus the hidden `out=` pointer, so THOSE must cross.
             for k := 0; k < len(sg.ptypes); k += 1:
-                if not _lw_cross_ok(cs, sg.ptypes[k]) or sg.pflags[k] != "":
+                md := sg.pflags[k]
+                okp := false
+                if md == "inout":
+                    okp = _ffi_inout_ok(&cs, _base(&cs, sg.ptypes[k]))
+                elif len(md) == 0 or md == "inval":
+                    okp = _lw_ffi_param_ok(&cs, sg.ptypes[k])
+                if not okp:
                     _lw_err(&cs, &lw, l, "the extern '" + nm + "' taking " + _show(&cs, sg.ptypes[k]))
                     return _lw_int(0, l)
-            if not _lw_cross_ok(cs, sg.rawret) and sg.rawret != "void":
+            if not _lw_cross_ok(&cs, sg.rawret):
                 _lw_err(&cs, &lw, l, "the extern '" + nm + "' returning " + _show(&cs, sg.rawret))
                 return _lw_int(0, l)
-            if len(sg.outt) > 0 and not _lw_cross_ok(cs, sg.outt):
+            if len(sg.outt) > 0 and not _lw_cross_ok(&cs, sg.outt):
                 _lw_err(&cs, &lw, l, "the extern '" + nm + "' taking out=" + _show(&cs, sg.outt))
                 return _lw_int(0, l)
             if not (sg.name in lw.extseen):
@@ -2704,8 +2738,11 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
                 return _lw_extadapt(&cs, &lw, l, sg, args)
             n := tir.node(tir.EXTERN, t, l)
             n.s = sg.name
+            keep_arg := cs.in_arg
+            cs.in_arg = true
             for i := 0; i < len(args); i += 1:
                 push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], sg.ptypes[i]), sg.ptypes[i]))
+            cs.in_arg = keep_arg
             return n
         vel := _lw_varel(&cs, si)
         nf := len(sg.ptypes)

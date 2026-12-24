@@ -27,7 +27,7 @@ default C build of the same program still works.
 ## Supported subset
 
 Types: `int`, `char`, `i8..i64`, `u8..u64`, `bool`, `float`, `f32`,
-`string`, `bytes`, `[T]`, `[N]T`, `bounded[N]T`, `vector[N]T` (lanes of `int`,
+`string`, `bytes`, `ptr`, `[T]`, `[N]T`, `bounded[N]T`, `vector[N]T` (lanes of `int`,
 `float` or `f32`, widths 2..64), `soa [S]` over a struct element (including
 generic struct instances and structs with heap fields), structs (`struct`,
 `packed`, `align(N)`),
@@ -39,10 +39,11 @@ integer-like keys (`int`, `char`, `bool`, sized ints and newtypes over them) and
 any supported value type (scalars, strings/bytes, arrays, fixed/bounded arrays,
 structs, tuples, enums/`Option`/`Result`, vectors, SoA, function values, maps),
 and newtypes over those.
-Expressions: integer/float/bool/string/char literals, locals, arithmetic,
-comparison, short-circuit `and`/`or`, unary operators (including lane-wise
-vector `-`), bit ops and shifts, explicit `CONV` (including scalar-to-vector
-broadcast), calls including recursion and `inout` parameters, named-function
+Expressions: integer/float/bool/string/char literals, `null`, locals,
+arithmetic, comparison, short-circuit `and`/`or`, unary operators (including
+lane-wise vector `-`), bit ops and shifts, explicit `CONV` (including
+scalar-to-vector broadcast), calls including recursion and `inout` parameters,
+named-function
 values, lambdas/closures, indirect calls through function values (including
 captured function values, function-typed struct fields and array elements,
 escaping closures and chained calls), field reads/writes, vector lane reads/writes by index or
@@ -62,7 +63,7 @@ vectors, arrays, fixed arrays and bounded arrays, string/bytes slices, and the
 builtins `len`, `str` (scalars, vectors, arrays, fixed arrays and bounded
 arrays), `print`, `println`, `eprint`, `eprintln`, `push`, `pop`, `to_bytes`,
 `to_str`, `to_int`, `to_float`, `to_bool`, `to_f32`, `to_under`,
-`to_u8..to_i64`, `chr`, `char_at`, `is_null`, `likely`, `unlikely`, `size_of$`,
+`to_u8..to_i64`, `to_ptr`, `chr`, `char_at`, `is_null`, `likely`, `unlikely`, `size_of$`,
 `offset_of$`, `f32_to_bits`, `f64_to_bits`, `bits_to_f32`, `bits_to_f64`.
 Statements: blocks, `let`/assignment, expression statements, `if`/`elif`/`else`,
 `for cond`, three-clause `for`, `for x in` over arrays, fixed/bounded arrays,
@@ -77,8 +78,9 @@ are in the subset pass through because the checker monomorphises them.
   `compiler/types/zlayout.ty`.
 - `string` and `bytes` are `ptr` to a byte buffer with an 8-byte length header at
   `ptr - 8`, the Tycho string layout. String literals are static constants with
-  the same header; concatenation, slicing and conversions allocate through the
-  minimal runtime.
+  C's negative (`~len`) immortal marker in that header; the runtime length
+  helper normalizes it. Concatenation, slicing and conversions allocate through
+  the minimal runtime.
 - Arrays, fixed arrays and bounded arrays use `{ ptr, i64, i64 }` (24 bytes,
   alignment 8), matching `TychoArr*`/`tycho_arr_*`. A bounded literal has
   capacity = its element count like C's `with_cap`; `push` checks against the
@@ -126,32 +128,50 @@ are in the subset pass through because the checker monomorphises them.
   emitter's generated `tycho_str_S_*` / `tycho_str_T*` / `tycho_str_E_*`
   bodies, including `Option` (`None`/`Some`) and `Result` (`Ok`/`Err`).
 - `extern fn` symbols are emitted as plain LLVM `declare`s with the C ABI the
-  TIR `Extern` record names. Scalars map as in the type table; `bool` is `i32`
-  (C `int`); `string` parameters pass `ty_ll_str_cstr` (NULL becomes `""`, a
-  Tycho string is already NUL-terminated) and string returns pass through
-  `ty_ll_str_from_c` (strlen-bounded copy; NULL stays NULL so an `err=null`
-  adapter can observe it, and every string runtime helper treats NULL as the
-  empty string). Flat POD structs (plain, natural layout, fields `int`/`float`/
-  `bool`) use the host cc's ABI. On x86_64 (the `-dumpmachine` default on
-  Linux) that is SysV coercion: structs over 16 bytes cross as `sret` / `byval`
-  pointers to a canonical `%C_<n>` type; smaller structs split into one or two
-  eightbyte chunks (integer chunks pack adjacent 32-bit fields into `i64`,
-  `double` chunks carry floats, mixed structs return a literal `{ ... }`).
+  TIR `Extern` record names, matching the C emitter for the TIR-lowered extern
+  surface. Scalars map as in the type table (`int`/`char`/`i64`/`u64` `i64`,
+  `bool` `i32`, sized ints `i8`..`i64`, `float` `double`, `f32` `float`);
+  `ptr` is `ptr` (`null` is `null`, `to_ptr` converts from `int`, `is_null`
+  tests against null). `string` parameters pass `ty_ll_str_cstr` (NULL becomes
+  `""`, a Tycho string is already NUL-terminated) and string returns pass
+  through `ty_ll_str_from_c` (strlen-bounded copy; NULL stays NULL so an
+  `err=null` adapter can observe it, and every string runtime helper treats
+  NULL as the empty string). `bytes` parameters cross as two C arguments
+  `(data ptr, i64 len)`; a `bytes` return is a `void` extern with trailing
+  `(ptr *, i64 *)` out-parameters whose result `ty_ll_bytes_from_c` copies into
+  a length-headered zero-byte-safe buffer and frees. Arrays `[T]` with scalar,
+  string or POD element pass as `(data, len)`; `[int]`/`[float]` returns use the
+  same trailing out-parameters and `ty_ll_arr_take` copies/frees the C buffer.
+  `inout` scalars, pointers and POD structs pass the place address as `ptr`;
+  `inout [T]` passes `(data, len)`; `inout bytes` passes `(slot ptr, len ptr)`
+  after `ty_ll_bytes_mutable` copies an immortal literal into writable storage,
+  then `ty_ll_bytes_commit` validates and commits the callee's shrink/move with
+  the C runtime's exact trap messages (`tycho_llvm_rt.c`). Hidden `out=`
+  pointers pass as `ptr`; `err=neg` and `err=null` are lowered by TIR, not by
+  the backend.
+
+  Flat POD structs (plain, natural layout, fields any C scalar except `string`,
+  including `bool`, sized ints, `f32` and `ptr`) use the host cc's ABI. On
+  x86_64 (the `-dumpmachine` default on Linux) that is SysV coercion: structs
+  over 16 bytes cross as `sret` / `byval` pointers to a canonical `%C_<n>`
+  type; smaller structs split into one or two eightbyte chunks whose LLVM types
+  match clang (`i8`..`i64` integer chunks at their true byte width, `double` /
+  `float` / `<N x float>` for pure floating chunks, mixed structs a literal
+  `{ ... }`), packed/unpacked through a memory bounce over the `%S_<n>` layout.
   On Darwin arm64 (`-dumpmachine` names `arm64`/`aarch64` and `apple`/`darwin`)
   the emitted triple/datalayout are `arm64-apple-darwin` with AAPCS64
-  coercion: homogeneous floating-point structs of 1-4 `float` fields pass and
-  return as `double` / `[N x double]`; other structs up to 16 bytes pass as
-  `i64` / `[2 x i64]` (an `i32` return for size <=4) through a memory bit
-  bounce matching the C layout; structs over 16 bytes (and non-HFA structs
-  beyond the register classes) cross as plain `ptr` / `sret`, never `byval`.
-  Function entry allocas are hoisted to `entry:`, so a loop body never grows
-  the stack on arm64.
-  Hidden `out=` pointers and `inout` pointers cross as `ptr`; `err=neg` and
-  `err=null` are lowered by TIR, not by the backend. Structs that fail the POD
-  layout check and other foreign types fail closed with an `llvm:` diagnostic
-  (the current TIR lowering already rejects `bytes`, `ptr`, sized extern
-  types, arrays, `inout` and callbacks at the `tir:` boundary, leaving C as the
-  fallback).
+  coercion: homogeneous floating-point structs of 1-4 `double` (`float`) or
+  `f32` fields pass and return as `double` / `[N x double]` or `float` /
+  `[N x float]`; other structs up to 16 bytes pass as `i64` / `[2 x i64]` (an
+  `i32` return for size <=4) through a memory bit bounce matching the C layout;
+  structs over 16 bytes (and non-HFA structs beyond the register classes) cross
+  as plain `ptr` / `sret`, never `byval`. Function entry allocas are hoisted to
+  `entry:`, so a loop body never grows the stack on arm64.
+
+  Callbacks (`fn(...)` extern parameters), typed handles, direct
+  `Option(string)` extern returns without `err=null`, and structs/arrays that
+  fail the POD/element layout check still fail closed with a `tir:` or `llvm:`
+  diagnostic naming the shape, leaving the C backend as fallback.
 - Structs and tuples use packed LLVM structs with explicit
   padding fields placed from the TIR `offset`/`size` metadata (tuples use
   natural C struct alignment/tail padding), so layouts agree with the C struct
@@ -323,7 +343,7 @@ elisions, just larger.
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (60 differential cases: basics, control flow,
+exit status byte-for-byte (62 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -332,9 +352,12 @@ instances, capture-by-value scalars/strings/arrays/fixed/bounded arrays/structs,
 container/escaped/chained closures and captured function values), bounded
 arrays, two vector suites, aggregate edges, aggregate `str()` over
 structs/tuples/enums/Option/Result/recursion, array slicing, three array-slice
-trap cases, a shim-linked `extern fn` FFI suite covering scalars, strings,
-bool, small/mixed/large POD structs, `out=`, `err=neg` and `err=null`, and a
-package-prefixed enum `str()` case, plus deep value-semantics cases covering
+trap cases, two shim-linked `extern fn` FFI suites covering scalars, strings,
+bool, small/mixed/large POD structs, `out=`, `err=neg` and `err=null`, plus an
+ABI-breadth fixture (sized ints/f32, bytes params/returns, array params and
+returns, string/sized/POD arrays, inout scalar/f32/array/bytes/ptr, sized-field
+POD structs and arrays, pointer returns and `err=` adapters) with a commit-trap
+case, and a package-prefixed enum `str()` case, plus deep value-semantics cases covering
 `match` payload mutation on arrays for user enums/Option/Result, copy
 independence for arrays/fixed/bounded arrays/nested arrays/structs/tuples and
 closures over those captures, assignment versus `inout`, swaps, returns and
@@ -360,16 +383,17 @@ temporaries, embedded NUL, UTF-8 bytes, bytes round-trip, comparison edges)).
 It then checks
 fail-closed diagnostics and the
 C fallback for composite-key maps, enum-`str()` over an unsupported map
-payload, SoA over a struct with an unsupported map field, a channel program and
-a recursive-aggregate closure capture, `--emit-llvm`/`-o`, invalid
-`--backend`, `--emit-c`/`--emit-llvm` exclusion, `--backend=llvm -g`, emitted
-IR metadata (`!llvm.loop`, `!range`, debug line/file nodes, `noalias`), closure
-IR contracts (`%tycho_fn`, `%Env_` allocation, `@fnref_` adapters, capture
-clone and null-call guard), the null-function runtime trap helper, and new IR
-contracts (`%Soa_<si>` layout, `ty_ll_buf_copy`/`ty_ll_buf_grow`, `strH`
-helpers, `ty_ll_arr_slice` calls, canonical `sret`/`byval`
-extern declarations, `%tycho_map` layout and map runtime/helper calls). It
-skips loudly if `clang` is absent.
+payload, SoA over a struct with an unsupported map field, a channel program, a
+callback extern, a handle extern and a recursive-aggregate closure capture,
+`--emit-llvm`/`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion,
+`--backend=llvm -g`, emitted IR metadata (`!llvm.loop`, `!range`, debug
+line/file nodes, `noalias`), closure IR contracts (`%tycho_fn`, `%Env_`
+allocation, `@fnref_` adapters, capture clone and null-call guard), the
+null-function runtime trap helper, and new IR contracts (`%Soa_<si>` layout,
+`ty_ll_buf_copy`/`ty_ll_buf_grow`, `strH` helpers, `ty_ll_arr_slice` calls,
+canonical `sret`/`byval` extern declarations, the FFI ABI declarations and
+bytes/array runtime calls, `%tycho_map` layout and map runtime/helper calls).
+It skips loudly if `clang` is absent.
 
 ## Preliminary performance benchmark
 
@@ -434,7 +458,7 @@ temporary string and allocated each intermediate in a concat chain — now all
 prototype allocations bump through zero-page blocks (mmap + `MADV_HUGEPAGE`
 on Linux) and chains up to six operands call one `ty_ll_str_concat3..6`.
 No workload-specific shortcuts: the changes apply to the general constructs
-(copy semantics, maps, string ops); all 60 differential cases including the
+(copy semantics, maps, string ops); all 62 differential cases including the
 new map/string/enum edge cases stay byte-identical. This is still a
 preliminary sanity table, not a claim of LLVM superiority or parity on the
 whole language; memory is not measured and LLVM prototype memory use is still
@@ -443,9 +467,10 @@ previous malloc-without-free runtime).
 
 ## Remaining Phase 3 work
 
-The narrower FFI breadth outside the TIR-lowered surface (`bytes`, `ptr`,
-sized ints, arrays, `inout`, callbacks and handles — extending lowering plus
-the runtime boundary would be a separate phase), maps beyond the string/int
+The remaining FFI shapes outside the TIR-lowered surface (callbacks, typed
+handles and direct `Option(string)` extern returns without `err=null` — a
+callback trampoline or handle-ownership lowering boundary would be a separate
+phase), maps beyond the string/int
 key subset (fieldless-enum and composite keys, map `reserve`),
 channels/tasks/parallel, closure captures of recursive
 aggregate types, and generic breadth beyond the exercised instances remain

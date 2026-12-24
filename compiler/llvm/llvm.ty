@@ -689,10 +689,15 @@ fn _field_llidx(g: inout G, si: int, fi: int) -> int:
     return ll
 
 fn _pod_sz(t: string) -> int:
-    if t == "int" or t == "float":
+    if t == "int" or t == "char" or t == "float" or t == "ptr" or
+            t == "i64" or t == "u64":
         return 8
-    if t == "bool":
+    if t == "bool" or t == "f32" or t == "i32" or t == "u32":
         return 4
+    if t == "i16" or t == "u16":
+        return 2
+    if t == "i8" or t == "u8":
+        return 1
     return 0
 
 fn _pod_ok(g: inout G, si: int) -> bool:
@@ -725,27 +730,31 @@ fn _chunk_fields(g: inout G, si: int, ci: int) -> [int]:
     return out
 
 fn _chunk_ty(g: inout G, si: int, ci: int) -> string:
+    s := g.m.structs[si]
     fs := _chunk_fields(&g, si, ci)
-    if len(fs) == 0:
-        return "i64"
-    anyf := false
-    ints := 0
-    bools := 0
+    has_int := false
+    has_dbl := false
+    nf32 := 0
     for k in fs:
-        ft := _base_ty(&g, g.m.structs[si].fields[k].ty, 0)
+        ft := _base_ty(&g, s.fields[k].ty, 0)
         if ft == "float":
-            anyf = true
-        elif ft == "int":
-            ints += 1
+            has_dbl = true
+        elif ft == "f32":
+            nf32 += 1
         else:
-            bools += 1
-    if anyf:
+            has_int = true
+    if has_int or (not has_dbl and nf32 == 0):
+        w := s.size - ci * 8
+        if w > 8:
+            w = 8
+        if w < 1:
+            w = 1
+        return "i" + str(w * 8)
+    if has_dbl:
         return "double"
-    if ints > 0:
-        return "i64"
-    if bools >= 2:
-        return "i64"
-    return "i32"
+    if nf32 >= 2:
+        return "<" + str(nf32) + " x float>"
+    return "float"
 
 fn _abi_nchunks(g: inout G, si: int) -> int:
     if g.m.structs[si].size > 8:
@@ -759,16 +768,31 @@ fn _struct_ret_ty(g: inout G, si: int) -> string:
         return _chunk_ty(&g, si, 0)
     return "{ " + _chunk_ty(&g, si, 0) + ", " + _chunk_ty(&g, si, 1) + " }"
 
-fn _arm64_hfa_n(g: inout G, si: int) -> int:
+fn _arm64_hfa_kind(g: inout G, si: int) -> string:
     s := g.m.structs[si]
     if len(s.fields) == 0 or len(s.fields) > 4:
-        return 0
+        return ""
+    kind := ""
     for f in s.fields:
-        if _base_ty(&g, f.ty, 0) != "float":
-            return 0
-    return len(s.fields)
+        bt := _base_ty(&g, f.ty, 0)
+        if bt != "float" and bt != "f32":
+            return ""
+        if len(kind) == 0:
+            kind = bt
+        elif kind != bt:
+            return ""
+    return kind
 
-fn _arm64_hfa_ty(n: int) -> string:
+fn _arm64_hfa_n(g: inout G, si: int) -> int:
+    if len(_arm64_hfa_kind(&g, si)) > 0:
+        return len(g.m.structs[si].fields)
+    return 0
+
+fn _arm64_hfa_ty(n: int, kind: string) -> string:
+    if kind == "f32":
+        if n == 1:
+            return "float"
+        return "[" + str(n) + " x float]"
     if n == 1:
         return "double"
     return "[" + str(n) + " x double]"
@@ -776,7 +800,7 @@ fn _arm64_hfa_ty(n: int) -> string:
 fn _arm64_arg_ty(g: inout G, si: int) -> string:
     n := _arm64_hfa_n(&g, si)
     if n > 0:
-        return _arm64_hfa_ty(n)
+        return _arm64_hfa_ty(n, _arm64_hfa_kind(&g, si))
     sz := g.m.structs[si].size
     if sz <= 8:
         return "i64"
@@ -787,7 +811,7 @@ fn _arm64_arg_ty(g: inout G, si: int) -> string:
 fn _arm64_ret_ty(g: inout G, si: int) -> string:
     n := _arm64_hfa_n(&g, si)
     if n > 0:
-        return _arm64_hfa_ty(n)
+        return _arm64_hfa_ty(n, _arm64_hfa_kind(&g, si))
     sz := g.m.structs[si].size
     if sz <= 4:
         return "i32"
@@ -939,6 +963,10 @@ fn _runtime_decls() -> string:
         "declare noalias ptr @ty_ll_str_slice(ptr, i64, i64, i64, i64)\n" +
         "declare ptr @ty_ll_str_from_c(ptr)\n" +
         "declare ptr @ty_ll_str_cstr(ptr)\n" +
+        "declare ptr @ty_ll_bytes_mutable(ptr)\n" +
+        "declare void @ty_ll_bytes_commit(ptr, ptr, ptr, i64)\n" +
+        "declare ptr @ty_ll_bytes_from_c(ptr, i64)\n" +
+        "declare ptr @ty_ll_arr_take(ptr, ptr, i64)\n" +
         "declare void @ty_ll_arr_slice(ptr, ptr, i64, i64, i64, i64, i64, ptr, i64)\n" +
         "declare i32 @ty_ll_str_eq(ptr, ptr)\n" +
         "declare i32 @ty_ll_str_cmp(ptr, ptr)\n" +
@@ -990,7 +1018,7 @@ fn _runtime_decls() -> string:
 fn _new_string_global(g: inout G, s: string) -> string:
     n := len(s)
     bs := ""
-    u := to_u64(n)
+    u := to_u64(0) - to_u64(n) - to_u64(1)
     for j := 0; j < 8; j += 1:
         b := to_int((u >> to_u64(j * 8)) & to_u64(255))
         bs = bs + _esc_byte(b)
@@ -4435,6 +4463,12 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         _err(&g, "llvm: to_bytes() on '" + kid.ty + "' is not in the LLVM backend subset (" +
             g.file + ":" + str(n.line) + ")")
         return "null"
+    if nm == "to_ptr" and len(n.kids) == 1:
+        kid := n.kids[0]
+        v := _expr(&g, kid)
+        t := _newtmp(&g)
+        _line(&g, t + " = inttoptr i64 " + v + " to ptr")
+        return t
     if nm == "to_str" and len(n.kids) == 1:
         kid := n.kids[0]
         bt := _base_ty(&g, kid.ty, 0)
@@ -4719,68 +4753,51 @@ fn _ext_idx(g: inout G, nm: string) -> int:
             return i
     return -1
 
+# A struct argument/return chunk crosses as its SysV/AAPCS64 coerced scalar; a
+# memory bounce through the packed %S layout packs/unpacks every field width
+# (bool, sized ints, f32, doubles and pointers) without a second layout table.
 fn _struct_chunk_val(g: inout G, si: int, v: string, ci: int) -> string:
     st := "%S_" + str(si)
     ct := _chunk_ty(&g, si, ci)
-    fs := _chunk_fields(&g, si, ci)
-    if len(fs) == 0:
-        if ct == "double":
-            return "0.0"
-        return "0"
-    if len(fs) == 1:
-        li := _field_llidx(&g, si, fs[0])
-        x := _newtmp(&g)
-        _line(&g, x + " = extractvalue " + st + " " + v + ", " + str(li))
-        return x
-    l0 := _field_llidx(&g, si, fs[0])
-    l1 := _field_llidx(&g, si, fs[1])
-    a := _newtmp(&g)
-    _line(&g, a + " = extractvalue " + st + " " + v + ", " + str(l0))
-    b := _newtmp(&g)
-    _line(&g, b + " = extractvalue " + st + " " + v + ", " + str(l1))
-    az := _newtmp(&g)
-    _line(&g, az + " = zext i32 " + a + " to i64")
-    bz := _newtmp(&g)
-    _line(&g, bz + " = zext i32 " + b + " to i64")
-    bs := _newtmp(&g)
-    _line(&g, bs + " = shl i64 " + bz + ", 32")
-    orv := _newtmp(&g)
-    _line(&g, orv + " = or i64 " + az + ", " + bs)
-    return orv
+    slot := _newtmp(&g)
+    _alloca(&g, slot + " = alloca " + st + ", align 8")
+    _line(&g, "store " + st + " " + v + ", ptr " + slot + ", align 1")
+    p := _newtmp(&g)
+    _line(&g, p + " = getelementptr inbounds i8, ptr " + slot + ", i64 " + str(ci * 8))
+    x := _newtmp(&g)
+    _line(&g, x + " = load " + ct + ", ptr " + p + ", align 1")
+    return x
 
 fn _struct_from_abi(g: inout G, si: int, cv: [string]) -> string:
-    s := g.m.structs[si]
     st := "%S_" + str(si)
-    acc := "zeroinitializer"
-    for k := 0; k < len(s.fields); k += 1:
-        f := s.fields[k]
-        ci := f.offset / 8
+    slot := _newtmp(&g)
+    _alloca(&g, slot + " = alloca " + st + ", align 8")
+    for ci := 0; ci < len(cv); ci += 1:
         ct := _chunk_ty(&g, si, ci)
-        li := _field_llidx(&g, si, k)
-        ltf := _lty(&g, f.ty)
-        cval := cv[ci]
-        fv := cval
-        if ct == "double":
-            fv = cval
-        elif ct == "i64":
-            fs := _chunk_fields(&g, si, ci)
-            if len(fs) == 1:
-                fv = cval
-            elif f.offset == ci * 8:
-                t0 := _newtmp(&g)
-                _line(&g, t0 + " = trunc i64 " + cval + " to i32")
-                fv = t0
-            else:
-                t1 := _newtmp(&g)
-                _line(&g, t1 + " = lshr i64 " + cval + ", 32")
-                t2 := _newtmp(&g)
-                _line(&g, t2 + " = trunc i64 " + t1 + " to i32")
-                fv = t2
-        nx := _newtmp(&g)
-        _line(&g, nx + " = insertvalue " + st + " " + acc + ", " + ltf + " " + fv +
-            ", " + str(li))
-        acc = nx
-    return acc
+        p := _newtmp(&g)
+        _line(&g, p + " = getelementptr inbounds i8, ptr " + slot + ", i64 " + str(ci * 8))
+        _line(&g, "store " + ct + " " + cv[ci] + ", ptr " + p + ", align 1")
+    r := _newtmp(&g)
+    _line(&g, r + " = load " + st + ", ptr " + slot + ", align 1")
+    return r
+
+fn _arr_elem_ty(g: inout G, t0: string) -> string:
+    bt := _base_ty(&g, t0, 0)
+    if _head(bt) != "arr":
+        return ""
+    a := _targs(bt)
+    if len(a) >= 1:
+        return a[0]
+    return ""
+
+fn _more_args(a: string, b: string) -> string:
+    if len(a) == 0:
+        return b
+    return a + ", " + b
+
+fn _flush_post(g: inout G, ps: [string]):
+    for s in ps:
+        _line(&g, s)
 
 fn _extern_call(g: inout G, n: tir.Node) -> string:
     xi := _ext_idx(&g, n.s)
@@ -4796,6 +4813,7 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
         _err(&g, "llvm: extern call to '" + x.name + "' passes " + str(len(n.kids)) +
             " arguments, expected " + str(maxk) + " (" + g.file + ":" + str(n.line) + ")")
     pieces := []string
+    post := []string
     cnt := len(n.kids)
     for idx := 0; idx < cnt; idx += 1:
         kid := n.kids[idx]
@@ -4816,11 +4834,42 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
             continue
         p := x.params[j]
         if p.mode == "inout":
-            ap2 := "null"
-            if kid.op == tir.ADDR and len(kid.kids) > 0:
-                ap2 = _addr(&g, kid.kids[0])
-            else:
-                ap2 = _addr(&g, kid)
+            if kid.op != tir.ADDR or len(kid.kids) < 1:
+                _err(&g, "llvm: extern '" + x.name + "' inout argument is not a place (" +
+                    g.file + ":" + str(n.line) + ")")
+                continue
+            child := kid.kids[0]
+            pt := _base_ty(&g, p.ty, 0)
+            if pt == "bytes":
+                sp := _addr(&g, child)
+                old := _newtmp(&g)
+                _line(&g, old + " = load ptr, ptr " + sp + ", align 1")
+                mut := _newtmp(&g)
+                _line(&g, mut + " = call ptr @ty_ll_bytes_mutable(ptr " + old + ")")
+                _line(&g, "store ptr " + mut + ", ptr " + sp + ", align 1")
+                olen := _newtmp(&g)
+                _line(&g, olen + " = call i64 @ty_ll_str_len(ptr " + mut + ")")
+                ls := _newtmp(&g)
+                _alloca(&g, ls + " = alloca i64, align 8")
+                _line(&g, "store i64 " + olen + ", ptr " + ls + ", align 8")
+                push(pieces, "ptr " + sp)
+                push(pieces, "ptr " + ls)
+                push(post, "call void @ty_ll_bytes_commit(ptr " + sp + ", ptr " + ls +
+                    ", ptr " + mut + ", i64 " + olen + ")")
+                continue
+            ael := _arr_elem_ty(&g, pt)
+            if len(ael) > 0:
+                sp := _addr(&g, child)
+                av := _newtmp(&g)
+                _line(&g, av + " = load %tycho_arr, ptr " + sp + ", align 1")
+                data := _newtmp(&g)
+                _line(&g, data + " = extractvalue %tycho_arr " + av + ", 0")
+                ln := _newtmp(&g)
+                _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
+                push(pieces, "ptr " + data)
+                push(pieces, "i64 " + ln)
+                continue
+            ap2 := _addr(&g, child)
             push(pieces, "ptr " + ap2)
             continue
         if p.mode != "" and p.mode != "inval":
@@ -4833,9 +4882,29 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
             cs := _newtmp(&g)
             _line(&g, cs + " = call ptr @ty_ll_str_cstr(ptr " + v + ")")
             push(pieces, "ptr " + cs)
+        elif pt == "bytes":
+            v := _expr(&g, kid)
+            ln := _newtmp(&g)
+            _line(&g, ln + " = call i64 @ty_ll_str_len(ptr " + v + ")")
+            push(pieces, "ptr " + v)
+            push(pieces, "i64 " + ln)
         elif pt == "ptr":
             v := _expr(&g, kid)
             push(pieces, "ptr " + v)
+        elif len(_arr_elem_ty(&g, pt)) > 0:
+            ael := _arr_elem_ty(&g, pt)
+            if len(ael) > 0 and ael[0] == 64 and ael[1:] in g.sidx:
+                if not _pod_ok(&g, g.sidx[ael[1:]]):
+                    _err(&g, "llvm: extern '" + x.name + "' array element '" + ael +
+                        "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
+                    continue
+            v := _expr(&g, kid)
+            data := _newtmp(&g)
+            _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
+            ln := _newtmp(&g)
+            _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
+            push(pieces, "ptr " + data)
+            push(pieces, "i64 " + ln)
         elif len(pt) > 0 and pt[0] == 64 and pt[1:] in g.sidx:
             si := g.sidx[pt[1:]]
             if not _pod_ok(&g, si):
@@ -4875,17 +4944,61 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
     argstr := _join_args(pieces)
     if rb == "void":
         _line(&g, "call void @" + x.name + "(" + argstr + ")")
+        _flush_post(&g, post)
         return ""
     if rb == "string":
         rv := _newtmp(&g)
         _line(&g, rv + " = call ptr @" + x.name + "(" + argstr + ")")
+        _flush_post(&g, post)
         r2 := _newtmp(&g)
         _line(&g, r2 + " = call ptr @ty_ll_str_from_c(ptr " + rv + ")")
         return r2
     if rb == "ptr":
         rv2 := _newtmp(&g)
         _line(&g, rv2 + " = call ptr @" + x.name + "(" + argstr + ")")
+        _flush_post(&g, post)
         return rv2
+    if rb == "bytes":
+        op := _newtmp(&g)
+        _alloca(&g, op + " = alloca ptr, align 8")
+        _line(&g, "store ptr null, ptr " + op + ", align 8")
+        ol := _newtmp(&g)
+        _alloca(&g, ol + " = alloca i64, align 8")
+        _line(&g, "store i64 0, ptr " + ol + ", align 8")
+        _line(&g, "call void @" + x.name + "(" +
+            _more_args(argstr, "ptr " + op + ", ptr " + ol) + ")")
+        _flush_post(&g, post)
+        pv := _newtmp(&g)
+        _line(&g, pv + " = load ptr, ptr " + op + ", align 8")
+        nv := _newtmp(&g)
+        _line(&g, nv + " = load i64, ptr " + ol + ", align 8")
+        rv := _newtmp(&g)
+        _line(&g, rv + " = call ptr @ty_ll_bytes_from_c(ptr " + pv + ", i64 " + nv + ")")
+        return rv
+    ael := _arr_elem_ty(&g, rb)
+    if ael == "int" or ael == "float":
+        op := _newtmp(&g)
+        _alloca(&g, op + " = alloca ptr, align 8")
+        _line(&g, "store ptr null, ptr " + op + ", align 8")
+        ol := _newtmp(&g)
+        _alloca(&g, ol + " = alloca i64, align 8")
+        _line(&g, "store i64 0, ptr " + ol + ", align 8")
+        _line(&g, "call void @" + x.name + "(" +
+            _more_args(argstr, "ptr " + op + ", ptr " + ol) + ")")
+        _flush_post(&g, post)
+        pv := _newtmp(&g)
+        _line(&g, pv + " = load ptr, ptr " + op + ", align 8")
+        dv := _newtmp(&g)
+        _line(&g, dv + " = call ptr @ty_ll_arr_take(ptr " + pv + ", ptr " + ol + ", i64 8)")
+        nv := _newtmp(&g)
+        _line(&g, nv + " = load i64, ptr " + ol + ", align 8")
+        r0 := _newtmp(&g)
+        _line(&g, r0 + " = insertvalue %tycho_arr zeroinitializer, ptr " + dv + ", 0")
+        r1 := _newtmp(&g)
+        _line(&g, r1 + " = insertvalue %tycho_arr " + r0 + ", i64 " + nv + ", 1")
+        r2 := _newtmp(&g)
+        _line(&g, r2 + " = insertvalue %tycho_arr " + r1 + ", i64 " + nv + ", 2")
+        return r2
     if len(rb) > 0 and rb[0] == 64 and rb[1:] in g.sidx:
         si := g.sidx[rb[1:]]
         if not _pod_ok(&g, si):
@@ -4897,6 +5010,7 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
             rt := _arm64_ret_ty(&g, si)
             rv := _newtmp(&g)
             _line(&g, rv + " = call " + rt + " @" + x.name + "(" + argstr + ")")
+            _flush_post(&g, post)
             return _arm64_ret_val(&g, si, rv, rt)
         if s.size > 16:
             slot := _newtmp(&g)
@@ -4906,12 +5020,14 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
             for pc in pieces:
                 push(sp, pc)
             _line(&g, "call void @" + x.name + "(" + _join_args(sp) + ")")
+            _flush_post(&g, post)
             rv3 := _newtmp(&g)
             _line(&g, rv3 + " = load %S_" + str(si) + ", ptr " + slot + ", align 1")
             return rv3
         rty := _struct_ret_ty(&g, si)
         rv4 := _newtmp(&g)
         _line(&g, rv4 + " = call " + rty + " @" + x.name + "(" + argstr + ")")
+        _flush_post(&g, post)
         nch := _abi_nchunks(&g, si)
         cvs := []string
         if nch == 1:
@@ -4926,6 +5042,7 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
         lt := _lty(&g, x.rawret)
         rv5 := _newtmp(&g)
         _line(&g, rv5 + " = call " + lt + " @" + x.name + "(" + argstr + ")")
+        _flush_post(&g, post)
         return rv5
     _err(&g, "llvm: extern '" + x.name + "' return type '" + x.rawret +
         "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
@@ -4935,7 +5052,16 @@ fn _emit_extern_decl(g: inout G, x: tir.Extern) -> string:
     ps := []string
     rb := _base_ty(&g, x.rawret, 0)
     rty := "void"
-    if rb == "void":
+    rbytes := false
+    rarr := false
+    aelr := _arr_elem_ty(&g, rb)
+    if rb == "bytes":
+        rty = "void"
+        rbytes = true
+    elif aelr == "int" or aelr == "float":
+        rty = "void"
+        rarr = true
+    elif rb == "void":
         rty = "void"
     elif rb == "string" or rb == "ptr":
         rty = "ptr"
@@ -4972,16 +5098,41 @@ fn _emit_extern_decl(g: inout G, x: tir.Extern) -> string:
         if j < 0 or j >= len(x.params):
             continue
         p := x.params[j]
+        pt := _base_ty(&g, p.ty, 0)
         if p.mode == "inout":
-            push(ps, "ptr")
+            if pt == "bytes":
+                push(ps, "ptr")
+                push(ps, "ptr")
+            elif len(_arr_elem_ty(&g, pt)) > 0:
+                ael := _arr_elem_ty(&g, pt)
+                if len(ael) > 0 and ael[0] == 64 and ael[1:] in g.sidx:
+                    if not _pod_ok(&g, g.sidx[ael[1:]]):
+                        _err(&g, "llvm: extern '" + x.name + "' array element '" + ael +
+                            "' is not in the LLVM backend subset")
+                        return ""
+                push(ps, "ptr")
+                push(ps, "i64")
+            else:
+                push(ps, "ptr")
             continue
         if p.mode != "" and p.mode != "inval":
             _err(&g, "llvm: extern '" + x.name + "' parameter mode '" + p.mode +
                 "' is not in the LLVM backend subset")
             return ""
-        pt := _base_ty(&g, p.ty, 0)
         if pt == "string" or pt == "ptr":
             push(ps, "ptr")
+        elif pt == "bytes":
+            push(ps, "ptr")
+            push(ps, "i64")
+        elif len(_arr_elem_ty(&g, pt)) > 0:
+            ael := _arr_elem_ty(&g, pt)
+            if len(ael) > 0 and ael[0] == 64 and ael[1:] in g.sidx:
+                if not _pod_ok(&g, g.sidx[ael[1:]]):
+                    _err(&g, "llvm: extern '" + x.name + "' array element '" + ael +
+                        "' is not in the LLVM backend subset")
+                    return ""
+            push(ps, "ptr")
+            push(ps, "i64")
         elif len(pt) > 0 and pt[0] == 64 and pt[1:] in g.sidx:
             si := g.sidx[pt[1:]]
             if not _pod_ok(&g, si):
@@ -5007,12 +5158,17 @@ fn _emit_extern_decl(g: inout G, x: tir.Extern) -> string:
             _err(&g, "llvm: extern '" + x.name + "' parameter type '" + p.ty +
                 "' is not in the LLVM backend subset")
             return ""
+    if rbytes or rarr:
+        push(ps, "ptr")
+        push(ps, "ptr")
     return "declare " + rty + " @" + x.name + "(" + _join_args(ps) + ")\n"
 
 fn _expr0(g: inout G, n: tir.Node) -> string:
     g.line = n.line
     op := n.op
     if op == tir.INT:
+        if n.ty == "ptr":
+            return "null"
         return str(n.i)
     if op == tir.BOOL:
         return str(n.i)
