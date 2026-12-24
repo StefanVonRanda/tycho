@@ -75,6 +75,7 @@ struct G:
     bmarks: [int]
     lmarks: [int]
     spawnn: int
+    resv: int
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -92,7 +93,7 @@ fn _newg(m: tir.Module) -> G:
         []string: int, []string, []string, []string, []string: int, []string: int,
         []string: int, []string: int, []string: int, "", false,
         []int, []string: int, []string: int, []string: int, 0, []string: int, "", "",
-        []int, []string, []int, []int, 0)
+        []int, []string, []int, []int, 0, -1)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -1021,6 +1022,7 @@ fn _runtime_decls() -> string:
         "declare i64 @ty_ll_f2u64(double)\n" +
         "declare void @ty_ll_arr_new(ptr, i64, i64)\n" +
         "declare void @ty_ll_arr_push(ptr, ptr, i64)\n" +
+        "declare void @ty_ll_arr_reserve_add(ptr, i64, i64)\n" +
         "declare void @ty_ll_bnd_push(ptr, ptr, i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_pop(ptr, ptr, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_clone(ptr, ptr, i64)\n" +
@@ -1058,8 +1060,11 @@ fn _runtime_decls() -> string:
         "declare ptr @ty_ll_map_valptr(ptr, i64, i64)\n" +
         "declare void @ty_ll_map_del_at(ptr, i64, i64, i64)\n" +
         "declare i64 @ty_ll_map_find_i(ptr, i64)\n" +
+        "declare i64 @ty_ll_map_find_s(ptr, ptr)\n" +
         "declare ptr @ty_ll_map_slot_i(ptr, i64, i64, i64, ptr)\n" +
+        "declare ptr @ty_ll_map_slot_s(ptr, ptr, i64, i64, ptr)\n" +
         "declare void @ty_ll_map_del_i(ptr, i64, i64, i64)\n" +
+        "declare void @ty_ll_map_del_s(ptr, i64, i64, i64)\n" +
         "declare ptr @ty_ll_chan_new(i64, i64)\n" +
         "declare void @ty_ll_chan_free(ptr)\n" +
         "declare void @ty_ll_chan_close(ptr, ptr, i64)\n" +
@@ -1885,6 +1890,14 @@ fn _emit_str_index(g: inout G, sp: string, ip: string, line: int) -> string:
     _line(&g, r + " = zext i8 " + b + " to i64")
     return r
 
+fn _self_calls(n: tir.Node, nm: string) -> bool:
+    if n.op == tir.CALL and n.s == nm:
+        return true
+    for k in n.kids:
+        if _self_calls(k, nm):
+            return true
+    return false
+
 fn _emit_fn(g: inout G, fi: int) -> string:
     f := g.m.funcs[fi]
     g.tmp = 0
@@ -1986,8 +1999,11 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     dbfn := ""
     if g.dbgscope > 0:
         dbfn = " !dbg !" + str(g.dbgscope)
+    al := ""
+    if _self_calls(f.body, f.name):
+        al = " align 32"
     return "define internal " + rt + " @fn_" + str(fi) + "(" + params + ") inlinehint" +
-        _tgt_attr(&g) + dbfn + " {\n" + _fncode(&g) + "}\n"
+        al + _tgt_attr(&g) + dbfn + " {\n" + _fncode(&g) + "}\n"
 
 fn _cond(g: inout G, v: string) -> string:
     t := _newtmp(&g)
@@ -4334,6 +4350,12 @@ fn _map_find_fn(g: inout G, mi: int, k: string) -> string:
         _line(&g, r + " = call i64 @ty_ll_map_find_i(ptr %d, i64 %k)")
         _term(&g, "ret i64 " + r)
         return "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
+    if _map_key_kind(&g, k) == "str":
+        _map_beg(&g)
+        r := _newtmp(&g)
+        _line(&g, r + " = call i64 @ty_ll_map_find_s(ptr %d, ptr %k)")
+        _term(&g, "ret i64 " + r)
+        return "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
     _map_beg(&g)
     z := _newtmp(&g)
     _line(&g, z + " = icmp eq ptr %d, null")
@@ -4395,6 +4417,17 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         _line(&g, "store " + vll + " " + zv + ", ptr " + zp + ", align 8")
         p := _newtmp(&g)
         _line(&g, p + " = call ptr @ty_ll_map_slot_i(ptr %mvp, i64 %k, i64 8, i64 " +
+            str(vsz) + ", ptr " + zp + ")")
+        _term(&g, "ret ptr " + p)
+        return "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
+    if _map_key_kind(&g, k) == "str":
+        _map_beg(&g)
+        zv := _zero_ll(&g, v)
+        zp := _newtmp(&g)
+        _alloca(&g, zp + " = alloca " + vll + ", align 8")
+        _line(&g, "store " + vll + " " + zv + ", ptr " + zp + ", align 8")
+        p := _newtmp(&g)
+        _line(&g, p + " = call ptr @ty_ll_map_slot_s(ptr %mvp, ptr %k, i64 8, i64 " +
             str(vsz) + ", ptr " + zp + ")")
         _term(&g, "ret ptr " + p)
         return "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
@@ -4518,6 +4551,8 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     dfn := "@ty_ll_map_del_at"
     if _map_key_kind(&g, k) == "int":
         dfn = "@ty_ll_map_del_i"
+    elif _map_key_kind(&g, k) == "str":
+        dfn = "@ty_ll_map_del_s"
     _line(&g, "call void " + dfn + "(ptr " + d + ", i64 " + idx + ", i64 " + str(ksz) + ", i64 " + str(vsz) + ")")
     ln := _newtmp(&g)
     _line(&g, ln + " = call i64 @ty_ll_map_len(ptr " + d + ")")
@@ -6339,6 +6374,27 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             else:
                 _line(&g, "call void @ty_ll_arr_u8_append_bytes(ptr " + ap + ", ptr " + bv + ")")
             return ""
+        if g.resv >= 0 and not is_bnd and h == "arr" and target.op == tir.LOCAL and
+                target.i == g.resv:
+            av := _newtmp(&g)
+            _line(&g, av + " = load %tycho_arr, ptr " + ap + ", align 8")
+            data := _newtmp(&g)
+            _line(&g, data + " = extractvalue %tycho_arr " + av + ", 0")
+            ln := _newtmp(&g)
+            _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
+            v := _expr(&g, kid1)
+            v = _clone_val(&g, et, v)
+            elt := _lty(&g, et)
+            p := _newtmp(&g)
+            _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
+                ", i64 " + ln)
+            _line(&g, "store " + elt + " " + v + ", ptr " + p + ", align 1" + _tbaa(&g, et))
+            ln2 := _newtmp(&g)
+            _line(&g, ln2 + " = add i64 " + ln + ", 1")
+            av2 := _newtmp(&g)
+            _line(&g, av2 + " = insertvalue %tycho_arr " + av + ", i64 " + ln2 + ", 1")
+            _line(&g, "store %tycho_arr " + av2 + ", ptr " + ap + ", align 8")
+            return ""
         v := _expr(&g, n.kids[1])
         v = _clone_val(&g, et, v)
         elt := _lty(&g, et)
@@ -7470,6 +7526,88 @@ fn _loop_flat(n: tir.Node) -> bool:
             return false
     return true
 
+# A counted for-loop whose body is one direct push to an array local can
+# reserve its exact capacity once: the loop body then appends without a
+# per-element capacity branch or grow slow path, which also lets the
+# vectorizer see a plain sequential store. Returns the array local id or -1.
+fn _push_loop(g: inout G, n: tir.Node) -> int:
+    if n.op != tir.LOOP or len(n.kids) < 3:
+        return -1
+    cond := n.kids[0]
+    if cond.op != tir.BIN or len(cond.kids) != 2:
+        return -1
+    if cond.s != "<" and cond.s != "<=":
+        return -1
+    lhs := cond.kids[0]
+    rhs := cond.kids[1]
+    if lhs.op != tir.LOCAL or rhs.op != tir.INT:
+        return -1
+    vi := lhs.i
+    if rhs.i < 0:
+        return -1
+    body := n.kids[1]
+    if body.op != tir.BLOCK or len(body.kids) != 1:
+        return -1
+    st := body.kids[0]
+    if st.op != tir.EXPR or len(st.kids) != 1:
+        return -1
+    bi := st.kids[0]
+    if bi.op != tir.BUILTIN or bi.s != "push" or len(bi.kids) != 2:
+        return -1
+    tgt := bi.kids[0]
+    if tgt.op != tir.LOCAL:
+        return -1
+    bt := _base_ty(&g, tgt.ty, 0)
+    if _head(bt) != "arr":
+        return -1
+    a := _targs(bt)
+    if len(a) < 1:
+        return -1
+    k1 := bi.kids[1]
+    if (a[0] == "int" or a[0] == "u8") and k1.op == tir.CONV and
+            len(k1.kids) >= 1 and _base_ty(&g, k1.kids[0].ty, 0) == "bytes":
+        return -1
+    post := n.kids[2]
+    if post.op == tir.BLOCK and len(post.kids) == 1:
+        post = post.kids[0]
+    if post.op != tir.SET or len(post.kids) != 2:
+        return -1
+    if post.kids[0].op != tir.LOCAL or post.kids[0].i != vi:
+        return -1
+    inc := post.kids[1]
+    if inc.op != tir.BIN or inc.s != "+" or len(inc.kids) != 2:
+        return -1
+    ia := inc.kids[0]
+    ib := inc.kids[1]
+    if ia.op != tir.LOCAL or ia.i != vi or ib.op != tir.INT or ib.i != 1:
+        return -1
+    return tgt.i
+
+fn _emit_loop_reserve(g: inout G, n: tir.Node, rl: int):
+    cond := n.kids[0]
+    vi := cond.kids[0].i
+    hi := cond.kids[1].i
+    adj := 0
+    if cond.s == "<=":
+        adj = 1
+    if hi > 9223372036854775806:
+        return
+    vp := _local_addr(&g, vi)
+    st := _newtmp(&g)
+    _line(&g, st + " = load i64, ptr " + vp + ", align 8")
+    c0 := _newtmp(&g)
+    _line(&g, c0 + " = sub i64 " + str(hi + adj) + ", " + st)
+    neg := _newtmp(&g)
+    _line(&g, neg + " = icmp slt i64 " + c0 + ", 0")
+    cnt := _newtmp(&g)
+    _line(&g, cnt + " = select i1 " + neg + ", i64 0, i64 " + c0)
+    bi := n.kids[1].kids[0].kids[0]
+    bt := _base_ty(&g, bi.kids[0].ty, 0)
+    et := _targs(bt)[0]
+    ap := _local_addr(&g, rl)
+    _line(&g, "call void @ty_ll_arr_reserve_add(ptr " + ap + ", i64 " +
+        str(_sizeof(&g, et)) + ", i64 " + cnt + ")")
+
 fn _stmt0(g: inout G, n: tir.Node):
     g.line = n.line
     op := n.op
@@ -7616,6 +7754,9 @@ fn _stmt0(g: inout G, n: tir.Node):
             _err(&g, "llvm: loop without condition/body/post (" + g.file + ":" + str(n.line) + ")")
             return
         push(g.lmarks, len(g.hs))
+        rl := _push_loop(&g, n)
+        if rl >= 0:
+            _emit_loop_reserve(&g, n, rl)
         cl := _newlbl(&g)
         bl := _newlbl(&g)
         pl := _newlbl(&g)
@@ -7628,7 +7769,11 @@ fn _stmt0(g: inout G, n: tir.Node):
         push(g.brk, xl)
         push(g.cont, pl)
         _start(&g, bl)
+        prev_resv := g.resv
+        if rl >= 0:
+            g.resv = rl
         _stmt(&g, n.kids[1])
+        g.resv = prev_resv
         if not g.term:
             _term(&g, "br label %" + pl)
         _start(&g, pl)

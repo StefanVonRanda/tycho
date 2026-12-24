@@ -2017,8 +2017,41 @@ fn _clean_tok(s: string) -> string:
             out = out + s[i:i + 1]
     return out
 
-# The cc1 target-cpu and explicit target-feature flags clang expands for
-# --native/--target, as function attribute values; empty when unknown.
+fn _sub_at(s: string, p: string) -> int:
+    n := len(p)
+    if n == 0:
+        return 0
+    lim := len(s) - n
+    i := 0
+    for i <= lim:
+        if s[i:i + n] == p:
+            return i
+        i += 1
+    return -1
+
+fn _attr_val(ir: string, key: string) -> string:
+    pat := "\"" + key + "\"="
+    i := _sub_at(ir, pat)
+    if i < 0:
+        return ""
+    j := i + len(pat)
+    if j >= len(ir) or ir[j] != 34:
+        return ""
+    k := j + 1
+    out := ""
+    for k < len(ir):
+        if ir[k] == 34:
+            return out
+        out = out + ir[k:k + 1]
+        k += 1
+    return ""
+
+# The target-cpu and complete feature set clang gives its own functions for
+# --native/--target. A trivial C function is lowered to IR under the same
+# flags and its attributes read back; clang's -### only lists explicit driver
+# flags and omits CPU-implied features, and a partial target-features list on
+# emitted functions makes Apple's LTO refuse to inline the C runtime helpers
+# into them on arm64 Darwin. Empty when the probe fails.
 fn _llvm_tgt(cc9: string, nat: bool, tgt: string) -> (string, string):
     qc := cc9
     if not _cc_is_clang(cc9):
@@ -2026,11 +2059,20 @@ fn _llvm_tgt(cc9: string, nat: bool, tgt: string) -> (string, string):
     dev := "/dev/null"
     if os.is_windows():
         dev = "nul"
-    cmd := qc + " -### -c -x c " + dev
+    mf := ""
     if nat:
-        cmd = cmd + " -march=native"
+        mf = " -march=native"
     elif len(tgt) > 0 and tgt != "baseline":
-        cmd = cmd + " -march=" + _shq(tgt)
+        mf = " -march=" + _shq(tgt)
+    probe := "printf 'int ty_probe(void){return 0;}' | " + _shq(qc) +
+        " -S -emit-llvm -x c - -o -" + mf + " 2>" + dev
+    rp := os.run(probe)
+    if rp.code == 0:
+        cpu2 := _attr_val(rp.out, "target-cpu")
+        feats2 := _attr_val(rp.out, "target-features")
+        if len(cpu2) > 0:
+            return (cpu2, feats2)
+    cmd := qc + " -### -c -x c " + dev + mf
     cmd = cmd + " 2>&1"
     r := os.run(cmd)
     if r.code != 0:

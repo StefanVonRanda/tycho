@@ -219,24 +219,28 @@ are in the subset pass through because the checker monomorphises them.
   the C `TychoMapM { d; int32_t len }`. The pointer names a bump-allocated
   `TyMapData` in `tycho_llvm_rt.c` holding raw key and value arrays at their
   own strides (`_sizeof(K)`, `_sizeof(V)`), a live length and capacity (and,
-  for integer-like keys, the hash side index); a NULL data pointer is the
-  zero/empty map. `string` keys use an 8-byte pointer slot and integer-like
-  keys an 8-byte `i64` slot (widened/narrowed at the boundary, including
-  `char`/`bool`/sized ints and newtypes); fieldless-enum keys store the enum
-  value (`ptr` cell, 8 bytes, compared by tag) and composite keys store the
-  key value at `_sizeof(K)` bytes (`%S_<i>`, tuple struct, `%tycho_arr` or
-  vector layout) with `keys(m)` producing the key type's own array element
-  width. The generated per-map helpers (`@map_<i>_find`, `_slot`, `_put`,
-  `_get`, `_has`, `_del`, `_keys`, equality `_eq` and `_str`) keep entries in
-  insertion order: first insertion fixes a key's position, updating a present
-  key keeps it, and a delete shifts later entries left so a re-insert appends
-  at the tail. String-keyed and composite/enum-keyed maps walk the entry
-  array with a linear key-equality scan (`ty_ll_str_eq` / recursive `_eq_i1`
-  over the key type); integer-like keys look up through an
-  open-addressed side index in `TyMapData` (`@ty_ll_map_find_i`,
-  `@ty_ll_map_slot_i`, `@ty_ll_map_del_i`) holding entry-number + 1, with
-  tombstones for deletes and index renumbering after the entry shift, so the
-  entry array still owns order, delete+reinsert and equality semantics. A read
+  for integer-like and string keys, open-addressed hash side indexes); a NULL
+  data pointer is the zero/empty map. `string` keys use an 8-byte pointer slot
+  and integer-like keys an 8-byte `i64` slot (widened/narrowed at the
+  boundary, including `char`/`bool`/sized ints and newtypes);
+  fieldless-enum keys store the enum value (`ptr` cell, 8 bytes, compared by
+  tag) and composite keys store the key value at `_sizeof(K)` bytes (`%S_<i>`,
+  tuple struct, `%tycho_arr` or vector layout) with `keys(m)` producing the
+  key type's own array element width. The generated per-map helpers
+  (`@map_<i>_find`, `_slot`, `_put`, `_get`, `_has`, `_del`, `_keys`, equality
+  `_eq` and `_str`) keep entries in insertion order: first insertion fixes a
+  key's position, updating a present key keeps it, and a delete shifts later
+  entries left so a re-insert appends at the tail. String-keyed maps look up
+  through an FNV-1a open-addressed side index in `TyMapData`
+  (`@ty_ll_map_find_s`, `@ty_ll_map_slot_s`, `@ty_ll_map_del_s`); integer-like
+  keys use `@ty_ll_map_find_i`, `@ty_ll_map_slot_i`, `@ty_ll_map_del_i` with
+  the odd-multiplier hash. Both indexes hold entry-number + 1, use tombstones
+  for deletes and renumber after the entry shift, so the entry array still
+  owns order, delete+reinsert and equality semantics; string equality and
+  ordering compare the length header and bytes with an inline <=8-byte path
+  before falling back to `memcmp`. Composite/enum-keyed maps walk the entry
+  array with a linear key-equality scan (recursive `_eq_i1` over the key
+  type). A read
   misses to the value type's zero without inserting; a place (`m[k] = v`,
   `m[k].field = v`, `push(m[k], x)`, nested `m[k1][k2] = v`) uses `_slot`,
   inserting the zero value first and then storing the deep-cloned RHS, so
@@ -255,7 +259,11 @@ are in the subset pass through because the checker monomorphises them.
   are the bump-allocated counterparts of the C arena map helpers. Map keys
   outside the checker's hashable surface still fail closed with
   `llvm: map key type '...' is not in the LLVM backend subset`; `reserve` is
-  an evaluated capacity hint (no-op on the bump runtime), as before.
+  an evaluated capacity hint (no-op on the bump runtime), as before; a counted
+  `for` loop whose whole body is one `push(xs, v)` to an array local reserves
+  its exact trip count once (`@ty_ll_arr_reserve_add`) and emits an unchecked
+  direct append in the body, so the loop has no per-element capacity branch or
+  grow slow path.
 - Packed structs and arrays cross the bytes bridge through a generated
   little-endian field walk, not a raw `memcpy` of the LLVM struct: the LLVM
   `%S_` layout represents inline fixed-array fields as `%tycho_arr` handles
@@ -361,10 +369,12 @@ are in the subset pass through because the checker monomorphises them.
   and the documented order-independent channel/array forms, and `ncpu()`/
   declared-width range checking are preserved), while `parallel for x in ch`
   lowers in TIR to a sequential drain loop over `recv`. Runtime channel/task
-  storage is malloc'ed and per-thread string/array/map bump storage is
-  `__thread`, so spawned tasks allocate safely in parallel without locking;
-  all such memory is still never freed, matching the prototype's no-free
-  policy.
+  storage is malloc'ed; string/array/map bump storage uses a single global
+  pair until the first task spawn sets a release flag, then every thread uses
+  its own `__thread` pair, so spawned tasks allocate safely in parallel
+  without locking while single-threaded programs avoid the Darwin
+  `tlv_get_addr` call on every allocation. All such memory is still never
+  freed, matching the prototype's no-free policy.
 - `inout` parameters cross as `ptr`. Trapping helpers take the source file and
   line so array/string bounds, bounded `push` capacity, division/modulo by zero,
   empty `pop`, negative shifts, `chr` range and float-to-int range diagnostics
@@ -381,20 +391,29 @@ Emitted by this backend from TIR/layout information:
 
 - host-selected target datalayout and triple (x86_64 Linux default, or
   `arm64-apple-darwin` on Darwin arm64 from `cc -dumpmachine`);
-- target function attributes: the driver queries the compiler's cc1 target
-  expansion (`clang -###` for `--native`/`--target`, falling back to `clang`
-  when the C compiler is not clang) and emits
-  `attributes #0 = { "target-cpu"="..." "target-features"="+...,-..." }` on
-  user functions and `@main`. `--native` yields the host CPU and sorted full
+- target function attributes: the driver emits a one-function C probe under
+  the active target flags (`clang -S -emit-llvm`, falling back to `clang -###`
+  token parsing when the C compiler is not clang or the probe fails) and copies
+  the probe's complete `"target-cpu"` and `"target-features"` values onto user
+  functions and `@main` (`attributes #0 = { "target-cpu"="..."
+  "target-features"="+...,-..." }`). `--native` yields the host CPU and full
   feature list (e.g. `znver5` with `+avx512f`...`-xop` on the reference host);
-  `--target x86-64-v3` yields `"target-cpu"="x86-64-v3"` (clang's CPU name
-  carries that level, so no explicit feature list is reported by cc1). The
-  default host target emits only `"target-cpu"="x86-64"` plus no explicit
-  features, matching clang's default cc1 flags. The same `-march=` flag still
-  reaches clang, so attributes and compiled runtime agree; `--target` levels
-  the cc rejects are refused by the driver as in the C path. Triple/datalayout
-  remain host-machine selected, and there is no per-function target cloning,
+  `--target x86-64-v3` yields `"target-cpu"="x86-64-v3"` with its full feature
+  string. The default Linux host emits `"target-cpu"="x86-64"` with
+  `+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87`; Darwin arm64 default emits
+  `"target-cpu"="apple-m1"` and its full implied feature set. Copying clang's
+  complete list, rather than only the driver's explicit `-###` feature flags,
+  matters on arm64 Darwin: a partial list made Apple's LTO treat emitted
+  functions as incompatible with the runtime C module and refuse to inline
+  `ty_ll_*` helpers. The same `-march=` flag still reaches clang, so
+  attributes and compiled runtime agree; `--target` levels the cc rejects are
+  refused by the driver as in the C path. Triple/datalayout remain
+  host-machine selected, and there is no per-function target cloning,
   multiversioning or `target(...)` attribute syntax;
+- self-recursive TIR functions carry `align 32` on their definition (internal
+  entry alignment for functions that cannot be inlined into their caller);
+  non-recursive functions keep the default alignment so inlining them into
+  `@main` does not shift unrelated hot-loop layout;
 - `!llvm.loop !0` (`llvm.loop.unroll.count` 4) on TIR loops whose body and post
   block contain no nested `if`/loop/`break`/`continue`, mirroring the C
   emitter's clang unroll hint for straight-line bodies; other loops carry no
@@ -502,12 +521,22 @@ fallback elsewhere); clone helpers allocate fresh storage and prototype storage
 is never arena-reset, recycled or freed, so memory use stays higher than the C
 emitter's arena-scoped output and long-running loops leak copies. Bump
 allocation removes per-value malloc overhead and page-fault churn (the
-no-free policy is unchanged: memory still grows). Map backing arrays and map
-value tables use the same policy (no C CoW sharing or arena recycle); map
-copies allocate fresh entry arrays and deep-clone owning values, so observable
-semantics match the C backend. Move-on-last-use and arena recycling are not
-implemented; copying every value is observably identical to C's sound
-elisions, just larger.
+no-free policy is unchanged: memory still grows). The bump pair is a single
+process-global pointer before the first task spawn and switches every thread
+to `__thread` storage on spawn, so the single-threaded common case has no TLS
+lookup on Darwin while concurrent programs keep independent lock-free
+allocators. Map backing arrays and map value tables use the same policy (no C
+CoW sharing or arena recycle); map copies allocate fresh entry arrays and
+deep-clone owning values, so observable semantics match the C backend.
+Move-on-last-use and arena recycling are not implemented; copying every value
+is observably identical to C's sound elisions, just larger. Peak RSS reflects
+that: `strings` holds its accumulated ~224 MiB of temporary strings (Linux
+`/usr/bin/time -v`: C 1.9 MiB vs LLVM 302 MiB; macOS `time -l`: C 1.9 MiB vs
+LLVM 316 MiB), while `arrays_vectors` (9.9 vs 12.3 MiB Linux, 10.0 vs 9.8 MiB
+macOS) and `map_string` (1.9 vs 3.8 MiB Linux, 2.0 vs 1.8 MiB macOS) stay much
+closer because the index arrays reuse the bump blocks. This slice does not
+redesign ownership; the C arena/scratch reset path remains the memory model
+to port.
 
 ## Tests
 
@@ -644,9 +673,9 @@ the `hash` builtin, and the C-runtime locale/roundtrip hooks. The checked-in
 `bootstrap/tycho_compiler.c` is regenerated from the updated compiler for
 `bootstrap-check`, and `docs/architecture.md` tracks the compiler line count.
 
-## Preliminary performance benchmark
+## Performance benchmark
 
-`tests/llvm_perf.sh` (`make bench-llvm`, standalone, ~27 s on the reference
+`tests/llvm_perf.sh` (`make bench-llvm`, standalone, ~30 s on the reference
 x86-64 host) is an exploratory apples-to-apples benchmark over nine programs
 that both backends support: integer/bit loop arithmetic, recursion, dynamic
 array + fixed array + `vector[4]f32`, structs/tuples/enum `match`, int-keyed
@@ -673,46 +702,103 @@ the C path: `-O3 -fwrapv -ffp-contract=off -flto` (LTO probed with
 The comparison is of the whole backend pipelines, not isolated codegen: the C
 backend emits C and uses the arena/CoW runtime, while the prototype LLVM
 backend emits IR directly and links the malloc-without-free runtime
-(`runtime/tycho_llvm_rt.c`). Measured 2026-12-24 on clang 23.1.6
-(x86_64-redhat-linux-gnu), 8 ABBA reps after parity and warmup, process wall
-time in ms (includes ~1-2 ms startup; shared-host noise makes small deltas
-indicative only):
+(`runtime/tycho_llvm_rt.c`).
 
-| workload | C median | LLVM median | LLVM/C | delta |
-|---|---:|---:|---:|---:|
-| arith | 62.08 ms | 62.13 ms | 1.00x | +0.1% |
-| recursion | 70.23 ms | 72.17 ms | 1.03x | +2.8% |
-| arrays_vectors | 75.95 ms | 75.08 ms | 0.99x | -1.1% |
-| enums_match | 50.38 ms | 49.48 ms | 0.98x | -1.8% |
-| map_int | 54.16 ms | 45.18 ms | 0.83x | -16.6% |
-| map_string | 120.15 ms | 56.91 ms | 0.47x | -52.6% |
-| closures | 57.78 ms | 53.61 ms | 0.93x | -7.2% |
-| soa | 53.86 ms | 55.71 ms | 1.03x | +3.4% |
-| strings | 52.80 ms | 52.32 ms | 0.99x | -0.9% |
+Measured 2026-12-24 on Linux x86_64, clang 23.1.6 (x86_64-redhat-linux-gnu).
+The table is `LLVM_PERF_REPS=12 taskset -c 20 sh tests/llvm_perf.sh` (12 ABBA
+reps on a fixed core after one warmup, process wall time in ms including
+~1-2 ms startup; pinning removes shared-host migration/outlier noise). The
+unpinned default 8-rep `sh tests/llvm_perf.sh` had the same minima/ordering
+for every row; its medians swung by a few ms from p95 host-load outliers, so
+a row showing a median above 1.0x there is host noise, not LLVM loss.
 
-Parity passed 9/9 (stdout, stderr and exit status identical before timing).
-This is the optimized table after the Phase 3 hot-overhead slice: the
-previous prototype measured 10.08x on `enums_match`, 5.44x on `map_int` and
-3.85x on `strings`. Root causes and fixes: (1) `match` payload extraction
-emitted an extra enum alloca/copy and a select chain per payload, and emitted
-functions were external (not inlined), plus every loop carried
-`llvm.loop.unroll.disable` — now inline-enum `TAG`/`PAYLOAD` read place
-storage via `_base_addr`, user functions are `internal`+`inlinehint`, and
-straight-line loops request `llvm.loop.unroll.count` 4 like the C emitter's
-clang hint; (2) integer-keyed maps scanned the insertion-ordered entry array
-per lookup — now they maintain an open-addressed side index with tombstone
-deletes and renumbering after shifts, while string maps (8 keys) keep the
-faster linear scan; (3) strings paid malloc + page-fault churn for every
-temporary string and allocated each intermediate in a concat chain — now all
-prototype allocations bump through zero-page blocks (mmap + `MADV_HUGEPAGE`
-on Linux) and chains up to six operands call one `ty_ll_str_concat3..6`.
-No workload-specific shortcuts: the changes apply to the general constructs
-(copy semantics, maps, string ops); all 87 differential cases including the
-map/string/enum and concurrency edge cases stay byte-identical. This is still a
-preliminary sanity table, not a claim of LLVM superiority or parity on the
-whole language; memory is not measured and LLVM prototype memory use is still
-larger on allocation-heavy rows (the bump allocator never frees, like the
-previous malloc-without-free runtime).
+| workload | C median | LLVM median | LLVM/C | delta | C min | LLVM min |
+|---|---:|---:|---:|---:|---:|---:|
+| arith | 59.60 ms | 59.69 ms | 1.00x | +0.1% | 59.34 | 59.52 |
+| recursion | 66.64 ms | 66.63 ms | 1.00x | -0.0% | 66.14 | 66.22 |
+| arrays_vectors | 71.81 ms | 70.01 ms | 0.97x | -2.5% | 71.39 | 69.54 |
+| enums_match | 47.90 ms | 44.02 ms | 0.92x | -8.1% | 47.26 | 43.11 |
+| map_int | 54.04 ms | 43.65 ms | 0.81x | -19.2% | 53.29 | 43.26 |
+| map_string | 114.95 ms | 56.89 ms | 0.49x | -50.5% | 111.04 | 56.34 |
+| closures | 56.08 ms | 51.38 ms | 0.92x | -8.4% | 55.89 | 51.11 |
+| soa | 52.13 ms | 52.11 ms | 1.00x | -0.0% | 51.99 | 51.97 |
+| strings | 48.91 ms | 49.10 ms | 1.00x | +0.4% | 48.45 | 48.76 |
+
+Measured 2026-12-24 on macOS arm64, Apple clang 21.0.0
+(arm64-apple-darwin27.2.0, M4 Pro), `LLVM_PERF_REPS=12 sh tests/llvm_perf.sh`
+(12 ABBA reps after one warmup, process wall time in ms; the host is quieter
+than the x86-64 box, so the default run is clean):
+
+| workload | C median | LLVM median | LLVM/C | delta | C min | LLVM min |
+|---|---:|---:|---:|---:|---:|---:|
+| arith | 102.42 ms | 102.23 ms | 1.00x | -0.2% | 102.24 | 102.06 |
+| recursion | 68.40 ms | 64.13 ms | 0.94x | -6.2% | 66.64 | 62.90 |
+| arrays_vectors | 68.30 ms | 67.95 ms | 0.99x | -0.5% | 68.19 | 67.64 |
+| enums_match | 62.06 ms | 54.89 ms | 0.88x | -11.6% | 55.75 | 52.45 |
+| map_int | 48.46 ms | 41.93 ms | 0.87x | -13.5% | 48.10 | 41.30 |
+| map_string | 81.80 ms | 47.52 ms | 0.58x | -41.9% | 78.19 | 46.33 |
+| closures | 58.39 ms | 55.29 ms | 0.95x | -5.3% | 57.12 | 54.81 |
+| soa | 56.48 ms | 56.30 ms | 1.00x | -0.3% | 56.23 | 56.02 |
+| strings | 39.67 ms | 36.75 ms | 0.93x | -7.4% | 38.66 | 36.42 |
+
+Parity passed 9/9 on both platforms (stdout, stderr and exit status identical
+before timing). Before this slice the x86-64 table was near parity but the
+macOS arm64 run measured large losses — `arrays_vectors 2.79x`,
+`enums_match 1.95x`, `map_string 2.00x`, `strings 1.45x`, `map_int 1.34x` —
+and x86-64 had `recursion 1.03x`. Root causes found by inspecting emitted IR,
+LTO-linked disassembly and both runtimes, and the general fixes applied:
+
+1. **Darwin LTO inlining was blocked by a target-features mismatch.** The
+   driver emitted only the explicit `clang -###` feature list, while clang's
+   own C functions on arm64 carry the CPU-implied features too (`+bti`,
+   `+ccidx`, `+dit`, `+v8a`, ...). Apple's LTO therefore considered the
+   emitted function target-incompatible with `runtime/tycho_llvm_rt.c` and
+   left `ty_ll_arr_oob`, `ty_ll_imod`, `ty_ll_f2i`, string builders and map
+   helpers out of line; x86-64 happened to inline because its default feature
+   sets were compatible. The driver now probes clang by lowering a trivial C
+   function to IR under the same target flags and copies its complete
+   `target-cpu`/`target-features` attributes, so emitted functions and runtime
+   share one target on both platforms.
+2. **String equality/maps.** `ty_ll_str_eq` and `ty_ll_str_cmp` now compare
+   byte 0 and the length header first, inline the <=8-byte loop and call
+   `memcmp` only for longer strings, matching the C runtime. String-keyed maps
+   gained an FNV-1a open-addressed side index in `TyMapData` (entry number + 1
+   with deletes/renumbering, same contract as the integer index) instead of
+   scanning the insertion-ordered entry array.
+3. **Per-allocation TLS overhead on Darwin.** Every `ty_ll_*` string/array
+   allocation loaded two `__thread` bump pointers; on arm64 Darwin each TLS
+   access is an out-of-line `tlv_get_addr` call, costing ~19 ms on `strings`.
+   Bump storage now uses a global cut/end pair while the process is
+   single-threaded and switches every thread to its `__thread` pair before the
+   first task spawn (release flag), keeping concurrent tasks lock-free.
+4. **String builder copies.** The runtime's concat/slice/itostr paths now use
+   the C runtime's inline short-copy helper (overlapping 8/4-byte moves for
+   <=16-byte pieces, `memcpy` only beyond) instead of calling libc `memcpy` for
+   every few-byte piece; `ty_ll_int_to_str`/`ty_ll_uint_to_str` are
+   `always_inline` so Apple's LTO inliner emits the digit conversion into the
+   hot loop like the C backend.
+5. **Counted push-loop fusion.** A `for` loop whose body is one direct
+   `push(xs, v)` to an array local now reserves the exact trip count once
+   (`ty_ll_arr_reserve_add`) and emits a direct unchecked append in the loop,
+   removing the capacity test and grow slow path per element; the loop becomes
+   a plain sequential store the optimizer can vectorize, matching the C
+   emitter's push-loop fusion on `arrays_vectors`.
+6. **Recursive function entry alignment.** Directly self-recursive functions
+   cannot be inlined and are called repeatedly; they carry `align 32` on their
+   definition, which removed the remaining ~3-4% x86-64 recursion loss.
+   Non-recursive functions keep default alignment so inlining into `@main`
+   does not shift unrelated loop layout.
+
+No workload-specific shortcuts: the fixes apply to the general constructs
+(copy semantics, maps, string ops, allocation fast path, counted push loops,
+recursive entry alignment, target attribute probing). All 87 differential
+cases stay byte-identical on Linux and macOS. Memory ownership was not
+redesigned in this slice: the bump allocator still never frees, so peak RSS
+stays higher on allocation-heavy rows (see the Ownership section above;
+`strings` grows to ~300-316 MiB while C's scratch arena reuses ~2 MiB, while
+`arrays_vectors`, `map_string`, `map_int` and `enums_match` are within a few
+MiB). Peak RSS was measured with `/usr/bin/time -v` on Linux and `time -l` on
+macOS and the never-freed model is unchanged.
 
 ## Remaining Phase 3 work
 
@@ -731,7 +817,8 @@ can therefore round differently than C's multi-chunk schedule), the channel-form
 `parallel(n) for x in ch` width range check (TIR lowers that form's width as a
 plain expression before the sequential drain loop), and finer select
 fairness/blocking (the C retry ladder is mirrored).
-Also open: Urani and macOS differential runs, arena/ownership parity
+Also open: Urani differential runs (the macOS arm64 run now passes the 87
+differential cases and curated corpus), arena/ownership parity
 (move-on-last-use, recycling and string/env ownership rather than the bump,
 never-freed allocator), source loop attributes (`unroll(N)`/`unroll(never)` are
 not carried by TIR), aggregate `str()` of types outside the subset (for

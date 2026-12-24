@@ -21,7 +21,7 @@ absolute times move with machine and toolchain.
   report the backend with every number.
 - `make bench-llvm` — preliminary C-backend vs LLVM-backend benchmark over the
   shared subset; method, flags and limits are in
-  [internals/llvm-backend.md](internals/llvm-backend.md#preliminary-performance-benchmark).
+  [internals/llvm-backend.md](internals/llvm-backend.md#performance-benchmark).
 - `make bench-floor` — the empty-process floor. Rows within a few ms of it
   (`window int`, for one) measure process startup, not throughput.
 - `bench/transpile/run.sh` — how long `tychoc` takes to turn one `.ty` file

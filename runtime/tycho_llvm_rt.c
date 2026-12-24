@@ -43,32 +43,65 @@ static void ty_ll_oom(void) {
 }
 
 /* Prototype storage is never freed, so allocations bump through large
- * zero-filled blocks instead of going to malloc one value at a time. */
+ * zero-filled blocks instead of going to malloc one value at a time.
+ * Single-threaded programs use the global pair directly; spawning the first
+ * task switches every thread to its own TLS pair. On Darwin a TLS load is an
+ * out-of-line tlv_get_addr call, so keeping the common one-thread case off
+ * TLS matters to allocation-heavy loops. */
+static _Atomic int ty_bump_mt = 0;
+static char *ty_bump_gcur;
+static char *ty_bump_gend;
 static __thread char *ty_bump_cur;
 static __thread char *ty_bump_end;
+
+static char *ty_bump_region(size_t a) {
+    size_t bs = a > (size_t)(8u << 20) ? a : (size_t)(8u << 20);
+    char *blk = NULL;
+#if defined(__linux__)
+    const size_t hp = (size_t)2u << 20;
+    bs = (bs + hp - 1u) & ~(hp - 1u);
+    void *mp = mmap(NULL, bs, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mp != MAP_FAILED) {
+#ifdef MADV_HUGEPAGE
+        madvise(mp, bs, MADV_HUGEPAGE);
+#endif
+        blk = (char *)mp;
+    }
+#endif
+    if (!blk) {
+        blk = (char *)malloc(bs);
+        if (!blk) ty_ll_oom();
+    }
+    return blk;
+}
+
+static size_t ty_bump_block_size(size_t a) {
+    size_t bs = a > (size_t)(8u << 20) ? a : (size_t)(8u << 20);
+#if defined(__linux__)
+    const size_t hp = (size_t)2u << 20;
+    bs = (bs + hp - 1u) & ~(hp - 1u);
+#endif
+    return bs;
+}
 
 static void *ty_bump(size_t n) {
     size_t a = (n + 15u) & ~(size_t)15u;
     if (a < n) ty_ll_oom();
+    if (!atomic_load_explicit(&ty_bump_mt, memory_order_acquire)) {
+        if (!ty_bump_gcur || (size_t)(ty_bump_gend - ty_bump_gcur) < a) {
+            size_t bs = ty_bump_block_size(a);
+            char *blk = ty_bump_region(a);
+            ty_bump_gcur = blk;
+            ty_bump_gend = blk + bs;
+        }
+        void *p = ty_bump_gcur;
+        ty_bump_gcur += a;
+        return p;
+    }
     if (!ty_bump_cur || (size_t)(ty_bump_end - ty_bump_cur) < a) {
-        size_t bs = a > (size_t)(8u << 20) ? a : (size_t)(8u << 20);
-        char *blk = NULL;
-#if defined(__linux__)
-        const size_t hp = (size_t)2u << 20;
-        bs = (bs + hp - 1u) & ~(hp - 1u);
-        void *mp = mmap(NULL, bs, PROT_READ | PROT_WRITE,
-                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (mp != MAP_FAILED) {
-#ifdef MADV_HUGEPAGE
-            madvise(mp, bs, MADV_HUGEPAGE);
-#endif
-            blk = (char *)mp;
-        }
-#endif
-        if (!blk) {
-            blk = (char *)malloc(bs);
-            if (!blk) ty_ll_oom();
-        }
+        size_t bs = ty_bump_block_size(a);
+        char *blk = ty_bump_region(a);
         ty_bump_cur = blk;
         ty_bump_end = blk + bs;
     }
@@ -96,9 +129,36 @@ static char *ty_ll_str_alloc(long long n) {
     return data;
 }
 
+/* Short copies stay inline: the call into the platform memcpy costs more than
+ * an overlapping 8/4-byte move for the sub-16-byte pieces string builders
+ * handle. Larger copies still go to memcpy. */
+static inline void ty_ll_mcpy(char *d, const char *s, long long n) {
+    if (n >= 8) {
+        if (n <= 16) {
+            uint64_t h, t;
+            memcpy(&h, s, 8);
+            memcpy(&t, s + n - 8, 8);
+            memcpy(d, &h, 8);
+            memcpy(d + n - 8, &t, 8);
+            return;
+        }
+    } else if (n >= 4) {
+        uint32_t h, t;
+        memcpy(&h, s, 4);
+        memcpy(&t, s + n - 4, 4);
+        memcpy(d, &h, 4);
+        memcpy(d + n - 4, &t, 4);
+        return;
+    } else {
+        for (long long i = 0; i < n; i++) d[i] = s[i];
+        return;
+    }
+    memcpy(d, s, (size_t)n);
+}
+
 static char *ty_ll_str_new(const char *b, long long n) {
     char *r = ty_ll_str_alloc(n);
-    if (n > 0 && b) memcpy(r, b, (size_t)n);
+    if (n > 0 && b) ty_ll_mcpy(r, b, n);
     return r;
 }
 
@@ -152,8 +212,8 @@ void ty_ll_bytes_commit(char **slot, long long *lenp, char *orig, long long orig
 char *ty_ll_str_concat(const char *a, const char *b) {
     long long la = ty_ll_str_len(a), lb = ty_ll_str_len(b);
     char *r = ty_ll_str_alloc(la + lb);
-    if (la > 0) memcpy(r, a, (size_t)la);
-    if (lb > 0) memcpy(r + la, b, (size_t)lb);
+    if (la > 0) ty_ll_mcpy(r, a, la);
+    if (lb > 0) ty_ll_mcpy(r + la, b, lb);
     return r;
 }
 
@@ -167,7 +227,7 @@ static char *ty_ll_str_catv(const char **p, long long n) {
     long long off = 0;
     for (long long i = 0; i < n; i++) {
         long long l = ty_ll_str_len(p[i]);
-        if (l > 0) memcpy(r + off, p[i], (size_t)l);
+        if (l > 0) ty_ll_mcpy(r + off, p[i], l);
         off += l;
     }
     return r;
@@ -236,7 +296,7 @@ const char *ty_ll_str_cstr(const char *p) {
 char *ty_ll_str_concat_char(const char *a, long long c) {
     long long la = ty_ll_str_len(a);
     char *r = ty_ll_str_alloc(la + 1);
-    if (la > 0) memcpy(r, a, (size_t)la);
+    if (la > 0) ty_ll_mcpy(r, a, la);
     r[la] = (char)(unsigned char)c;
     return r;
 }
@@ -369,20 +429,40 @@ void ty_ll_arr_u8_append_bytes(TyArr *a, const char *b) {
     a->len = need;
 }
 
-int ty_ll_str_eq(const char *a, const char *b) {
+static inline __attribute__((always_inline)) int ty_ll_str_eq_i(const char *a, const char *b) {
+    const char *ad = a ? a : "";
+    const char *bd = b ? b : "";
+    if (ad[0] != bd[0]) return 0;
     long long la = ty_ll_str_len(a), lb = ty_ll_str_len(b);
     if (la != lb) return 0;
     if (la == 0 || a == b) return 1;
-    return memcmp(a, b, (size_t)la) == 0;
+    if (la <= 8) {
+        for (long long i = 1; i < la; i++) if (ad[i] != bd[i]) return 0;
+        return 1;
+    }
+    return memcmp(ad + 1, bd + 1, (size_t)(la - 1)) == 0;
+}
+
+int ty_ll_str_eq(const char *a, const char *b) {
+    return ty_ll_str_eq_i(a, b);
 }
 
 int ty_ll_str_cmp(const char *a, const char *b) {
+    const char *ad = a ? a : "";
+    const char *bd = b ? b : "";
+    unsigned char c0 = (unsigned char)ad[0], d0 = (unsigned char)bd[0];
+    if (c0 != d0) return c0 < d0 ? -1 : 1;
     long long la = ty_ll_str_len(a), lb = ty_ll_str_len(b);
     long long n = la < lb ? la : lb;
-    if (n > 0) {
-        int c = memcmp(a, b, (size_t)n);
-        if (c != 0) return c < 0 ? -1 : 1;
+    if (n <= 8) {
+        for (long long i = 1; i < n; i++) {
+            unsigned char ca = (unsigned char)ad[i], cb = (unsigned char)bd[i];
+            if (ca != cb) return ca < cb ? -1 : 1;
+        }
+        return la < lb ? -1 : (la > lb ? 1 : 0);
     }
+    int c = memcmp(ad + 1, bd + 1, (size_t)(n - 1));
+    if (c != 0) return c < 0 ? -1 : 1;
     return la < lb ? -1 : (la > lb ? 1 : 0);
 }
 
@@ -436,7 +516,7 @@ void ty_ll_eprint_s(const char *s) {
 void ty_ll_putchar(long long c) { fputc((int)(unsigned char)c, stdout); }
 void ty_ll_eputchar(long long c) { fputc((int)(unsigned char)c, stderr); }
 
-char *ty_ll_int_to_str(long long n) {
+__attribute__((always_inline)) extern inline char *ty_ll_int_to_str(long long n) {
     char tmp[24];
     int i = (int)sizeof tmp;
     unsigned long long u = n < 0 ? -(unsigned long long)n : (unsigned long long)n;
@@ -444,18 +524,18 @@ char *ty_ll_int_to_str(long long n) {
     if (n < 0) tmp[--i] = '-';
     int m = (int)sizeof tmp - i;
     char *r = ty_ll_str_alloc(m);
-    memcpy(r, tmp + i, (size_t)m);
+    ty_ll_mcpy(r, tmp + i, m);
     return r;
 }
 
-char *ty_ll_uint_to_str(long long un) {
+__attribute__((always_inline)) extern inline char *ty_ll_uint_to_str(long long un) {
     unsigned long long u = (unsigned long long)un;
     char tmp[24];
     int i = (int)sizeof tmp;
     do { tmp[--i] = (char)('0' + u % 10); u /= 10; } while (u);
     int m = (int)sizeof tmp - i;
     char *r = ty_ll_str_alloc(m);
-    memcpy(r, tmp + i, (size_t)m);
+    ty_ll_mcpy(r, tmp + i, m);
     return r;
 }
 
@@ -731,6 +811,32 @@ void ty_ll_arr_new(TyArr *out, long long cap, long long esz) {
     out->len = 0;
     out->cap = cap;
     out->data = cap > 0 ? ty_bump((size_t)cap * (size_t)esz) : NULL;
+}
+
+void ty_ll_arr_reserve_add(void *p, long long esz, long long extra) {
+    if (!p || extra <= 0) return;
+    if (esz < 1) esz = 1;
+    TyArr *a = (TyArr *)p;
+    if (extra > 0x7fffffffffffffffLL - a->len) {
+        fprintf(stderr, "tycho: array length overflow\n");
+        exit(1);
+    }
+    long long need = a->len + extra;
+    if (need <= a->cap) return;
+    long long nc = a->cap > 0 ? a->cap : 4;
+    while (nc < need) {
+        if (nc > 0x3fffffffffffffffLL) { nc = need; break; }
+        nc *= 2;
+    }
+    if ((unsigned long long)nc > (unsigned long long)(SIZE_MAX / (size_t)esz)) {
+        fprintf(stderr, "tycho: array length overflow\n");
+        exit(1);
+    }
+    void *nd = ty_bump((size_t)nc * (size_t)esz);
+    if (a->len > 0 && a->data)
+        memcpy(nd, a->data, (size_t)a->len * (size_t)esz);
+    a->data = nd;
+    a->cap = nc;
 }
 
 void ty_ll_arr_push(TyArr *a, const void *elem, long long esz) {
@@ -1031,6 +1137,9 @@ typedef struct {
     long long *idx;
     long long icap;
     long long itomb;
+    long long *sidx;
+    long long sicap;
+    long long sitomb;
 } TyMapData;
 
 void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
@@ -1198,6 +1307,130 @@ void ty_ll_map_del_i(void *p, long long i, long long ksz, long long vsz) {
                 m->itomb += 1;
             } else if (v > i + 1) {
                 m->idx[j] = v - 1;
+            }
+        }
+    }
+}
+
+static inline __attribute__((always_inline)) unsigned long long ty_ll_hash_s(const char *k) {
+    long long n = ty_ll_str_len(k);
+    const unsigned char *p = (const unsigned char *)(k ? k : "");
+    unsigned long long h = 1469598103934665603ULL;
+    for (long long i = 0; i < n; i++) {
+        h ^= p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static void ty_ll_map_srehash(TyMapData *m, long long want) {
+    long long nc = 16;
+    long long need = want * 2;
+    while (nc < need) nc *= 2;
+    long long *ni = (long long *)calloc((size_t)nc, sizeof(long long));
+    if (!ni) ty_ll_oom();
+    const char **ok = (const char **)m->keys;
+    for (long long i = 0; i < m->len; i++) {
+        long long mask = nc - 1;
+        long long h = (long long)(ty_ll_hash_s(ok[i]) & (unsigned long long)mask);
+        while (ni[h] != 0) h = (h + 1) & mask;
+        ni[h] = i + 1;
+    }
+    free(m->sidx);
+    m->sidx = ni;
+    m->sicap = nc;
+    m->sitomb = 0;
+}
+
+static inline __attribute__((always_inline)) long long ty_ll_map_sfind(TyMapData *m, const char *k) {
+    if (!m || m->len <= 0) return -1;
+    if (!m->sidx || m->sicap < m->len * 2 + 2) ty_ll_map_srehash(m, m->len + 1);
+    long long mask = m->sicap - 1;
+    long long h = (long long)(ty_ll_hash_s(k) & (unsigned long long)mask);
+    const char **ok = (const char **)m->keys;
+    for (;;) {
+        long long v = m->sidx[h];
+        if (v == 0) return -1;
+        if (v > 0 && ty_ll_str_eq_i(ok[v - 1], k)) return v - 1;
+        h = (h + 1) & mask;
+    }
+}
+
+static inline __attribute__((always_inline)) void ty_ll_map_sput_idx(TyMapData *m, long long i) {
+    if ((m->len + m->sitomb + 1) * 2 > m->sicap)
+        ty_ll_map_srehash(m, m->len + 1);
+    long long mask = m->sicap - 1;
+    const char *k = ((const char **)m->keys)[i];
+    long long h = (long long)(ty_ll_hash_s(k) & (unsigned long long)mask);
+    long long tomb = -1;
+    for (;;) {
+        long long v = m->sidx[h];
+        if (v == 0) break;
+        if (v == -1 && tomb < 0) tomb = h;
+        else if (v == i + 1) return;
+        h = (h + 1) & mask;
+    }
+    if (tomb >= 0) {
+        m->sidx[tomb] = i + 1;
+        m->sitomb -= 1;
+    } else {
+        m->sidx[h] = i + 1;
+    }
+}
+
+long long ty_ll_map_find_s(void *p, const char *k) {
+    return ty_ll_map_sfind((TyMapData *)p, k);
+}
+
+void *ty_ll_map_slot_s(void *mvp, const char *k, long long ksz, long long vsz,
+                       const void *zero) {
+    if (ksz < 1) ksz = 1;
+    if (vsz < 1) vsz = 1;
+    TyMapData *m = *(TyMapData **)mvp;
+    if (!m) {
+        m = (TyMapData *)ty_ll_map_new(0, ksz, vsz);
+        *(TyMapData **)mvp = m;
+    }
+    long long i = ty_ll_map_sfind(m, k);
+    if (i >= 0) return (char *)m->vals + (size_t)i * (size_t)vsz;
+    if (m->len >= m->cap) ty_ll_map_grow(m, ksz, vsz);
+    i = m->len;
+    ((const char **)m->keys)[i] = k;
+    memcpy((char *)m->vals + (size_t)i * (size_t)vsz, zero, (size_t)vsz);
+    m->len = i + 1;
+    if (!m->sidx || (m->len + m->sitomb + 1) * 2 > m->sicap)
+        ty_ll_map_srehash(m, m->len);
+    else
+        ty_ll_map_sput_idx(m, i);
+    int32_t l32 = (int32_t)m->len;
+    *(int32_t *)((char *)mvp + 8) = l32;
+    return (char *)m->vals + (size_t)i * (size_t)vsz;
+}
+
+void ty_ll_map_del_s(void *p, long long i, long long ksz, long long vsz) {
+    if (!p) return;
+    if (ksz < 1) ksz = 1;
+    if (vsz < 1) vsz = 1;
+    TyMapData *m = (TyMapData *)p;
+    if (i < 0 || i >= m->len) return;
+    long long tail = m->len - i - 1;
+    if (tail > 0) {
+        memmove((char *)m->keys + (size_t)i * (size_t)ksz,
+                (char *)m->keys + (size_t)(i + 1) * (size_t)ksz,
+                (size_t)tail * (size_t)ksz);
+        memmove((char *)m->vals + (size_t)i * (size_t)vsz,
+                (char *)m->vals + (size_t)(i + 1) * (size_t)vsz,
+                (size_t)tail * (size_t)vsz);
+    }
+    m->len = m->len - 1;
+    if (m->sidx) {
+        for (long long j = 0; j < m->sicap; j++) {
+            long long v = m->sidx[j];
+            if (v == i + 1) {
+                m->sidx[j] = -1;
+                m->sitomb += 1;
+            } else if (v > i + 1) {
+                m->sidx[j] = v - 1;
             }
         }
     }
@@ -1557,6 +1790,7 @@ void ty_ll_task_start(void *p, void *fn, void *arg) {
     }
     t->fn = (void *(*)(void *))fn;
     t->argblock = arg;
+    atomic_store_explicit(&ty_bump_mt, 1, memory_order_release);
     if (pthread_create(&t->th, NULL, ty_ll_task_trampoline, t) != 0) {
         atomic_fetch_sub(&ty_ll_live_tasks, 1);
         ty_ll_conc_die("tycho: spawn failed (cannot create thread)");

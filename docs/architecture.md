@@ -6,7 +6,7 @@ and what's a decided non-goal. The argument for the model is in
 
 ## The pieces
 
-**One compiler ships.** `compiler/` is 52,980 lines of Tycho across 33 files,
+**One compiler ships.** `compiler/` is 53,167 lines of Tycho across 33 files,
 built as `tychoc1` and installed as `tychoc`. Eight packages: `lex`, `parse`,
 `ast`, `tir`, `types`, `emit`, `llvm`, `driver`. The alternate LLVM IR
 prototype backend is described in
