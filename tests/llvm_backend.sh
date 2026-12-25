@@ -2786,7 +2786,33 @@ fn main():
     println(str(f(3)))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes; do
+mk helper_dbg <<'TY'
+struct P:
+    a: [3]int
+    s: string
+fn inc(x: int) -> int:
+    return x + 1
+fn apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+fn work(n: int) -> int:
+    return n + 1
+fn main():
+    ps := []P
+    push(ps, P([1, 2, 3], "hi"))
+    q := ps[0]
+    q.a[0] = 9
+    m := []int: P
+    m[1] = q
+    g := inc
+    total := 0
+    parallel for i in 0..<8:
+        total += work(i)
+    t := spawn work(4)
+    r := wait(t)
+    println(str(q) + " " + str(m[1]) + " " + str(apply(g, 2)) + " " + str(total) + " " + str(r))
+TY
+
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes helper_dbg; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -3957,6 +3983,35 @@ if "$TY" --emit-llvm "$T/block_scopes.ty" >"$T/block_scopes.ll" 2>"$T/block_scop
 else
     echo "FAIL llvm-backend: block_scopes --emit-llvm failed" >&2
     cat "$T/block_scopes.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/helper_dbg.ty" >"$T/helper_dbg.ll" 2>"$T/helper_dbg.err" &&
+        grep -qE '!DISubprogram\(name: "clone_[0-9]+"' "$T/helper_dbg.ll" &&
+        grep -qE '!DISubprogram\(name: "strH_[0-9]+"' "$T/helper_dbg.ll" &&
+        grep -qE '!DISubprogram\(name: "map_[0-9]+_find"' "$T/helper_dbg.ll" &&
+        grep -qE '!DISubprogram\(name: "fnref_[0-9]+"' "$T/helper_dbg.ll" &&
+        grep -qE '!DISubprogram\(name: "ty_spawn_[0-9]+"' "$T/helper_dbg.ll" &&
+        grep -qE '!DISubprogram\(name: "ty_parfor_[0-9]+"' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@clone_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@strH_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@map_[0-9]+_find\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@fnref_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@ty_spawn_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@ty_parfor_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll"; then
+    if "$TY" --backend=llvm -g "$T/helper_dbg.ty" -o "$T/helper_dbg_g" >"$T/helper_dbg_g.build" 2>&1 &&
+            ! grep -q "invalid debug info" "$T/helper_dbg_g.build" &&
+            "$T/helper_dbg_g" >"$T/helper_dbg_g.out" 2>"$T/helper_dbg_g.err" &&
+            cmp -s "$T/helper_dbg_c.out" "$T/helper_dbg_g.out" &&
+            cmp -s "$T/helper_dbg_c.err" "$T/helper_dbg_g.err"; then
+        pass=$((pass + 1))
+    else
+        echo "FAIL llvm-backend: helper debug -g build/output invalid" >&2
+        cat "$T/helper_dbg_g.build" >&2
+        bad=1
+    fi
+else
+    echo "FAIL llvm-backend: synthetic helper debug scopes missing" >&2
+    cat "$T/helper_dbg.err" >&2
     bad=1
 fi
 # Debug type DIE breadth (arrays, fixed arrays, packed structs, newtypes,

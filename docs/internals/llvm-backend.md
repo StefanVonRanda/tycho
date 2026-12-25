@@ -498,9 +498,15 @@ Emitted by this backend from TIR/layout information:
   scope); block-local `!DILocalVariable`s and the locations of statements and
   allocas inside the block use that block scope, restored when the block ends.
   The debug DIEs/locations are always emitted in the IR, ignored by clang
-  unless `-g` is passed, and don't change program output. Synthetic clone/equality/
-  `str`/map helpers, `@fnref_` adapters and the `@main` wrapper still carry no
-  debug scope or line locations;
+  unless `-g` is passed, and don't change program output. Synthetic helpers
+  (clone/equality/`str`/map helpers, `@fnref_` adapters, spawn thunks,
+  parallel-for workers and the `@main` wrapper) each get a cached
+  `DISubprogram` scoped to a synthetic `<tycho-helper>` file with `line: 0`,
+  attached to the `define` via `!dbg`; their instructions carry locations in
+  that helper scope, while `dbg.declare`/`dbg.value` for captured source locals
+  are suppressed inside synthetic worker bodies so debug scopes never
+  mismatch. Helper source-line attribution remains synthetic (`line: 0` except
+  the `str`/equality helpers, which reuse their trigger line);
 - sound value metadata: `!range !{i32 0, i32 2}` on every `bool` load; enum tag
   loads carry `!range !{i32 0, i32 nvariants}` for pointer-cell enums and
   `!range !{i8 0, i8 nvariants}` for inline enums up to 127 variants (TIR
@@ -537,7 +543,7 @@ clang's instrumentation/use passes consume the flags. LTO stays the probed
 manifest do not apply to the LLVM build. Refusals for missing directories/paths,
 combined generate+use, and cc-rejected profile paths are tested.
 
-Still open: synthetic-helper debug scopes/lines;
+Still open: helper source-line attribution;
 per-function target attributes/
 multiversioning and non-clang target queries; IR-level profile metadata;
 integer value ranges and user-pointer alias/nonnull facts; and TBAA for
@@ -703,7 +709,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (111 differential cases: basics, control flow,
+exit status byte-for-byte (112 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -1023,9 +1029,9 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 111 differential
+recursive entry alignment, target attribute probing). All 112 differential
 cases stay byte-identical on Linux and macOS (Linux verified on the current
-111 cases; the last macOS arm64 recheck was 106/106 at commit 49206f70
+112 cases; the last macOS arm64 recheck was 106/106 at commit 49206f70
 (before the dbg.value and channel-parallel slices), with own 18/18, mem PASS;
 Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
@@ -1094,7 +1100,7 @@ function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
 owning parent arena instead of never-freed bump, per-task thread arena
 teardown, and freeing closure environments outside reset loops), debug
-scopes/lines for synthesised helpers,
+source-line attribution for synthesised helpers,
 per-function target features/multiversioning, IR-level PGO metadata,
 differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed
 as above), bootstrapping the compiler with this backend, and only then

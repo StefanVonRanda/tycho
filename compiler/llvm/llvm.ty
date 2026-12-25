@@ -85,6 +85,8 @@ struct G:
     accstate: [string: string]
     dbgblk: [string: int]
     dbgslotscope: [int: int]
+    dbghlp: [string: int]
+    dbgsynth: bool
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -103,7 +105,7 @@ fn _newg(m: tir.Module) -> G:
         []string: int, []string: int, []string: int, []string, false,
         []int, []string: int, []string: int, []string: int, 0, []string: int, "", "",
         []int, []string, []int, []int, 0, -1, 0, []bool, 0, []int: int, []int: bool,
-        []int: bool, []string: string, []string: int, []int: int)
+        []int: bool, []string: string, []string: int, []int: int, []string: int, false)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -1491,6 +1493,36 @@ fn _dbg_block(g: inout G, parent: int, file: string, line: int) -> int:
     g.dbgblk[key] = id
     return id
 
+fn _dbg_helper(g: inout G, nm: string) -> int:
+    if g.dbgcu <= 0:
+        return 0
+    if nm in g.dbghlp:
+        return g.dbghlp[nm]
+    fid := _dbg_file(&g, "<tycho-helper>")
+    if fid <= 0:
+        return 0
+    st := 0
+    if "#helper" in g.dbgsub:
+        st = g.dbgsub["#helper"]
+    else:
+        lid := _mnode(&g, "!{null}")
+        st = _mnode(&g, "!DISubroutineType(types: !" + str(lid) + ")")
+        g.dbgsub["#helper"] = st
+    id := _mnode(&g, "distinct !DISubprogram(name: \"" + _mstr(nm) +
+        "\", linkageName: \"" + _mstr(nm) + "\", scope: !" + str(fid) +
+        ", file: !" + str(fid) + ", line: 0, type: !" + str(st) +
+        ", scopeLine: 0, spFlags: DISPFlagDefinition, unit: !" + str(g.dbgcu) + ")")
+    g.dbghlp[nm] = id
+    return id
+
+fn _tag_def(g: inout G, s: string) -> string:
+    if g.dbgscope <= 0:
+        return s
+    for i := 0; i + 1 < len(s); i += 1:
+        if s[i] == 32 and s[i + 1] == 123:
+            return s[0:i] + " !dbg !" + str(g.dbgscope) + s[i:]
+    return s
+
 fn _dbg_scan_block(g: inout G, n: tir.Node, file: string, scope: int, root: bool):
     if scope <= 0:
         return
@@ -1515,7 +1547,7 @@ fn _dbg_loc(g: inout G) -> string:
 
 fn _dbg_local(g: inout G, name: string, file: string, line: int, ty: string,
               argno: int, addr: string, slot: int):
-    if g.dbgscope <= 0:
+    if g.dbgscope <= 0 or g.dbgsynth:
         return
     if line < 1:
         line = 1
@@ -1542,7 +1574,7 @@ fn _dbg_local(g: inout G, name: string, file: string, line: int, ty: string,
     g.line = ol
 
 fn _dbg_val(g: inout G, slot: int, ty: string, val: string):
-    if g.dbgscope <= 0 or len(ty) == 0 or ty == "void":
+    if g.dbgscope <= 0 or g.dbgsynth or len(ty) == 0 or ty == "void":
         return
     key := "v:" + str(g.cfi) + ":" + str(slot)
     if not (key in g.dbgty):
@@ -2734,12 +2766,14 @@ fn _emit_eq_enum(g: inout G, idx: int, t: string) -> string:
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.dbgscope = 0
+    g.dbgscope = _dbg_helper(&g, "eqE_" + str(idx))
     g.accslots = []int: bool
     g.accstate = []string: string
     if t in g.eqf:
         g.file = g.eqf[t]
         g.line = g.eql[t]
+    else:
+        g.line = 0
     g.ret = "bool"
     g.brk = []string
     g.cont = []string
@@ -2802,7 +2836,7 @@ fn _emit_eq_enum(g: inout G, idx: int, t: string) -> string:
                         _line(&g, nx + " = and i1 " + acc + ", " + c)
                         acc = nx
                 _term(&g, "ret i1 " + acc)
-    return "define i1 @eqE_" + str(idx) + "(ptr %arg0, ptr %arg1) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define i1 @eqE_" + str(idx) + "(ptr %arg0, ptr %arg1) {\n" + _fncode(&g) + "}\n")
 
 fn _vec_splat(g: inout G, v: string, vt0: string) -> string:
     t := _base_ty(&g, vt0, 0)
@@ -4065,7 +4099,8 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int]):
     g.ret = "void"
     g.brk = []string
     g.cont = []string
-    g.dbgscope = 0
+    g.dbgscope = _dbg_helper(&g, "ty_spawn_" + spid)
+    g.line = 0
     g.accslots = []int: bool
     g.accstate = []string: string
     t := _newtmp(&g)
@@ -4093,7 +4128,7 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int]):
         _line(&g, "store " + rt + " " + r + ", ptr " + rp + ", align 1")
     _term(&g, "ret ptr null")
     body := _fncode(&g)
-    th := "define internal ptr @ty_spawn_" + spid + "(ptr %arg0) {\n" + body + "}\n"
+    th := _tag_def(&g, "define internal ptr @ty_spawn_" + spid + "(ptr %arg0) {\n" + body + "}\n")
     push(g.defs, "\n" + th)
     g.tmp = stmp
     g.lbl = slbl
@@ -4343,6 +4378,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     sbrk := g.brk
     scont := g.cont
     sdbg := g.dbgscope
+    ssynth := g.dbgsynth
     sline := g.line
     saddrs := g.addrs
     saddral := g.addral
@@ -4360,7 +4396,8 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     g.ret = "void"
     g.brk = []string
     g.cont = []string
-    g.dbgscope = 0
+    g.dbgscope = _dbg_helper(&g, "ty_parfor_" + id)
+    g.dbgsynth = true
     g.accslots = []int: bool
     g.accstate = []string: string
     g.line = body.line
@@ -4507,8 +4544,8 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
                 str(roffs[j]))
             _line(&g, "store " + lt + " " + rv + ", ptr " + rp + ", align 1")
     _term(&g, "ret ptr null")
-    text := "define internal ptr @ty_parfor_" + id + "(ptr %arg0) {\n" +
-        _fncode(&g) + "}\n"
+    text := _tag_def(&g, "define internal ptr @ty_parfor_" + id + "(ptr %arg0) {\n" +
+        _fncode(&g) + "}\n")
     g.tmp = stmp
     g.lbl = slbl
     g.code = scode
@@ -4519,6 +4556,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     g.brk = sbrk
     g.cont = scont
     g.dbgscope = sdbg
+    g.dbgsynth = ssynth
     g.line = sline
     g.addrs = saddrs
     g.addral = saddral
@@ -5325,11 +5363,12 @@ fn _map_key_eq(g: inout G, k: string, a: string, b: string) -> string:
         return c
     return _eq_i1(&g, k, a, b)
 
-fn _map_beg(g: inout G):
+fn _map_beg(g: inout G, nm: string):
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.dbgscope = 0
+    g.dbgscope = _dbg_helper(&g, nm)
+    g.line = 0
     g.accslots = []int: bool
     g.accstate = []string: string
     g.brk = []string
@@ -5370,18 +5409,18 @@ fn _map_find_fn(g: inout G, mi: int, k: string) -> string:
     kll := _map_key_ll(&g, k)
     ksz := _map_ksz(&g, k)
     if _map_key_kind(&g, k) == "int":
-        _map_beg(&g)
+        _map_beg(&g, "map_" + str(mi) + "_find")
         r := _newtmp(&g)
         _line(&g, r + " = call i64 @ty_ll_map_find_i(ptr %d, i64 %k)")
         _term(&g, "ret i64 " + r)
-        return "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
+        return _tag_def(&g, "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
     if _map_key_kind(&g, k) == "str":
-        _map_beg(&g)
+        _map_beg(&g, "map_" + str(mi) + "_find")
         r := _newtmp(&g)
         _line(&g, r + " = call i64 @ty_ll_map_find_s(ptr %d, ptr %k)")
         _term(&g, "ret i64 " + r)
-        return "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
-    _map_beg(&g)
+        return _tag_def(&g, "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
+    _map_beg(&g, "map_" + str(mi) + "_find")
     z := _newtmp(&g)
     _line(&g, z + " = icmp eq ptr %d, null")
     lstart := _newlbl(&g)
@@ -5426,7 +5465,7 @@ fn _map_find_fn(g: inout G, mi: int, k: string) -> string:
     _line(&g, i2 + " = add i64 " + i + ", 1")
     _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
     _term(&g, "br label %" + lcond)
-    return "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
 
 fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     tname := "@map_" + str(mi) + "_slot"
@@ -5435,7 +5474,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
     if _map_key_kind(&g, k) == "int":
-        _map_beg(&g)
+        _map_beg(&g, "map_" + str(mi) + "_slot")
         zv := _zero_ll(&g, v)
         zp := _newtmp(&g)
         _alloca(&g, zp + " = alloca " + vll + ", align 8")
@@ -5444,9 +5483,9 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         _line(&g, p + " = call ptr @ty_ll_map_slot_i(ptr %mvp, i64 %k, i64 8, i64 " +
             str(vsz) + ", ptr " + zp + ")")
         _term(&g, "ret ptr " + p)
-        return "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
+        return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
     if _map_key_kind(&g, k) == "str":
-        _map_beg(&g)
+        _map_beg(&g, "map_" + str(mi) + "_slot")
         zv := _zero_ll(&g, v)
         zp := _newtmp(&g)
         _alloca(&g, zp + " = alloca " + vll + ", align 8")
@@ -5455,8 +5494,8 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         _line(&g, p + " = call ptr @ty_ll_map_slot_s(ptr %mvp, ptr %k, i64 8, i64 " +
             str(vsz) + ", ptr " + zp + ")")
         _term(&g, "ret ptr " + p)
-        return "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
-    _map_beg(&g)
+        return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
+    _map_beg(&g, "map_" + str(mi) + "_slot")
     d0 := _newtmp(&g)
     _line(&g, d0 + " = load ptr, ptr %mvp, align 8")
     nul := _newtmp(&g)
@@ -5506,25 +5545,25 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _line(&g, lp + " = getelementptr inbounds %tycho_map, ptr %mvp, i32 0, i32 1")
     _line(&g, "store i32 " + nl32 + ", ptr " + lp + ", align 4")
     _term(&g, "ret ptr " + vp)
-    return "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
 
 fn _map_put_fn(g: inout G, mi: int, k: string, v: string) -> string:
     tname := "@map_" + str(mi) + "_put"
     kll := _map_key_ll(&g, k)
     vll := _lty(&g, v)
-    _map_beg(&g)
+    _map_beg(&g, "map_" + str(mi) + "_put")
     p := _newtmp(&g)
     _line(&g, p + " = call ptr @map_" + str(mi) + "_slot(ptr %mvp, " + kll + " %k)")
     _line(&g, "store " + vll + " %v, ptr " + p + ", align 1")
     _term(&g, "ret void")
-    return "define void " + tname + "(ptr %mvp, " + kll + " %k, " + vll + " %v) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define void " + tname + "(ptr %mvp, " + kll + " %k, " + vll + " %v) {\n" + _fncode(&g) + "}\n")
 
 fn _map_get_fn(g: inout G, mi: int, k: string, v: string) -> string:
     tname := "@map_" + str(mi) + "_get"
     kll := _map_key_ll(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
-    _map_beg(&g)
+    _map_beg(&g, "map_" + str(mi) + "_get")
     d := _newtmp(&g)
     _line(&g, d + " = extractvalue %tycho_map %m, 0")
     idx := _newtmp(&g)
@@ -5542,12 +5581,12 @@ fn _map_get_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _term(&g, "ret " + vll + " " + vv)
     _start(&g, lmiss)
     _term(&g, "ret " + vll + " %dflt")
-    return "define " + vll + " " + tname + "(%tycho_map %m, " + kll + " %k, " + vll + " %dflt) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define " + vll + " " + tname + "(%tycho_map %m, " + kll + " %k, " + vll + " %dflt) {\n" + _fncode(&g) + "}\n")
 
 fn _map_has_fn(g: inout G, mi: int, k: string) -> string:
     tname := "@map_" + str(mi) + "_has"
     kll := _map_key_ll(&g, k)
-    _map_beg(&g)
+    _map_beg(&g, "map_" + str(mi) + "_has")
     d := _newtmp(&g)
     _line(&g, d + " = extractvalue %tycho_map %m, 0")
     idx := _newtmp(&g)
@@ -5555,14 +5594,14 @@ fn _map_has_fn(g: inout G, mi: int, k: string) -> string:
     r := _newtmp(&g)
     _line(&g, r + " = icmp sge i64 " + idx + ", 0")
     _term(&g, "ret i1 " + r)
-    return "define i1 " + tname + "(%tycho_map %m, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define i1 " + tname + "(%tycho_map %m, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
 
 fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     tname := "@map_" + str(mi) + "_del"
     kll := _map_key_ll(&g, k)
     ksz := _map_ksz(&g, k)
     vsz := _sizeof(&g, v)
-    _map_beg(&g)
+    _map_beg(&g, "map_" + str(mi) + "_del")
     d := _newtmp(&g)
     _line(&g, d + " = load ptr, ptr %mvp, align 8")
     idx := _newtmp(&g)
@@ -5589,7 +5628,7 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _term(&g, "br label %" + ldone)
     _start(&g, ldone)
     _term(&g, "ret void")
-    return "define void " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define void " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
 
 fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     tname := "@map_" + str(mi) + "_keys"
@@ -5597,7 +5636,7 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     kslot := _map_ksz(&g, k)
     kll_arr := _lty(&g, k)
     ksz := _sizeof(&g, k)
-    _map_beg(&g)
+    _map_beg(&g, "map_" + str(mi) + "_keys")
     d := _newtmp(&g)
     _line(&g, d + " = extractvalue %tycho_map %m, 0")
     ln := _newtmp(&g)
@@ -5636,7 +5675,7 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     r := _newtmp(&g)
     _line(&g, r + " = load %tycho_arr, ptr " + ap + ", align 8")
     _term(&g, "ret %tycho_arr " + r)
-    return "define %tycho_arr " + tname + "(%tycho_map %m) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define %tycho_arr " + tname + "(%tycho_map %m) {\n" + _fncode(&g) + "}\n")
 
 fn _emit_map_core(g: inout G, mi: int, t: string) -> string:
     k := g.mapk[mi]
@@ -5657,7 +5696,7 @@ fn _emit_map_eq(g: inout G, mi: int, t: string) -> string:
     ksz := _map_ksz(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
-    _map_beg(&g)
+    _map_beg(&g, "map_" + str(mi) + "_eq")
     xd := _newtmp(&g)
     _line(&g, xd + " = extractvalue %tycho_map %x, 0")
     yd := _newtmp(&g)
@@ -5717,7 +5756,7 @@ fn _emit_map_eq(g: inout G, mi: int, t: string) -> string:
     _line(&g, i2 + " = add i64 " + i + ", 1")
     _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
     _term(&g, "br label %" + lcond)
-    return "define i1 @map_" + str(mi) + "_eq(%tycho_map %x, %tycho_map %y) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define i1 @map_" + str(mi) + "_eq(%tycho_map %x, %tycho_map %y) {\n" + _fncode(&g) + "}\n")
 
 fn _emit_map_str(g: inout G, mi: int, t: string) -> string:
     k := g.mapk[mi]
@@ -5726,7 +5765,7 @@ fn _emit_map_str(g: inout G, mi: int, t: string) -> string:
     ksz := _map_ksz(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
-    _map_beg(&g)
+    _map_beg(&g, "map_" + str(mi) + "_str")
     start_s := _str_const(&g, "[")
     empty_s := _str_const(&g, "")
     comma_s := _str_const(&g, ", ")
@@ -5793,13 +5832,14 @@ fn _emit_map_str(g: inout G, mi: int, t: string) -> string:
     rr := _newtmp(&g)
     _line(&g, rr + " = call ptr @ty_ll_str_concat(ptr " + accn + ", ptr " + close_s + ")")
     _term(&g, "ret ptr " + rr)
-    return "define ptr @map_" + str(mi) + "_str(%tycho_map %m) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define ptr @map_" + str(mi) + "_str(%tycho_map %m) {\n" + _fncode(&g) + "}\n")
 
 fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.dbgscope = 0
+    g.dbgscope = _dbg_helper(&g, "clone_" + str(idx))
+    g.line = 0
     g.accslots = []int: bool
     g.accstate = []string: string
     g.ret = t
@@ -5866,7 +5906,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         res := _newtmp(&g)
         _line(&g, res + " = load %tycho_map, ptr " + slot + ", align 8")
         _term(&g, "ret %tycho_map " + res)
-        return "define %tycho_map @clone_" + str(idx) + "(%tycho_map %arg0) {\n" + _fncode(&g) + "}\n"
+        return _tag_def(&g, "define %tycho_map @clone_" + str(idx) + "(%tycho_map %arg0) {\n" + _fncode(&g) + "}\n")
     if h == "arr" or h == "fix" or h == "bnd":
         et := _arr_elt(t)
         elt := _lty(&g, et)
@@ -5927,7 +5967,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
             rl := _newtmp(&g)
             _line(&g, rl + " = insertvalue %tycho_arr " + r + ", i64 " + ln + ", 1")
             _term(&g, "ret %tycho_arr " + rl)
-        return "define %tycho_arr @clone_" + str(idx) + "(%tycho_arr %arg0) {\n" + _fncode(&g) + "}\n"
+        return _tag_def(&g, "define %tycho_arr @clone_" + str(idx) + "(%tycho_arr %arg0) {\n" + _fncode(&g) + "}\n")
     if h == "soa":
         si := _soa_struct(&g, t)
         if si < 0:
@@ -5957,7 +5997,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         _line(&g, nx2 + " = insertvalue " + st + " " + cur + ", i64 " + ln + ", " + str(nf + 1))
         cur = nx2
         _term(&g, "ret " + st + " " + cur)
-        return "define " + st + " @clone_" + str(idx) + "(" + st + " %arg0) {\n" + _fncode(&g) + "}\n"
+        return _tag_def(&g, "define " + st + " @clone_" + str(idx) + "(" + st + " %arg0) {\n" + _fncode(&g) + "}\n")
     if _is_enum_t(&g, t):
         boff := _enum_base_off(&g, t)
         csz := boff + _enum_maxpay(&g, t)
@@ -6020,7 +6060,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
                     _term(&g, "ret ptr " + cell)
             _start(&g, dn)
             _term(&g, "ret ptr " + cell)
-        return "define ptr @clone_" + str(idx) + "(ptr %arg0) {\n" + _fncode(&g) + "}\n"
+        return _tag_def(&g, "define ptr @clone_" + str(idx) + "(ptr %arg0) {\n" + _fncode(&g) + "}\n")
     if h == "tup":
         st := "%T_" + str(g.tupidx[t])
         args := _targs(t)
@@ -6037,7 +6077,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
                 " " + cv + ", " + str(li))
             cur = nx
         _term(&g, "ret " + st + " " + cur)
-        return "define " + st + " @clone_" + str(idx) + "(" + st + " %arg0) {\n" + _fncode(&g) + "}\n"
+        return _tag_def(&g, "define " + st + " @clone_" + str(idx) + "(" + st + " %arg0) {\n" + _fncode(&g) + "}\n")
     if len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
         si := g.sidx[t[1:]]
         st := "%S_" + str(si)
@@ -6056,7 +6096,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
                 cv + ", " + str(li))
             cur = nx
         _term(&g, "ret " + st + " " + cur)
-        return "define " + st + " @clone_" + str(idx) + "(" + st + " %arg0) {\n" + _fncode(&g) + "}\n"
+        return _tag_def(&g, "define " + st + " @clone_" + str(idx) + "(" + st + " %arg0) {\n" + _fncode(&g) + "}\n")
     _err(&g, "llvm: clone helper for '" + t + "' is not in the LLVM backend subset")
     _term(&g, "ret ptr null")
     return ""
@@ -6183,11 +6223,14 @@ fn _emit_fnref(g: inout G, fi: int) -> string:
     rt := "void"
     if f.ret != "void":
         rt = _lty(&g, f.ret)
+    g.dbgscope = _dbg_helper(&g, "fnref_" + str(fi))
+    g.line = 0
+    dbg := _dbg_loc(&g)
     if rt == "void":
-        return "define void @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  call void @fn_" +
-            str(fi) + "(" + args + ")\n  ret void\n}\n"
-    return "define " + rt + " @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  %r = call " + rt +
-        " @fn_" + str(fi) + "(" + args + ")\n  ret " + rt + " %r\n}\n"
+        return _tag_def(&g, "define void @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  call void @fn_" +
+            str(fi) + "(" + args + ")" + dbg + "\n  ret void" + dbg + "\n}\n")
+    return _tag_def(&g, "define " + rt + " @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  %r = call " + rt +
+        " @fn_" + str(fi) + "(" + args + ")" + dbg + "\n  ret " + rt + " %r" + dbg + "\n}\n")
 
 fn _arr_has(xs: [string], s: string) -> bool:
     for x in xs:
@@ -6323,12 +6366,14 @@ fn _emit_str_helper(g: inout G, idx: int, t: string) -> string:
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.dbgscope = 0
+    g.dbgscope = _dbg_helper(&g, "strH_" + str(idx))
     g.accslots = []int: bool
     g.accstate = []string: string
     if t in g.strf:
         g.file = g.strf[t]
         g.line = g.strl[t]
+    else:
+        g.line = 0
     g.ret = "string"
     g.brk = []string
     g.cont = []string
@@ -6455,7 +6500,7 @@ fn _emit_str_helper(g: inout G, idx: int, t: string) -> string:
         _err(&g, "llvm: str() helper on '" + t + "' is not supported (" +
             g.file + ":" + str(g.line) + ")")
         _term(&g, "ret ptr null")
-    return "define ptr @strH_" + str(idx) + "(ptr %arg0) {\n" + _fncode(&g) + "}\n"
+    return _tag_def(&g, "define ptr @strH_" + str(idx) + "(ptr %arg0) {\n" + _fncode(&g) + "}\n")
 
 fn _to_str(g: inout G, v: string, ty: string, line: int) -> string:
     bt := _base_ty(&g, ty, 0)
@@ -9335,7 +9380,8 @@ fn _stmt(g: inout G, n: tir.Node):
     g.line = ol
 
 fn _main_wrapper(g: inout G, mi: int) -> string:
-    g.dbgscope = 0
+    g.dbgscope = _dbg_helper(&g, "main")
+    g.line = 0
     g.accslots = []int: bool
     g.accstate = []string: string
     f := g.m.funcs[mi]
@@ -9343,9 +9389,13 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
         _err(&g, "llvm: main with parameters is not in the LLVM backend subset (" +
             f.file + ":" + str(f.line) + ")")
         return ""
-    out := "define i32 @main(i32 %argc, ptr %argv)" + _tgt_attr(&g) + " {\nentry:\n"
+    mdbg := ""
+    if g.dbgscope > 0:
+        mdbg = " !dbg !" + str(g.dbgscope)
+    mloc := _dbg_loc(&g)
+    out := "define i32 @main(i32 %argc, ptr %argv)" + _tgt_attr(&g) + mdbg + " {\nentry:\n"
     if f.ret == "void":
-        return out + "  call void @fn_" + str(mi) + "()\n  ret i32 0\n}\n"
+        return out + "  call void @fn_" + str(mi) + "()" + mloc + "\n  ret i32 0" + mloc + "\n}\n"
     if _head(f.ret) == "res":
         okp := _enum_pays(&g, f.ret, 0)
         ep := _enum_pays(&g, f.ret, 1)
@@ -9353,27 +9403,27 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
             _err(&g, "llvm: main return type '" + f.ret +
                 "' is not in the LLVM backend subset (only Result(void, string) is)")
             return ""
-        out = out + "  %r = call ptr @fn_" + str(mi) + "()\n" +
-            "  %tag = load i32, ptr %r, align 4\n" +
-            "  %iserr = icmp eq i32 %tag, 1\n" +
-            "  br i1 %iserr, label %err, label %ok\n" +
-            "ok:\n  ret i32 0\n" +
+        out = out + "  %r = call ptr @fn_" + str(mi) + "()" + mloc + "\n" +
+            "  %tag = load i32, ptr %r, align 4" + mloc + "\n" +
+            "  %iserr = icmp eq i32 %tag, 1" + mloc + "\n" +
+            "  br i1 %iserr, label %err, label %ok" + mloc + "\n" +
+            "ok:\n  ret i32 0" + mloc + "\n" +
             "err:\n" +
             "  %eb = getelementptr inbounds i8, ptr %r, i64 " +
-            str(_enum_base_off(&g, f.ret)) + "\n" +
-            "  %ep = load ptr, ptr %eb, align 1\n" +
-            "  call void @ty_ll_eprint_s(ptr %ep)\n" +
-            "  call void @ty_ll_eputchar(i64 10)\n" +
-            "  ret i32 1\n}\n"
+            str(_enum_base_off(&g, f.ret)) + mloc + "\n" +
+            "  %ep = load ptr, ptr %eb, align 1" + mloc + "\n" +
+            "  call void @ty_ll_eprint_s(ptr %ep)" + mloc + "\n" +
+            "  call void @ty_ll_eputchar(i64 10)" + mloc + "\n" +
+            "  ret i32 1" + mloc + "\n}\n"
         return out
     if f.ret == "int" or f.ret == "i64" or f.ret == "i32":
         lt := _lty(&g, f.ret)
-        out = out + "  %r = call " + lt + " @fn_" + str(mi) + "()\n"
+        out = out + "  %r = call " + lt + " @fn_" + str(mi) + "()" + mloc + "\n"
         if lt == "i64":
-            out = out + "  %r32 = trunc i64 %r to i32\n  ret i32 %r32\n}\n"
+            out = out + "  %r32 = trunc i64 %r to i32" + mloc + "\n  ret i32 %r32" + mloc + "\n}\n"
             return out
         if lt == "i32":
-            out = out + "  ret i32 %r\n}\n"
+            out = out + "  ret i32 %r" + mloc + "\n}\n"
             return out
     _err(&g, "llvm: main return type '" + f.ret + "' is not in the LLVM backend subset")
     return ""
