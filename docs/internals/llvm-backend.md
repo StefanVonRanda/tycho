@@ -621,7 +621,13 @@ A read-only string/bytes local whose only assignment shape is `s = s + piece`
 (with no other aliasing uses) is compiled as a geometric in-place accumulator
 through `@ty_ll_str_append`/`@ty_ll_str_append_char` and a per-local
 `%LLStrAppend` state; the first append copies the initial string into a fresh
-buffer, so shared literals/aliases are never mutated.
+buffer, so shared literals/aliases are never mutated. Because LLVM strings are
+shared immutably, direct-local reads that could alias a later in-place append
+(`t := s`, `push(xs, s)`) snapshot through `@ty_ll_str_clone`, and container
+literals propagate the surrounding retain context (a tuple/struct/array
+returned as the function's exit value may keep its accumulator eligible, while
+a stored/assigned container still disqualifies it); calls, field/place stores,
+map inserts and channel sends remain disqualifying.
 Both are unobservable to programs (enum reads, string immutability) and keep
 the C backend's evaluation order. Emitted user functions get `internal`
 linkage and `inlinehint` (matching the C emitter's `static inline`) so small

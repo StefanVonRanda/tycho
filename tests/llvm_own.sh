@@ -487,6 +487,28 @@ fn main():
     alias()
 TY
 
+mk own_acc_alias <<'TY'
+fn pair(n: int) -> (string, string):
+    a := ""
+    for i := 0; i < n; i += 1:
+        a = a + str(i)
+    b := ""
+    b = b + a
+    b = b + "!"
+    return (a, b)
+fn main():
+    p := pair(4)
+    println(p.0 + "," + p.1)
+    out := ""
+    xs := []string
+    for i := 0; i < 3; i += 1:
+        out = out + str(i)
+        t := out
+        push(xs, out)
+        println(t + "|" + xs[i])
+    println(out)
+TY
+
 mk own_slice_view <<'TY'
 fn first(xs: [int]) -> int:
     return xs[0]
@@ -550,7 +572,7 @@ fn main():
     println(str(b.n) + " " + b.tag + " " + str(b.xs[0]) + " " + str(total))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct"
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct"
 bad=0
 pass=0
 for f in $CASES; do
@@ -636,6 +658,14 @@ if "$TY" --emit-llvm "$T/own_parfor_scratch.ty" >"$T/own_parfor_scratch.ll" 2>"$
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: non-escaping parallel-for worker lacks loop scratch region" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_acc_alias.ty" >"$T/own_acc_alias.ll" 2>"$T/own_acc_alias.ll.err" &&
+        grep -q 'call void @ty_ll_str_append(ptr' "$T/own_acc_alias.ll" &&
+        grep -q 'call ptr @ty_ll_str_clone(ptr' "$T/own_acc_alias.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: accumulator snapshot clone/append IR missing" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_pure_call.ty" >"$T/own_pure_call.ll" 2>"$T/own_pure_call.ll.err" &&

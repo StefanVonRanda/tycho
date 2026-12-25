@@ -5145,7 +5145,10 @@ fn _acc_walk(g: inout G, n: tir.Node, cand: inout [int: bool], bad: inout [int: 
         if len(n.kids) > 0:
             if _is_str_slot(&g, n.i):
                 letset[n.i] = true
-            _acc_walk(&g, n.kids[0], &cand, &bad, &letset, true, depth + 1, &ok)
+            if n.kids[0].op == tir.LOCAL:
+                _acc_walk(&g, n.kids[0], &cand, &bad, &letset, false, depth + 1, &ok)
+            else:
+                _acc_walk(&g, n.kids[0], &cand, &bad, &letset, true, depth + 1, &ok)
         return
     if op == tir.SET:
         if len(n.kids) < 2:
@@ -5166,6 +5169,10 @@ fn _acc_walk(g: inout G, n: tir.Node, cand: inout [int: bool], bad: inout [int: 
         for i := 0; i < len(n.kids); i += 1:
             _acc_walk(&g, n.kids[i], &cand, &bad, &letset, false, depth + 1, &ok)
         return
+    if op == tir.ADDR:
+        for i := 0; i < len(n.kids); i += 1:
+            _acc_walk(&g, n.kids[i], &cand, &bad, &letset, true, depth + 1, &ok)
+        return
     if op == tir.BUILTIN:
         nm := n.s
         if nm == "len" or nm == "print" or nm == "println" or nm == "eprint" or
@@ -5175,7 +5182,10 @@ fn _acc_walk(g: inout G, n: tir.Node, cand: inout [int: bool], bad: inout [int: 
             return
         if nm == "push" or nm == "send":
             for i := 0; i < len(n.kids); i += 1:
-                _acc_walk(&g, n.kids[i], &cand, &bad, &letset, true, depth + 1, &ok)
+                rv := true
+                if nm == "push" and i == 1 and n.kids[i].op == tir.LOCAL:
+                    rv = false
+                _acc_walk(&g, n.kids[i], &cand, &bad, &letset, rv, depth + 1, &ok)
             return
         for i := 0; i < len(n.kids); i += 1:
             _acc_walk(&g, n.kids[i], &cand, &bad, &letset, retain, depth + 1, &ok)
@@ -5188,7 +5198,7 @@ fn _acc_walk(g: inout G, n: tir.Node, cand: inout [int: bool], bad: inout [int: 
     if op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or op == tir.NEW or
             op == tir.VARIANT:
         for i := 0; i < len(n.kids); i += 1:
-            _acc_walk(&g, n.kids[i], &cand, &bad, &letset, true, depth + 1, &ok)
+            _acc_walk(&g, n.kids[i], &cand, &bad, &letset, retain, depth + 1, &ok)
         return
     if op == tir.BIN or op == tir.UN or op == tir.CONV or op == tir.SLICE or
             op == tir.FIELD or op == tir.INDEX or op == tir.TUPIDX or op == tir.TAG or
@@ -5252,6 +5262,14 @@ fn _reg_cl(g: inout G, t0: string):
     g.clf[t] = g.file
     g.cll[t] = g.line
     push(g.cltypes, t)
+
+fn _snap_acc_str(g: inout G, ty: string, n: tir.Node, v: string) -> string:
+    if (ty == "string" or ty == "bytes") and n.op == tir.LOCAL and
+            (n.i in g.accslots) and _is_str_slot(&g, n.i):
+        r := _newtmp(&g)
+        _line(&g, r + " = call ptr @ty_ll_str_clone(ptr " + v + ")")
+        return r
+    return v
 
 fn _clone_val(g: inout G, ty: string, v: string) -> string:
     t := _base_ty(&g, ty, 0)
@@ -7605,7 +7623,11 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
             v := _expr(&g, kid1)
             if not _fresh_expr(&g, kid1):
-                v = _clone_val(&g, et, v)
+                snapped := _snap_acc_str(&g, et, kid1, v)
+                if snapped == v:
+                    v = _clone_val(&g, et, v)
+                else:
+                    v = snapped
             elt := _lty(&g, et)
             p := _newtmp(&g)
             _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
@@ -7619,7 +7641,11 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             return ""
         v := _expr(&g, n.kids[1])
         if not _fresh_expr(&g, n.kids[1]):
-            v = _clone_val(&g, et, v)
+            snapped := _snap_acc_str(&g, et, n.kids[1], v)
+            if snapped == v:
+                v = _clone_val(&g, et, v)
+            else:
+                v = snapped
         elt := _lty(&g, et)
         tmp := _newtmp(&g)
         _alloca(&g, tmp + " = alloca " + elt + ", align 8")
@@ -9425,7 +9451,11 @@ fn _stmt0(g: inout G, n: tir.Node):
         else:
             v = _expr(&g, n.kids[0])
         if not _fresh_expr(&g, n.kids[0]) and not _borrow_safe(&g, n):
-            v = _clone_val(&g, n.kids[0].ty, v)
+            snapped := _snap_acc_str(&g, _base_ty(&g, n.kids[0].ty, 0), n.kids[0], v)
+            if snapped == v:
+                v = _clone_val(&g, n.kids[0].ty, v)
+            else:
+                v = snapped
         lt := _lty(&g, n.kids[0].ty)
         addr := _local_addr(&g, n.i)
         _line(&g, "store " + lt + " " + v + ", ptr " + addr + ", align " +
