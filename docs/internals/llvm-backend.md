@@ -929,7 +929,9 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
 recursive entry alignment, target attribute probing). All 98 differential
-cases stay byte-identical on Linux and macOS. The loop-region slice (see
+cases stay byte-identical on Linux and macOS (rechecked 2026-12-25 on macOS
+arm64: 98/98 backend cases, own 16/16, mem 1744 vs 1872 KiB C, perf 9/9
+<=1.00x; Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
 12.32 MiB), `map_string` (1.91 vs 3.82 MiB) and the other rows stay within a
@@ -958,9 +960,8 @@ form to a sequential `recv` loop), the channel-form `parallel(n) for x in ch`
 width range check (TIR lowers that form's width as a plain expression), and
 finer select fairness/blocking (the C retry ladder is mirrored).
 Also open: the full Urani engine/test/cook/Zorah differential (the Urani lane
-passes 51 standalone + 5 package-import fixtures on Linux including
-`conc_services`; its macOS run remains to be rechecked), the rest of
-arena/ownership parity
+passes 51 standalone + 5 package-import fixtures on Linux and macOS arm64
+including `conc_services`), the rest of arena/ownership parity
 (loop scratch reset exists for provably non-escaping loops; still open are
 function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
