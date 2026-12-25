@@ -455,6 +455,9 @@ Emitted by this backend from TIR/layout information:
   entry alignment for functions that cannot be inlined into their caller);
   non-recursive functions keep the default alignment so inlining them into
   `@main` does not shift unrelated hot-loop layout;
+- `!range` metadata is emitted only on loads/calls (the LLVM verifier rejects
+  `!range` on `store`); the engine build caught a bool store with range and
+  all store sites now omit it while bool loads keep `!range !2`;
 - the source `unroll(N)`/`unroll(never)` attribute is carried in the TIR `LOOP`
   node (`i`: 0 none, -1 never, 1..64 count) and emitted as a distinct
   `llvm.loop` metadata node with `llvm.loop.unroll.count N` or

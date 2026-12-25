@@ -3928,8 +3928,7 @@ fn _spawn_expr(g: inout G, n: tir.Node) -> string:
         cv := _clone_val(&g, l.ty, v)
         p := _newtmp(&g)
         _line(&g, p + " = getelementptr inbounds i8, ptr " + ap + ", i64 " + str(offs[i]))
-        _line(&g, "store " + _lty(&g, l.ty) + " " + cv + ", ptr " + p + ", align 1" +
-            _bool_rng(&g, l.ty))
+        _line(&g, "store " + _lty(&g, l.ty) + " " + cv + ", ptr " + p + ", align 1")
     spid := str(g.spawnn)
     g.spawnn += 1
     _spawn_thunk(&g, spid, fi, offs)
@@ -4000,7 +3999,7 @@ fn _select_stmt(g: inout G, n: tir.Node):
         slot := n.kids[3 * i + 1].i
         addr := _local_addr(&g, slot)
         _line(&g, "store " + lt + " " + cv + ", ptr " + addr + ", align " +
-            str(_local_align(&g, slot)) + _bool_rng(&g, et))
+            str(_local_align(&g, slot)))
         _stmt(&g, n.kids[3 * i + 2])
         if not g.term:
             _term(&g, "br label %" + ldone)
@@ -4198,7 +4197,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         cv := _newtmp(&g)
         _line(&g, cv + " = load " + lt + ", ptr " + cp + ", align 1" + _bool_rng(&g, ty))
         ad := _local_addr(&g, s)
-        _line(&g, "store " + lt + " " + cv + ", ptr " + ad + ", align 8" + _bool_rng(&g, ty))
+        _line(&g, "store " + lt + " " + cv + ", ptr " + ad + ", align 8")
     for j := 0; j < len(reds); j += 1:
         s := reds[j]
         ty := f.locals[s].ty
@@ -4211,7 +4210,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         elif rprod[j] != 0:
             seed = "1"
         ad := _local_addr(&g, s)
-        _line(&g, "store " + lt + " " + seed + ", ptr " + ad + ", align 8" + _bool_rng(&g, ty))
+        _line(&g, "store " + lt + " " + seed + ", ptr " + ad + ", align 8")
     ivaddr := _local_addr(&g, ivslot)
     _line(&g, "store i64 " + lov + ", ptr " + ivaddr + ", align 8")
     lcond := _newlbl(&g)
@@ -4261,8 +4260,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
             rp := _newtmp(&g)
             _line(&g, rp + " = getelementptr inbounds i8, ptr " + rb + ", i64 " +
                 str(roffs[j]))
-            _line(&g, "store " + lt + " " + rv + ", ptr " + rp + ", align 1" +
-                _bool_rng(&g, ty))
+            _line(&g, "store " + lt + " " + rv + ", ptr " + rp + ", align 1")
     _term(&g, "ret ptr null")
     text := "define internal ptr @ty_parfor_" + id + "(ptr %arg0) {\n" +
         _fncode(&g) + "}\n"
@@ -4407,7 +4405,7 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
         cp := _newtmp(&g)
         _line(&g, cp + " = getelementptr inbounds i8, ptr " + ap + ", i64 " +
             str(coffs[j]))
-        _line(&g, "store " + lt + " " + cv + ", ptr " + cp + ", align 1" + _bool_rng(&g, ty))
+        _line(&g, "store " + lt + " " + cv + ", ptr " + cp + ", align 1")
     _line(&g, "call void @ty_ll_task_start(ptr " + tk + ", ptr @ty_parfor_" + id +
         ", ptr " + ap + ")")
     tp := _newtmp(&g)
@@ -4466,7 +4464,7 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
                 if rprod[j] != 0:
                     ins = "fmul"
                 _line(&g, nv + " = " + ins + " float " + ov + ", " + rv)
-            _line(&g, "store " + lt + " " + nv + ", ptr " + ad + ", align 8" + _bool_rng(&g, ty))
+            _line(&g, "store " + lt + " " + nv + ", ptr " + ad + ", align 8")
     _line(&g, "call void @ty_ll_task_free(ptr " + jtk + ")")
     jn := _newtmp(&g)
     _line(&g, jn + " = add i64 " + jpc + ", 1")
@@ -4495,7 +4493,7 @@ fn _parfor_seq(g: inout G, lo: string, hi: string, ivn: tir.Node, body: tir.Node
     _start(&g, lbody)
     addr := _local_addr(&g, ivn.i)
     _line(&g, "store i64 " + cur + ", ptr " + addr + ", align " +
-        str(_local_align(&g, ivn.i)) + _bool_rng(&g, ivn.ty))
+        str(_local_align(&g, ivn.i)))
     _stmt(&g, body)
     if not g.term:
         _term(&g, "br label %" + lpost)
@@ -5581,7 +5579,7 @@ fn _closure(g: inout G, n: tir.Node) -> string:
         ep := _newtmp(&g)
         _line(&g, ep + " = getelementptr inbounds %Env_" + str(fi) + ", ptr " + env +
             ", i32 0, i32 " + str(i))
-        _line(&g, "store " + lt + " " + cv + ", ptr " + ep + ", align 1" + _bool_rng(&g, l.ty))
+        _line(&g, "store " + lt + " " + cv + ", ptr " + ep + ", align 1")
     t1 := _newtmp(&g)
     _line(&g, t1 + " = insertvalue %tycho_fn zeroinitializer, ptr @fn_" + str(fi) + ", 0")
     ei := _newtmp(&g)
@@ -6417,7 +6415,7 @@ fn _emit_unpack(g: inout G, t0: string, bp: string) -> string:
             ev := _emit_unpack(&g, et, ep)
             dp := _newtmp(&g)
             _line(&g, dp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + str(i * esz))
-            _line(&g, "store " + elt + " " + ev + ", ptr " + dp + ", align 1" + _bool_rng(&g, et))
+            _line(&g, "store " + elt + " " + ev + ", ptr " + dp + ", align 1")
         r0 := _newtmp(&g)
         _line(&g, r0 + " = insertvalue %tycho_arr zeroinitializer, ptr " + data + ", 0")
         r1 := _newtmp(&g)
@@ -6544,7 +6542,7 @@ fn _unpack_array_val(g: inout G, et: string, b: string, bty: string) -> string:
     dp := _newtmp(&g)
     _line(&g, dp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + off)
     elt := _lty(&g, et)
-    _line(&g, "store " + elt + " " + ev + ", ptr " + dp + ", align 1" + _bool_rng(&g, et))
+    _line(&g, "store " + elt + " " + ev + ", ptr " + dp + ", align 1")
     inc := _newtmp(&g)
     _line(&g, inc + " = add i64 " + iv + ", 1")
     _line(&g, "store i64 " + inc + ", ptr " + ip + ", align 8")
