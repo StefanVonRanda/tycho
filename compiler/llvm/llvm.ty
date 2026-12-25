@@ -91,6 +91,8 @@ struct G:
     cll: [string: int]
     mapf: [string: string]
     mapl: [string: int]
+    prof_likely: int
+    prof_unlikely: int
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -110,7 +112,7 @@ fn _newg(m: tir.Module) -> G:
         []int, []string: int, []string: int, []string: int, 0, []string: int, "", "",
         []int, []string, []int, []int, 0, -1, 0, []bool, 0, []int: int, []int: bool,
         []int: bool, []string: string, []string: int, []int: int, []string: int, false,
-        []string: string, []string: int, []string: string, []string: int)
+        []string: string, []string: int, []string: string, []string: int, 0, 0)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -2221,6 +2223,18 @@ fn _cond(g: inout G, v: string) -> string:
     t := _newtmp(&g)
     _line(&g, t + " = icmp ne i32 " + v + ", 0")
     return t
+
+fn _prof_hint(g: inout G, n: tir.Node) -> string:
+    if n.op != tir.BUILTIN or len(n.kids) != 1:
+        return ""
+    if n.s != "likely" and n.s != "unlikely":
+        return ""
+    if g.prof_likely <= 0:
+        g.prof_likely = _mnode(&g, "!{!\"branch_weights\", i32 2000, i32 1}")
+        g.prof_unlikely = _mnode(&g, "!{!\"branch_weights\", i32 1, i32 2000}")
+    if n.s == "likely":
+        return ", !prof !" + str(g.prof_likely)
+    return ", !prof !" + str(g.prof_unlikely)
 
 fn _int_to_i64(g: inout G, v: string, bt: string) -> string:
     fl := _ty_ll(&g, bt)
@@ -9269,10 +9283,11 @@ fn _stmt0(g: inout G, n: tir.Node):
             return
         cv := _expr(&g, n.kids[0])
         c := _cond(&g, cv)
+        hint := _prof_hint(&g, n.kids[0])
         tl := _newlbl(&g)
         el := _newlbl(&g)
         xl := _newlbl(&g)
-        _term(&g, "br i1 " + c + ", label %" + tl + ", label %" + el)
+        _term(&g, "br i1 " + c + ", label %" + tl + ", label %" + el + hint)
         _start(&g, tl)
         _stmt(&g, n.kids[1])
         if not g.term:
@@ -9307,13 +9322,14 @@ fn _stmt0(g: inout G, n: tir.Node):
         _start(&g, cl)
         cv := _expr(&g, n.kids[0])
         c := _cond(&g, cv)
+        hint := _prof_hint(&g, n.kids[0])
         if use_reg:
-            _term(&g, "br i1 " + c + ", label %" + bl + ", label %" + clean)
+            _term(&g, "br i1 " + c + ", label %" + bl + ", label %" + clean + hint)
             _start(&g, clean)
             _line(&g, "call void @ty_ll_reg_pop()")
             _term(&g, "br label %" + done)
         else:
-            _term(&g, "br i1 " + c + ", label %" + bl + ", label %" + xl)
+            _term(&g, "br i1 " + c + ", label %" + bl + ", label %" + xl + hint)
         push(g.brk, done)
         push(g.cont, pl)
         push(g.lreg, use_reg)
