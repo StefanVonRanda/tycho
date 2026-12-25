@@ -3992,12 +3992,12 @@ if "$TY" --emit-llvm "$T/helper_dbg.ty" >"$T/helper_dbg.ll" 2>"$T/helper_dbg.err
         grep -qE '!DISubprogram\(name: "fnref_[0-9]+"' "$T/helper_dbg.ll" &&
         grep -qE '!DISubprogram\(name: "ty_spawn_[0-9]+"' "$T/helper_dbg.ll" &&
         grep -qE '!DISubprogram\(name: "ty_parfor_[0-9]+"' "$T/helper_dbg.ll" &&
-        grep -qE 'define .*@clone_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
-        grep -qE 'define .*@strH_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
-        grep -qE 'define .*@map_[0-9]+_find\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
-        grep -qE 'define .*@fnref_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
-        grep -qE 'define .*@ty_spawn_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll" &&
-        grep -qE 'define .*@ty_parfor_[0-9]+\(.*\) !dbg ![0-9]+' "$T/helper_dbg.ll"; then
+        grep -qE 'define .*@clone_[0-9]+\(.*\)( #[0-9]+)? !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@strH_[0-9]+\(.*\)( #[0-9]+)? !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@map_[0-9]+_find\(.*\)( #[0-9]+)? !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@fnref_[0-9]+\(.*\)( #[0-9]+)? !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@ty_spawn_[0-9]+\(.*\)( #[0-9]+)? !dbg ![0-9]+' "$T/helper_dbg.ll" &&
+        grep -qE 'define .*@ty_parfor_[0-9]+\(.*\)( #[0-9]+)? !dbg ![0-9]+' "$T/helper_dbg.ll"; then
     if "$TY" --backend=llvm -g "$T/helper_dbg.ty" -o "$T/helper_dbg_g" >"$T/helper_dbg_g.build" 2>&1 &&
             ! grep -q "invalid debug info" "$T/helper_dbg_g.build" &&
             "$T/helper_dbg_g" >"$T/helper_dbg_g.out" 2>"$T/helper_dbg_g.err" &&
@@ -4193,6 +4193,13 @@ if clang -march=x86-64-v3 -E -x c /dev/null -o /dev/null 2>/dev/null; then
         bad=1
     elif ! grep -qF '"target-cpu"="x86-64-v3"' "$T/v3.ll"; then
         echo "FAIL llvm-backend: --target IR lacks target-cpu x86-64-v3" >&2
+        bad=1
+    elif ! "$TY" --emit-llvm --target x86-64-v3 "$T/helper_dbg.ty" >"$T/v3h.ll" 2>"$T/v3h.err" ||
+            ! grep -qE 'define .*@clone_[0-9]+\(.*\) #0' "$T/v3h.ll" ||
+            ! grep -qE 'define .*@map_[0-9]+_find\(.*\) #0' "$T/v3h.ll" ||
+            ! grep -qE 'define .*@strH_[0-9]+\(.*\) #0' "$T/v3h.ll" ||
+            ! grep -qE 'define .*@ty_parfor_[0-9]+\(.*\) #0' "$T/v3h.ll"; then
+        echo "FAIL llvm-backend: synthetic helpers lack per-function target attributes" >&2
         bad=1
     elif ! "$TY" --backend=llvm --target x86-64-v3 "$T/meta.ty" -o "$T/meta_v3" >"$T/meta_v3.build" 2>&1 ||
             [ "$("$T/meta_v3")" != "10" ]; then

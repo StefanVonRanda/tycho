@@ -444,7 +444,8 @@ Emitted by this backend from TIR/layout information:
   the active target flags (`clang -S -emit-llvm`, falling back to `clang -###`
   token parsing when the C compiler is not clang or the probe fails) and copies
   the probe's complete `"target-cpu"` and `"target-features"` values onto user
-  functions and `@main` (`attributes #0 = { "target-cpu"="..."
+  functions, `@main`, and synthetic helpers (clone/equality/`str`/map/fnref/
+  spawn/parfor) (`attributes #0 = { "target-cpu"="..."
   "target-features"="+...,-..." }`). `--native` yields the host CPU and full
   feature list (e.g. `znver5` with `+avx512f`...`-xop` on the reference host);
   `--target x86-64-v3` yields `"target-cpu"="x86-64-v3"` with its full feature
@@ -544,8 +545,7 @@ manifest do not apply to the LLVM build. Refusals for missing directories/paths,
 combined generate+use, and cc-rejected profile paths are tested.
 
 Still open: helper source-line attribution;
-per-function target attributes/
-multiversioning and non-clang target queries; IR-level profile metadata;
+target multiversioning and non-clang target queries; IR-level profile metadata;
 integer value ranges and user-pointer alias/nonnull facts; and TBAA for
 aggregate enum payload/SoA/map storage.
 
@@ -1101,7 +1101,7 @@ on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
 owning parent arena instead of never-freed bump, per-task thread arena
 teardown, and freeing closure environments outside reset loops), debug
 source-line attribution for synthesised helpers,
-per-function target features/multiversioning, IR-level PGO metadata,
+target multiversioning, IR-level PGO metadata,
 differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed
 as above), bootstrapping the compiler with this backend, and only then
 switching the default and retiring the C emitter.

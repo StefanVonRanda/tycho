@@ -1516,11 +1516,16 @@ fn _dbg_helper(g: inout G, nm: string) -> int:
     return id
 
 fn _tag_def(g: inout G, s: string) -> string:
-    if g.dbgscope <= 0:
+    ins := ""
+    if len(g.tgtcpu) > 0 or len(g.tgtfeat) > 0:
+        ins = " #0"
+    if g.dbgscope > 0:
+        ins = ins + " !dbg !" + str(g.dbgscope)
+    if len(ins) == 0:
         return s
     for i := 0; i + 1 < len(s); i += 1:
         if s[i] == 32 and s[i + 1] == 123:
-            return s[0:i] + " !dbg !" + str(g.dbgscope) + s[i:]
+            return s[0:i] + ins + s[i:]
     return s
 
 fn _dbg_scan_block(g: inout G, n: tir.Node, file: string, scope: int, root: bool):
