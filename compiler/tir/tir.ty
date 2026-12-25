@@ -359,13 +359,18 @@ struct Extern:
     opos: int                 # that pointer's visible-parameter index, -1 if none
     err: string               # the `err=` adapter, "" if none
 
+struct Handle:
+    name: string              # mangled nominal handle type name (without '@')
+    free_fn: string           # C destructor symbol called with the handle at scope exit/close
+
 struct Module:
     newtypes: [Newtype]
     structs: [Struct]
     enums: [Enum]
-    externs: [Extern]         # in order of first call
+    externs: [Extern]         # in order of first call (plus handle destructors)
     funcs: [Func]
     errs: [string]            # a program outside the subset, or a checker error
+    handles: [Handle]
 
 fn node(op: int, ty: string, line: int) -> Node:
     return Node(op, ty, 0, 0.0, "", []Node, line)

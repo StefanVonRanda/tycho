@@ -48,7 +48,7 @@ struct Lw:
 # The typed IR of a program, or the reasons it has none (checker errors first).
 fn lower(p: Program) -> tir.Module:
     cs := check(p)
-    mod := tir.Module([]tir.Newtype, []tir.Struct, []tir.Enum, []tir.Extern, []tir.Func, []string)
+    mod := tir.Module([]tir.Newtype, []tir.Struct, []tir.Enum, []tir.Extern, []tir.Func, []string, []tir.Handle)
     if len(check_errs(cs)) > 0:
         mod.errs = check_errs(cs)
         return mod
@@ -99,6 +99,24 @@ fn lower(p: Program) -> tir.Module:
                     pay = split(td.ftypes[k], "|")
                 push(vs, tir.Variant(td.fnames[k], pay))
             push(mod.enums, tir.Enum(td.name, vs))
+    for f in p.files:
+        for hd in f.unit.handles:
+            push(mod.handles, tir.Handle(f.prefix + hd.name, hd.free_fn))
+            si := _sigidx(&cs, hd.free_fn)
+            if si >= 0:
+                sg := cs.sg[si]
+                seen := false
+                for ex in lw.externs:
+                    if ex.name == sg.name:
+                        seen = true
+                if not seen:
+                    eps := []tir.ExternParam
+                    for k := 0; k < len(sg.ptypes); k += 1:
+                        md := sg.pflags[k]
+                        if len(md) == 0:
+                            md = "inval"
+                        push(eps, tir.ExternParam(sg.pnames[k], sg.ptypes[k], md))
+                    push(lw.externs, tir.Extern(sg.name, sg.lib, eps, sg.ret, sg.rawret, sg.outt, sg.opos, sg.err))
     mod.externs = lw.externs
     mod.errs = lw.errs
     return mod
@@ -550,7 +568,9 @@ fn _lw_stmt1(cs: inout C, lw: inout Lw, s: ast.Stmt, b: inout tir.Node):
                 push(lw.pendslot, n.i)
                 push(lw.pendt, "?")
                 return
+            cs.hdl_decl = true
             v := _lw_ex(&cs, &lw, rhs[0], want)
+            cs.hdl_decl = false
             t := v.ty
             if len(ty) == 1:
                 t = want
@@ -1411,7 +1431,7 @@ fn _lw_conv(v: tir.Node, want: string) -> tir.Node:
 
 fn _lw_typedecl_ok(cs: inout C, ti: int) -> bool:
     k := cs.tds[ti].kind
-    return (k == "struct" or k == "enum") and not cs.tds[ti].generic
+    return (k == "struct" or k == "enum" or k == "handle") and not cs.tds[ti].generic
 
 # The mangled variant a name (as written in this file) means, or "".
 fn _lw_variant(cs: inout C, nm: string) -> string:
@@ -1877,6 +1897,8 @@ fn _lw_ffi_param_ok(cs: inout C, t: string) -> bool:
         return true
     if _lw_cb_ok(b):
         return true
+    if _aff_kind(&cs, b) == "handle":
+        return true
     return _ffi_pod_struct(&cs, b)
 
 # What may cross back from the host (the raw C return and an `out=` payload):
@@ -1891,6 +1913,8 @@ fn _lw_cross_ok(cs: inout C, t: string) -> bool:
     if _head(b) == "arr":
         el := _elem_of(&cs, b)
         return el == "int" or el == "float"
+    if _aff_kind(&cs, b) == "handle":
+        return true
     return _ffi_pod_struct(&cs, b)
 
 # An adapted extern call: C sees `rawret` and, for `out=`, a hidden pointer at

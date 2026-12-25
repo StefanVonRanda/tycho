@@ -309,6 +309,18 @@ fn _base_ty(g: inout G, t0: string, d: int) -> string:
             return _base_ty(&g, g.newtypes[nm], d + 1)
     return t0
 
+fn _handle_free_of(g: inout G, t0: string) -> string:
+    t := _base_ty(&g, t0, 0)
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        for h in g.m.handles:
+            if h.name == nm:
+                return h.free_fn
+    return ""
+
+fn _is_handle_ty(g: inout G, t0: string) -> bool:
+    return len(_handle_free_of(&g, t0)) > 0
+
 fn _vec_n(g: inout G, t0: string) -> int:
     a := _targs(_base_ty(&g, t0, 0))
     if len(a) >= 2:
@@ -397,6 +409,8 @@ fn _ty_ll(g: inout G, t0: string) -> string:
         return "%tycho_fn"
     if len(t) > 0 and t[0] == 64:
         nm := t[1:]
+        if _is_handle_ty(&g, t):
+            return "ptr"
         if nm in g.sidx:
             return "%S_" + str(g.sidx[nm])
         if nm in g.eidx:
@@ -2070,6 +2084,8 @@ fn _conv(g: inout G, v: string, from0: string, to0: string) -> string:
     tt := _base_ty(&g, to0, 0)
     if ft == tt:
         return v
+    if (_is_handle_ty(&g, ft) or ft == "ptr") and (_is_handle_ty(&g, tt) or tt == "ptr"):
+        return v
     if _head(tt) == "vec":
         if _head(ft) == "vec" or len(_vec_ll(&g, to0)) == 0:
             _err(&g, "llvm: conversion '" + from0 + "' -> '" + to0 + "' is not supported (" +
@@ -3697,7 +3713,37 @@ fn _handle_kind(g: inout G, t0: string) -> string:
     h := _head(t)
     if h == "chan" or h == "task":
         return h
+    if _is_handle_ty(&g, t):
+        return "handle"
     return ""
+
+fn _emit_handle_free(g: inout G, hty: string, v: string):
+    fr := _handle_free_of(&g, hty)
+    xi := _ext_idx(&g, fr)
+    if len(fr) == 0 or xi < 0:
+        _err(&g, "llvm: handle destructor '" + fr + "' has no extern declaration (" +
+            g.file + ":" + str(g.line) + ")")
+        return
+    x := g.m.externs[xi]
+    if len(x.params) != 1 or x.opos >= 0 or len(x.err) > 0 or x.rawret != x.ret:
+        _err(&g, "llvm: handle destructor '" + fr + "' has an adapted/unsupported signature (" +
+            g.file + ":" + str(g.line) + ")")
+        return
+    rb := _base_ty(&g, x.rawret, 0)
+    if rb == "void":
+        _line(&g, "call void @" + fr + "(ptr " + v + ")")
+        return
+    rt := ""
+    if _is_int(rb) or rb == "bool" or rb == "float" or rb == "f32":
+        rt = _lty(&g, x.rawret)
+    elif rb == "string" or rb == "ptr" or _is_handle_ty(&g, rb):
+        rt = "ptr"
+    else:
+        _err(&g, "llvm: handle destructor '" + fr + "' return type '" + x.rawret +
+            "' is not in the LLVM backend subset (" + g.file + ":" + str(g.line) + ")")
+        return
+    t := _newtmp(&g)
+    _line(&g, t + " = call " + rt + " @" + fr + "(ptr " + v + ")")
 
 fn _chan_elt(g: inout G, t0: string) -> string:
     a := _targs(_base_ty(&g, t0, 0))
@@ -3721,8 +3767,22 @@ fn _handle_cleanup(g: inout G, from: int):
         _line(&g, v + " = load ptr, ptr " + addr + ", align 8")
         if kind == "chan":
             _line(&g, "call void @ty_ll_chan_free(ptr " + v + ")")
-        else:
+        elif kind == "task":
             _line(&g, "call void @ty_ll_task_finish(ptr " + v + ")")
+        else:
+            cond := _newtmp(&g)
+            _line(&g, cond + " = icmp ne ptr " + v + ", null")
+            ldo := _newlbl(&g)
+            lskip := _newlbl(&g)
+            _term(&g, "br i1 " + cond + ", label %" + ldo + ", label %" + lskip)
+            _start(&g, ldo)
+            f := g.m.funcs[g.cfi]
+            hty := ""
+            if slot >= 0 and slot < len(f.locals):
+                hty = f.locals[slot].ty
+            _emit_handle_free(&g, hty, v)
+            _term(&g, "br label %" + lskip)
+            _start(&g, lskip)
         j -= 1
 
 fn _mk_opt(g: inout G, ot: string, tag: int, val: string) -> string:
@@ -6583,14 +6643,34 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         _line(&g, rv + " = load ptr, ptr " + res + ", align 8")
         return rv
     if nm == "close" and len(n.kids) == 1:
-        if _handle_kind(&g, n.kids[0].ty) != "chan":
-            _err(&g, "llvm: close on type '" + n.kids[0].ty +
-                "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
+        ck := _handle_kind(&g, n.kids[0].ty)
+        if ck == "chan":
+            ch := _expr(&g, n.kids[0])
+            fp := _fileptr(&g)
+            _line(&g, "call void @ty_ll_chan_close(ptr " + ch + ", ptr " + fp +
+                ", i64 " + str(n.line) + ")")
             return ""
-        ch := _expr(&g, n.kids[0])
-        fp := _fileptr(&g)
-        _line(&g, "call void @ty_ll_chan_close(ptr " + ch + ", ptr " + fp +
-            ", i64 " + str(n.line) + ")")
+        if ck == "handle":
+            if n.kids[0].op != tir.LOCAL:
+                _err(&g, "llvm: close(handle) expects a handle variable (" +
+                    g.file + ":" + str(n.line) + ")")
+                return ""
+            addr := _local_addr(&g, n.kids[0].i)
+            hv := _newtmp(&g)
+            _line(&g, hv + " = load ptr, ptr " + addr + ", align 8")
+            cond := _newtmp(&g)
+            _line(&g, cond + " = icmp ne ptr " + hv + ", null")
+            ldo := _newlbl(&g)
+            lskip := _newlbl(&g)
+            _term(&g, "br i1 " + cond + ", label %" + ldo + ", label %" + lskip)
+            _start(&g, ldo)
+            _emit_handle_free(&g, n.kids[0].ty, hv)
+            _line(&g, "store ptr null, ptr " + addr + ", align 8")
+            _term(&g, "br label %" + lskip)
+            _start(&g, lskip)
+            return ""
+        _err(&g, "llvm: close on type '" + n.kids[0].ty +
+            "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
         return ""
     if nm == "wait" and len(n.kids) == 1:
         kid := n.kids[0]
@@ -7540,6 +7620,9 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
                     "' does not match '" + p.ty + "' (" + g.file + ":" + str(n.line) + ")")
                 continue
             push(pieces, "ptr @fn_" + str(cfi))
+        elif _is_handle_ty(&g, pt):
+            v := _expr(&g, kid)
+            push(pieces, "ptr " + v)
         elif pt == "string":
             v := _expr(&g, kid)
             cs := _newtmp(&g)
@@ -7616,7 +7699,7 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
         r2 := _newtmp(&g)
         _line(&g, r2 + " = call ptr @ty_ll_str_from_c(ptr " + rv + ")")
         return r2
-    if rb == "ptr":
+    if rb == "ptr" or _is_handle_ty(&g, rb):
         rv2 := _newtmp(&g)
         _line(&g, rv2 + " = call ptr @" + x.name + "(" + argstr + ")")
         _flush_post(&g, post)
@@ -7726,7 +7809,7 @@ fn _emit_extern_decl(g: inout G, x: tir.Extern) -> string:
         rarr = true
     elif rb == "void":
         rty = "void"
-    elif rb == "string" or rb == "ptr":
+    elif rb == "string" or rb == "ptr" or _is_handle_ty(&g, rb):
         rty = "ptr"
     elif len(rb) > 0 and rb[0] == 64 and rb[1:] in g.sidx:
         si := g.sidx[rb[1:]]
@@ -7788,7 +7871,7 @@ fn _emit_extern_decl(g: inout G, x: tir.Extern) -> string:
                     "' is not C-ABI stable")
                 return ""
             push(ps, "ptr")
-        elif pt == "string" or pt == "ptr":
+        elif pt == "string" or pt == "ptr" or _is_handle_ty(&g, pt):
             push(ps, "ptr")
         elif pt == "bytes":
             push(ps, "ptr")
@@ -8296,6 +8379,9 @@ fn _stmt0(g: inout G, n: tir.Node):
             push(g.hs, n.i)
             push(g.hsk, hk)
         elif hk == "task" and n.kids[0].op == tir.SPAWN:
+            push(g.hs, n.i)
+            push(g.hsk, hk)
+        elif hk == "handle":
             push(g.hs, n.i)
             push(g.hsk, hk)
         return

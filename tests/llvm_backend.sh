@@ -3281,6 +3281,75 @@ else
     fi
 fi
 
+# Typed C handles: opaque pointer resources freed by their declared extern
+# destructor exactly once at scope exit or explicit close(h), with null-guarded
+# finalizers and is_null/borrow support.
+cat > "$T/ffi_handle.ty" <<'TY'
+handle Res:
+    free: hd_close
+extern fn hd_open(id: int) -> Res
+extern fn hd_use(h: Res) -> int
+extern fn hd_close(h: Res) -> int
+extern fn hd_live() -> int
+
+fn use_param(h: Res) -> int:
+    return hd_use(h)
+
+fn use_auto():
+    r := hd_open(7)
+    println("auto=" + str(use_param(r)) + " live=" + str(hd_live()))
+
+fn use_close():
+    r := hd_open(9)
+    println("close_use=" + str(hd_use(r)))
+    close(r)
+    println("after=" + str(hd_live()))
+
+fn use_branch(c: bool):
+    r := hd_open(11)
+    if c:
+        close(r)
+    println("branch=" + str(is_null(r)) + " live=" + str(hd_live()))
+
+fn main():
+    use_auto()
+    println("after_auto=" + str(hd_live()))
+    use_close()
+    use_branch(true)
+    use_branch(false)
+    println("final=" + str(hd_live()))
+TY
+cat > "$T/ffi_handle_shim.c" <<'C'
+#include <stdlib.h>
+typedef struct { long long id; } HdRes;
+static long long hd_live_n = 0;
+void *hd_open(long long id) { HdRes *r = (HdRes *)malloc(sizeof(HdRes)); r->id = id; hd_live_n++; return r; }
+long long hd_use(void *h) { return ((HdRes *)h)->id; }
+long long hd_close(void *h) { if (!h) return -1; hd_live_n--; free(h); return 0; }
+long long hd_live(void) { return hd_live_n; }
+C
+if ! "$TY" "$T/ffi_handle.ty" --shim "$T/ffi_handle_shim.c" -o "$T/ffi_handle_c" >"$T/ffi_handle_c.build" 2>&1; then
+    echo "FAIL llvm-backend ffi_handle: C build failed" >&2
+    cat "$T/ffi_handle_c.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm "$T/ffi_handle.ty" --shim "$T/ffi_handle_shim.c" -o "$T/ffi_handle_ll" >"$T/ffi_handle_ll.build" 2>&1; then
+    echo "FAIL llvm-backend ffi_handle: LLVM build failed" >&2
+    cat "$T/ffi_handle_ll.build" >&2
+    bad=1
+else
+    "$T/ffi_handle_c" >"$T/ffi_handle_c.out" 2>"$T/ffi_handle_c.err"; rc_c=$?
+    "$T/ffi_handle_ll" >"$T/ffi_handle_ll.out" 2>"$T/ffi_handle_ll.err"; rc_ll=$?
+    if [ "$rc_c" != "$rc_ll" ] || ! cmp -s "$T/ffi_handle_c.out" "$T/ffi_handle_ll.out" ||
+            ! cmp -s "$T/ffi_handle_c.err" "$T/ffi_handle_ll.err"; then
+        echo "FAIL llvm-backend ffi_handle: C vs LLVM mismatch" >&2
+        diff -u "$T/ffi_handle_c.out" "$T/ffi_handle_ll.out" | head -20 >&2
+        diff -u "$T/ffi_handle_c.err" "$T/ffi_handle_ll.err" | head -20 >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+
 # Package-prefixed enum names print with the package prefix, as C does.
 mkdir -p "$T/pkglib/lib"
 cat > "$T/pkglib/lib/lib.ty" <<'TY'
@@ -3533,25 +3602,8 @@ elif ! grep -q "callback argument must be a named Tycho function" "$T/ucb.err"; 
 else
     pass=$((pass + 1))
 fi
-cat > "$T/unsupported_ffi_handle.ty" <<'TY'
-handle H:
-    free: hc
-extern fn ho(i: int) -> H
-extern fn hc(h: H) -> int
-fn main():
-    h := ho(1)
-    println(str(hc(h)))
-TY
-if "$TY" --emit-llvm "$T/unsupported_ffi_handle.ty" >"$T/uhd.out" 2>"$T/uhd.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a handle extern" >&2
-    bad=1
-elif ! grep -q "not in the script subset" "$T/uhd.err"; then
-    echo "FAIL llvm-backend: handle extern refusal diagnostic missing" >&2
-    cat "$T/uhd.err" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
+# Typed handles are supported above; misuse checks (copy/reassign/capture/
+# use-after-close/returned handles) are rejected earlier by the checker.
 
 # A direct `Option(string)` extern return without `err=null` is part of the
 # lowered FFI surface (nullable char*: NULL is None, empty string is Some(""));
