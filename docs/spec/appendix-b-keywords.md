@@ -47,7 +47,7 @@ variable of the same name is unaffected).
 | `pass` | a whole statement, and only then — the no-op ([§14.1](10-statements.md#141-blocks)). `pass := 0` and `pass = pass + 1` stay ordinary code |
 | `packed`, `align` | immediately before `struct` in a top-level declaration (`align` as `align(N)`; [§17.1a](12-aggregates.md#171a-packed-layout)). Ordinary everywhere else, including as a field or variable name |
 | `inline`, `cold`, `comptime`, `requires` | declaration attributes immediately before a top-level `fn` (`inline` as `inline(always)` or `inline(never)`; `requires(cond)` takes a boolean condition in parameter scope; [§15.1](11-functions.md#151-declarations), [§15.7](11-functions.md#157-compile-time-function-evaluation)). Ordinary everywhere else, including as a field, variable, or function name |
-| `derive` | `derive(Table)` immediately before a top-level `enum` or `struct` declaration ([§15.8](11-functions.md#158-derivetable-hooks)). Ordinary everywhere else |
+| `derive` | `derive(Table)` immediately before a top-level `enum` or `struct` declaration, or `derive(SoA)` before a top-level `struct` ([§15.8](11-functions.md#158-derivetable-hooks)). Ordinary everywhere else |
 | `unroll` | loop attribute immediately before a sequential `for` (`unroll(N)` or `unroll(never)`; [§14.4](10-statements.md#144-loops)). Ordinary everywhere else, including as a field, variable, or function name; a call `unroll(x)` not followed by `for` remains an ordinary call |
 | `bounded`, `vector` | type position, immediately before `[` ([§4.2](02-grammar.md#42-types)) |
 | `sink` | parameter modifier |

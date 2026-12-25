@@ -310,10 +310,13 @@ AST, or the compile fails.
 
 ## 15.8 `derive(Table)` hooks
 
-`derive(Table)` is a contextual declaration attribute, written before an `enum`
-or `struct` declaration ([§4.1](02-grammar.md#41-program-and-top-level-declarations)):
-`derive(Table) enum Command:` or `derive(Table) struct Point:`. Generic
-declarations and unknown hooks (any name other than `Table`) are refused.
+`derive(Table)` and `derive(SoA)` are contextual declaration attributes,
+written before a top-level declaration
+([§4.1](02-grammar.md#41-program-and-top-level-declarations)):
+`derive(Table) enum Command:`, `derive(Table) struct Point:`, or
+`derive(SoA) struct Point:`. Generic declarations and unknown hooks (any name
+other than `Table` or `SoA`) are refused; `derive(SoA)` applies to a `struct`
+only.
 
 For a declaration `Name` with variants or fields `m0 … m(n-1)` in declaration
 order, `derive(Table)` generates two ordinary run-time functions in the same
@@ -332,3 +335,22 @@ the emitted C is byte-identical to the equivalent hand-written functions, and
 the run-time behaviour is identical. The hook introduces no runtime reflection
 and no new language value; it is a compile-time generator over declaration
 metadata.
+
+For a struct `Name` with fields `f0: T0 … f(n-1): T(n-1)`, `derive(SoA)`
+generates a companion struct-of-arrays layout and ordinary helpers in the same
+package:
+
+```text
+struct NameSoa: f0: [T0], ..., f(n-1): [T(n-1)]
+NameSoa_push(s: inout NameSoa, v: Name)
+NameSoa_len(s: NameSoa) -> int
+NameSoa_get(s: NameSoa, i: int) -> Name
+NameSoa_set(s: inout NameSoa, i: int, v: Name)
+```
+
+`push` appends each field to its array, `len` returns the length of the first
+field array, `get` gathers one element into `Name`, and `set` scatters a
+`Name` into element `i`. The generated struct and functions are ordinary Tycho
+declarations whose emitted C is byte-identical to the hand-written equivalent
+after `#line` removal; native `soa[Name]` remains the built-in SoA
+representation.

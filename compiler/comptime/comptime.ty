@@ -1059,6 +1059,64 @@ fn expand(u: inout ast.Unit, file: string):
     u.ct_pers = ev.pers
     u.ct_misses = ev.evals
 
+# `derive(SoA)` on a struct generates a companion struct-of-arrays layout:
+#   struct NameSoa: f1: [T1], f2: [T2], ...
+# plus ordinary push/len/get/set helpers that move values between `Name` and
+# `NameSoa`. It is exactly the hand-written SoA struct/functions.
+fn soa_struct(sd: ast.StructD) -> ast.StructD:
+    fields := []ast.FieldD
+    for f in sd.fields:
+        push(fields, ast.FieldD(f.name, ast.TArr([f.ty]), f.line, []ast.Expr))
+    return ast.StructD(sd.name + "Soa", []string, fields, sd.line, false, 0)
+
+fn _soa_fn(name: string, params: [ast.Param], ret: [ast.Ty], body: [ast.Stmt], line: int) -> ast.Fn:
+    return ast.Fn(name, params, ret, []string, []string, body, false, "", "", "", line,
+        0, false, false, []ast.Expr, []string, false, 0, 0, 0)
+
+fn soa_fns(sd: ast.StructD) -> [ast.Fn]:
+    out := []ast.Fn
+    line := sd.line
+    sn := sd.name + "Soa"
+    st := [ast.TName("", sn, [])]
+    vt := [ast.TName("", sd.name, [])]
+    inout_s := ast.Param("s", st, true, false, false, false, line)
+    val_s := ast.Param("s", st, false, false, false, false, line)
+    val_v := ast.Param("v", vt, false, false, false, false, line)
+    idx_i := ast.Param("i", [ast.TPrim("int")], false, false, false, false, line)
+    sp := ast.Name(line, "s")
+    vp := ast.Name(line, "v")
+    ip := ast.Name(line, "i")
+    # push(s: inout NameSoa, v: Name)
+    pbody := []ast.Stmt
+    for f in sd.fields:
+        call := ast.Call(line, "", "push", [],
+            [ast.Field(line, [sp], f.name), ast.Field(line, [vp], f.name)])
+        push(pbody, ast.ExprStmt(line, [call]))
+    push(out, _soa_fn(sn + "_push", [inout_s, val_v], [], pbody, line))
+    # len(s: NameSoa) -> int
+    lbody := []ast.Stmt
+    if len(sd.fields) > 0:
+        ln := ast.Call(line, "", "len", [], [ast.Field(line, [sp], sd.fields[0].name)])
+        push(lbody, ast.ReturnS(line, [ln]))
+    else:
+        push(lbody, ast.ReturnS(line, [ast.IntLit(line, 0)]))
+    push(out, _soa_fn(sn + "_len", [val_s], [ast.TPrim("int")], lbody, line))
+    # get(s: NameSoa, i: int) -> Name
+    gargs := []ast.Expr
+    for f in sd.fields:
+        fe := ast.Field(line, [sp], f.name)
+        push(gargs, ast.Index(line, [fe, ip]))
+    gete := ast.Call(line, "", sd.name, [], gargs)
+    push(out, _soa_fn(sn + "_get", [val_s, idx_i], vt, [ast.ReturnS(line, [gete])], line))
+    # set(s: inout NameSoa, i: int, v: Name)
+    sbody := []ast.Stmt
+    for f in sd.fields:
+        fe := ast.Field(line, [sp], f.name)
+        push(sbody, ast.PlaceSet(line, [ast.Index(line, [fe, ip]),
+            ast.Field(line, [vp], f.name)]))
+    push(out, _soa_fn(sn + "_set", [inout_s, idx_i, val_v], [], sbody, line))
+    return out
+
 # --------------------------------------------------------------- derive hooks
 
 # `derive(Table)` on an enum or struct generates two ordinary Tycho functions

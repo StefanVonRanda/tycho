@@ -3124,8 +3124,22 @@ fn unit_into(toks: [lex.Tok], notes: [lex.DNote], out: inout ast.Unit):
             dt := _at(toks, i)
             dname, jd := _ident(toks, i + 2, "a derive hook name")
             jd = _op(toks, jd, lex.OP_RPAREN)
-            if dname != "Table":
-                _die(toks, dt, "unknown derive hook '" + dname + "' -- the supported hook is derive(Table)")
+            if dname != "Table" and dname != "SoA":
+                _die(toks, dt, "unknown derive hook '" + dname + "' -- the supported hooks are derive(Table) and derive(SoA)")
+            if dname == "SoA":
+                if _iskw(toks, jd, lex.KW_STRUCT):
+                    sd, j := structd(toks, jd)
+                    if len(sd.typarams) > 0:
+                        _die(toks, dt, "derive(SoA) is not supported on a generic struct")
+                    push(out.structs, sd)
+                    push(out.structs, comptime.soa_struct(sd))
+                    for gf in comptime.soa_fns(sd):
+                        push(out.fns, gf)
+                    i = j
+                    continue
+                if _iskw(toks, jd, lex.KW_ENUM):
+                    _die(toks, dt, "derive(SoA) applies to a `struct` declaration")
+                _die(toks, _at(toks, jd), "derive(SoA) applies to a `struct` declaration")
             if _iskw(toks, jd, lex.KW_ENUM):
                 ed, j := enumd(toks, jd)
                 if len(ed.typarams) > 0:

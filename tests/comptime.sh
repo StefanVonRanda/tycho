@@ -251,6 +251,66 @@ TY
     ./$comp "$sa/main.ty" -o "$sa/bin" --fast >/dev/null
     [ "$("$sa/bin")" = "2:x,y" ] || fail "$comp: derive struct runtime was '$("$sa/bin")'"
 
+    # [5b] derive(SoA) on a struct: companion NameSoa layout and push/len/get/
+    # set helpers match the hand-written SoA struct/functions.
+    soa_a=$(mk der-soa-a-$comp <<'TY'
+package main
+
+derive(SoA) struct Point:
+    x: int
+    y: int
+
+fn main():
+    s := PointSoa([]int, []int)
+    PointSoa_push(&s, Point(1, 2))
+    PointSoa_push(&s, Point(3, 4))
+    PointSoa_set(&s, 0, Point(9, 8))
+    println(str(PointSoa_len(s)) + ":" + str(PointSoa_get(s, 1).x) + "," + str(s.y[0]))
+TY
+)
+    soa_b=$(mk der-soa-b-$comp <<'TY'
+package main
+
+struct Point:
+    x: int
+    y: int
+
+struct PointSoa:
+    x: [int]
+    y: [int]
+
+fn PointSoa_push(s: inout PointSoa, v: Point):
+    push(s.x, v.x)
+    push(s.y, v.y)
+
+fn PointSoa_len(s: PointSoa) -> int:
+    return len(s.x)
+
+fn PointSoa_get(s: PointSoa, i: int) -> Point:
+    return Point(s.x[i], s.y[i])
+
+fn PointSoa_set(s: inout PointSoa, i: int, v: Point):
+    s.x[i] = v.x
+    s.y[i] = v.y
+
+fn main():
+    s := PointSoa([]int, []int)
+    PointSoa_push(&s, Point(1, 2))
+    PointSoa_push(&s, Point(3, 4))
+    PointSoa_set(&s, 0, Point(9, 8))
+    println(str(PointSoa_len(s)) + ":" + str(PointSoa_get(s, 1).x) + "," + str(s.y[0]))
+TY
+)
+    ./$comp "$soa_a/main.ty" --emit-c -o "$soa_a/main" >/dev/null
+    ./$comp "$soa_b/main.ty" --emit-c -o "$soa_b/main" >/dev/null
+    normc "$soa_a/main.c" "$soa_a/n.c"; normc "$soa_b/main.c" "$soa_b/n.c"
+    cmp -s "$soa_a/n.c" "$soa_b/n.c" || fail "$comp: derive(SoA) C differs from hand-written SoA layout"
+    grep -q 'h_PointSoa_push' "$soa_a/main.c" || fail "$comp: generated SoA push missing from --emit-c"
+    ./$comp "$soa_a/main.ty" -o "$soa_a/bin" --fast >/dev/null
+    [ "$("$soa_a/bin")" = "2:3,8" ] || fail "$comp: derive(SoA) runtime was '$("$soa_a/bin")'"
+    ./$comp --backend=llvm "$soa_a/main.ty" -o "$soa_a/ll" >/dev/null
+    [ "$("$soa_a/ll")" = "2:3,8" ] || fail "$comp: derive(SoA) LLVM runtime was '$("$soa_a/ll")'"
+
     # Emitted C must compile clean under -Wall -Wextra -Werror.
     ${CC:-cc} -O2 -fwrapv -std=c11 $WFLAGS -o "$da/direct" "$da/main.c" -lm \
         || fail "$comp: emitted derive C failed strict C compile"
@@ -443,7 +503,7 @@ const X = grow()
 fn main():
     println(X)
 TY
-    chk_fail "unknown derive hook" "unknown derive hook 'Codec' -- the supported hook is derive(Table)" --parse <<'TY'
+    chk_fail "unknown derive hook" "unknown derive hook 'Codec' -- the supported hooks are derive(Table) and derive(SoA)" --parse <<'TY'
 package main
 derive(Codec) enum E:
     A
@@ -460,6 +520,13 @@ TY
     chk_fail "derive on generic enum" "derive(Table) is not supported on a generic enum" --parse <<'TY'
 package main
 derive(Table) enum E($T):
+    A
+fn main():
+    pass
+TY
+    chk_fail "derive(SoA) on enum" "derive(SoA) applies to a \`struct\` declaration" --parse <<'TY'
+package main
+derive(SoA) enum E:
     A
 fn main():
     pass
