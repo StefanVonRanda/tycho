@@ -7415,6 +7415,24 @@ fn _flush_post(g: inout G, ps: [string]):
     for s in ps:
         _line(&g, s)
 
+fn _cb_scalar_ty(t: string) -> bool:
+    if t == "ptr" or t == "char" or t == "bool" or t == "float" or t == "f32":
+        return true
+    return _is_int(t)
+
+fn _cb_ty_ok(t: string) -> bool:
+    if _head(t) != "fun":
+        return false
+    a := _targs(t)
+    if len(a) == 0:
+        return false
+    if a[0] != "void" and not _cb_scalar_ty(a[0]):
+        return false
+    for i := 1; i < len(a); i += 1:
+        if not _cb_scalar_ty(a[i]):
+            return false
+    return true
+
 fn _extern_call(g: inout G, n: tir.Node) -> string:
     xi := _ext_idx(&g, n.s)
     if xi < 0:
@@ -7493,7 +7511,36 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
                 "' is not in the LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
             continue
         pt := _base_ty(&g, p.ty, 0)
-        if pt == "string":
+        if _head(pt) == "fun":
+            if not _cb_ty_ok(pt):
+                _err(&g, "llvm: extern '" + x.name + "' callback parameter '" + p.ty +
+                    "' is not C-ABI stable (" + g.file + ":" + str(n.line) + ")")
+                continue
+            if kid.op != tir.FNVAL or len(kid.s) == 0:
+                _err(&g, "llvm: extern '" + x.name + "' callback argument must be a named Tycho function (" +
+                    g.file + ":" + str(n.line) + ")")
+                continue
+            if not (kid.s in g.fmap):
+                _err(&g, "llvm: extern '" + x.name + "' callback names unknown function '" +
+                    kid.s + "' (" + g.file + ":" + str(n.line) + ")")
+                continue
+            cfi := g.fmap[kid.s]
+            cf := g.m.funcs[cfi]
+            ca := _targs(pt)
+            cok := true
+            if cf.ncaps >= 0 or cf.ret != ca[0] or cf.nparams != len(ca) - 1:
+                cok = false
+            else:
+                for ci := 0; ci < cf.nparams; ci += 1:
+                    cl := cf.locals[ci]
+                    if cl.by_ref or cl.ty != ca[ci + 1]:
+                        cok = false
+            if not cok:
+                _err(&g, "llvm: extern '" + x.name + "' callback '" + kid.s +
+                    "' does not match '" + p.ty + "' (" + g.file + ":" + str(n.line) + ")")
+                continue
+            push(pieces, "ptr @fn_" + str(cfi))
+        elif pt == "string":
             v := _expr(&g, kid)
             cs := _newtmp(&g)
             _line(&g, cs + " = call ptr @ty_ll_str_cstr(ptr " + v + ")")
@@ -7735,7 +7782,13 @@ fn _emit_extern_decl(g: inout G, x: tir.Extern) -> string:
             _err(&g, "llvm: extern '" + x.name + "' parameter mode '" + p.mode +
                 "' is not in the LLVM backend subset")
             return ""
-        if pt == "string" or pt == "ptr":
+        if _head(pt) == "fun":
+            if not _cb_ty_ok(pt):
+                _err(&g, "llvm: extern '" + x.name + "' callback parameter type '" + p.ty +
+                    "' is not C-ABI stable")
+                return ""
+            push(ps, "ptr")
+        elif pt == "string" or pt == "ptr":
             push(ps, "ptr")
         elif pt == "bytes":
             push(ps, "ptr")

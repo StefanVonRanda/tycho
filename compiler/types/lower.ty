@@ -1834,8 +1834,8 @@ fn _lw_orelse(cs: inout C, lw: inout Lw, l: int, b: string, v: tir.Node, t: stri
 
 # An array `[T]` crosses the C boundary as (T *, len) when its element is a
 # scalar C can name: int/float/string/a sized scalar/a POD struct. This is the
-# checker's `_ffi_param_ok` array arm, spelled here without the handle/callback
-# surfaces the IR does not represent.
+# checker's `_ffi_param_ok` array arm, spelled here without the handle surface
+# the IR does not represent.
 fn _lw_ffi_arr_ok(cs: inout C, b: string) -> bool:
     if _head(b) != "arr":
         return false
@@ -1844,15 +1844,38 @@ fn _lw_ffi_arr_ok(cs: inout C, b: string) -> bool:
         return true
     return _ffi_pod_struct(&cs, el)
 
+# A C callback is a raw function pointer with ABI-stable scalar/ptr params and
+# result (compiler/types/zsema.ty:_ffi_cb_ok). The IR keeps the `fun(...)` type
+# and the LLVM emitter passes the named Tycho function's pointer directly.
+fn _lw_cb_scalar(t: string) -> bool:
+    if t == "ptr" or t == "char" or t == "bool" or t == "float" or t == "f32":
+        return true
+    return _is_int(t)
+
+fn _lw_cb_ok(t: string) -> bool:
+    if _head(t) != "fun":
+        return false
+    a := _targs(t)
+    if len(a) == 0:
+        return false
+    if a[0] != "void" and not _lw_cb_scalar(a[0]):
+        return false
+    for i := 1; i < len(a); i += 1:
+        if not _lw_cb_scalar(a[i]):
+            return false
+    return true
+
 # A by-value extern parameter the IR can lower: a C scalar (int/char/bool/the
-# sized ints/f32/float/string/ptr), bytes, an array (T *, len), or a plain POD
-# struct. Callbacks and handles stay outside the IR surface and fail in the
-# checker, not here.
+# sized ints/f32/float/string/ptr), bytes, an array (T *, len), a plain POD
+# struct, or a C callback function pointer. Handles stay outside the IR surface
+# and fail in the checker, not here.
 fn _lw_ffi_param_ok(cs: inout C, t: string) -> bool:
     b := _base(&cs, t)
     if _ffi_scalar(b) or b == "bytes":
         return true
     if _lw_ffi_arr_ok(&cs, b):
+        return true
+    if _lw_cb_ok(b):
         return true
     return _ffi_pod_struct(&cs, b)
 

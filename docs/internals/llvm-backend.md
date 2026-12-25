@@ -88,10 +88,9 @@ an element) and `[u8]` (raw bytes), and the deterministic `hash` builtin
 (scalars, strings/bytes, fieldless enums, structs, tuples, arrays, vectors and
 recursive field folds), plus concurrency builtins `channel(T, cap)`,
 `send(ch, v)`, `recv(ch)` (yielding `Option(T)`), `close(ch)`, `ncpu()`, and
-`wait(t)`. Unsupported shapes still fail closed clearly (for example callback
-and handle externs, direct `Option(string)` extern returns without `err=null`,
-and map keys outside the checker's hashable surface; channel/task/handle
-closure captures are refused by the checker before lowering).
+`wait(t)`. Unsupported shapes still fail closed clearly (for example typed
+handle externs and map keys outside the checker's hashable surface; channel/
+task/handle closure captures are refused by the checker before lowering).
 Statements: blocks, `let`/assignment, expression statements, `if`/`elif`/`else`,
 `for cond`, three-clause `for`, `for x in` over arrays, fixed/bounded arrays,
 vectors, strings and bytes (all lowered as TIR `LOOP`), `break`, `continue`,
@@ -202,11 +201,18 @@ those bodies in its emitter).
   as plain `ptr` / `sret`, never `byval`. Function entry allocas are hoisted to
   `entry:`, so a loop body never grows the stack on arm64.
 
-  Callbacks (`fn(...)` extern parameters), typed handles, and structs/arrays
-  that fail the POD/element layout check still fail closed with a `tir:` or
-  `llvm:` diagnostic naming the shape, leaving the C backend as fallback.
-  Direct `Option(string)` extern returns without `err=null` are lowered like
-  the C path's nullable pointer (NULL -> `None`, empty string -> `Some("")`).
+  C callbacks (`fn(...)` extern parameters) are supported for a named Tycho
+  function whose signature is C-ABI stable (int/char/sized ints/bool/float/
+  f32/ptr params and result; no strings/arrays/structs/inout). The emitter
+  passes `ptr @fn_<target>` directly (its LLVM ABI matches the C wrapper
+  signature) after validating the function's parameter/result types and
+  rejecting closures, function variables (`FNVAL` required), mismatched
+  signatures or non-C-ABI callback types with a clear `llvm:` diagnostic.
+  Typed handles and structs/arrays that fail the POD/element layout check still
+  fail closed with a `tir:` or `llvm:` diagnostic naming the shape, leaving the
+  C backend as fallback. Direct `Option(string)` extern returns without
+  `err=null` are lowered like the C path's nullable pointer (NULL -> `None`,
+  empty string -> `Some("")`).
 - Structs and tuples use packed LLVM structs with explicit
   padding fields placed from the TIR `offset`/`size` metadata (tuples use
   natural C struct alignment/tail padding), so layouts agree with the C struct
@@ -626,7 +632,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (98 differential cases: basics, control flow,
+exit status byte-for-byte (99 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -711,8 +717,10 @@ single-worker schedule, now byte-identical to C), `conc_parfor_chan` (spawned
 producer draining a channel form with two reductions), and six trap cases (`conc_chan_zero`,
 `conc_chan_send_closed`, `conc_chan_close_twice`, `conc_double_wait`,
 `conc_parfor_bad_width`, `conc_parfor_bad_width65`). It then checks
-fail-closed diagnostics and the C fallback for a callback extern and a handle
-extern, plus a `TYCHO_MAX_TASKS=1` deferred-join
+a shim-linked `ffi_callback` fixture (named callbacks over int/float/f32/bool/
+ptr, multi-arg callback and repeated calls), fail-closed diagnostics for a
+function-variable callback and a handle extern, plus a `TYCHO_MAX_TASKS=1`
+deferred-join
 trapping case and concurrency IR contract checks (`ty_ll_chan_*`, `ty_ll_task_*`,
 `@ty_spawn_` thunks, select pause and width check/NCPU calls),
 `--emit-llvm`/`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion,
@@ -928,10 +936,11 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 98 differential
+recursive entry alignment, target attribute probing). All 99 differential
 cases stay byte-identical on Linux and macOS (rechecked 2026-12-25 on macOS
-arm64: 98/98 backend cases, own 16/16, mem 1744 vs 1872 KiB C, perf 9/9
-<=1.00x; Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
+arm64: 99/99 backend cases including ffi_callback, own 16/16, mem PASS, perf
+9/9 <=1.00x in the previous recheck; Urani 51 standalone + 5 package fixtures
+also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
 12.32 MiB), `map_string` (1.91 vs 3.82 MiB) and the other rows stay within a
@@ -940,9 +949,9 @@ bounded-RSS contract.
 
 ## Remaining Phase 3 work
 
-The remaining FFI shapes outside the TIR-lowered surface (callbacks and typed
-handles — a callback trampoline or handle-ownership lowering boundary would be
-a separate phase), and generic breadth beyond the exercised instances (for example
+The remaining FFI shapes outside the TIR-lowered surface (typed handles — a
+handle-ownership lowering boundary would be a separate phase), and generic
+breadth beyond the exercised instances (for example
 lane-wise `math.min`/`max`/`clamp` at a vector still lowers as an ordinary
 generic call in TIR and fails closed there, while C synthesises its body)
 remain outside the subset. `reserve` lowers as

@@ -3200,6 +3200,87 @@ else
     fi
 fi
 
+# C callbacks: a named Tycho function whose scalar/ptr signature is C-ABI stable
+# crosses as a raw function pointer (no closure pair), with int/float/f32/bool/
+# ptr params and results plus repeated calls through the host shim.
+cat > "$T/ffi_callback.ty" <<'TY'
+fn inc(x: int) -> int:
+    return x + 1
+
+fn dec(x: int) -> int:
+    return x - 2
+
+fn add2(x: int, y: int) -> int:
+    return x * 10 + y
+
+fn dbl(x: float) -> float:
+    return x * 2.0
+
+fn f32half(x: f32) -> f32:
+    return x * 0.5
+
+fn bnot(b: bool) -> bool:
+    return not b
+
+fn peq(p: ptr) -> ptr:
+    return p
+
+extern fn apply_cb(f: fn(int) -> int, x: int) -> int
+extern fn fold_cb(f: fn(int) -> int, n: int) -> int
+extern fn apply2(f: fn(int, int) -> int, a: int, b: int) -> int
+extern fn apply_f(f: fn(float) -> float, x: float) -> float
+extern fn apply_f32(f: fn(f32) -> f32, x: f32) -> f32
+extern fn apply_b(f: fn(bool) -> bool, b: bool) -> bool
+extern fn same_ptr(f: fn(ptr) -> ptr, p: ptr) -> ptr
+
+fn main():
+    println(str(apply_cb(inc, 4)) + " " + str(apply_cb(dec, 10)))
+    println(str(fold_cb(inc, 10)))
+    println(str(apply2(add2, 3, 4)))
+    println(str(apply_f(dbl, 1.5)))
+    println(str(apply_f32(f32half, to_f32(3.0))))
+    println(str(apply_b(bnot, false)) + " " + str(apply_b(bnot, true)))
+    p := to_ptr(12345)
+    println(str(is_null(same_ptr(peq, p))) + " " + str(is_null(same_ptr(peq, null))))
+TY
+cat > "$T/ffi_callback_shim.c" <<'C'
+#include <stdint.h>
+typedef long long (*cbi)(long long);
+typedef long long (*cbi2)(long long, long long);
+long long apply_cb(cbi f, long long x) { return f(x); }
+long long fold_cb(cbi f, long long n) { long long s = 0; for (long long i = 0; i < n; i++) s += f(i); return s; }
+long long apply2(cbi2 f, long long a, long long b) { return f(a, b); }
+typedef double (*cbf)(double);
+double apply_f(cbf f, double x) { return f(x); }
+typedef float (*cbf32)(float);
+float apply_f32(cbf32 f, float x) { return f(x); }
+typedef int (*cbb)(int);
+int apply_b(cbb f, int b) { return f(b); }
+typedef void *(*cbp)(void *);
+void *same_ptr(cbp f, void *p) { return f(p); }
+C
+if ! "$TY" "$T/ffi_callback.ty" --shim "$T/ffi_callback_shim.c" -o "$T/ffi_callback_c" >"$T/ffi_callback_c.build" 2>&1; then
+    echo "FAIL llvm-backend ffi_callback: C build failed" >&2
+    cat "$T/ffi_callback_c.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm "$T/ffi_callback.ty" --shim "$T/ffi_callback_shim.c" -o "$T/ffi_callback_ll" >"$T/ffi_callback_ll.build" 2>&1; then
+    echo "FAIL llvm-backend ffi_callback: LLVM build failed" >&2
+    cat "$T/ffi_callback_ll.build" >&2
+    bad=1
+else
+    "$T/ffi_callback_c" >"$T/ffi_callback_c.out" 2>"$T/ffi_callback_c.err"; rc_c=$?
+    "$T/ffi_callback_ll" >"$T/ffi_callback_ll.out" 2>"$T/ffi_callback_ll.err"; rc_ll=$?
+    if [ "$rc_c" != "$rc_ll" ] || ! cmp -s "$T/ffi_callback_c.out" "$T/ffi_callback_ll.out" ||
+            ! cmp -s "$T/ffi_callback_c.err" "$T/ffi_callback_ll.err"; then
+        echo "FAIL llvm-backend ffi_callback: C vs LLVM mismatch" >&2
+        diff -u "$T/ffi_callback_c.out" "$T/ffi_callback_ll.out" | head -20 >&2
+        diff -u "$T/ffi_callback_c.err" "$T/ffi_callback_ll.err" | head -20 >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+
 # Package-prefixed enum names print with the package prefix, as C does.
 mkdir -p "$T/pkglib/lib"
 cat > "$T/pkglib/lib/lib.ty" <<'TY'
@@ -3431,32 +3512,23 @@ fi
 # Unsupported constructs must fail closed with a diagnostic naming the subset,
 # and the default C backend must still build and run the same program.
 
-# Callback and handle externs remain outside the TIR-lowered FFI surface: the
-# LLVM path refuses them before codegen, and the default C backend still builds
-# and runs the same program (callback) or handle opener.
+# A callback value must be a named Tycho function (a function variable or
+# closure has no C function pointer); the LLVM path fails closed with that
+# diagnostic, while C also refuses it in the emitter.
 cat > "$T/unsupported_ffi_cb.ty" <<'TY'
 fn inc(x: int) -> int:
     return x + 1
 extern fn apply_cb(f: fn(int) -> int, x: int) -> int
 fn main():
-    print(str(apply_cb(inc, 4)) + "\n")
+    g := inc
+    print(str(apply_cb(g, 4)) + "\n")
 TY
-cat > "$T/unsupported_ffi_cb_shim.c" <<'C'
-#include <stdint.h>
-typedef int64_t (*cb_t)(int64_t);
-int64_t apply_cb(cb_t f, int64_t x) { return f(x); }
-C
 if "$TY" --emit-llvm "$T/unsupported_ffi_cb.ty" >"$T/ucb.out" 2>"$T/ucb.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a callback extern" >&2
+    echo "FAIL llvm-backend: --emit-llvm accepted a function-variable callback" >&2
     bad=1
-elif ! grep -q "not in the script subset" "$T/ucb.err" ||
-        ! grep -q "fn(int) -> int" "$T/ucb.err"; then
-    echo "FAIL llvm-backend: callback extern refusal diagnostic missing" >&2
+elif ! grep -q "callback argument must be a named Tycho function" "$T/ucb.err"; then
+    echo "FAIL llvm-backend: function-variable callback diagnostic missing" >&2
     cat "$T/ucb.err" >&2
-    bad=1
-elif ! "$TY" "$T/unsupported_ffi_cb.ty" --shim "$T/unsupported_ffi_cb_shim.c" -o "$T/ucb_c" >"$T/ucb_c.build" 2>&1 ||
-        [ "$("$T/ucb_c")" != "5" ]; then
-    echo "FAIL llvm-backend: C fallback for a callback extern did not run" >&2
     bad=1
 else
     pass=$((pass + 1))
