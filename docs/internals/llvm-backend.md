@@ -627,7 +627,18 @@ array rather than copying every element. Read-only match payload bindings that
 only flow into scalar expressions or borrowed call arguments remain borrowed
 from the subject (`_ret_mentions` distinguishes a returned value from a local
 read inside a returned expression); mutating, address-taking, capturing or
-returning the binding itself still forces a copy.
+returning the binding itself still forces a copy. Mutation and escape blocking
+are tracked separately (`blocked` vs `escaped`): a returned local embedding a
+slot blocks borrowing that slot's value, while a source root that is itself
+returned or captured only blocks borrowing when it is also mutated. The
+backend computes a whole-module fixed point (`_build_fnmut`) marking functions
+that may mutate through any `inout` parameter (directly or transitively via
+calls passing `&param`); passing `&x` to a read-only helper such as `_base_ty`
+or `_targs` no longer blocks borrowing from `x`, removing deep clone chains
+across the type/LLVM emitters. Scalar metadata lookups (`_sizeof`, `_tyalign`,
+`_ty_ll`, enum variant/payload lookup, inline/align/maxpay/base/size) are
+memoized in `G` keyed by type string so repeated IR queries reuse cached
+results instead of rebuilding arrays and substrings per instruction.
 A read-only string/bytes local whose only assignment shape is `s = s + piece`
 (with no other aliasing uses) is compiled as a geometric in-place accumulator
 through `@ty_ll_str_append`/`@ty_ll_str_append_char` and a per-local

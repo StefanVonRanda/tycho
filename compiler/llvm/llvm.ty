@@ -105,6 +105,18 @@ struct G:
     moveused: bool
     retmove: bool
     retmoved: [int: bool]
+    fnmut: [int: bool]
+    vnamecache: [string: [string]]
+    paycache: [string: [string]]
+    escaped: [int: bool]
+    sizecache: [string: int]
+    aligncache: [string: int]
+    enumaligncache: [string: int]
+    enummaxcache: [string: int]
+    enumsizecache: [string: int]
+    enumbasecache: [string: int]
+    enuminlinecache: [string: bool]
+    tyllcache: [string: string]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -126,7 +138,9 @@ fn _newg(m: tir.Module) -> G:
         []int: bool, []string: string, []string: int, []int: int, []string: int, false,
         []string: string, []string: int, []string: string, []string: int, 0, 0,
         false, false, []string: int, []string, []string: int, false, false, []int: bool,
-        -1, false, false, []int: bool)
+        -1, false, false, []int: bool, []int: bool, []string: [string], []string: [string],
+        []int: bool, []string: int, []string: int, []string: int, []string: int,
+        []string: int, []string: int, []string: bool, []string: string)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -136,6 +150,7 @@ fn _newg(m: tir.Module) -> G:
     for i := 0; i < len(m.newtypes); i += 1:
         nt := m.newtypes[i]
         g.newtypes[_nm(nt.name)] = nt.base
+    _build_fnmut(&g)
     return g
 
 # IR text is accumulated as string parts and joined once: repeated `s = s + t`
@@ -183,21 +198,27 @@ fn _enum_shape(t: string) -> bool:
 
 fn _enum_vnames(g: inout G, t0: string) -> [string]:
     t := _base_ty(&g, t0, 0)
+    if t in g.vnamecache:
+        return g.vnamecache[t]
     key := _enum_key(t)
     h := _head(key)
-    if h == "opt":
-        return ["None", "Some"]
-    if h == "res":
-        return ["Ok", "Err"]
     out := []string
-    if key in g.eidx:
+    if h == "opt":
+        out = ["None", "Some"]
+    elif h == "res":
+        out = ["Ok", "Err"]
+    elif key in g.eidx:
         e := g.m.enums[g.eidx[key]]
         for v in e.variants:
             push(out, v.name)
+    g.vnamecache[t] = out
     return out
 
 fn _enum_pays(g: inout G, t0: string, vi: int) -> [string]:
     t := _base_ty(&g, t0, 0)
+    ck := t + "#" + str(vi)
+    if ck in g.paycache:
+        return g.paycache[ck]
     key := _enum_key(t)
     h := _head(key)
     a := _targs(key)
@@ -205,25 +226,31 @@ fn _enum_pays(g: inout G, t0: string, vi: int) -> [string]:
     if h == "opt":
         if vi == 1 and len(a) > 0 and a[0] != "void":
             push(out, a[0])
-        return out
-    if h == "res":
+    elif h == "res":
         if vi == 0:
             if len(a) > 0 and a[0] != "void":
                 push(out, a[0])
         elif vi == 1:
             if len(a) > 1 and a[1] != "void":
                 push(out, a[1])
-        return out
-    if key in g.eidx:
+    elif key in g.eidx:
         e := g.m.enums[g.eidx[key]]
         if vi >= 0 and vi < len(e.variants):
             for p in e.variants[vi].payload:
                 if p != "void":
                     push(out, p)
+    g.paycache[ck] = out
     return out
 
 fn _enum_inline(g: inout G, t0: string) -> bool:
     t := _base_ty(&g, t0, 0)
+    if t in g.enuminlinecache:
+        return g.enuminlinecache[t]
+    r := _enum_inline_u(&g, t)
+    g.enuminlinecache[t] = r
+    return r
+
+fn _enum_inline_u(g: inout G, t: string) -> bool:
     key := _enum_key(t)
     if _enum_shape(key) or not (key in g.eidx):
         return false
@@ -409,6 +436,13 @@ fn _vec_ll(g: inout G, t0: string) -> string:
 
 fn _ty_ll(g: inout G, t0: string) -> string:
     t := _base_ty(&g, t0, 0)
+    if t in g.tyllcache:
+        return g.tyllcache[t]
+    r := _ty_ll_u(&g, t)
+    g.tyllcache[t] = r
+    return r
+
+fn _ty_ll_u(g: inout G, t: string) -> string:
     if t == "void":
         return "void"
     if t == "int" or t == "char" or t == "i64" or t == "u64":
@@ -526,6 +560,13 @@ fn _struct_ll_size(g: inout G, si: int) -> int:
 
 fn _sizeof(g: inout G, t0: string) -> int:
     t := _base_ty(&g, t0, 0)
+    if t in g.sizecache:
+        return g.sizecache[t]
+    r := _sizeof_u(&g, t)
+    g.sizecache[t] = r
+    return r
+
+fn _sizeof_u(g: inout G, t: string) -> int:
     if t == "int" or t == "char" or t == "float" or t == "string" or t == "bytes" or t == "ptr":
         return 8
     if t == "bool":
@@ -573,21 +614,37 @@ fn _sizeof(g: inout G, t0: string) -> int:
     return 8
 
 fn _enum_pay_align(g: inout G, t: string) -> int:
+    if t in g.enumaligncache:
+        return g.enumaligncache[t]
     ma := 1
-    for vi := 0; vi < len(_enum_vnames(&g, t)); vi += 1:
-        for p in _enum_pays(&g, t, vi):
+    vn := _enum_vnames(&g, t)
+    for vi := 0; vi < len(vn); vi += 1:
+        pays := _enum_pays(&g, t, vi)
+        for p in pays:
             al := _tyalign(&g, p)
             if al > ma:
                 ma = al
+    g.enumaligncache[t] = ma
     return ma
 
 fn _enum_base_off(g: inout G, t: string) -> int:
-    if _enum_inline(&g, t):
-        return 1
-    return _up(4, _enum_pay_align(&g, t))
+    if t in g.enumbasecache:
+        return g.enumbasecache[t]
+    r := 1
+    if not _enum_inline(&g, t):
+        r = _up(4, _enum_pay_align(&g, t))
+    g.enumbasecache[t] = r
+    return r
 
 fn _tyalign(g: inout G, t0: string) -> int:
     t := _base_ty(&g, t0, 0)
+    if t in g.aligncache:
+        return g.aligncache[t]
+    r := _tyalign_u(&g, t)
+    g.aligncache[t] = r
+    return r
+
+fn _tyalign_u(g: inout G, t: string) -> int:
     if t == "int" or t == "char" or t == "float" or t == "string" or t == "bytes" or t == "ptr":
         return 8
     if t == "bool":
@@ -653,6 +710,8 @@ fn _payload_layout(g: inout G, pays: [string]) -> (int, [int]):
     return (_up(cur, ma), offs)
 
 fn _enum_maxpay(g: inout G, t: string) -> int:
+    if t in g.enummaxcache:
+        return g.enummaxcache[t]
     mx := 0
     vn := _enum_vnames(&g, t)
     for vi := 0; vi < len(vn); vi += 1:
@@ -662,12 +721,18 @@ fn _enum_maxpay(g: inout G, t: string) -> int:
         sz, _o := _payload_layout(&g, pays)
         if sz > mx:
             mx = sz
-    return _up(mx, _enum_pay_align(&g, t))
+    r := _up(mx, _enum_pay_align(&g, t))
+    g.enummaxcache[t] = r
+    return r
 
 fn _enum_size(g: inout G, t: string) -> int:
+    if t in g.enumsizecache:
+        return g.enumsizecache[t]
+    r := 8
     if _enum_inline(&g, t):
-        return 1 + _enum_maxpay(&g, t)
-    return 8
+        r = 1 + _enum_maxpay(&g, t)
+    g.enumsizecache[t] = r
+    return r
 
 fn _tuple_field_llidx(g: inout G, t: string, i: int) -> int:
     args := _targs(t)
@@ -2120,7 +2185,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.addrs = []string
     g.addral = []int
     g.blocked = []int: bool
-    _blocked_scan(f.body, &g.blocked, 0)
+    g.escaped = []int: bool
+    _blocked_scan(&g, f.body, 0)
     g.accslots = _acc_find(&g, fi)
     g.accstate = []string: string
     g.hs = []int
@@ -5071,32 +5137,120 @@ fn _addr_mentions_slot(n: tir.Node, slot: int, depth: int) -> bool:
             return true
     return false
 
-fn _blocked_mention(n: tir.Node, blocked: inout [int: bool], depth: int):
+fn _root_is_byref(g: inout G, fi: int, r: int) -> bool:
+    if r < 0 or fi < 0 or fi >= len(g.m.funcs):
+        return false
+    if r >= g.m.funcs[fi].nparams or r >= len(g.m.funcs[fi].locals):
+        return false
+    return g.m.funcs[fi].locals[r].by_ref
+
+fn _scan_fn_graph(g: inout G, fi: int, n: tir.Node, in_call_arg: bool,
+        mut: inout [int: bool], ef: inout [int], et: inout [int], depth: int):
     if depth > 300:
-        blocked[-1] = true
+        mut[fi] = true
+        return
+    op := n.op
+    if op == tir.SET and len(n.kids) > 0:
+        r := _place_root(n.kids[0])
+        if _root_is_byref(&g, fi, r):
+            mut[fi] = true
+    if op == tir.MAPDEL and len(n.kids) > 0:
+        r := _place_root(n.kids[0])
+        if _root_is_byref(&g, fi, r):
+            mut[fi] = true
+    if op == tir.BUILTIN and (n.s == "push" or n.s == "pop" or n.s == "reserve") and
+            len(n.kids) > 0:
+        r := _place_root(n.kids[0])
+        if _root_is_byref(&g, fi, r):
+            mut[fi] = true
+    if op == tir.ADDR and not in_call_arg and len(n.kids) > 0:
+        r := _place_root(n.kids[0])
+        if _root_is_byref(&g, fi, r):
+            mut[fi] = true
+    if op == tir.CALL:
+        callee := -1
+        if n.s in g.fmap:
+            callee = g.fmap[n.s]
+        for i := 0; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if k.op == tir.ADDR:
+                r := -1
+                if len(k.kids) > 0:
+                    r = _place_root(k.kids[0])
+                if _root_is_byref(&g, fi, r):
+                    if callee < 0:
+                        mut[fi] = true
+                    else:
+                        push(ef, fi)
+                        push(et, callee)
+                _scan_fn_graph(&g, fi, k, true, &mut, &ef, &et, depth + 1)
+            else:
+                _scan_fn_graph(&g, fi, k, false, &mut, &ef, &et, depth + 1)
+        return
+    for k in n.kids:
+        _scan_fn_graph(&g, fi, k, false, &mut, &ef, &et, depth + 1)
+
+fn _build_fnmut(g: inout G):
+    mut := []int: bool
+    ef := []int
+    et := []int
+    for fi := 0; fi < len(g.m.funcs); fi += 1:
+        _scan_fn_graph(&g, fi, g.m.funcs[fi].body, false, &mut, &ef, &et, 0)
+    changed := true
+    rounds := 0
+    maxr := len(g.m.funcs) + 2
+    for changed and rounds < maxr:
+        changed = false
+        rounds += 1
+        for j := 0; j < len(ef); j += 1:
+            if (et[j] in mut) and mut[et[j]] and not (ef[j] in mut):
+                mut[ef[j]] = true
+                changed = true
+    g.fnmut = mut
+
+fn _blocked_scan_ro_addr(g: inout G, n: tir.Node, depth: int):
+    if depth > 300:
+        g.blocked[-1] = true
+        g.escaped[-1] = true
+        return
+    if n.op == tir.ADDR or n.op == tir.FIELD or n.op == tir.TUPIDX:
+        if len(n.kids) > 0:
+            _blocked_scan_ro_addr(&g, n.kids[0], depth + 1)
+        return
+    if n.op == tir.INDEX:
+        if len(n.kids) >= 1:
+            _blocked_scan_ro_addr(&g, n.kids[0], depth + 1)
+        if len(n.kids) >= 2:
+            _blocked_scan(&g, n.kids[1], depth + 1)
+        return
+    _blocked_scan(&g, n, depth)
+
+fn _blocked_mention(n: tir.Node, g: inout G, depth: int):
+    if depth > 300:
+        g.escaped[-1] = true
         return
     if n.op == tir.LOCAL:
-        blocked[n.i] = true
+        g.escaped[n.i] = true
     for i := 0; i < len(n.kids); i += 1:
-        _blocked_mention(n.kids[i], &blocked, depth + 1)
+        _blocked_mention(n.kids[i], &g, depth + 1)
 
-fn _ret_mentions(n: tir.Node, blocked: inout [int: bool], depth: int):
+fn _ret_mentions(n: tir.Node, g: inout G, depth: int):
     if depth > 300:
-        blocked[-1] = true
+        g.escaped[-1] = true
         return
     op := n.op
     if op == tir.LOCAL:
-        blocked[n.i] = true
+        g.escaped[n.i] = true
         return
     if op == tir.FIELD or op == tir.INDEX or op == tir.TUPIDX or op == tir.PAYLOAD or
             op == tir.TAG:
         if len(n.kids) > 0:
-            _ret_mentions(n.kids[0], &blocked, depth + 1)
+            _ret_mentions(n.kids[0], &g, depth + 1)
         return
     if op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or op == tir.NEW or
             op == tir.VARIANT or op == tir.SLICE:
         for k in n.kids:
-            _ret_mentions(k, &blocked, depth + 1)
+            _ret_mentions(k, &g, depth + 1)
         return
     if op == tir.CALL or op == tir.CALLVAL or op == tir.EXTERN or op == tir.MAPGET or
             op == tir.BIN or op == tir.UN or op == tir.CONV:
@@ -5105,37 +5259,50 @@ fn _ret_mentions(n: tir.Node, blocked: inout [int: bool], depth: int):
         if n.s == "len" or n.s == "str" or n.s == "println" or n.s == "print" or
                 n.s == "eprintln" or n.s == "eprint":
             return
-    _blocked_mention(n, &blocked, depth)
+    _blocked_mention(n, &g, depth)
 
-fn _blocked_scan(n: tir.Node, blocked: inout [int: bool], depth: int):
+fn _blocked_scan(g: inout G, n: tir.Node, depth: int):
     if depth > 300:
-        blocked[-1] = true
+        g.blocked[-1] = true
+        g.escaped[-1] = true
         return
     op := n.op
+    if op == tir.CALL:
+        known := n.s in g.fmap
+        calmut := false
+        if known:
+            calmut = g.fmap[n.s] in g.fnmut
+        for i := 0; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if known and not calmut and k.op == tir.ADDR:
+                _blocked_scan_ro_addr(&g, k, depth + 1)
+            else:
+                _blocked_scan(&g, k, depth + 1)
+        return
     if op == tir.SET and len(n.kids) >= 1:
         r := _place_root(n.kids[0])
         if r >= 0:
-            blocked[r] = true
+            g.blocked[r] = true
     if op == tir.ADDR and len(n.kids) >= 1:
         r := _place_root(n.kids[0])
         if r >= 0:
-            blocked[r] = true
+            g.blocked[r] = true
     if op == tir.MAPDEL and len(n.kids) >= 1:
         r := _place_root(n.kids[0])
         if r >= 0:
-            blocked[r] = true
+            g.blocked[r] = true
     if op == tir.BUILTIN and (n.s == "push" or n.s == "pop" or n.s == "reserve") and
             len(n.kids) >= 1:
         r := _place_root(n.kids[0])
         if r >= 0:
-            blocked[r] = true
+            g.blocked[r] = true
     if op == tir.RETURN:
         if len(n.kids) > 0:
-            _ret_mentions(n.kids[0], &blocked, depth)
+            _ret_mentions(n.kids[0], &g, depth)
     elif op == tir.CLOSURE or op == tir.SPAWN or op == tir.PARFOR:
-        _blocked_mention(n, &blocked, depth)
+        _blocked_mention(n, &g, depth)
     for i := 0; i < len(n.kids); i += 1:
-        _blocked_scan(n.kids[i], &blocked, depth + 1)
+        _blocked_scan(&g, n.kids[i], depth + 1)
 
 # A read-only binding of a place whose root is never mutated (nor is the
 # binding) may share the source's storage instead of deep-cloning. This is the
@@ -5156,9 +5323,9 @@ fn _borrow_safe(g: inout G, n: tir.Node) -> bool:
         return false
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return false
-    if -1 in g.blocked:
+    if -1 in g.blocked or -1 in g.escaped:
         return false
-    if n.i in g.blocked or r in g.blocked:
+    if n.i in g.blocked or n.i in g.escaped or r in g.blocked:
         return false
     return true
 
@@ -9597,9 +9764,9 @@ fn _stmt0(g: inout G, n: tir.Node):
         v := ""
         slice_view := false
         if n.kids[0].op == tir.SLICE and not (n.i in g.blocked) and
-                len(n.kids[0].kids) > 0:
+                not (n.i in g.escaped) and len(n.kids[0].kids) > 0:
             sr := _place_root(n.kids[0].kids[0])
-            if sr < 0 or not (sr in g.blocked):
+            if sr < 0 or (not (sr in g.blocked) and not (sr in g.escaped)):
                 slice_view = true
         if slice_view:
             v = _slice(&g, n.kids[0], true)
