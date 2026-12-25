@@ -3,10 +3,10 @@
 # once, `len` of that snapshot is the slice bound, and each worker rebinds the
 # element from its index -- the same element rules `for x in` uses, so a fixed
 # array yields its element and a string its bytes as ints. A channel source is a
-# SEQUENTIAL LOOP draining recv's option: tag 0 (None) ends it, tag 1 (Some)
-# binds the payload and runs the body, and the post re-recv is what `continue`
-# reaches while `break` leaves the loop. Order-independent consumption makes one
-# worker a legal schedule for the channel form.
+# PARFOR marked `chan`: workers drain the channel with recv until closed and
+# empty, binding the payload and running the body; break leaves the worker loop
+# and continue re-receives. Order-independent consumption lets any worker count
+# schedule the channel form.
 fn total(xs: [int]) -> int:
     t := 0
     parallel for x in xs:

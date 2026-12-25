@@ -57,31 +57,21 @@ fn widen(v:fix(4,float)) -> float
 fn until(ch:chan(int), cut:int) -> int
   local 2 t:int
   local 3 $c3:chan(int)
-  local 4 $r4:opt(int)
-  local 5 x:int
+  local 4 x:int
   block
     let 2 t
       int 0 :int
     block
       let 3 $c3
         local 0 ch :chan(int)
-      expr
+      parfor chan 1
+        local 3 $c3 :chan(int)
         int 2 :int
-      let 4 $r4
-        builtin recv :opt(int)
-          local 3 $c3 :chan(int)
-      loop
-        bin == :bool
-          tag :int
-            local 4 $r4 :opt(int)
-          int 1 :int
+        local 4 x :int
         block
-          let 5 x
-            payload 0  :int
-              local 4 $r4 :opt(int)
           if
             bin > :bool
-              local 5 x :int
+              local 4 x :int
               local 1 cut :int
             block
               break
@@ -90,12 +80,7 @@ fn until(ch:chan(int), cut:int) -> int
             local 2 t :int
             bin + :int
               local 2 t :int
-              local 5 x :int
-        block
-          set
-            local 4 $r4 :opt(int)
-            builtin recv :opt(int)
-              local 3 $c3 :chan(int)
+              local 4 x :int
     return
       local 2 t :int
 fn main() -> void

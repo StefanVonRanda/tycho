@@ -1198,49 +1198,26 @@ fn _lw_parin(cs: inout C, lw: inout Lw, l: int, v: string, coll: ast.Expr, body:
     push(lc.kids, cn)
     push(outer.kids, lc)
     if ischan:
+        n := tir.node(tir.PARFOR, "", l)
+        n.s = "chan"
+        push(n.kids, _lw_ref(cslot, cname, cn.ty, l))
         if len(w) == 1:
-            # the width is a fan-out hint this one-worker schedule cannot use,
-            # but its evaluation stays: the emitter evaluates it once (pkw)
-            wk := tir.node(tir.EXPR, "", l)
-            push(wk.kids, _lw_conv(_lw_ex(&cs, &lw, w[0], "int"), "int"))
-            push(outer.kids, wk)
-        ot := "opt(" + et + ")"
-        vname := "$r" + str(len(lw.locals))
-        vslot := _lw_local(&lw, vname, ot, false)
-        lv := tir.node(tir.LET, "", l)
-        lv.i = vslot
-        lv.s = vname
-        push(lv.kids, _lw_recv(cslot, cname, cn.ty, ot, l))
-        push(outer.kids, lv)
-        loop := tir.node(tir.LOOP, "", l)
-        push(loop.kids, _lw_tag_eq(_lw_ref(vslot, vname, ot, l), 1, l))
-        cs.loopd += 1
+            n.i = 1                    # a declared width: checked, not clamped
+            push(n.kids, _lw_conv(_lw_ex(&cs, &lw, w[0], "int"), "int"))
         bm := _vmark(&cs)
         bnm := len(lw.names)
-        inner := tir.node(tir.BLOCK, "", l)
         _vpush(&cs, v, et, true)
-        lx := tir.node(tir.LET, "", l)
-        lx.i = _lw_local(&lw, v, et, false)
-        lx.s = v
-        pay := tir.node(tir.PAYLOAD, et, l)
-        pay.i = 0
-        push(pay.kids, _lw_ref(vslot, vname, ot, l))
-        push(lx.kids, pay)
-        push(inner.kids, lx)
-        for s in body:
-            _lw_stmt(&cs, &lw, s, &inner)
+        iv := tir.node(tir.LOCAL, et, l)
+        iv.i = _lw_local(&lw, v, et, false)
+        iv.s = v
+        push(n.kids, iv)
+        cs.loopd += 1
+        push(n.kids, _lw_block(&cs, &lw, body, l))
+        cs.loopd -= 1
         _vrestore(&cs, bm)
         lw.names = lw.names[0:bnm]
         lw.slots = lw.slots[0:bnm]
-        cs.loopd -= 1
-        push(loop.kids, inner)
-        post := tir.node(tir.BLOCK, "", l)
-        st := tir.node(tir.SET, "", l)
-        push(st.kids, _lw_ref(vslot, vname, ot, l))
-        push(st.kids, _lw_recv(cslot, cname, cn.ty, ot, l))
-        push(post.kids, st)
-        push(loop.kids, post)
-        push(outer.kids, loop)
+        push(outer.kids, n)
     else:
         n := tir.node(tir.PARFOR, "", l)
         if len(w) == 1:

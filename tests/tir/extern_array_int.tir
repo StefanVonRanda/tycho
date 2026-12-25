@@ -1,0 +1,10 @@
+extern sum(arr(int)) -> int
+fn main() -> void
+  block
+    expr
+      builtin println :void
+        builtin str :string
+          extern sum :int
+            array :arr(int)
+              int 1 :int
+              int 2 :int

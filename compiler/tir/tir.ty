@@ -462,6 +462,8 @@ fn _dump_node(n: Node, depth: int) -> string:
     elif n.op == VARIANT:
         line = line + " " + n.s + " " + str(n.i)
     elif n.op == PARFOR:
+        if n.s == "chan":
+            line = line + " chan"
         if n.i == 0:
             line = line + " ncpu"
         else:

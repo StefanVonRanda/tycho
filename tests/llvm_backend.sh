@@ -2073,6 +2073,60 @@ fn main():
     print(str(p))
 TY
 
+mk conc_parfor_chan_multi <<'TY'
+fn main():
+    ch := channel(int, 8)
+    send(ch, 1)
+    send(ch, 2)
+    send(ch, 3)
+    send(ch, 4)
+    send(ch, 5)
+    close(ch)
+    s := 0
+    p := 1
+    parallel for x in ch:
+        s = s + x
+        if x < 4:
+            p = p * x
+    print(str(s))
+    print(str(p))
+TY
+
+mk conc_parfor_chan_bad_width <<'TY'
+fn width() -> int:
+    return 0
+fn main():
+    ch := channel(int, 4)
+    send(ch, 1)
+    close(ch)
+    s := 0
+    w := width()
+    parallel(w) for x in ch:
+        s = s + x
+    println(str(s))
+TY
+
+mk conc_parfor_chan_out <<'TY'
+fn main():
+    ch := channel(int, 32)
+    for i := 0; i < 20; i += 1:
+        send(ch, i)
+    close(ch)
+    out := channel(int, 32)
+    parallel for x in ch:
+        if x % 2 == 0:
+            send(out, x * 2)
+        else:
+            send(out, x + 100)
+    close(out)
+    total := 0
+    for true:
+        match recv(out):
+            Some(v): total += v
+            None: break
+    println(str(total))
+TY
+
 mk conc_chan_zero <<'TY'
 fn main():
     ch := channel(int, 0)
@@ -2711,7 +2765,7 @@ fn main():
     println(str(size_of$(Rec)) + " " + str(len(to_bytes(rs))) + " " + str(zs == rs) + " " + str(zs[0].xs[2]) + " " + str(zs[1].w))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays; do
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2

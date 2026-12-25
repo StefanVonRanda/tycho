@@ -1,0 +1,10 @@
+struct Packed align=8 size=16 n:u32@0 k:int@8
+extern put(@Packed) -> void
+fn main() -> void
+  block
+    expr
+      extern put :void
+        new Packed :@Packed
+          builtin to_u32 :u32
+            int 1 :int
+          int 2 :int

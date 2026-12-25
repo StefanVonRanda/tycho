@@ -4175,8 +4175,10 @@ fn _pf_collect(n: tir.Node, refs: inout [int: bool], decl: inout [int: bool]):
                 decl[n.kids[3 * i + 1].i] = true
     if n.op == tir.PARFOR:
         kp := 2
+        if n.s == "chan":
+            kp = 1
         if n.i == 1:
-            kp = 3
+            kp += 1
         if kp < len(n.kids):
             if n.kids[kp].op == tir.LOCAL:
                 decl[n.kids[kp].i] = true
@@ -4227,7 +4229,7 @@ fn _pf_scan(g: inout G, n: tir.Node, decl: [int: bool], reds: inout [int: bool],
 
 fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         ivslot: int, caps: [int], coffs: [int], reds: [int], roffs: [int],
-        rprod: [int]):
+        rprod: [int], chan_slot: int):
     stmp := g.tmp
     slbl := g.lbl
     scode := g.code
@@ -4327,34 +4329,57 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         ad := _local_addr(&g, s)
         _line(&g, "store " + lt + " " + seed + ", ptr " + ad + ", align 8")
     ivaddr := _local_addr(&g, ivslot)
-    _line(&g, "store i64 " + lov + ", ptr " + ivaddr + ", align 8")
     lcond := _newlbl(&g)
     lbody := _newlbl(&g)
     lpost := _newlbl(&g)
     lexit := _newlbl(&g)
-    _term(&g, "br label %" + lcond)
-    _start(&g, lcond)
-    cur := _newtmp(&g)
-    _line(&g, cur + " = load i64, ptr " + ivaddr + ", align 8")
-    c := _newtmp(&g)
-    _line(&g, c + " = icmp slt i64 " + cur + ", " + hiv)
-    _term(&g, "br i1 " + c + ", label %" + lbody + ", label %" + lexit)
-    push(g.brk, lexit)
-    push(g.cont, lpost)
-    _start(&g, lbody)
-    _stmt(&g, body)
-    if not g.term:
-        _term(&g, "br label %" + lpost)
-    _start(&g, lpost)
-    cur2 := _newtmp(&g)
-    _line(&g, cur2 + " = load i64, ptr " + ivaddr + ", align 8")
-    nx := _newtmp(&g)
-    _line(&g, nx + " = add i64 " + cur2 + ", 1")
-    _line(&g, "store i64 " + nx + ", ptr " + ivaddr + ", align 8")
-    _term(&g, "br label %" + lcond)
-    pop(g.brk)
-    pop(g.cont)
-    _start(&g, lexit)
+    if chan_slot >= 0:
+        _term(&g, "br label %" + lcond)
+        _start(&g, lcond)
+        chad := _local_addr(&g, chan_slot)
+        chp := _newtmp(&g)
+        _line(&g, chp + " = load ptr, ptr " + chad + ", align 8")
+        esz := _sizeof(&g, f.locals[ivslot].ty)
+        rv := _newtmp(&g)
+        _line(&g, rv + " = call i32 @ty_ll_chan_recv(ptr " + chp + ", ptr " + ivaddr +
+            ", i64 " + str(esz) + ")")
+        rc := _newtmp(&g)
+        _line(&g, rc + " = icmp ne i32 " + rv + ", 0")
+        _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
+        push(g.brk, lexit)
+        push(g.cont, lcond)
+        _start(&g, lbody)
+        _stmt(&g, body)
+        if not g.term:
+            _term(&g, "br label %" + lcond)
+        pop(g.brk)
+        pop(g.cont)
+        _start(&g, lexit)
+    else:
+        _line(&g, "store i64 " + lov + ", ptr " + ivaddr + ", align 8")
+        _term(&g, "br label %" + lcond)
+        _start(&g, lcond)
+        cur := _newtmp(&g)
+        _line(&g, cur + " = load i64, ptr " + ivaddr + ", align 8")
+        c := _newtmp(&g)
+        _line(&g, c + " = icmp slt i64 " + cur + ", " + hiv)
+        _term(&g, "br i1 " + c + ", label %" + lbody + ", label %" + lexit)
+        push(g.brk, lexit)
+        push(g.cont, lpost)
+        _start(&g, lbody)
+        _stmt(&g, body)
+        if not g.term:
+            _term(&g, "br label %" + lpost)
+        _start(&g, lpost)
+        cur2 := _newtmp(&g)
+        _line(&g, cur2 + " = load i64, ptr " + ivaddr + ", align 8")
+        nx := _newtmp(&g)
+        _line(&g, nx + " = add i64 " + cur2 + ", 1")
+        _line(&g, "store i64 " + nx + ", ptr " + ivaddr + ", align 8")
+        _term(&g, "br label %" + lcond)
+        pop(g.brk)
+        pop(g.cont)
+        _start(&g, lexit)
     if len(reds) > 0:
         rsize := 0
         for j := 0; j < len(reds); j += 1:
@@ -4400,7 +4425,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     push(g.defs, "\n" + text)
 
 fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
-        ivslot: int, body: tir.Node) -> bool:
+        ivslot: int, body: tir.Node, chan_slot: int) -> bool:
     f := g.m.funcs[g.cfi]
     if ivslot < 0 or ivslot >= len(f.locals):
         return false
@@ -4408,6 +4433,8 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
     decl := []int: bool
     decl[ivslot] = true
     _pf_collect(body, &refs, &decl)
+    if chan_slot >= 0 and chan_slot < len(f.locals):
+        refs[chan_slot] = true
     reds_set := []int: bool
     prod_set := []int: bool
     if not _pf_scan(&g, body, decl, &reds_set, &prod_set):
@@ -4450,25 +4477,36 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
         rcur = o + _sizeof(&g, ty)
     id := str(g.parforn)
     g.parforn += 1
-    _emit_parfor_worker(&g, id, f, body, ivslot, caps, coffs, reds, roffs, rprod)
-    cond_hi := _newtmp(&g)
-    _line(&g, cond_hi + " = icmp slt i64 " + hi + ", " + lo)
-    hi_eff := _newtmp(&g)
-    _line(&g, hi_eff + " = select i1 " + cond_hi + ", i64 " + lo + ", i64 " + hi)
-    diff := _newtmp(&g)
-    _line(&g, diff + " = sub i64 " + hi_eff + ", " + lo)
-    over_diff := _newtmp(&g)
-    _line(&g, over_diff + " = icmp sgt i64 " + pk0 + ", " + diff)
-    pk1 := _newtmp(&g)
-    _line(&g, pk1 + " = select i1 " + over_diff + ", i64 " + diff + ", i64 " + pk0)
-    lt1 := _newtmp(&g)
-    _line(&g, lt1 + " = icmp slt i64 " + pk1 + ", 1")
-    pk2 := _newtmp(&g)
-    _line(&g, pk2 + " = select i1 " + lt1 + ", i64 1, i64 " + pk1)
-    gt64 := _newtmp(&g)
-    _line(&g, gt64 + " = icmp sgt i64 " + pk2 + ", 64")
+    _emit_parfor_worker(&g, id, f, body, ivslot, caps, coffs, reds, roffs, rprod,
+        chan_slot)
+    diff := "0"
     pk := _newtmp(&g)
-    _line(&g, pk + " = select i1 " + gt64 + ", i64 64, i64 " + pk2)
+    if chan_slot >= 0:
+        lt1 := _newtmp(&g)
+        _line(&g, lt1 + " = icmp slt i64 " + pk0 + ", 1")
+        pk1 := _newtmp(&g)
+        _line(&g, pk1 + " = select i1 " + lt1 + ", i64 1, i64 " + pk0)
+        gt64 := _newtmp(&g)
+        _line(&g, gt64 + " = icmp sgt i64 " + pk1 + ", 64")
+        _line(&g, pk + " = select i1 " + gt64 + ", i64 64, i64 " + pk1)
+    else:
+        cond_hi := _newtmp(&g)
+        _line(&g, cond_hi + " = icmp slt i64 " + hi + ", " + lo)
+        hi_eff := _newtmp(&g)
+        _line(&g, hi_eff + " = select i1 " + cond_hi + ", i64 " + lo + ", i64 " + hi)
+        diff = _newtmp(&g)
+        _line(&g, diff + " = sub i64 " + hi_eff + ", " + lo)
+        over_diff := _newtmp(&g)
+        _line(&g, over_diff + " = icmp sgt i64 " + pk0 + ", " + diff)
+        pk1 := _newtmp(&g)
+        _line(&g, pk1 + " = select i1 " + over_diff + ", i64 " + diff + ", i64 " + pk0)
+        lt1 := _newtmp(&g)
+        _line(&g, lt1 + " = icmp slt i64 " + pk1 + ", 1")
+        pk2 := _newtmp(&g)
+        _line(&g, pk2 + " = select i1 " + lt1 + ", i64 1, i64 " + pk1)
+        gt64 := _newtmp(&g)
+        _line(&g, gt64 + " = icmp sgt i64 " + pk2 + ", 64")
+        _line(&g, pk + " = select i1 " + gt64 + ", i64 64, i64 " + pk2)
     tarr := _newtmp(&g)
     _alloca(&g, tarr + " = alloca [64 x ptr], align 8")
     pcp := _newtmp(&g)
@@ -4623,7 +4661,66 @@ fn _parfor_seq(g: inout G, lo: string, hi: string, ivn: tir.Node, body: tir.Node
     pop(g.cont)
     _start(&g, lexit)
 
+fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
+    f := g.m.funcs[g.cfi]
+    ivslot := ivn.i
+    ivaddr := _local_addr(&g, ivslot)
+    esz := _sizeof(&g, f.locals[ivslot].ty)
+    lcond := _newlbl(&g)
+    lbody := _newlbl(&g)
+    lexit := _newlbl(&g)
+    _term(&g, "br label %" + lcond)
+    _start(&g, lcond)
+    rv := _newtmp(&g)
+    _line(&g, rv + " = call i32 @ty_ll_chan_recv(ptr " + chv + ", ptr " + ivaddr +
+        ", i64 " + str(esz) + ")")
+    rc := _newtmp(&g)
+    _line(&g, rc + " = icmp ne i32 " + rv + ", 0")
+    _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
+    push(g.brk, lexit)
+    push(g.cont, lcond)
+    _start(&g, lbody)
+    _stmt(&g, body)
+    if not g.term:
+        _term(&g, "br label %" + lcond)
+    pop(g.brk)
+    pop(g.cont)
+    _start(&g, lexit)
+
 fn _parfor_stmt(g: inout G, n: tir.Node):
+    if len(n.kids) < 3:
+        _err(&g, "llvm: malformed parallel-for node (" + g.file + ":" + str(n.line) + ")")
+        return
+    if n.s == "chan":
+        if n.kids[0].op != tir.LOCAL:
+            _err(&g, "llvm: parallel-for channel source is not a place (" +
+                g.file + ":" + str(n.line) + ")")
+            return
+        chslot := n.kids[0].i
+        kp := 1
+        pk0 := ""
+        if n.i == 1:
+            if kp >= len(n.kids):
+                _err(&g, "llvm: malformed parallel-for node (" + g.file + ":" + str(n.line) + ")")
+                return
+            wv := _conv(&g, _expr(&g, n.kids[kp]), n.kids[kp].ty, "int")
+            _line(&g, "call void @ty_ll_par_width_check(i64 " + wv + ")")
+            pk0 = wv
+            kp += 1
+        else:
+            ncv := _newtmp(&g)
+            _line(&g, ncv + " = call i64 @ty_ll_ncpu()")
+            pk0 = ncv
+        if kp + 1 >= len(n.kids):
+            _err(&g, "llvm: malformed parallel-for node (" + g.file + ":" + str(n.line) + ")")
+            return
+        ivn := n.kids[kp]
+        body := n.kids[kp + 1]
+        if _parfor_parallel(&g, "0", "0", pk0, ivn.i, body, chslot):
+            return
+        chv := _expr(&g, n.kids[0])
+        _parfor_seq_chan(&g, chv, ivn, body)
+        return
     if len(n.kids) < 4:
         _err(&g, "llvm: malformed parallel-for node (" + g.file + ":" + str(n.line) + ")")
         return
@@ -4645,7 +4742,7 @@ fn _parfor_stmt(g: inout G, n: tir.Node):
         return
     ivn := n.kids[kp]
     body := n.kids[kp + 1]
-    if _parfor_parallel(&g, lo, hi, pk0, ivn.i, body):
+    if _parfor_parallel(&g, lo, hi, pk0, ivn.i, body, -1):
         return
     _parfor_seq(&g, lo, hi, ivn, body)
 

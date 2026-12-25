@@ -1,0 +1,12 @@
+package main
+
+# A POD struct of scalar fields crosses to a script host, including sized
+# scalars (u32 here): the host copies fields by declared width.
+struct Packed:
+    n: u32
+    k: int
+
+extern fn put(x: Packed)
+
+fn main():
+    put(Packed(to_u32(1), 2))
