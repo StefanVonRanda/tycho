@@ -254,6 +254,7 @@ test: tychoc
 	@python3 scripts/type_agreement.py --gate > /tmp/tycho_type_agreement.log 2>&1 || { tail -25 /tmp/tycho_type_agreement.log; exit 1; }
 	@tail -1 /tmp/tycho_type_agreement.log
 	@sh tests/tir.sh
+	@sh tests/comptime.sh
 	@sh tests/llvm_backend.sh
 	@sh tests/llvm_own.sh
 	@sh tests/llvm_mem.sh
