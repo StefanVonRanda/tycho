@@ -127,6 +127,7 @@ struct FSig:
     pnames: [string]
     ptypes: [string]
     pflags: [string]                   # "inout" "sink" "var" ""
+    plines: [int]                      # each visible parameter's source line
     ret: string
     generic: bool
     builtin: bool
@@ -850,6 +851,7 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
     pn := []string
     pt := []string
     pf := []string
+    pl := []int
     outt := ""
     opos := -1
     for pm in fd.params:
@@ -863,6 +865,7 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
             continue
         push(pn, pm.name)
         push(pt, t)
+        push(pl, pm.line)
         fl := ""
         if pm.is_inout:
             fl = "inout"
@@ -938,7 +941,7 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
     bd := []ast.Stmt
     if gen:
         bd = fd.body
-    return FSig(nm, fd.lib, cs.file, fd.line, pn, pt, pf, rt,
+    return FSig(nm, fd.lib, cs.file, fd.line, pn, pt, pf, pl, rt,
                 gen, false,
                 pats, fd.ret, tps, fd.wheres, prefix, szs, bd, fd.err, outt, opos, rawret,
                 fd.requires, fd.reqsrc, fd.ovw, fd.bsteps, fd.ballocs, fd.bcopies)
@@ -955,7 +958,7 @@ fn _bsig(cs: inout C, name: string, ret: string, ps: [string]):
     for i := 0; i < len(ps); i += 1:
         push(pn, "x")
         push(pf, "")
-    _addsig(&cs, FSig(name, "", "", 0, pn, ps, pf, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, "", "", -1, ret, []ast.Expr, []string, false, 0, 0, 0))
+    _addsig(&cs, FSig(name, "", "", 0, pn, ps, pf, []int, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, "", "", -1, ret, []ast.Expr, []string, false, 0, 0, 0))
 
 # src/tychoc.c@register_builtins, verbatim: the fixed-signature table, and ONLY
 # that table. The shape-directed builtins (len/push/keys/str/to_*/...) bypass it

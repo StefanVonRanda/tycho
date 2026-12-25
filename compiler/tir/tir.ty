@@ -298,6 +298,7 @@ struct Local:
     by_ref: bool              # an inout parameter: passed by reference
     sink: bool                # a sink parameter: the callee owns the argument, and
                               # a place the caller cannot adopt is copied at the call
+    line: int                 # declaration line (parameters carry their own line)
 
 struct Func:
     name: string              # mangled

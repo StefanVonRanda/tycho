@@ -490,8 +490,9 @@ Emitted by this backend from TIR/layout information:
   safe `llvm.dbg.declare` on its alloca or by-ref `%arg` slot, plus
   `llvm.dbg.value` updates after every local `LET`/`SET` store and at
   parameter/capture entry so the live value follows each assignment;
-  declaration lines come from the TIR `LET` node for locals and the function
-  line for parameters/captures (TIR does not carry a separate parameter line).
+  declaration lines come from the TIR `LET` node for locals, the parameter's own
+  source line for parameters (TIR `Local.line` carried from the parser through
+  the signature table) and the function line for captures.
   The debug DIEs/locations are always emitted in the IR, ignored by clang
   unless `-g` is passed, and don't change program output. Synthetic clone/equality/
   `str`/map helpers, `@fnref_` adapters and the `@main` wrapper still carry no
@@ -532,8 +533,8 @@ clang's instrumentation/use passes consume the flags. LTO stays the probed
 manifest do not apply to the LLVM build. Refusals for missing directories/paths,
 combined generate+use, and cc-rejected profile paths are tested.
 
-Still open: synthetic-helper debug scopes/lines, lexical block scopes and
-parameter declaration lines because TIR lacks them; per-function target attributes/
+Still open: synthetic-helper debug scopes/lines and lexical block scopes;
+per-function target attributes/
 multiversioning and non-clang target queries; IR-level profile metadata;
 integer value ranges and user-pointer alias/nonnull facts; and TBAA for
 aggregate enum payload/SoA/map storage.
@@ -693,7 +694,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (109 differential cases: basics, control flow,
+exit status byte-for-byte (110 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -767,7 +768,8 @@ checks for the distinct count/disable loop metadata), `vector_math`
 (`math.min`/`max`/`clamp` over float/int/f32 vectors), `ufcs_inout`
 (`core:buffer` methods whose free function takes an `inout` receiver),
 `repeat_arrays` (large repeated scalar constant fixed arrays), `packed_fixed_arrays`
-(arrays of packed structs with fixed-array fields), `fmath_collision`
+(arrays of packed structs with fixed-array fields), `param_lines` (multiline
+parameter declaration line metadata), `fmath_collision`
 (package `core:fmath` sin/cos with an unrelated `extern "m" fn sin` in scope),
 and
 `corelib_builtin_breadth` (a package importing `core:math` min/max/clamp/abs/
@@ -1012,7 +1014,7 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 109 differential
+recursive entry alignment, target attribute probing). All 110 differential
 cases stay byte-identical on Linux and macOS (Linux verified on the current
 109 cases; the last macOS arm64 recheck was 106/106 at commit 49206f70
 (before the dbg.value and channel-parallel slices), with own 24/24, mem PASS;
@@ -1083,7 +1085,7 @@ function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
 owning parent arena instead of never-freed bump, per-task thread arena
 teardown, and freeing closure environments outside reset loops), debug
-scopes/lines for synthesised helpers, lexical block scopes/parameter lines,
+scopes/lines for synthesised helpers, lexical block scopes,
 per-function target features/multiversioning, IR-level PGO metadata,
 differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed
 as above), bootstrapping the compiler with this backend, and only then

@@ -330,7 +330,7 @@ fn _lower_inst(cs: inout C, lw: inout Lw, key: string, si: int, ptypes: [string]
     # `to_float(float)` is the conversion the template needed (FRICTION 217).
     cs.instdepth += 1
     szv := _inst_sz(&cs, si, key)
-    f := _lower_into(&cs, &lw, sym, s.pnames, ptypes, s.pflags, ret, s.body, s.line, szv)
+    f := _lower_into(&cs, &lw, sym, s.pnames, ptypes, s.pflags, s.plines, ret, s.body, s.line, szv)
     cs.instdepth -= 1
     ok := len(lw.errs) == r0
     cs.file = sf
@@ -344,9 +344,9 @@ fn _lower_inst(cs: inout C, lw: inout Lw, key: string, si: int, ptypes: [string]
 # Enters a function as check_on2 does, then lowers its body.
 fn _lower_fn(cs: inout C, lw: inout Lw, fd: ast.Fn, si: int) -> tir.Func:
     s := cs.sg[si]
-    return _lower_into(&cs, &lw, s.name, s.pnames, s.ptypes, s.pflags, s.ret, fd.body, fd.line, []string: int)
+    return _lower_into(&cs, &lw, s.name, s.pnames, s.ptypes, s.pflags, s.plines, s.ret, fd.body, fd.line, []string: int)
 
-fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes: [string], pflags: [string], ret: string, body: [ast.Stmt], line: int, szv: [string: int]) -> tir.Func:
+fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes: [string], pflags: [string], plines: [int], ret: string, body: [ast.Stmt], line: int, szv: [string: int]) -> tir.Func:
     cs.line = line
     cs.symfn = line
     cs.symfnm = name
@@ -375,6 +375,8 @@ fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes
         cs.vars[cs.nvars - 1].param = true
         _lw_local(&lw, pnames[i], t, fl == "inout")
         lw.locals[len(lw.locals) - 1].sink = fl == "sink"
+        if i < len(plines):
+            lw.locals[len(lw.locals) - 1].line = plines[i]
     cs.ret = ret
     cs.paramset = []string: bool
     for pnm in pnames:
@@ -416,7 +418,7 @@ fn _lw_err(cs: inout C, lw: inout Lw, line: int, what: string):
 # A new slot for a local, in scope until its block ends.
 fn _lw_local(lw: inout Lw, name: string, ty: string, inout_: bool) -> int:
     slot := len(lw.locals)
-    push(lw.locals, tir.Local(name, ty, inout_, false))
+    push(lw.locals, tir.Local(name, ty, inout_, false, 0))
     push(lw.names, name)
     push(lw.slots, slot)
     return slot

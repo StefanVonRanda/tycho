@@ -2031,7 +2031,9 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             continue
         lline := f.line
         k := str(i)
-        if i >= f.nparams and k in llines:
+        if l.line > 0:
+            lline = l.line
+        elif i >= f.nparams and k in llines:
             lline = llines[k]
         nm := l.name
         if len(nm) == 0:
