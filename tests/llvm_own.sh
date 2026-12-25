@@ -690,6 +690,14 @@ fn main():
     println(str(b.n) + " " + b.tag + " " + str(b.xs[0]) + " " + str(total))
 TY
 
+mk own_map_push <<'TY'
+fn main():
+    m := []int: [int]
+    for i := 0; i < 5; i += 1:
+        push(m[0], i)
+    println(str(len(m[0])) + " " + str(m[0][2]))
+TY
+
 mk own_str_scope <<'TY'
 struct Big:
     s: string
@@ -774,7 +782,7 @@ fn main():
     println(str(with_chan()))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_scope_view own_scope_escape own_scope_nested"
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_map_push own_scope_view own_scope_escape own_scope_nested"
 bad=0
 pass=0
 for f in $CASES; do
@@ -816,17 +824,20 @@ else
 fi
 if "$TY" --emit-llvm "$T/own_escape_string.ty" >"$T/own_escape_string.ll" 2>"$T/own_escape_string.ll.err" &&
         grep -q 'call ptr @ty_ll_str_concat' "$T/own_escape_string.ll" &&
-        ! grep -q 'call void @ty_ll_reg_' "$T/own_escape_string.ll"; then
+        grep -q 'call void @ty_ll_reg_push()' "$T/own_escape_string.ll" &&
+        grep -q 'call void @ty_ll_reg_reset()' "$T/own_escape_string.ll" &&
+        grep -q 'call void @ty_ll_esc_begin()' "$T/own_escape_string.ll"; then
     pass=$((pass + 1))
 else
-    echo "FAIL llvm-own: escaping loop IR unexpectedly uses a scratch region" >&2
+    echo "FAIL llvm-own: escaping outer-push loop lacks promoted scratch region" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_fixed_array_call.ty" >"$T/own_fixed_array_call.ll" 2>"$T/own_fixed_array_call.ll.err" &&
-        ! grep -q 'call void @ty_ll_reg_' "$T/own_fixed_array_call.ll"; then
+        grep -q 'call void @ty_ll_reg_reset()' "$T/own_fixed_array_call.ll" &&
+        grep -q 'call void @ty_ll_esc_begin()' "$T/own_fixed_array_call.ll"; then
     pass=$((pass + 1))
 else
-    echo "FAIL llvm-own: fixed-array-returning call wrapped in scratch region" >&2
+    echo "FAIL llvm-own: fixed-array call loop lacks promoted scratch region" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_worker_scratch_send.ty" >"$T/own_worker_scratch_send.ll" 2>"$T/own_worker_scratch_send.ll.err" &&
@@ -909,6 +920,13 @@ if "$TY" --emit-llvm "$T/own_scope_chan.ty" >"$T/own_scope_chan.ll" 2>"$T/own_sc
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: channel function unexpectedly got a scope" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_map_push.ty" >"$T/own_map_push.ll" 2>"$T/own_map_push.ll.err" &&
+        ! grep -q 'call void @ty_ll_reg_reset()' "$T/own_map_push.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: map-value push loop unexpectedly uses a scratch region" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_scope_view.ty" >"$T/own_scope_view.ll" 2>"$T/own_scope_view.ll.err" &&

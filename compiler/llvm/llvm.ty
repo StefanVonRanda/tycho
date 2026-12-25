@@ -9683,7 +9683,8 @@ fn _worker_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -
             if r < 0:
                 return false
             if not (r in locals) and _root_owns_heap(&g, r):
-                if nm != "push" or not _push_esc_ok(&g, n.kids[0]):
+                if nm != "push" or not _push_esc_ok(&g, n.kids[0]) or
+                        _place_has_map(&g, n.kids[0], 0):
                     return false
     for i := 0; i < len(n.kids); i += 1:
         if not _worker_safe_node(&g, n.kids[i], locals, depth + 1):
@@ -9741,6 +9742,8 @@ fn _promoted_push(g: inout G, target: tir.Node) -> bool:
     r := _place_root(target)
     if r < 0 or (r in g.reg_locals):
         return false
+    if _place_has_map(&g, target, 0):
+        return false
     return _push_esc_ok(&g, target)
 
 fn _place_has_map(g: inout G, n: tir.Node, depth: int) -> bool:
@@ -9750,7 +9753,8 @@ fn _place_has_map(g: inout G, n: tir.Node, depth: int) -> bool:
         if _head(_base_ty(&g, n.kids[0].ty, 0)) == "map":
             return true
         return _place_has_map(&g, n.kids[0], depth + 1)
-    if (n.op == tir.FIELD or n.op == tir.TUPIDX) and len(n.kids) >= 1:
+    if (n.op == tir.FIELD or n.op == tir.TUPIDX or n.op == tir.ADDR) and
+            len(n.kids) >= 1:
         return _place_has_map(&g, n.kids[0], depth + 1)
     return false
 
@@ -9796,7 +9800,9 @@ fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> 
             if r < 0:
                 return false
             if not (r in locals) and _root_owns_heap(&g, r):
-                return false
+                if nm != "push" or not _push_esc_ok(&g, n.kids[0]) or
+                        _place_has_map(&g, n.kids[0], 0):
+                    return false
     for i := 0; i < len(n.kids); i += 1:
         if not _loop_safe_node(&g, n.kids[i], locals, depth + 1):
             return false

@@ -748,7 +748,11 @@ A loop is eligible only when its condition, body and post satisfy all of:
   (and any key) with `ty_ll_esc_begin`/`end` plus `@esc_<n>`/`ty_ll_str_clone`
   into the durable per-thread escape arena, and runs array push/map slot
   allocation under the same escape scope, so nothing reachable from an outer
-  place points into reclaimed scratch storage. Outer string accumulator
+  place points into reclaimed scratch storage. Outer `push` targets are
+  allowed under the same rule only when they are arrays/fixed/bounded arrays
+  reachable without crossing a map slot (map insertion happens before the
+  escape scope; map-valued targets keep the loop out of scratch). Outer string
+  accumulator
   appends evaluate each piece in scratch and escape only the
   `ty_ll_str_append` buffer growth. `pop`, `reserve`, `MAPDEL`, SoA pushes and
   writes through deletes, closure captures or channels still disable the reset;
