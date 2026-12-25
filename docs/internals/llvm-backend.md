@@ -643,8 +643,11 @@ channels/tasks, spawn/parallel); arrays, SoA buffers and maps grown in place
 (their old buffers are not recycled or CoW-shared yet); map side-index arrays
 are `malloc`/`calloc` per map and freed only with the process; closure
 environments and all strings allocated outside a reset loop; worker task
-threads keep their final blocks in TLS until process exit because returned
-values may point into them. Move-on-last-use / sink moves, buffer recycling on
+threads keep their final active blocks in TLS until process exit because
+returned/channel-sent values may point into them; their free-list pool is
+flushed back to the OS when the worker trampoline exits (`ty_ll_pool_flush`,
+matching the C runtime's `tycho_pool_flush`). Move-on-last-use / sink moves,
+buffer recycling on
 container growth (`arena_recycle` parity) and per-arena CoW remain open;
 copying every value is observably identical to C's sound elisions.
 
@@ -781,12 +784,12 @@ declarations, the FFI ABI declarations and bytes/array runtime calls,
 is absent.
 
 `tests/llvm_own.sh` (`make llvm-own`, wired into `make test`) is the focused
-ownership/region differential lane: 15 fixtures covering non-escaping loop
+ownership/region differential lane: 16 fixtures covering non-escaping loop
 string/slice/container temporaries with break/continue, escaping outer
 string/array pushes, slice/array escapes, outer map/struct/closure assignment,
 returns from loops, nested loops (both reset and outer-local escape), spawn
-loops, escaping return containers, the large temp loop and borrowed read-only
-parameters, plus two IR contracts (eligible loop emits `@ty_ll_reg_push/reset/pop`; an escaping push
+loops, escaping return containers, the large temp loop, borrowed read-only
+parameters and worker scratch/channel-sent values, plus two IR contracts (eligible loop emits `@ty_ll_reg_push/reset/pop`; an escaping push
 loop emits none). `tests/llvm_mem.sh` (`make llvm-mem`) runs the large temp
 loop under `/usr/bin/time -v` on Linux or `time -l` on macOS, requires output
 parity and fails if LLVM peak RSS exceeds C's by more than 64 MiB.
@@ -981,7 +984,7 @@ recursive entry alignment, target attribute probing). All 106 differential
 cases stay byte-identical on Linux and macOS (Linux verified on the current
 106 cases; the last macOS arm64 recheck was 101/101 before the vector_math,
 ufcs_inout, repeat_arrays, fmath_collision and packed_fixed_arrays fixtures,
-with own 17/17, mem PASS, perf 9/9 <=1.00x; Urani 51 standalone + 5 package
+with own 18/18, mem PASS, perf 9/9 <=1.00x; Urani 51 standalone + 5 package
 fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs

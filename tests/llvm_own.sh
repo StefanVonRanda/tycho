@@ -290,7 +290,30 @@ fn main():
     println(str(sum(a)) + " " + str(sum(q.xs)) + " " + str(r[0]) + " " + str(sum(p.xs)))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param"
+mk own_worker_scratch_send <<'TY'
+fn main():
+    ch := channel([string], 16)
+    parallel(4) for i in 0..<12:
+        out := []string
+        for j := 0; j < 50; j += 1:
+            t := "tmp-" + str(i) + "-" + str(j)
+            if len(t) < 0:
+                push(out, t)
+        push(out, "keep-" + str(i))
+        send(ch, out)
+    close(ch)
+    total := 0
+    for true:
+        match recv(ch):
+            Some(xs):
+                total += len(xs)
+                if len(xs) > 0 and xs[len(xs) - 1][0] == 107:
+                    total += 1
+            None: break
+    println(str(total))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send"
 bad=0
 pass=0
 for f in $CASES; do

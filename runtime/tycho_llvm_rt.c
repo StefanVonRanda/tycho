@@ -155,16 +155,20 @@ static TyBlk *ty_bump_block_get(size_t a) {
     return b;
 }
 
+static void ty_bump_block_free_os(TyBlk *b) {
+#if defined(__linux__)
+    if (b->mapped) {
+        munmap((void *)b, TY_BLK_HDR + b->cap);
+        return;
+    }
+#endif
+    free((void *)b);
+}
+
 static void ty_bump_block_put(TyBlk *b) {
     /* A one-off oversized block is not worth keeping in a thread pool. */
     if (b->cap > ((size_t)16u << 20)) {
-#if defined(__linux__)
-        if (b->mapped) {
-            munmap((void *)b, TY_BLK_HDR + b->cap);
-            return;
-        }
-#endif
-        free((void *)b);
+        ty_bump_block_free_os(b);
         return;
     }
     if (!ty_bump_is_mt()) {
@@ -173,6 +177,18 @@ static void ty_bump_block_put(TyBlk *b) {
     } else {
         b->next = ty_pool_t;
         ty_pool_t = b;
+    }
+}
+
+/* A task thread's free-list blocks die with its TLS; return them to the OS
+ * before the thread exits (matching the C runtime's tycho_pool_flush). Live
+ * blocks are never in this pool, so values handed to the waiter/channel stay
+ * valid. */
+static void ty_ll_pool_flush(void) {
+    while (ty_pool_t) {
+        TyBlk *b = ty_pool_t;
+        ty_pool_t = b->next;
+        ty_bump_block_free_os(b);
     }
 }
 
@@ -1948,7 +1964,9 @@ static long long ty_ll_max_tasks(void) {
 
 static void *ty_ll_task_trampoline(void *p) {
     LLTask *t = (LLTask *)p;
-    return t->fn(t->argblock);
+    void *r = t->fn(t->argblock);
+    ty_ll_pool_flush();
+    return r;
 }
 
 void *ty_ll_task_new(void) {
