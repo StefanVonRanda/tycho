@@ -2491,6 +2491,16 @@ fn _lw_call(cs: inout C, lw: inout Lw, l: int, q: string, nm: string, args: [ast
             # receiver as its first argument -- the checker's own rule.
             return _lw_builtin(&cs, &lw, l, nm, args2, t, bsi)
         if si < 0:
+            si2 := _ufcs_inout_sig(&cs, nm, recv)
+            if si2 >= 0:
+                if cs.sg[si2].generic:
+                    _lw_err(&cs, &lw, l, "the generic inout method call '" + q + "." + nm + "'")
+                    return _lw_int(0, l)
+                args5 := []ast.Expr
+                push(args5, ast.Addr(l, [ast.Name(l, q)]))
+                for a in args:
+                    push(args5, a)
+                return _lw_named(&cs, &lw, l, cs.sg[si2].name, nm, args5, t, ik)
             _lw_err(&cs, &lw, l, "the method call '" + q + "." + nm + "'")
             return _lw_int(0, l)
         return _lw_named(&cs, &lw, l, cs.sg[si].name, nm, args2, t, ik)
@@ -2865,6 +2875,17 @@ fn _lw_instcall(cs: inout C, lw: inout Lw, l: int, nm: string, args: [ast.Expr],
     okk := len(ik) > len(base) + 1 and ik[0:len(base)] == base and ik[len(base)] == 124
     if not okk or len(sym) == 0 or not (sym in lw.instfn) or not lw.instfn[sym] or
             not (sym in lw.instret) or lw.instret[sym] != t:
+        if base in cs.vmath and _head(_base(&cs, t)) == "vec" and
+                (t == _base(&cs, t)):
+            # core:math min/max/clamp at a vector: the checker skips the body
+            # walk for these (their lanes are ordered), so emit a lane-wise IR
+            # builtin the backend lowers directly.
+            k := base[6:]
+            n := tir.node(tir.BUILTIN, t, l)
+            n.s = "vec_" + k
+            for i := 0; i < len(args); i += 1:
+                push(n.kids, _lw_conv(_lw_ex(&cs, &lw, args[i], t), t))
+            return n
         _lw_err(&cs, &lw, l, "a call to the generic function '" + nm + "'")
         return _lw_int(0, l)
     pt := lw.instpt[sym]

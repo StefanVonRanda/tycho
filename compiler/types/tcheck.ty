@@ -2863,6 +2863,23 @@ fn _ufcs_sig(cs: inout C, n: string, recv: string) -> int:
             return si
     return -1
 
+# UFCS for a free function whose first parameter is `inout`: the method form
+# passes the mutable receiver's address implicitly (`buf.write_u32_le(v)`).
+fn _ufcs_inout_sig(cs: inout C, n: string, recv: string) -> int:
+    names := [n]
+    if len(cs.prefix) > 0:
+        push(names, cs.prefix + n)
+    ti := _tdecl(&cs, recv)
+    if ti >= 0 and len(cs.tds[ti].pfx) > 0:
+        push(names, cs.tds[ti].pfx + n)
+    for candidate in names:
+        si := _sigidx(&cs, candidate)
+        if si < 0 or cs.sg[si].builtin or len(cs.sg[si].ptypes) == 0 or cs.sg[si].pflags[0] != "inout":
+            continue
+        if cs.sg[si].generic or cs.sg[si].ptypes[0] == recv:
+            return si
+    return -1
+
 fn _call(cs: inout C, l: int, q: string, n: string, ts: [ast.Ty], args: [ast.Expr], want: string) -> string:
     for i := 0; i < len(ts); i += 1:
         # `offset_of$(T, field)` names a FIELD after its first type argument; the
@@ -2927,6 +2944,16 @@ fn _call(cs: inout C, l: int, q: string, n: string, ts: [ast.Ty], args: [ast.Exp
                     return _generic_call(&cs, l, si, n, []ast.Ty, args2)
                 _check_args(&cs, n, si, args2, l)
                 return cs.sg[si].ret
+            si2 := _ufcs_inout_sig(&cs, n, recv)
+            if si2 >= 0:
+                args5 := []ast.Expr
+                push(args5, ast.Addr(l, [ast.Name(l, q)]))
+                for a in args:
+                    push(args5, a)
+                if cs.sg[si2].generic:
+                    return _generic_call(&cs, l, si2, n, []ast.Ty, args5)
+                _check_args(&cs, n, si2, args5, l)
+                return cs.sg[si2].ret
             # `n.to_float()`, `s.len()`: a builtin method-style, when no field
             # of that name is a function (FRICTION 247)
             if _method_builtin(&cs, n) and _head(_base(&cs, _field_ty(&cs, recv, n))) != "fun":

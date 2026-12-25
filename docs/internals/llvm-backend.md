@@ -100,9 +100,11 @@ Generic function, struct and enum instances whose field/payload types
 are in the subset pass through because the checker monomorphises them; the
 `generic_builtin_breadth` and `corelib_builtin_breadth` differential cases
 exercise instances over arrays, maps and structs plus `core:math`/`fmath`/
-`result`/`strings` helpers. Lane-wise `math.min`/`max`/`clamp` at a vector is
-still outside the TIR generic surface and fails closed there (C synthesises
-those bodies in its emitter).
+`result`/`strings` helpers. Lane-wise `math.min`/`max`/`clamp` at a vector lower
+to TIR `vec_min`/`vec_max`/`vec_clamp` builtins (LLVM vector compare + select,
+matching C's lane-wise bodies), and UFCS calls whose free function takes its
+receiver as `inout` (e.g. `buf.write_u32_le(v)`) resolve in the checker/lowerer
+and pass the receiver's address implicitly.
 
 ## ABI, layout and runtime
 
@@ -642,7 +644,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (101 differential cases: basics, control flow,
+exit status byte-for-byte (103 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -712,7 +714,9 @@ array element-wise `/` and `%` over valid lanes and scalar broadcast),
 `mymin`/`mymax`/`myabs`, Option/Result matches, `pow`/`floor`/`fabs`/`sqrt`,
 bytes comparison and string/chr/char_at builtins), `unroll_attrs`
 (`unroll(7)`/`unroll(never)`/`unroll(2)`/`unroll(3)` loops with IR contract
-checks for the distinct count/disable loop metadata), and
+checks for the distinct count/disable loop metadata), `vector_math`
+(`math.min`/`max`/`clamp` over float/int/f32 vectors), `ufcs_inout`
+(`core:buffer` methods whose free function takes an `inout` receiver), and
 `corelib_builtin_breadth` (a package importing `core:math` min/max/clamp/abs/
 gcd/ipow/sign, `core:fmath` round/trunc/lerp/ceil_f32/sqrt_f32, `core:result`
 helpers and `core:strings.trim`), plus twelve concurrency cases: `conc_chan` (bounded FIFO, close/drain/None,
@@ -950,11 +954,11 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 101 differential
-cases stay byte-identical on Linux and macOS (rechecked 2026-12-25 on macOS
-arm64: 101/101 backend cases including the unroll fixture, own 16/16, mem PASS,
-perf 9/9 <=1.00x in the previous recheck; Urani 51 standalone + 5 package
-fixtures also pass). The loop-region slice (see
+recursive entry alignment, target attribute probing). All 103 differential
+cases stay byte-identical on Linux and macOS (Linux verified on the current
+103 cases; the last macOS arm64 recheck was 101/101 before the vector_math and
+ufcs_inout fixtures, with own 16/16, mem PASS, perf 9/9 <=1.00x; Urani 51
+standalone + 5 package fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
 12.32 MiB), `map_string` (1.91 vs 3.82 MiB) and the other rows stay within a
@@ -964,10 +968,10 @@ bounded-RSS contract.
 ## Remaining Phase 3 work
 
 The TIR/LLVM FFI surface now covers callbacks and typed handles; remaining
-gaps are generic breadth beyond the exercised instances (for example
-lane-wise `math.min`/`max`/`clamp` at a vector still lowers as an ordinary
-generic call in TIR and fails closed there, while C synthesises its body)
-remain outside the subset. `reserve` lowers as
+gaps are generic breadth beyond the exercised instances (user generic
+functions are lowered when the checker records the instance; exotic generic/
+builtin combinations outside the exercised corpus still fail closed in TIR).
+`reserve` lowers as
 an evaluated capacity-hint no-op; the runtime owns no capacity introspection.
 Concurrency supports bounded channels, spawn/wait, `select` and a true
 multi-worker `parallel for` over range/array/string/bytes bodies (outlined

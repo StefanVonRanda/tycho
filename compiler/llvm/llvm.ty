@@ -7220,6 +7220,58 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         ip := _expr(&g, n.kids[1])
         r := _emit_str_index(&g, sp, ip, n.line)
         return _conv(&g, r, "int", n.ty)
+    if (nm == "vec_min" or nm == "vec_max" or nm == "vec_clamp") and len(n.kids) >= 2:
+        vt := _base_ty(&g, n.ty, 0)
+        nl := _vec_n(&g, vt)
+        lane := _vec_lane(&g, vt)
+        llt := _lane_ll(lane)
+        if nl < 1 or len(llt) == 0:
+            _err(&g, "llvm: " + nm + " on malformed vector type '" + n.ty + "' (" +
+                g.file + ":" + str(n.line) + ")")
+            return "zeroinitializer"
+        vll := _vec_ll(&g, vt)
+        vrl := "<" + str(nl) + " x i1>"
+        isf := lane == "float" or lane == "f32"
+        a := _expr(&g, n.kids[0])
+        b := _expr(&g, n.kids[1])
+        if nm == "vec_clamp":
+            if len(n.kids) < 3:
+                _err(&g, "llvm: vec_clamp needs three vectors (" + g.file + ":" +
+                    str(n.line) + ")")
+                return a
+            c := _expr(&g, n.kids[2])
+            ml := _newtmp(&g)
+            if isf:
+                _line(&g, ml + " = fcmp olt " + vll + " " + a + ", " + b)
+            else:
+                _line(&g, ml + " = icmp slt " + vll + " " + a + ", " + b)
+            mh := _newtmp(&g)
+            if isf:
+                _line(&g, mh + " = fcmp ogt " + vll + " " + a + ", " + c)
+            else:
+                _line(&g, mh + " = icmp sgt " + vll + " " + a + ", " + c)
+            t0 := _newtmp(&g)
+            _line(&g, t0 + " = select " + vrl + " " + mh + ", " + vll + " " + c +
+                ", " + vll + " " + a)
+            r := _newtmp(&g)
+            _line(&g, r + " = select " + vrl + " " + ml + ", " + vll + " " + b +
+                ", " + vll + " " + t0)
+            return r
+        m := _newtmp(&g)
+        if isf:
+            op := "fcmp olt"
+            if nm == "vec_max":
+                op = "fcmp ogt"
+            _line(&g, m + " = " + op + " " + vll + " " + a + ", " + b)
+        else:
+            op := "icmp slt"
+            if nm == "vec_max":
+                op = "icmp sgt"
+            _line(&g, m + " = " + op + " " + vll + " " + a + ", " + b)
+        r := _newtmp(&g)
+        _line(&g, r + " = select " + vrl + " " + m + ", " + vll + " " + a + ", " +
+            vll + " " + b)
+        return r
     if nm == "is_null" and len(n.kids) == 1:
         v := _expr(&g, n.kids[0])
         c := _newtmp(&g)
