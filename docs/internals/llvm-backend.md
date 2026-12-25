@@ -373,12 +373,24 @@ those bodies in its emitter).
   (open-but-empty) arm, and repeats with the C `ty_ll_select_pause` ladder
   until a value arrives or all arms are closed/drained; `default:` and
   `closed:` follow the C emitter's precedence (with both present, closed wins
-  when every arm is closed and drained). `parallel for` is supported; the
-  prototype backend runs its TIR body in a deterministic single-worker order
-  (the per-worker reduction semantics coincide for integer `+`/`*` accumulators
-  and the documented order-independent channel/array forms, and `ncpu()`/
-  declared-width range checking are preserved), while `parallel for x in ch`
-  lowers in TIR to a sequential drain loop over `recv`. Runtime channel/task
+  when every arm is closed and drained). `parallel for` is supported over
+  ranges, arrays, strings and bytes: the backend outlines the TIR body into a
+  worker function (`@ty_parfor_<n>(ptr)`), partitions `[lo, hi)` into
+  `min(width, hi-lo)` chunks clamped to 1..64 (evaluating the declared width or
+  `ncpu()` once, with the same declared-width range check), starts one task per
+  chunk through `ty_ll_task_*`, and joins tasks in chunk order. Read-only outer
+  locals are passed as shallow snapshot fields in each task's argument block
+  (valid because value semantics forbid mutating a read-only capture while the
+  loop is running); an outer `int`/`float`/`f32` local assigned directly in the
+  body is a per-worker reduction seeded at 0/1, accumulated with `+`/`*`, and
+  stored into the task result block and combined into the outer local in chunk
+  order. `break`/`continue` end/advance that worker's chunk; nested parallel
+  loops emit nested workers. Bodies that mutate an outer local through a
+  place/index/map/pointer (`ADDR`), mutate a captured array/map/SoA via
+  `push`/`pop`/`reserve`/`delete`, return, or reduce a non-`int`/`float`/`f32`
+  outer local keep the deterministic single-worker sequential schedule so
+  existing semantics remain exact; `parallel for x in ch` still lowers in TIR
+  to a sequential drain loop over `recv`. Runtime channel/task
   storage is malloc'ed; string/array/map bump storage uses a single global
   pair until the first task spawn sets a release flag, then every thread uses
   its own `__thread` pair, so spawned tasks allocate safely in parallel
@@ -614,7 +626,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (97 differential cases: basics, control flow,
+exit status byte-for-byte (98 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -693,8 +705,10 @@ order waits, implicit join at an if-block exit), `conc_select` (multi-arm
 select, default/closed precedence, recv-only closed fallthrough, spawned
 producer retry loop, payload bind), `conc_parfor` (range/array/string/array
 capture/closure reductions, declared and computed widths, nested parallel),
-`conc_parfor_chan` (spawned producer draining a channel form with two
-reductions), and six trap cases (`conc_chan_zero`,
+`conc_parfor_live` (two workers on one range where one blocks in `recv` until
+the other sends, plus a float `+` reduction — a hang under the old
+single-worker schedule, now byte-identical to C), `conc_parfor_chan` (spawned
+producer draining a channel form with two reductions), and six trap cases (`conc_chan_zero`,
 `conc_chan_send_closed`, `conc_chan_close_twice`, `conc_double_wait`,
 `conc_parfor_bad_width`, `conc_parfor_bad_width65`). It then checks
 fail-closed diagnostics and the C fallback for a callback extern and a handle
@@ -780,19 +794,20 @@ timeout, and compare stdout, stderr and exit status byte-for-byte. Measured
 2026-12-25 on Linux x86_64: **51 pass, 0 fallback, 0 skip, 0 fail**, 46 s.
 
 `Urani/tests/llvm_diff.sh --packages` reads `Urani/tests/llvm_diff_packages.list` and
-builds corelib/Urani package-importing fixtures (`level_props`, `verify_model`,
-`memfs_effects`, `sim_services`) with `--fast --cc clang -Lbuild --link
-stdc++` in isolated cwd/HOME/TMPDIR per backend under the default environment.
-Measured: **4 pass, 0 fallback, 0 skip, 0 fail**, 27 s. This required the LLVM
-driver to add the package set's corelib include root, C shim sources, extern
-link libraries and pkg-config flags the same way the C path does; the LLVM
-runtime supplies weak memfs fallbacks so corelib shims link, and fails closed
-if `TYCHO_MEMFS=1` is enabled. Excluded package fixtures and why:
-`tests/scripts/conc_services` hangs because `parallel for` is still a
-single-worker sequential loop in the LLVM backend (cooperative cancellation
-waiters need real worker concurrency); `byte_scan_bench` prints wall-clock
-timings; `substitution_effects` uses memfs/net/clock substitution. The full
-Urani engine/test/cook/Zorah differential remains open; `--all` discovery lists
+builds corelib/Urani package-importing fixtures (`conc_services`,
+`level_props`, `verify_model`, `memfs_effects`, `sim_services`) with `--fast
+--cc clang -Lbuild --link stdc++` in isolated cwd/HOME/TMPDIR per backend under
+the default environment. Measured: **5 pass, 0 fallback, 0 skip, 0 fail**, 33 s
+(twice byte-identical). `conc_services` exercises real core:conc cancellation
+tokens, `all`/`try_all`/`race`/`with_timeout` over snapshot encode/decode and
+now runs its cooperative waiters on real `parallel for` workers instead of
+hanging. This required the LLVM driver to add the package set's corelib include
+root, C shim sources, extern link libraries and pkg-config flags the same way
+the C path does; the LLVM runtime supplies weak memfs fallbacks so corelib
+shims link, and fails closed if `TYCHO_MEMFS=1` is enabled. Excluded package
+fixtures and why: `byte_scan_bench` prints wall-clock timings;
+`substitution_effects` uses memfs/net/clock substitution. The full Urani
+engine/test/cook/Zorah differential remains open; `--all` discovery lists
 non-curated standalone fixtures and their skip reasons.
 
 ## Performance benchmark
@@ -913,7 +928,7 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 97 differential
+recursive entry alignment, target attribute probing). All 98 differential
 cases stay byte-identical on Linux and macOS. The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
@@ -930,20 +945,22 @@ lane-wise `math.min`/`max`/`clamp` at a vector still lowers as an ordinary
 generic call in TIR and fails closed there, while C synthesises its body)
 remain outside the subset. `reserve` lowers as
 an evaluated capacity-hint no-op; the runtime owns no capacity introspection.
-Concurrency supports bounded channels, spawn/wait, `select` and a deterministic
-single-worker `parallel for` (the concurrency differential cases match C
-byte-for-byte); still open are a true multi-worker parallel-for scheduler in
-LLVM IR (per-worker capture copies and chunk reduction outlines, which the
-single-worker schedule deliberately avoids; float or non-associative reductions
-can therefore round differently than C's multi-chunk schedule), the channel-form
-`parallel(n) for x in ch` width range check (TIR lowers that form's width as a
-plain expression before the sequential drain loop), and finer select
-fairness/blocking (the C retry ladder is mirrored).
-Also open: the full Urani engine/test/cook/Zorah differential (the new Urani
-lane passes 51 standalone + 4 package-import fixtures on Linux; a true
-multi-worker parallel-for is needed before cooperative-cancellation fixtures
-such as `conc_services` can run, and this lane's macOS run remains to be
-rechecked), the rest of arena/ownership parity
+Concurrency supports bounded channels, spawn/wait, `select` and a true
+multi-worker `parallel for` over range/array/string/bytes bodies (outlined
+worker tasks, read-only capture snapshots, per-worker `int`/`float`/`f32`
+reductions joined in chunk order, nested parallel loops and break/continue per
+chunk; the concurrency differential cases and `conc_services` match C
+byte-for-byte). Unsupported parallel-for body shapes (outer writes through
+places/pointers, container mutations of captures, non-scalar reductions or
+returns) deliberately fall back to the sequential scheduler; still open are a
+multi-worker channel-form `parallel for x in ch` drain (TIR still lowers that
+form to a sequential `recv` loop), the channel-form `parallel(n) for x in ch`
+width range check (TIR lowers that form's width as a plain expression), and
+finer select fairness/blocking (the C retry ladder is mirrored).
+Also open: the full Urani engine/test/cook/Zorah differential (the Urani lane
+passes 51 standalone + 5 package-import fixtures on Linux including
+`conc_services`; its macOS run remains to be rechecked), the rest of
+arena/ownership parity
 (loop scratch reset exists for provably non-escaping loops; still open are
 function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
