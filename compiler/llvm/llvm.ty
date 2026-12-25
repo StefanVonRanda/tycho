@@ -83,6 +83,8 @@ struct G:
     blocked: [int: bool]
     accslots: [int: bool]
     accstate: [string: string]
+    dbgblk: [string: int]
+    dbgslotscope: [int: int]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -101,7 +103,7 @@ fn _newg(m: tir.Module) -> G:
         []string: int, []string: int, []string: int, []string, false,
         []int, []string: int, []string: int, []string: int, 0, []string: int, "", "",
         []int, []string, []int, []int, 0, -1, 0, []bool, 0, []int: int, []int: bool,
-        []int: bool, []string: string)
+        []int: bool, []string: string, []string: int, []int: int)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -1464,6 +1466,42 @@ fn _dbg_fn(g: inout G, fi: int, nm: string, file: string, line: int) -> int:
         str(sub) + ", scopeLine: " + str(line) +
         ", spFlags: DISPFlagDefinition, unit: !" + str(g.dbgcu) + ")")
 
+fn _dbg_file(g: inout G, file: string) -> int:
+    if file in g.dbgfilemap:
+        return g.dbgfilemap[file]
+    if len(file) == 0:
+        return 0
+    fid := _mnode(&g, "!DIFile(filename: \"" + _mstr(file) + "\", directory: \".\")")
+    g.dbgfilemap[file] = fid
+    return fid
+
+fn _dbg_block(g: inout G, parent: int, file: string, line: int) -> int:
+    if parent <= 0 or len(file) == 0:
+        return parent
+    if line < 1:
+        line = 1
+    fid := _dbg_file(&g, file)
+    if fid <= 0:
+        return parent
+    key := str(parent) + ":" + str(fid) + ":" + str(line)
+    if key in g.dbgblk:
+        return g.dbgblk[key]
+    id := _mnode(&g, "!DILexicalBlock(scope: !" + str(parent) +
+        ", file: !" + str(fid) + ", line: " + str(line) + ", column: 0)")
+    g.dbgblk[key] = id
+    return id
+
+fn _dbg_scan_block(g: inout G, n: tir.Node, file: string, scope: int, root: bool):
+    if scope <= 0:
+        return
+    sc := scope
+    if n.op == tir.BLOCK and not root:
+        sc = _dbg_block(&g, scope, file, n.line)
+    if n.op == tir.LET:
+        g.dbgslotscope[n.i] = sc
+    for k in n.kids:
+        _dbg_scan_block(&g, k, file, sc, false)
+
 fn _dbg_loc(g: inout G) -> string:
     if g.dbgscope <= 0:
         return ""
@@ -1487,10 +1525,13 @@ fn _dbg_local(g: inout G, name: string, file: string, line: int, ty: string,
     if fid <= 0:
         return
     tid := _dbg_type(&g, ty)
+    sc := g.dbgscope
+    if slot in g.dbgslotscope:
+        sc = g.dbgslotscope[slot]
     lb := "!DILocalVariable(name: \"" + _mstr(name) + "\""
     if argno > 0:
         lb = lb + ", arg: " + str(argno)
-    lb = lb + ", scope: !" + str(g.dbgscope) + ", file: !" + str(fid) +
+    lb = lb + ", scope: !" + str(sc) + ", file: !" + str(fid) +
         ", line: " + str(line) + ", type: !" + str(tid) + ")"
     vid := _mnode(&g, lb)
     g.dbgty["v:" + str(g.cfi) + ":" + str(slot)] = vid
@@ -2002,6 +2043,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.cfi = fi
     g.lreg = []bool
     g.dbgscope = _dbg_fn(&g, fi, f.name, f.file, f.line)
+    g.dbgblk = []string: int
+    g.dbgslotscope = []int: int
+    if g.dbgscope > 0:
+        _dbg_scan_block(&g, f.body, f.file, g.dbgscope, true)
     g.ret = f.ret
     g.brk = []string
     g.cont = []string
@@ -2023,6 +2068,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.cur = "entry"
     g.code = []string
     g.pre = []string
+    fscope := g.dbgscope
     for i := 0; i < len(f.locals); i += 1:
         l := f.locals[i]
         if l.ty == "void":
@@ -2042,6 +2088,9 @@ fn _emit_fn(g: inout G, fi: int) -> string:
         if i >= first_arg and i < f.nparams:
             argno = i - first_arg + 1
         g.line = lline
+        g.dbgscope = fscope
+        if i in g.dbgslotscope:
+            g.dbgscope = g.dbgslotscope[i]
         if f.ncaps >= 0 and i < f.ncaps:
             lt := _lty(&g, l.ty)
             an := "%slot" + str(i)
@@ -2078,6 +2127,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             _dbg_local(&g, nm, f.file, lline, l.ty, argno, an, i)
             if len(av) > 0:
                 _dbg_val(&g, i, l.ty, av)
+    g.dbgscope = fscope
     for i := 0; i < len(f.locals); i += 1:
         if i in g.accslots:
             st := "%accstate" + str(i)
@@ -2085,7 +2135,9 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             _line(&g, "store %LLStrAppend zeroinitializer, ptr " + st + ", align 8")
             g.accstate[str(i)] = st
     g.line = f.line
-    if len(f.body.kids) > 0 or f.body.op != tir.BLOCK:
+    if f.body.op == tir.BLOCK:
+        _emit_block_body(&g, f.body)
+    else:
         _stmt(&g, f.body)
     if not g.term:
         if f.ret == "void":
@@ -8973,19 +9025,26 @@ fn _loop_scratch(g: inout G, n: tir.Node) -> bool:
             return true
     return false
 
+fn _emit_block_body(g: inout G, n: tir.Node):
+    push(g.bmarks, len(g.hs))
+    for k in n.kids:
+        _stmt(&g, k)
+    bm := g.bmarks[len(g.bmarks) - 1]
+    pop(g.bmarks)
+    if not g.term:
+        _handle_cleanup(&g, bm)
+    g.hs = g.hs[0:bm]
+    g.hsk = g.hsk[0:bm]
+
 fn _stmt0(g: inout G, n: tir.Node):
     g.line = n.line
     op := n.op
     if op == tir.BLOCK:
-        push(g.bmarks, len(g.hs))
-        for k in n.kids:
-            _stmt(&g, k)
-        bm := g.bmarks[len(g.bmarks) - 1]
-        pop(g.bmarks)
-        if not g.term:
-            _handle_cleanup(&g, bm)
-        g.hs = g.hs[0:bm]
-        g.hsk = g.hsk[0:bm]
+        oldscope := g.dbgscope
+        if oldscope > 0:
+            g.dbgscope = _dbg_block(&g, oldscope, g.file, n.line)
+        _emit_block_body(&g, n)
+        g.dbgscope = oldscope
         return
     if op == tir.EXPR:
         if len(n.kids) > 0:

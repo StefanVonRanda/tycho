@@ -492,7 +492,11 @@ Emitted by this backend from TIR/layout information:
   parameter/capture entry so the live value follows each assignment;
   declaration lines come from the TIR `LET` node for locals, the parameter's own
   source line for parameters (TIR `Local.line` carried from the parser through
-  the signature table) and the function line for captures.
+  the signature table) and the function line for captures. Each nested TIR
+  `BLOCK` opens a `!DILexicalBlock(scope: parent, file, line)` (cached by
+  parent/file/line, with the function body itself staying in the subprogram
+  scope); block-local `!DILocalVariable`s and the locations of statements and
+  allocas inside the block use that block scope, restored when the block ends.
   The debug DIEs/locations are always emitted in the IR, ignored by clang
   unless `-g` is passed, and don't change program output. Synthetic clone/equality/
   `str`/map helpers, `@fnref_` adapters and the `@main` wrapper still carry no
@@ -533,7 +537,7 @@ clang's instrumentation/use passes consume the flags. LTO stays the probed
 manifest do not apply to the LLVM build. Refusals for missing directories/paths,
 combined generate+use, and cc-rejected profile paths are tested.
 
-Still open: synthetic-helper debug scopes/lines and lexical block scopes;
+Still open: synthetic-helper debug scopes/lines;
 per-function target attributes/
 multiversioning and non-clang target queries; IR-level profile metadata;
 integer value ranges and user-pointer alias/nonnull facts; and TBAA for
@@ -699,7 +703,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (110 differential cases: basics, control flow,
+exit status byte-for-byte (111 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -1019,10 +1023,10 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 110 differential
+recursive entry alignment, target attribute probing). All 111 differential
 cases stay byte-identical on Linux and macOS (Linux verified on the current
-109 cases; the last macOS arm64 recheck was 106/106 at commit 49206f70
-(before the dbg.value and channel-parallel slices), with own 24/24, mem PASS;
+111 cases; the last macOS arm64 recheck was 106/106 at commit 49206f70
+(before the dbg.value and channel-parallel slices), with own 18/18, mem PASS;
 Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
@@ -1090,7 +1094,7 @@ function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
 owning parent arena instead of never-freed bump, per-task thread arena
 teardown, and freeing closure environments outside reset loops), debug
-scopes/lines for synthesised helpers, lexical block scopes,
+scopes/lines for synthesised helpers,
 per-function target features/multiversioning, IR-level PGO metadata,
 differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed
 as above), bootstrapping the compiler with this backend, and only then
