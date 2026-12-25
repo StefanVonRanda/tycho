@@ -3998,15 +3998,26 @@ if "$TY" --emit-llvm "$T/helper_dbg.ty" >"$T/helper_dbg.ll" 2>"$T/helper_dbg.err
         grep -qE 'define .*@fnref_[0-9]+\(.*\)( #[0-9]+)? !dbg ![0-9]+' "$T/helper_dbg.ll" &&
         grep -qE 'define .*@ty_spawn_[0-9]+\(.*\)( #[0-9]+)? !dbg ![0-9]+' "$T/helper_dbg.ll" &&
         grep -qE 'define .*@ty_parfor_[0-9]+\(.*\)( #[0-9]+)? !dbg ![0-9]+' "$T/helper_dbg.ll"; then
-    if "$TY" --backend=llvm -g "$T/helper_dbg.ty" -o "$T/helper_dbg_g" >"$T/helper_dbg_g.build" 2>&1 &&
-            ! grep -q "invalid debug info" "$T/helper_dbg_g.build" &&
-            "$T/helper_dbg_g" >"$T/helper_dbg_g.out" 2>"$T/helper_dbg_g.err" &&
-            cmp -s "$T/helper_dbg_c.out" "$T/helper_dbg_g.out" &&
-            cmp -s "$T/helper_dbg_c.err" "$T/helper_dbg_g.err"; then
-        pass=$((pass + 1))
+    cid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "clone_[0-9]*".*/\1/p' "$T/helper_dbg.ll" | head -1)
+    mid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "map_[0-9]*_find".*/\1/p' "$T/helper_dbg.ll" | head -1)
+    sid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "strH_[0-9]*".*/\1/p' "$T/helper_dbg.ll" | head -1)
+    if [ -n "$cid" ] && [ -n "$mid" ] && [ -n "$sid" ] &&
+            grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$cid\)" "$T/helper_dbg.ll" &&
+            grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$mid\)" "$T/helper_dbg.ll" &&
+            grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$sid\)" "$T/helper_dbg.ll"; then
+        if "$TY" --backend=llvm -g "$T/helper_dbg.ty" -o "$T/helper_dbg_g" >"$T/helper_dbg_g.build" 2>&1 &&
+                ! grep -q "invalid debug info" "$T/helper_dbg_g.build" &&
+                "$T/helper_dbg_g" >"$T/helper_dbg_g.out" 2>"$T/helper_dbg_g.err" &&
+                cmp -s "$T/helper_dbg_c.out" "$T/helper_dbg_g.out" &&
+                cmp -s "$T/helper_dbg_c.err" "$T/helper_dbg_g.err"; then
+            pass=$((pass + 1))
+        else
+            echo "FAIL llvm-backend: helper debug -g build/output invalid" >&2
+            cat "$T/helper_dbg_g.build" >&2
+            bad=1
+        fi
     else
-        echo "FAIL llvm-backend: helper debug -g build/output invalid" >&2
-        cat "$T/helper_dbg_g.build" >&2
+        echo "FAIL llvm-backend: helper source-line attribution missing" >&2
         bad=1
     fi
 else

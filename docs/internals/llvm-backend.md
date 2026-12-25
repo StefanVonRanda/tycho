@@ -506,8 +506,9 @@ Emitted by this backend from TIR/layout information:
   attached to the `define` via `!dbg`; their instructions carry locations in
   that helper scope, while `dbg.declare`/`dbg.value` for captured source locals
   are suppressed inside synthetic worker bodies so debug scopes never
-  mismatch. Helper source-line attribution remains synthetic (`line: 0` except
-  the `str`/equality helpers, which reuse their trigger line);
+  mismatch. Clone, `str`, equality and map helpers reuse the trigger file/line
+  recorded when the type was first needed; spawn thunks, fnref adapters and
+  the `@main` wrapper still use synthetic `line: 0`;
 - sound value metadata: `!range !{i32 0, i32 2}` on every `bool` load; enum tag
   loads carry `!range !{i32 0, i32 nvariants}` for pointer-cell enums and
   `!range !{i8 0, i8 nvariants}` for inline enums up to 127 variants (TIR
@@ -544,7 +545,7 @@ clang's instrumentation/use passes consume the flags. LTO stays the probed
 manifest do not apply to the LLVM build. Refusals for missing directories/paths,
 combined generate+use, and cc-rejected profile paths are tested.
 
-Still open: helper source-line attribution;
+Still open: spawn/fnref/main-wrapper helper source-line attribution;
 target multiversioning and non-clang target queries; IR-level profile metadata;
 integer value ranges and user-pointer alias/nonnull facts; and TBAA for
 aggregate enum payload/SoA/map storage.
@@ -1100,7 +1101,7 @@ function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
 owning parent arena instead of never-freed bump, per-task thread arena
 teardown, and freeing closure environments outside reset loops), debug
-source-line attribution for synthesised helpers,
+source-line attribution for spawn/fnref/main-wrapper helpers,
 target multiversioning, IR-level PGO metadata,
 differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed
 as above), bootstrapping the compiler with this backend, and only then

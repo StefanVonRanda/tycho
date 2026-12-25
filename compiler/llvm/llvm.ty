@@ -87,6 +87,10 @@ struct G:
     dbgslotscope: [int: int]
     dbghlp: [string: int]
     dbgsynth: bool
+    clf: [string: string]
+    cll: [string: int]
+    mapf: [string: string]
+    mapl: [string: int]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -105,7 +109,8 @@ fn _newg(m: tir.Module) -> G:
         []string: int, []string: int, []string: int, []string, false,
         []int, []string: int, []string: int, []string: int, 0, []string: int, "", "",
         []int, []string, []int, []int, 0, -1, 0, []bool, 0, []int: int, []int: bool,
-        []int: bool, []string: string, []string: int, []int: int, []string: int, false)
+        []int: bool, []string: string, []string: int, []int: int, []string: int, false,
+        []string: string, []string: int, []string: string, []string: int)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -5163,6 +5168,8 @@ fn _reg_cl(g: inout G, t0: string):
     if t in g.clidx:
         return
     g.clidx[t] = len(g.cltypes)
+    g.clf[t] = g.file
+    g.cll[t] = g.line
     push(g.cltypes, t)
 
 fn _clone_val(g: inout G, ty: string, v: string) -> string:
@@ -5323,6 +5330,8 @@ fn _map_reg(g: inout G, t0: string) -> int:
         return -1
     idx := len(g.maptys)
     g.mapidx[t] = idx
+    g.mapf[t] = g.file
+    g.mapl[t] = g.line
     push(g.maptys, t)
     push(g.mapk, k)
     push(g.mapv, v)
@@ -5368,12 +5377,14 @@ fn _map_key_eq(g: inout G, k: string, a: string, b: string) -> string:
         return c
     return _eq_i1(&g, k, a, b)
 
-fn _map_beg(g: inout G, nm: string):
+fn _map_beg(g: inout G, nm: string, mi: int):
     g.tmp = 0
     g.lbl = 0
     g.term = false
     g.dbgscope = _dbg_helper(&g, nm)
     g.line = 0
+    if mi >= 0 and mi < len(g.maptys) and g.maptys[mi] in g.mapl:
+        g.line = g.mapl[g.maptys[mi]]
     g.accslots = []int: bool
     g.accstate = []string: string
     g.brk = []string
@@ -5414,18 +5425,18 @@ fn _map_find_fn(g: inout G, mi: int, k: string) -> string:
     kll := _map_key_ll(&g, k)
     ksz := _map_ksz(&g, k)
     if _map_key_kind(&g, k) == "int":
-        _map_beg(&g, "map_" + str(mi) + "_find")
+        _map_beg(&g, "map_" + str(mi) + "_find", mi)
         r := _newtmp(&g)
         _line(&g, r + " = call i64 @ty_ll_map_find_i(ptr %d, i64 %k)")
         _term(&g, "ret i64 " + r)
         return _tag_def(&g, "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
     if _map_key_kind(&g, k) == "str":
-        _map_beg(&g, "map_" + str(mi) + "_find")
+        _map_beg(&g, "map_" + str(mi) + "_find", mi)
         r := _newtmp(&g)
         _line(&g, r + " = call i64 @ty_ll_map_find_s(ptr %d, ptr %k)")
         _term(&g, "ret i64 " + r)
         return _tag_def(&g, "define i64 " + tname + "(ptr %d, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
-    _map_beg(&g, "map_" + str(mi) + "_find")
+    _map_beg(&g, "map_" + str(mi) + "_find", mi)
     z := _newtmp(&g)
     _line(&g, z + " = icmp eq ptr %d, null")
     lstart := _newlbl(&g)
@@ -5479,7 +5490,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
     if _map_key_kind(&g, k) == "int":
-        _map_beg(&g, "map_" + str(mi) + "_slot")
+        _map_beg(&g, "map_" + str(mi) + "_slot", mi)
         zv := _zero_ll(&g, v)
         zp := _newtmp(&g)
         _alloca(&g, zp + " = alloca " + vll + ", align 8")
@@ -5490,7 +5501,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         _term(&g, "ret ptr " + p)
         return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
     if _map_key_kind(&g, k) == "str":
-        _map_beg(&g, "map_" + str(mi) + "_slot")
+        _map_beg(&g, "map_" + str(mi) + "_slot", mi)
         zv := _zero_ll(&g, v)
         zp := _newtmp(&g)
         _alloca(&g, zp + " = alloca " + vll + ", align 8")
@@ -5500,7 +5511,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
             str(vsz) + ", ptr " + zp + ")")
         _term(&g, "ret ptr " + p)
         return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
-    _map_beg(&g, "map_" + str(mi) + "_slot")
+    _map_beg(&g, "map_" + str(mi) + "_slot", mi)
     d0 := _newtmp(&g)
     _line(&g, d0 + " = load ptr, ptr %mvp, align 8")
     nul := _newtmp(&g)
@@ -5556,7 +5567,7 @@ fn _map_put_fn(g: inout G, mi: int, k: string, v: string) -> string:
     tname := "@map_" + str(mi) + "_put"
     kll := _map_key_ll(&g, k)
     vll := _lty(&g, v)
-    _map_beg(&g, "map_" + str(mi) + "_put")
+    _map_beg(&g, "map_" + str(mi) + "_put", mi)
     p := _newtmp(&g)
     _line(&g, p + " = call ptr @map_" + str(mi) + "_slot(ptr %mvp, " + kll + " %k)")
     _line(&g, "store " + vll + " %v, ptr " + p + ", align 1")
@@ -5568,7 +5579,7 @@ fn _map_get_fn(g: inout G, mi: int, k: string, v: string) -> string:
     kll := _map_key_ll(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
-    _map_beg(&g, "map_" + str(mi) + "_get")
+    _map_beg(&g, "map_" + str(mi) + "_get", mi)
     d := _newtmp(&g)
     _line(&g, d + " = extractvalue %tycho_map %m, 0")
     idx := _newtmp(&g)
@@ -5591,7 +5602,7 @@ fn _map_get_fn(g: inout G, mi: int, k: string, v: string) -> string:
 fn _map_has_fn(g: inout G, mi: int, k: string) -> string:
     tname := "@map_" + str(mi) + "_has"
     kll := _map_key_ll(&g, k)
-    _map_beg(&g, "map_" + str(mi) + "_has")
+    _map_beg(&g, "map_" + str(mi) + "_has", mi)
     d := _newtmp(&g)
     _line(&g, d + " = extractvalue %tycho_map %m, 0")
     idx := _newtmp(&g)
@@ -5606,7 +5617,7 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     kll := _map_key_ll(&g, k)
     ksz := _map_ksz(&g, k)
     vsz := _sizeof(&g, v)
-    _map_beg(&g, "map_" + str(mi) + "_del")
+    _map_beg(&g, "map_" + str(mi) + "_del", mi)
     d := _newtmp(&g)
     _line(&g, d + " = load ptr, ptr %mvp, align 8")
     idx := _newtmp(&g)
@@ -5641,7 +5652,7 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     kslot := _map_ksz(&g, k)
     kll_arr := _lty(&g, k)
     ksz := _sizeof(&g, k)
-    _map_beg(&g, "map_" + str(mi) + "_keys")
+    _map_beg(&g, "map_" + str(mi) + "_keys", mi)
     d := _newtmp(&g)
     _line(&g, d + " = extractvalue %tycho_map %m, 0")
     ln := _newtmp(&g)
@@ -5701,7 +5712,7 @@ fn _emit_map_eq(g: inout G, mi: int, t: string) -> string:
     ksz := _map_ksz(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
-    _map_beg(&g, "map_" + str(mi) + "_eq")
+    _map_beg(&g, "map_" + str(mi) + "_eq", mi)
     xd := _newtmp(&g)
     _line(&g, xd + " = extractvalue %tycho_map %x, 0")
     yd := _newtmp(&g)
@@ -5770,7 +5781,7 @@ fn _emit_map_str(g: inout G, mi: int, t: string) -> string:
     ksz := _map_ksz(&g, k)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
-    _map_beg(&g, "map_" + str(mi) + "_str")
+    _map_beg(&g, "map_" + str(mi) + "_str", mi)
     start_s := _str_const(&g, "[")
     empty_s := _str_const(&g, "")
     comma_s := _str_const(&g, ", ")
@@ -5845,6 +5856,8 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
     g.term = false
     g.dbgscope = _dbg_helper(&g, "clone_" + str(idx))
     g.line = 0
+    if t in g.cll:
+        g.line = g.cll[t]
     g.accslots = []int: bool
     g.accstate = []string: string
     g.ret = t
