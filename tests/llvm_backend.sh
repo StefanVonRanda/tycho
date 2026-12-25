@@ -4001,10 +4001,19 @@ if "$TY" --emit-llvm "$T/helper_dbg.ty" >"$T/helper_dbg.ll" 2>"$T/helper_dbg.err
     cid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "clone_[0-9]*".*/\1/p' "$T/helper_dbg.ll" | head -1)
     mid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "map_[0-9]*_find".*/\1/p' "$T/helper_dbg.ll" | head -1)
     sid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "strH_[0-9]*".*/\1/p' "$T/helper_dbg.ll" | head -1)
-    if [ -n "$cid" ] && [ -n "$mid" ] && [ -n "$sid" ] &&
+    fid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "fnref_[0-9]*".*/\1/p' "$T/helper_dbg.ll" | head -1)
+    tid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "ty_spawn_[0-9]*".*/\1/p' "$T/helper_dbg.ll" | head -1)
+    pid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "ty_parfor_[0-9]*".*/\1/p' "$T/helper_dbg.ll" | head -1)
+    wid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "main", linkageName: "main".*/\1/p' "$T/helper_dbg.ll" | head -1)
+    if [ -n "$cid" ] && [ -n "$mid" ] && [ -n "$sid" ] && [ -n "$fid" ] &&
+            [ -n "$tid" ] && [ -n "$pid" ] && [ -n "$wid" ] &&
             grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$cid\)" "$T/helper_dbg.ll" &&
             grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$mid\)" "$T/helper_dbg.ll" &&
-            grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$sid\)" "$T/helper_dbg.ll"; then
+            grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$sid\)" "$T/helper_dbg.ll" &&
+            grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$fid\)" "$T/helper_dbg.ll" &&
+            grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$tid\)" "$T/helper_dbg.ll" &&
+            grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$pid\)" "$T/helper_dbg.ll" &&
+            grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$wid\)" "$T/helper_dbg.ll"; then
         if "$TY" --backend=llvm -g "$T/helper_dbg.ty" -o "$T/helper_dbg_g" >"$T/helper_dbg_g.build" 2>&1 &&
                 ! grep -q "invalid debug info" "$T/helper_dbg_g.build" &&
                 "$T/helper_dbg_g" >"$T/helper_dbg_g.out" 2>"$T/helper_dbg_g.err" &&

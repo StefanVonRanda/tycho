@@ -15432,7 +15432,7 @@ static inline TYCHO_UNUSED char *h_llvm___chan_elt(Arena *_parent, S_llvm__G *h_
 static inline TYCHO_UNUSED char *h_llvm___task_ret(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_t0);
 static TYCHO_UNUSED void h_llvm___handle_cleanup(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, tycho_int h_from);
 static TYCHO_UNUSED char *h_llvm___mk_opt(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_ot, tycho_int h_tag, char *h_val);
-static TYCHO_UNUSED void h_llvm___spawn_thunk(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_spid, tycho_int h_fi, TychoArrInt h_offs);
+static TYCHO_UNUSED void h_llvm___spawn_thunk(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_spid, tycho_int h_fi, TychoArrInt h_offs, tycho_int h_line);
 static TYCHO_UNUSED char *h_llvm___spawn_expr(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n);
 static TYCHO_UNUSED void h_llvm___select_stmt(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n);
 static TYCHO_UNUSED void h_llvm___pf_collect(Arena *_parent, S_tir__Node h_n, TychoMapM9 *h_refs, Arena *_ina_h_refs, TychoMapM9 *h_decl, Arena *_ina_h_decl);
@@ -145832,7 +145832,7 @@ static TYCHO_UNUSED char *h_llvm___mk_opt(Arena *_parent, S_llvm__G *h_g, Arena 
     { char *_ret = h_cell; arena_free(&_scope); return _ret; }
 }
 
-static TYCHO_UNUSED void h_llvm___spawn_thunk(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_spid, tycho_int h_fi, TychoArrInt h_offs) {
+static TYCHO_UNUSED void h_llvm___spawn_thunk(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_spid, tycho_int h_fi, TychoArrInt h_offs, tycho_int h_line) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___spawn_thunk";
 #line 4091 "compiler/driver/../llvm/llvm.ty"
     S_tir__Func h_f = tycho_copy_S_tir__Func(&_scope, tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), h_fi));
@@ -145889,7 +145889,7 @@ static TYCHO_UNUSED void h_llvm___spawn_thunk(Arena *_parent, S_llvm__G *h_g, Ar
     tycho_int _ps15651 = h_llvm___dbg_helper(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(_ina_h_g, TYCHO_LIT("ty_spawn_"), h_spid));
     (((*h_g)).f_dbgscope) = _ps15651;
 #line 4113 "compiler/driver/../llvm/llvm.ty"
-    tycho_int _ps15652 = 0LL;
+    tycho_int _ps15652 = h_line;
     (((*h_g)).f_line) = _ps15652;
 #line 4114 "compiler/driver/../llvm/llvm.ty"
     TychoMapM9 _ps15654 = ({ TychoMapM9 _mp15653 = tycho_mapM9_with_cap(&_scope, 0); _mp15653; });
@@ -146118,7 +146118,7 @@ static TYCHO_UNUSED char *h_llvm___spawn_expr(Arena *_parent, S_llvm__G *h_g, Ar
     tycho_int _ps15679 = (h__po15678 + 1LL);
     (((*h_g)).f_spawnn) = _ps15679;
 #line 4197 "compiler/driver/../llvm/llvm.ty"
-    h_llvm___spawn_thunk(_parent, &((*h_g)), _ina_h_g, h_spid, h_fi, h_offs);
+    h_llvm___spawn_thunk(_parent, &((*h_g)), _ina_h_g, h_spid, h_fi, h_offs, ((h_n).f_line));
 #line 4198 "compiler/driver/../llvm/llvm.ty"
     { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("call void @ty_ll_task_start(ptr "), h_tk, TYCHO_LIT(", ptr @ty_spawn_"), h_spid, TYCHO_LIT(", ptr "), h_ap), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 4200 "compiler/driver/../llvm/llvm.ty"
@@ -151421,7 +151421,7 @@ static TYCHO_UNUSED char *h_llvm___emit_fnref(Arena *_parent, S_llvm__G *h_g, Ar
     tycho_int _ps16080 = h_llvm___dbg_helper(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(_ina_h_g, TYCHO_LIT("fnref_"), tycho_int_to_str(_ina_h_g, h_fi)));
     (((*h_g)).f_dbgscope) = _ps16080;
 #line 6245 "compiler/driver/../llvm/llvm.ty"
-    tycho_int _ps16081 = 0LL;
+    tycho_int _ps16081 = ((h_f).f_line);
     (((*h_g)).f_line) = _ps16081;
 #line 6246 "compiler/driver/../llvm/llvm.ty"
     char *h_dbg = h_llvm___dbg_loc(_parent, &((*h_g)), _ina_h_g);
@@ -158664,16 +158664,16 @@ static TYCHO_UNUSED char *h_llvm___main_wrapper(Arena *_parent, S_llvm__G *h_g, 
     tycho_int _ps16390 = h_llvm___dbg_helper(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("main"));
     (((*h_g)).f_dbgscope) = _ps16390;
 #line 9402 "compiler/driver/../llvm/llvm.ty"
-    tycho_int _ps16391 = 0LL;
-    (((*h_g)).f_line) = _ps16391;
+    TychoMapM9 _ps16392 = ({ TychoMapM9 _mp16391 = tycho_mapM9_with_cap(&_scope, 0); _mp16391; });
+    (((*h_g)).f_accslots) = _ps16392;
 #line 9403 "compiler/driver/../llvm/llvm.ty"
-    TychoMapM9 _ps16393 = ({ TychoMapM9 _mp16392 = tycho_mapM9_with_cap(&_scope, 0); _mp16392; });
-    (((*h_g)).f_accslots) = _ps16393;
+    TychoMapM5 _ps16394 = ({ TychoMapM5 _mp16393 = tycho_mapM5_with_cap(&_scope, 0); _mp16393; });
+    (((*h_g)).f_accstate) = _ps16394;
 #line 9404 "compiler/driver/../llvm/llvm.ty"
-    TychoMapM5 _ps16395 = ({ TychoMapM5 _mp16394 = tycho_mapM5_with_cap(&_scope, 0); _mp16394; });
-    (((*h_g)).f_accstate) = _ps16395;
-#line 9405 "compiler/driver/../llvm/llvm.ty"
     S_tir__Func h_f = tycho_copy_S_tir__Func(&_scope, tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), h_mi));
+#line 9405 "compiler/driver/../llvm/llvm.ty"
+    tycho_int _ps16395 = ((h_f).f_line);
+    (((*h_g)).f_line) = _ps16395;
 #line 9406 "compiler/driver/../llvm/llvm.ty"
     if (((h_f).f_nparams) > 0LL) {
 #line 9407 "compiler/driver/../llvm/llvm.ty"

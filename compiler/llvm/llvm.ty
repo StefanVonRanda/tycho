@@ -4087,7 +4087,7 @@ fn _mk_opt(g: inout G, ot: string, tag: int, val: string) -> string:
             _line(&g, "store " + _lty(&g, pays[0]) + " " + val + ", ptr " + p + ", align 1")
     return cell
 
-fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int]):
+fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
     f := g.m.funcs[fi]
     stmp := g.tmp
     slbl := g.lbl
@@ -4110,7 +4110,7 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int]):
     g.brk = []string
     g.cont = []string
     g.dbgscope = _dbg_helper(&g, "ty_spawn_" + spid)
-    g.line = 0
+    g.line = line
     g.accslots = []int: bool
     g.accstate = []string: string
     t := _newtmp(&g)
@@ -4194,7 +4194,7 @@ fn _spawn_expr(g: inout G, n: tir.Node) -> string:
         _line(&g, "store " + _lty(&g, l.ty) + " " + cv + ", ptr " + p + ", align 1")
     spid := str(g.spawnn)
     g.spawnn += 1
-    _spawn_thunk(&g, spid, fi, offs)
+    _spawn_thunk(&g, spid, fi, offs, n.line)
     _line(&g, "call void @ty_ll_task_start(ptr " + tk + ", ptr @ty_spawn_" + spid +
         ", ptr " + ap + ")")
     return tk
@@ -6242,7 +6242,7 @@ fn _emit_fnref(g: inout G, fi: int) -> string:
     if f.ret != "void":
         rt = _lty(&g, f.ret)
     g.dbgscope = _dbg_helper(&g, "fnref_" + str(fi))
-    g.line = 0
+    g.line = f.line
     dbg := _dbg_loc(&g)
     if rt == "void":
         return _tag_def(&g, "define void @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  call void @fn_" +
@@ -9399,10 +9399,10 @@ fn _stmt(g: inout G, n: tir.Node):
 
 fn _main_wrapper(g: inout G, mi: int) -> string:
     g.dbgscope = _dbg_helper(&g, "main")
-    g.line = 0
     g.accslots = []int: bool
     g.accstate = []string: string
     f := g.m.funcs[mi]
+    g.line = f.line
     if f.nparams > 0:
         _err(&g, "llvm: main with parameters is not in the LLVM backend subset (" +
             f.file + ":" + str(f.line) + ")")
