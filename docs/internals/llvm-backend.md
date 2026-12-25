@@ -660,7 +660,8 @@ active region.
 
 Parallel-for worker iterations (range and channel forms, plus the sequential
 fallback) use a conservative body check: when the body allocates and has no
-`break`/`continue`/`return` and no `EXTERN`/`CALLVAL`/`SPAWN`/`PARFOR`/
+top-level `break`/`continue` or any `return` (nested-loop break/continue are
+fine) and no `EXTERN`/`CALLVAL`/`SPAWN`/`PARFOR`/
 `SELECT`/`ADDR`, outer heap writes or map inserts, the worker pushes one
 region before its loop, resets at each iteration body and pops at loop exit,
 reclaiming per-iteration temporaries instead of retaining them until the

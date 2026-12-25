@@ -345,6 +345,10 @@ fn main():
     parallel(4) for i in 0..<200:
         s := "w" + str(i)
         total += len(s)
+        for j := 0; j < 10; j += 1:
+            if j == 3:
+                break
+            total += j
     println(str(total))
 TY
 

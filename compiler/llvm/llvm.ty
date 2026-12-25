@@ -9315,18 +9315,25 @@ fn _loop_alloc_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
             return true
     return false
 
-fn _parfor_has_ctrl(n: tir.Node, depth: int) -> bool:
+fn _parfor_has_ctrl(n: tir.Node, depth: int, in_loop: bool) -> bool:
     if depth > 200:
         return true
-    if n.op == tir.BREAK or n.op == tir.CONTINUE or n.op == tir.RETURN:
+    if n.op == tir.RETURN:
         return true
+    if n.op == tir.BREAK or n.op == tir.CONTINUE:
+        return not in_loop
+    if n.op == tir.LOOP:
+        for k in n.kids:
+            if _parfor_has_ctrl(k, depth + 1, true):
+                return true
+        return false
     for k in n.kids:
-        if _parfor_has_ctrl(k, depth + 1):
+        if _parfor_has_ctrl(k, depth + 1, in_loop):
             return true
     return false
 
 fn _parfor_worker_scratch(g: inout G, body: tir.Node) -> bool:
-    if _parfor_has_ctrl(body, 0):
+    if _parfor_has_ctrl(body, 0, false):
         return false
     locals := []int: bool
     _collect_loop_lets(body, &locals)
