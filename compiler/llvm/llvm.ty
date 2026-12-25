@@ -1145,7 +1145,8 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_reg_push()\n" +
         "declare void @ty_ll_reg_reset()\n" +
         "declare void @ty_ll_reg_pop()\n" +
-        "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n"
+        "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n" +
+        "declare void @llvm.dbg.value(metadata, metadata, metadata)\n"
 
 fn _tstr_decode(s: string) -> string:
     has := false
@@ -1466,7 +1467,7 @@ fn _dbg_loc(g: inout G) -> string:
     return ", !dbg !" + str(id)
 
 fn _dbg_local(g: inout G, name: string, file: string, line: int, ty: string,
-              argno: int, addr: string):
+              argno: int, addr: string, slot: int):
     if g.dbgscope <= 0:
         return
     if line < 1:
@@ -1483,11 +1484,23 @@ fn _dbg_local(g: inout G, name: string, file: string, line: int, ty: string,
     lb = lb + ", scope: !" + str(g.dbgscope) + ", file: !" + str(fid) +
         ", line: " + str(line) + ", type: !" + str(tid) + ")"
     vid := _mnode(&g, lb)
+    g.dbgty["v:" + str(g.cfi) + ":" + str(slot)] = vid
     ol := g.line
     g.line = line
     push(g.pre, "  call void @llvm.dbg.declare(metadata ptr " + addr +
         ", metadata !" + str(vid) + ", metadata !DIExpression())" + _dbg_loc(&g) + "\n")
     g.line = ol
+
+fn _dbg_val(g: inout G, slot: int, ty: string, val: string):
+    if g.dbgscope <= 0 or len(ty) == 0 or ty == "void":
+        return
+    key := "v:" + str(g.cfi) + ":" + str(slot)
+    if not (key in g.dbgty):
+        return
+    vid := g.dbgty[key]
+    lt := _lty(&g, ty)
+    _line(&g, "call void @llvm.dbg.value(metadata " + lt + " " + val +
+        ", metadata !" + str(vid) + ", metadata !DIExpression())")
 
 fn _scan_locals(n: tir.Node, out: inout [string: int]):
     if n.op == tir.LET:
@@ -2026,26 +2039,30 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             _line(&g, "store " + lt + " " + cv + ", ptr " + an + ", align 8" + _tbaa(&g, l.ty))
             push(g.addrs, an)
             push(g.addral, 8)
-            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an)
+            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an, i)
+            _dbg_val(&g, i, l.ty, cv)
         elif i < f.nparams and l.by_ref:
             an := "%arg" + str(i)
             push(g.addrs, an)
             push(g.addral, 1)
-            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an)
+            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an, i)
         else:
             lt := _lty(&g, l.ty)
             an := "%slot" + str(i)
             _alloca(&g, an + " = alloca " + lt + ", align 8")
+            av := ""
             if i < f.nparams:
                 # A plain by-value parameter is a read-only borrow (the checker
                 # forbids mutating it); only a sink parameter owns its argument.
-                av := "%arg" + str(i)
+                av = "%arg" + str(i)
                 if l.sink:
                     av = _clone_val(&g, l.ty, av)
                 _line(&g, "store " + lt + " " + av + ", ptr " + an + ", align 8" + _tbaa(&g, l.ty))
             push(g.addrs, an)
             push(g.addral, 8)
-            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an)
+            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an, i)
+            if len(av) > 0:
+                _dbg_val(&g, i, l.ty, av)
     g.line = f.line
     if len(f.body.kids) > 0 or f.body.op != tir.BLOCK:
         _stmt(&g, f.body)
@@ -8553,6 +8570,7 @@ fn _stmt0(g: inout G, n: tir.Node):
         addr := _local_addr(&g, n.i)
         _line(&g, "store " + lt + " " + v + ", ptr " + addr + ", align " +
             str(_local_align(&g, n.i)) + _tbaa(&g, n.kids[0].ty))
+        _dbg_val(&g, n.i, n.kids[0].ty, v)
         hk := _handle_kind(&g, n.kids[0].ty)
         if hk == "chan" and n.kids[0].op == tir.BUILTIN and n.kids[0].s == "channel":
             push(g.hs, n.i)
@@ -8620,6 +8638,8 @@ fn _stmt0(g: inout G, n: tir.Node):
         lt := _lty(&g, ty)
         _line(&g, "store " + lt + " " + v + ", ptr " + p + ", align " +
             str(_place_align(&g, n.kids[0])) + _tbaa(&g, ty))
+        if n.kids[0].op == tir.LOCAL:
+            _dbg_val(&g, n.kids[0].i, ty, v)
         return
     if op == tir.IF:
         if len(n.kids) < 2:

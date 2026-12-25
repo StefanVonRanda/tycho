@@ -487,11 +487,13 @@ Emitted by this backend from TIR/layout information:
   channel/task handles, inline enums (`tag` + layout size) and pointer-cell
   enums/Option/Result (`cell` pointer). Every named local, parameter and
   capture gets a `!DILocalVariable` (parameters carry `arg: n`) anchored with a
-  safe `llvm.dbg.declare` on its alloca or by-ref `%arg` slot; declaration
-  lines come from the TIR `LET` node for locals and the function line for
-  parameters/captures (TIR does not carry a separate parameter line). The
-  debug DIEs/locations are always emitted in the IR, ignored by clang unless
-  `-g` is passed, and don't change program output. Synthetic clone/equality/
+  safe `llvm.dbg.declare` on its alloca or by-ref `%arg` slot, plus
+  `llvm.dbg.value` updates after every local `LET`/`SET` store and at
+  parameter/capture entry so the live value follows each assignment;
+  declaration lines come from the TIR `LET` node for locals and the function
+  line for parameters/captures (TIR does not carry a separate parameter line).
+  The debug DIEs/locations are always emitted in the IR, ignored by clang
+  unless `-g` is passed, and don't change program output. Synthetic clone/equality/
   `str`/map helpers, `@fnref_` adapters and the `@main` wrapper still carry no
   debug scope or line locations;
 - sound value metadata: `!range !{i32 0, i32 2}` on every `bool` load; enum tag
@@ -530,9 +532,8 @@ clang's instrumentation/use passes consume the flags. LTO stays the probed
 manifest do not apply to the LLVM build. Refusals for missing directories/paths,
 combined generate+use, and cc-rejected profile paths are tested.
 
-Still open: synthetic-helper debug scopes/lines and debug variable value ranges
-or lexical block scopes (`dbg.value` updates after every store, parameter
-declaration lines because TIR lacks them); per-function target attributes/
+Still open: synthetic-helper debug scopes/lines, lexical block scopes and
+parameter declaration lines because TIR lacks them; per-function target attributes/
 multiversioning and non-clang target queries; IR-level profile metadata;
 integer value ranges and user-pointer alias/nonnull facts; and TBAA for
 aggregate enum payload/SoA/map storage.
@@ -1051,8 +1052,8 @@ function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
 owning parent arena instead of never-freed bump, per-task thread arena
 teardown, and freeing closure environments outside reset loops), debug
-scopes/lines for synthesised helpers and `dbg.value` lifecycle/parameter
-lines, per-function target features/multiversioning, IR-level PGO metadata,
+scopes/lines for synthesised helpers, lexical block scopes/parameter lines,
+per-function target features/multiversioning, IR-level PGO metadata,
 differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed
 as above), bootstrapping the compiler with this backend, and only then
 switching the default and retiring the C emitter.

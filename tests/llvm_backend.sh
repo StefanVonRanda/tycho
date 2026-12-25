@@ -3837,6 +3837,8 @@ else
             '!DILocalVariable(name: "s", scope: !' \
             '!DILocalVariable(name: "i", scope: !' \
             'llvm.dbg.declare(metadata ptr %slot' \
+            'declare void @llvm.dbg.value(metadata, metadata, metadata)' \
+            'llvm.dbg.value(metadata i64' \
             '!tbaa !' '!{!"Tycho TBAA"}' \
             'attributes #0 = {' '"target-cpu"=' \
             'load i64, ptr %slot0, align 8' \
