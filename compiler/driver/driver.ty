@@ -2045,12 +2045,32 @@ fn _attr_val(ir: string, key: string) -> string:
         k += 1
     return ""
 
+fn _gcc_tgt(cc9: string, mf: string, dev: string) -> (string, string):
+    cmd := _shq(cc9) + " -### -c -x c " + dev + mf + " 2>&1"
+    r := os.run(cmd)
+    if r.code != 0:
+        return ("", "")
+    toks := split(r.out, " ")
+    cpu := ""
+    i := 0
+    for i < len(toks):
+        t := _clean_tok(toks[i])
+        if len(t) > 7 and t[0:7] == "-march=":
+            v := t[7:]
+            if v != "native" and len(v) > 0:
+                cpu = v
+        i += 1
+    if len(cpu) == 0:
+        return ("", "")
+    return (cpu, "")
+
 # The target-cpu and complete feature set clang gives its own functions for
 # --native/--target. A trivial C function is lowered to IR under the same
 # flags and its attributes read back; clang's -### only lists explicit driver
 # flags and omits CPU-implied features, and a partial target-features list on
 # emitted functions makes Apple's LTO refuse to inline the C runtime helpers
-# into them on arm64 Darwin. Empty when the probe fails.
+# into them on arm64 Darwin. When clang is unavailable, parse cc's own -###
+# output for -march= (GCC fallback; target-cpu only). Empty when both fail.
 fn _llvm_tgt(cc9: string, nat: bool, tgt: string) -> (string, string):
     qc := cc9
     if not _cc_is_clang(cc9):
@@ -2075,7 +2095,7 @@ fn _llvm_tgt(cc9: string, nat: bool, tgt: string) -> (string, string):
     cmd = cmd + " 2>&1"
     r := os.run(cmd)
     if r.code != 0:
-        return ("", "")
+        return _gcc_tgt(cc9, mf, dev)
     toks := split(r.out, " ")
     cpu := ""
     feats := []string
@@ -2091,6 +2111,10 @@ fn _llvm_tgt(cc9: string, nat: bool, tgt: string) -> (string, string):
                 push(feats, f)
             i += 1
         i += 1
+    if len(cpu) == 0:
+        gc, gf := _gcc_tgt(cc9, mf, dev)
+        if len(gc) > 0:
+            return (gc, gf)
     if len(feats) > 0:
         feats = sort.asc(feats)
     fs := ""

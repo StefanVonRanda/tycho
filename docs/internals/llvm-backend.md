@@ -451,7 +451,9 @@ Emitted by this backend from TIR/layout information:
   the probe's complete `"target-cpu"` and `"target-features"` values onto user
   functions, `@main`, and synthetic helpers (clone/equality/`str`/map/fnref/
   spawn/parfor) (`attributes #0 = { "target-cpu"="..."
-  "target-features"="+...,-..." }`). `--native` yields the host CPU and full
+  "target-features"="+...,-..." }`). If the clang probe and `clang -###`
+  fallback are unavailable, the driver parses `cc -###` (GCC) for `-march=`
+  and emits the resulting `"target-cpu"` without a feature list. `--native` yields the host CPU and full
   feature list (e.g. `znver5` with `+avx512f`...`-xop` on the reference host);
   `--target x86-64-v3` yields `"target-cpu"="x86-64-v3"` with its full feature
   string. The default Linux host emits `"target-cpu"="x86-64"` with
@@ -555,7 +557,7 @@ clang's instrumentation/use passes consume the flags. LTO stays the probed
 manifest do not apply to the LLVM build. Refusals for missing directories/paths,
 combined generate+use, and cc-rejected profile paths are tested.
 
-Still open: target multiversioning and non-clang target queries;
+Still open: target multiversioning;
 IR-level profile metadata;
 integer value ranges and user-pointer alias/nonnull facts; and TBAA for
 aggregate enum payload/SoA/map storage.

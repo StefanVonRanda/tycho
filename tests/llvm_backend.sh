@@ -4232,6 +4232,18 @@ else
         pass=$((pass + 1))
     fi
 fi
+GCCBIN=$(command -v gcc 2>/dev/null || true)
+if [ -n "$GCCBIN" ] && "$GCCBIN" --version 2>/dev/null | grep -q GCC; then
+    TYABS=$(cd "$(dirname "$TY")" && pwd)/$(basename "$TY")
+    if PATH=/nonexistent "$TYABS" --emit-llvm --cc "$GCCBIN" --target x86-64-v3 "$T/meta.ty" >"$T/gcc_tgt.ll" 2>"$T/gcc_tgt.err" &&
+            grep -qF '"target-cpu"="x86-64-v3"' "$T/gcc_tgt.ll"; then
+        pass=$((pass + 1))
+    else
+        echo "FAIL llvm-backend: non-clang target query fallback missing" >&2
+        cat "$T/gcc_tgt.err" >&2
+        bad=1
+    fi
+fi
 if clang -march=native -E -x c /dev/null -o /dev/null 2>/dev/null; then
     if ! "$TY" --backend=llvm --native "$T/meta.ty" -o "$T/meta_nat" >"$T/meta_nat.build" 2>&1 ||
             [ "$("$T/meta_nat")" != "10" ]; then
