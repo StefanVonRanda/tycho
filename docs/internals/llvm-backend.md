@@ -547,6 +547,14 @@ and bytes are shared because they are immutable in this runtime, and closure
 environments are shared after their captures were cloned (the lambda body
 borrows its frame). Trap and conversion semantics are matched.
 
+Plain by-value parameters are read-only borrows in Tycho (the checker refuses
+mutating a parameter; a callee that wants to mutate copies it with `y := x`),
+so the emitter stores the incoming argument into the parameter slot without
+cloning; only `sink` parameters clone at entry. This matches the C emitter's
+borrow-on-read elision and removes the quadratic token-array copies that made
+the engine's embedded script compiler exhaust memory under the LLVM backend
+(now `urani script` on the base scripts matches the C engine byte-for-byte).
+
 Read-only operations avoid unnecessary copies without changing semantics:
 inline-enum `TAG`/`PAYLOAD` extraction reads the operand's storage in place
 through `_base_addr` when it is a place (local, field, index, tuple element),
@@ -764,12 +772,12 @@ declarations, the FFI ABI declarations and bytes/array runtime calls,
 is absent.
 
 `tests/llvm_own.sh` (`make llvm-own`, wired into `make test`) is the focused
-ownership/region differential lane: 14 fixtures covering non-escaping loop
+ownership/region differential lane: 15 fixtures covering non-escaping loop
 string/slice/container temporaries with break/continue, escaping outer
 string/array pushes, slice/array escapes, outer map/struct/closure assignment,
 returns from loops, nested loops (both reset and outer-local escape), spawn
-loops, escaping return containers and the large temp loop, plus two IR
-contracts (eligible loop emits `@ty_ll_reg_push/reset/pop`; an escaping push
+loops, escaping return containers, the large temp loop and borrowed read-only
+parameters, plus two IR contracts (eligible loop emits `@ty_ll_reg_push/reset/pop`; an escaping push
 loop emits none). `tests/llvm_mem.sh` (`make llvm-mem`) runs the large temp
 loop under `/usr/bin/time -v` on Linux or `time -l` on macOS, requires output
 parity and fails if LLVM peak RSS exceeds C's by more than 64 MiB.

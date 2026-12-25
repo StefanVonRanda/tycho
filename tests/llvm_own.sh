@@ -265,7 +265,32 @@ fn main():
     println(str(acc))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps"
+mk own_borrowed_param <<'TY'
+struct P:
+    xs: [int]
+    s: string
+fn sum(xs: [int]) -> int:
+    t := 0
+    for i := 0; i < len(xs); i += 1:
+        t += xs[i]
+    return t
+fn keep(p: P) -> P:
+    return p
+fn addall(p: P) -> [int]:
+    out := []int
+    push(out, sum(p.xs))
+    return out
+fn main():
+    a := [1, 2, 3]
+    p := P(a, "hi")
+    q := keep(p)
+    r := addall(p)
+    a[0] = 50
+    p.xs[1] = 60
+    println(str(sum(a)) + " " + str(sum(q.xs)) + " " + str(r[0]) + " " + str(sum(p.xs)))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param"
 bad=0
 pass=0
 for f in $CASES; do

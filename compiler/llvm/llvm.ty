@@ -2007,7 +2007,11 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             an := "%slot" + str(i)
             _alloca(&g, an + " = alloca " + lt + ", align 8")
             if i < f.nparams:
-                av := _clone_val(&g, l.ty, "%arg" + str(i))
+                # A plain by-value parameter is a read-only borrow (the checker
+                # forbids mutating it); only a sink parameter owns its argument.
+                av := "%arg" + str(i)
+                if l.sink:
+                    av = _clone_val(&g, l.ty, av)
                 _line(&g, "store " + lt + " " + av + ", ptr " + an + ", align 8" + _tbaa(&g, l.ty))
             push(g.addrs, an)
             push(g.addral, 8)
