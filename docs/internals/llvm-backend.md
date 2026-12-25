@@ -262,9 +262,13 @@ and pass the receiver's address implicitly.
   for deletes and renumber after the entry shift, so the entry array still
   owns order, delete+reinsert and equality semantics; string equality and
   ordering compare the length header and bytes with an inline <=8-byte path
-  before falling back to `memcmp`. Composite/enum-keyed maps walk the entry
-  array with a linear key-equality scan (recursive `_eq_i1` over the key
-  type). A read
+  before falling back to `memcmp`. Composite/enum-keyed maps use a per-entry
+  64-bit structural hash and bucket chains of entry indices (`@ty_ll_map_hadd`,
+  `@ty_ll_map_hfind`); the generated `@map_<i>_find` computes the key hash with
+  `_hash_val` and walks only hash-matching candidates in the bucket, verifying
+  each with recursive `_eq_i1`, while `_slot` links a newly appended entry and
+  `@ty_ll_map_del_at` shifts the hash arrays and rebuilds the bucket chains
+  after a delete. A read
   misses to the value type's zero without inserting; a place (`m[k] = v`,
   `m[k].field = v`, `push(m[k], x)`, nested `m[k1][k2] = v`) uses `_slot`,
   inserting the zero value first and then storing the deep-cloned RHS, so
@@ -279,7 +283,8 @@ and pass the receiver's address implicitly.
   `[k: v, ...]` in insertion order and empty as `[]`, matching C's
   `tycho_str_mapM`. Runtime helpers `@ty_ll_map_new`, `@ty_ll_map_len`,
   `@ty_ll_map_set_len`, `@ty_ll_map_ensure`, `@ty_ll_map_keyptr`,
-  `@ty_ll_map_valptr`, `@ty_ll_map_del_at` and the integer-key index helpers
+  `@ty_ll_map_valptr`, `@ty_ll_map_del_at`, `@ty_ll_map_hadd`,
+  `@ty_ll_map_hfind` and the integer/string-key index helpers
   are the bump-allocated counterparts of the C arena map helpers. Map keys
   outside the checker's hashable surface still fail closed with
   `llvm: map key type '...' is not in the LLVM backend subset`; `reserve` is

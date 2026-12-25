@@ -3865,6 +3865,16 @@ else
     echo "FAIL llvm-backend: map IR contract missing" >&2
     bad=1
 fi
+if "$TY" --emit-llvm "$T/map_composite_keys.ty" >"$T/map_comp.ll" 2>/dev/null &&
+        grep -qF 'declare void @ty_ll_map_hadd(ptr, i64, i64)' "$T/map_comp.ll" &&
+        grep -qF 'declare i64 @ty_ll_map_hfind(ptr, i64, i64)' "$T/map_comp.ll" &&
+        grep -qF '@ty_ll_map_hadd(ptr' "$T/map_comp.ll" &&
+        grep -qF '@ty_ll_map_hfind(ptr' "$T/map_comp.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-backend: composite map hash-index IR contract missing" >&2
+    bad=1
+fi
 
 # Unsupported constructs must fail closed with a diagnostic naming the subset,
 # and the default C backend must still build and run the same program.

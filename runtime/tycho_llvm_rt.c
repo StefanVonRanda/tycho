@@ -1410,6 +1410,11 @@ typedef struct {
     long long *sidx;
     long long sicap;
     long long sitomb;
+    long long *hhash;
+    long long *hnext;
+    long long hcap;
+    long long *hbucket;
+    long long hbcap;
 } TyMapData;
 
 void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
@@ -1448,6 +1453,83 @@ static void ty_ll_map_grow(TyMapData *m, long long ksz, long long vsz) {
     m->keys = nk;
     m->vals = nv;
     m->cap = nc;
+    if (m->hhash) {
+        long long *nh = (long long *)ty_bump((size_t)nc * sizeof(long long));
+        long long *nn = (long long *)ty_bump((size_t)nc * sizeof(long long));
+        memset(nh, 0, (size_t)nc * sizeof(long long));
+        memset(nn, 0, (size_t)nc * sizeof(long long));
+        if (m->len > 0) {
+            memcpy(nh, m->hhash, (size_t)m->len * sizeof(long long));
+            memcpy(nn, m->hnext, (size_t)m->len * sizeof(long long));
+        }
+        m->hhash = nh;
+        m->hnext = nn;
+        m->hcap = nc;
+    }
+}
+
+/* Composite-key side index: a per-entry 64-bit hash plus bucket chains of
+ * entry indices (entry+1, 0 empty). Generated find/slot code computes the
+ * structural hash and verifies equality, calling hfind repeatedly to walk
+ * hash matches in the bucket; hadd links a newly appended entry. */
+void ty_ll_map_hadd(void *p, long long idx, long long hash) {
+    if (!p) return;
+    TyMapData *m = (TyMapData *)p;
+    if (idx < 0) return;
+    if (!m->hhash || m->hcap <= idx) {
+        long long nc = m->hcap ? m->hcap * 2 : 8;
+        while (nc <= idx) nc *= 2;
+        long long *nh = (long long *)ty_bump((size_t)nc * sizeof(long long));
+        long long *nn = (long long *)ty_bump((size_t)nc * sizeof(long long));
+        memset(nh, 0, (size_t)nc * sizeof(long long));
+        memset(nn, 0, (size_t)nc * sizeof(long long));
+        if (m->hhash && m->len > 0) {
+            memcpy(nh, m->hhash, (size_t)m->len * sizeof(long long));
+            memcpy(nn, m->hnext, (size_t)m->len * sizeof(long long));
+        }
+        m->hhash = nh;
+        m->hnext = nn;
+        m->hcap = nc;
+    }
+    if (!m->hbucket || m->hbcap < (m->len + 1) * 2 + 2) {
+        long long nc = 16;
+        while (nc < (m->len + 1) * 2 + 2) nc *= 2;
+        long long *nb = (long long *)calloc((size_t)nc, sizeof(long long));
+        if (!nb) ty_ll_oom();
+        free(m->hbucket);
+        m->hbucket = nb;
+        m->hbcap = nc;
+        for (long long j = 0; j < m->len; j++) {
+            long long b = m->hhash[j] & (nc - 1);
+            m->hnext[j] = m->hbucket[b];
+            m->hbucket[b] = j + 1;
+        }
+    }
+    m->hhash[idx] = hash;
+    long long b = hash & (m->hbcap - 1);
+    m->hnext[idx] = m->hbucket[b];
+    m->hbucket[b] = idx + 1;
+}
+
+long long ty_ll_map_hfind(void *p, long long hash, long long prev) {
+    if (!p) return -1;
+    TyMapData *m = (TyMapData *)p;
+    if (m->len <= 0 || !m->hbucket || m->hbcap <= 0) return -1;
+    long long cur1;
+    if (prev < 0) {
+        long long b = hash & (m->hbcap - 1);
+        cur1 = m->hbucket[b];
+    } else {
+        if (prev >= m->len || prev >= m->hcap) return -1;
+        cur1 = m->hnext[prev];
+    }
+    while (cur1 > 0) {
+        long long cur = cur1 - 1;
+        if (cur >= m->hcap) return -1;
+        if (cur < m->len && m->hhash[cur] == hash) return cur;
+        cur1 = m->hnext[cur];
+    }
+    return -1;
 }
 
 void ty_ll_map_ensure(void *p, long long ksz, long long vsz) {
@@ -1734,8 +1816,20 @@ void ty_ll_map_del_at(void *p, long long i, long long ksz, long long vsz) {
         memmove((char *)m->vals + (size_t)i * (size_t)vsz,
                 (char *)m->vals + (size_t)(i + 1) * (size_t)vsz,
                 (size_t)tail * (size_t)vsz);
+        if (m->hhash) {
+            memmove(m->hhash + i, m->hhash + i + 1, (size_t)tail * sizeof(long long));
+            memmove(m->hnext + i, m->hnext + i + 1, (size_t)tail * sizeof(long long));
+        }
     }
     m->len = m->len - 1;
+    if (m->hhash && m->hbucket && m->hbcap > 0) {
+        memset(m->hbucket, 0, (size_t)m->hbcap * sizeof(long long));
+        for (long long j = 0; j < m->len; j++) {
+            long long b = m->hhash[j] & (m->hbcap - 1);
+            m->hnext[j] = m->hbucket[b];
+            m->hbucket[b] = j + 1;
+        }
+    }
 }
 
 void ty_ll_soa_pop_empty(void) {
