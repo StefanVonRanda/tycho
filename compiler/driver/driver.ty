@@ -1977,8 +1977,7 @@ fn _read(src_path: string) -> string:
 
 # --llvm lowering helper: the typed IR plus the prototype LLVM emitter's
 # diagnostics. The C path never calls this.
-fn _bypass_lower(src_path: string, argv0: string) -> tir.Module:
-    p := types.Program([]types.File, "", "", "", "")
+fn _bypass_lower(src_path: string, argv0: string, p: inout types.Program) -> tir.Module:
     types.load_into(src_path, argv0, &p)
     rs := types.resolve(p)
     if len(rs.errs) > 0:
@@ -2106,7 +2105,8 @@ fn emit_llvm(src_path: string, argv0: string, out_ll: string, cc9: string,
              nat: bool, tgt: string):
     _check_tgt(cc9, tgt)
     cpu, feat := _llvm_tgt(cc9, nat, tgt)
-    m := _bypass_lower(src_path, argv0)
+    p := types.Program([]types.File, "", "", "", "")
+    m := _bypass_lower(src_path, argv0, &p)
     ir, errs := llvm.emit(m, _cc_machine(cc9), cpu, feat)
     if len(errs) > 0:
         _llvm_errs(errs)
@@ -2138,7 +2138,8 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
     _check_tgt(cc9, tgt)
     pgo := Pgo(pgo_gen, pgo_use, _pgo_flags(cc9, pgo_gen, pgo_use))
     cpu, feat := _llvm_tgt(cc9, nat, tgt)
-    m := _bypass_lower(src_path, argv0)
+    p := types.Program([]types.File, "", "", "", "")
+    m := _bypass_lower(src_path, argv0, &p)
     ir, errs := llvm.emit(m, _cc_machine(cc9), cpu, feat)
     if len(errs) > 0:
         _llvm_errs(errs)
@@ -2171,8 +2172,16 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
     push(argv, "-x")
     push(argv, "c")
     push(argv, rtp)
+    root := types.corelib_root(argv0)
+    if len(root) > 0:
+        push(argv, "-I" + root)
+    push(argv, "-pthread")
+    for sh in _shims(p):
+        push(argv, sh)
     for sh in shim9:
         push(argv, sh)
+    for l in _links(p):
+        push(argv, "-l" + cc_safe(l, "extern library"))
     push(argv, "-o")
     push(argv, base)
     push(argv, "-lm")
@@ -2183,6 +2192,8 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
         if ik > 0:
             cmd = cmd + " "
         cmd = cmd + _shq(argv[ik])
+    for fl2 in _pkgflags(p):
+        cmd = cmd + " " + fl2
     r9 := os.run(cmd)
     if r9.code != 0:
         eprint("tychoc: LLVM compilation failed\n")

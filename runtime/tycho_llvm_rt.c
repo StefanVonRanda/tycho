@@ -2031,3 +2031,46 @@ void ty_ll_task_finish(void *p) {
     ty_ll_task_release(t);
     free(t);
 }
+
+/* Corelib C shims link against the C runtime's opt-in TYCHO_MEMFS store. The
+ * LLVM runtime carries no in-memory filesystem, so the shims must still link;
+ * enabling TYCHO_MEMFS fails closed rather than touching the real filesystem.
+ * When disabled the shims never call the other stubs. Weak symbols keep a full
+ * runtime authoritative if one is ever linked beside this one. */
+__attribute__((weak)) int tycho_memfs_enabled(void) {
+    const char *e = getenv("TYCHO_MEMFS");
+    if (e && *e && strcmp(e, "0") != 0) {
+        fprintf(stderr, "tycho: TYCHO_MEMFS is not supported by the LLVM backend runtime\n");
+        exit(1);
+    }
+    return 0;
+}
+__attribute__((weak)) int tycho_memfs_get(const char *p, unsigned char **o, long long *l) { (void)p; (void)o; (void)l; return 0; }
+__attribute__((weak)) int tycho_memfs_put(const char *p, const unsigned char *d, long long l) { (void)p; (void)d; (void)l; return -1; }
+__attribute__((weak)) int tycho_memfs_read_file(const char *p, unsigned char **o, long long *l) { (void)p; (void)o; (void)l; return -1; }
+__attribute__((weak)) int tycho_memfs_write_file(const char *p, const unsigned char *d, long long l) { (void)p; (void)d; (void)l; return -1; }
+__attribute__((weak)) int tycho_memfs_write_at(const char *p, long long off, const unsigned char *d, long long l) { (void)p; (void)off; (void)d; (void)l; return -1; }
+__attribute__((weak)) int tycho_memfs_append(const char *p, const unsigned char *d, long long l) { (void)p; (void)d; (void)l; return -1; }
+__attribute__((weak)) int tycho_memfs_read_at(const char *p, long long off, long long n, unsigned char **o, long long *l) { (void)p; (void)off; (void)n; (void)o; (void)l; return -1; }
+__attribute__((weak)) int tycho_memfs_stat_kind(const char *p) { (void)p; return 0; }
+__attribute__((weak)) int tycho_memfs_dir_probe(const char *p) { (void)p; return 0; }
+__attribute__((weak)) int tycho_memfs_stat_mtime(const char *p, long long *m) { (void)p; (void)m; return 0; }
+__attribute__((weak)) int tycho_memfs_set_mtime(const char *p, long long m) { (void)p; (void)m; return -1; }
+__attribute__((weak)) int tycho_memfs_stat_size(const char *p, long long *s) { (void)p; (void)s; return 0; }
+__attribute__((weak)) int tycho_memfs_stat_info(const char *p, long long f, long long *k, long long *s, long long *m, long long *i, long long *d) { (void)p; (void)f; (void)k; (void)s; (void)m; (void)i; (void)d; return 0; }
+__attribute__((weak)) int tycho_memfs_same_file(const char *a, const char *b, long long *s) { (void)a; (void)b; (void)s; return 0; }
+__attribute__((weak)) int tycho_memfs_make_dir(const char *p) { (void)p; return -1; }
+__attribute__((weak)) int tycho_memfs_remove(const char *p) { (void)p; return -1; }
+__attribute__((weak)) int tycho_memfs_rename(const char *a, const char *b) { (void)a; (void)b; return -1; }
+__attribute__((weak)) int tycho_memfs_copy_file(const char *a, const char *b) { (void)a; (void)b; return -1; }
+__attribute__((weak)) int tycho_memfs_symlink(const char *t, const char *l) { (void)t; (void)l; return -1; }
+__attribute__((weak)) int tycho_memfs_read_link(const char *p, unsigned char **o, long long *l) { (void)p; (void)o; (void)l; return -1; }
+__attribute__((weak)) int tycho_memfs_sync(const char *p) { (void)p; return -1; }
+__attribute__((weak)) int tycho_memfs_lock(const char *p) { (void)p; return -1; }
+__attribute__((weak)) int tycho_memfs_chmod(const char *p, long long m) { (void)p; (void)m; return -1; }
+__attribute__((weak)) int tycho_memfs_chdir(const char *p) { (void)p; return -1; }
+__attribute__((weak)) int tycho_memfs_getcwd(char *o, long long n) { (void)o; (void)n; return 0; }
+__attribute__((weak)) int tycho_memfs_make_temp(const char *p, long long d, char *o, long long n) { (void)p; (void)d; (void)o; (void)n; return -1; }
+__attribute__((weak)) int tycho_memfs_env_get(const char *n, char *o, long long s) { (void)n; (void)o; (void)s; return 0; }
+__attribute__((weak)) int tycho_memfs_env_set(const char *n, const char *v) { (void)n; (void)v; return -1; }
+__attribute__((weak)) int tycho_memfs_env_unset(const char *n) { (void)n; return -1; }

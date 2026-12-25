@@ -1877,7 +1877,8 @@ fn _lw_cross_ok(cs: inout C, t: string) -> bool:
 # do; the value is the hidden result local.
 fn _lw_extadapt(cs: inout C, lw: inout Lw, l: int, sg: FSig, args: [ast.Expr]) -> tir.Node:
     a := _targs(sg.ret)
-    if (sg.err == "null" and len(a) != 1) or (sg.err != "null" and len(a) != 2):
+    nullmode := sg.err == "null" or (len(sg.err) == 0 and _head(sg.ret) == "opt")
+    if (nullmode and len(a) != 1) or (not nullmode and len(a) != 2):
         _lw_err(&cs, &lw, l, "the extern '" + sg.name + "' `err=` adapter")
         return _lw_int(0, l)
     onm := ""
@@ -1920,7 +1921,7 @@ fn _lw_extadapt(cs: inout C, lw: inout Lw, l: int, sg: FSig, args: [ast.Expr]) -
     cond := tir.node(tir.BIN, "bool", l)
     bad := 1
     good := 0
-    if sg.err == "null":
+    if nullmode:
         bad = 0
         good = 1
         cond = tir.node(tir.BUILTIN, "bool", l)
@@ -1936,7 +1937,7 @@ fn _lw_extadapt(cs: inout C, lw: inout Lw, l: int, sg: FSig, args: [ast.Expr]) -
     okv := tir.node(tir.VARIANT, sg.ret, l)
     okv.s = sg.ret
     okv.i = good
-    if sg.err == "null":
+    if nullmode:
         push(okv.kids, _lw_conv(rv, a[0]))
     else:
         push(badv.kids, _lw_conv(rv, a[1]))
@@ -2734,7 +2735,7 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
                         md = "inval"        # by value
                     push(eps, tir.ExternParam(sg.pnames[k], sg.ptypes[k], md))
                 push(lw.externs, tir.Extern(sg.name, sg.lib, eps, sg.ret, sg.rawret, sg.outt, sg.opos, sg.err))
-            if len(sg.err) > 0:
+            if len(sg.err) > 0 or (len(sg.err) == 0 and _head(sg.ret) == "opt" and sg.rawret != sg.ret):
                 return _lw_extadapt(&cs, &lw, l, sg, args)
             n := tir.node(tir.EXTERN, t, l)
             n.s = sg.name

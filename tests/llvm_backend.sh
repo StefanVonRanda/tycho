@@ -482,6 +482,8 @@ fn main():
     y := Has(5)
     z := Has(6)
     println(str(x == y) + " " + str(x == z))
+    e := Empty$(int)
+    println(str(a) + " " + str(s) + " " + str(e))
 TY
 
 mk result_main <<'TY'
@@ -2880,6 +2882,7 @@ extern fn fabi_ptr_ok(p: ptr) -> int
 extern fn fabi_get_ptr(x: int) -> ptr
 extern fn fabi_ident_ptr(p: ptr) -> ptr
 extern fn fabi_null_str(key: int, err=null) -> Option(string)
+extern fn fabi_direct_str(key: int) -> Option(string)
 extern fn fabi_inout_ptr(p: inout ptr) -> int
 
 fn optstr(o: Option(string)) -> string:
@@ -2969,6 +2972,7 @@ fn main():
     ipr := fabi_inout_ptr(&qp)
     println(f"ptr={is_null(gp)}/{is_null(qp)}/{ipr} ident={fabi_ident_ptr(gp) == gp} null={is_null(null)}")
     println(f"nullstr={optstr(fabi_null_str(1))} nullstr0={optstr(fabi_null_str(0))}")
+    println(f"directstr={optstr(fabi_direct_str(1))} directempty={optstr(fabi_direct_str(2))} directnull={optstr(fabi_direct_str(0))}")
 TY
 
 mk ffi_abi_trap <<'TY'
@@ -3121,6 +3125,7 @@ int64_t fabi_ptr_ok(void *p) { return p == (void *)&fabi_slot; }
 void *fabi_get_ptr(int64_t x) { return x ? (void *)&fabi_slot : 0; }
 void *fabi_ident_ptr(void *p) { return p; }
 const char *fabi_null_str(int64_t key) { return key > 0 ? "yes" : 0; }
+const char *fabi_direct_str(int64_t key) { return key == 2 ? "" : (key ? "yes" : 0); }
 int64_t fabi_inout_ptr(void **p) { *p = (void *)0x1234; return 1; }
 C
 if ! "$TY" "$T/ffi_abi.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_c" >"$T/ffi_abi_c.build" 2>&1; then
@@ -3254,6 +3259,43 @@ else
         echo "FAIL llvm-backend corelib_builtin_breadth: C vs LLVM mismatch" >&2
         diff -u "$T/cb_c.out" "$T/cb_ll.out" | head -20 >&2
         diff -u "$T/cb_c.err" "$T/cb_ll.err" | head -20 >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+
+# Corelib package with a C shim (`core:os` -> corelib/os/os_shim.c, which also
+# references the optional memfs store): the LLVM driver must add the corelib
+# include root, package shim sources and link flags exactly as the C path does,
+# and the LLVM runtime weak memfs fallback must let the shim link.
+mkdir -p "$T/corelib_os_pkg"
+cat > "$T/corelib_os_pkg/main.ty" <<'TY'
+package main
+import "core:os"
+
+fn main():
+    match os.env("TYCHO_LLVM_PKG_TEST_MISSING"):
+        Some(v): println("set=" + v)
+        None: println("unset")
+    println(str(os.is_windows()) + " " + str(os.is_macos()))
+TY
+if ! "$TY" "$T/corelib_os_pkg/main.ty" -o "$T/os_pkg_c" >"$T/os_pkg_c.build" 2>&1; then
+    echo "FAIL llvm-backend corelib_os_pkg: C build failed" >&2
+    cat "$T/os_pkg_c.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm "$T/corelib_os_pkg/main.ty" -o "$T/os_pkg_ll" >"$T/os_pkg_ll.build" 2>&1; then
+    echo "FAIL llvm-backend corelib_os_pkg: LLVM build failed" >&2
+    cat "$T/os_pkg_ll.build" >&2
+    bad=1
+else
+    env -u TYCHO_LLVM_PKG_TEST_MISSING "$T/os_pkg_c" >"$T/os_pkg_c.out" 2>"$T/os_pkg_c.err"; rc_c=$?
+    env -u TYCHO_LLVM_PKG_TEST_MISSING "$T/os_pkg_ll" >"$T/os_pkg_ll.out" 2>"$T/os_pkg_ll.err"; rc_ll=$?
+    if [ "$rc_c" != "$rc_ll" ] || ! cmp -s "$T/os_pkg_c.out" "$T/os_pkg_ll.out" ||
+            ! cmp -s "$T/os_pkg_c.err" "$T/os_pkg_ll.err"; then
+        echo "FAIL llvm-backend corelib_os_pkg: C vs LLVM mismatch" >&2
+        diff -u "$T/os_pkg_c.out" "$T/os_pkg_ll.out" | head -20 >&2
+        diff -u "$T/os_pkg_c.err" "$T/os_pkg_ll.err" | head -20 >&2
         bad=1
     else
         pass=$((pass + 1))
@@ -3421,34 +3463,9 @@ else
     pass=$((pass + 1))
 fi
 
-# A direct `Option(string)` extern return without `err=null` remains outside
-# the TIR-lowered FFI surface: the LLVM path refuses it and C still builds and
-# runs the same program.
-cat > "$T/unsupported_ffi_optstr.ty" <<'TY'
-extern fn ffi_get(key: int) -> Option(string)
-fn main():
-    match ffi_get(1):
-        Some(s): println("some=" + s)
-        None: println("none")
-TY
-cat > "$T/unsupported_ffi_optstr_shim.c" <<'C'
-const char *ffi_get(long long key) { return key ? "yes" : 0; }
-C
-if "$TY" --emit-llvm "$T/unsupported_ffi_optstr.ty" >"$T/uos.out" 2>"$T/uos.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted a direct Option(string) extern return" >&2
-    bad=1
-elif ! grep -q "not in the script subset" "$T/uos.err" ||
-        ! grep -q "Option(string)" "$T/uos.err"; then
-    echo "FAIL llvm-backend: direct Option(string) extern refusal diagnostic missing" >&2
-    cat "$T/uos.err" >&2
-    bad=1
-elif ! "$TY" "$T/unsupported_ffi_optstr.ty" --shim "$T/unsupported_ffi_optstr_shim.c" -o "$T/uos_c" >"$T/uos_c.build" 2>&1 ||
-        [ "$("$T/uos_c")" != "some=yes" ]; then
-    echo "FAIL llvm-backend: C fallback for a direct Option(string) extern did not run" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
+# A direct `Option(string)` extern return without `err=null` is part of the
+# lowered FFI surface (nullable char*: NULL is None, empty string is Some(""));
+# `ffi_abi` covers it against C, including NULL, empty and non-empty returns.
 
 # CLI and textual IR contract.
 mk meta <<'TY'

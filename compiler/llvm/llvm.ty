@@ -5259,7 +5259,7 @@ fn _str_reg(g: inout G, t: string) -> int:
     return idx
 
 fn _enum_epfx(g: inout G, t: string) -> string:
-    n := _enum_key(t)
+    n := _struct_disp(&g, t)
     for q := 0; q + 1 < len(n); q += 1:
         if n[q] == 95 and n[q + 1] == 95:
             return n[0:q + 2]

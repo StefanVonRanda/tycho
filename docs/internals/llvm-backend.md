@@ -202,10 +202,11 @@ those bodies in its emitter).
   as plain `ptr` / `sret`, never `byval`. Function entry allocas are hoisted to
   `entry:`, so a loop body never grows the stack on arm64.
 
-  Callbacks (`fn(...)` extern parameters), typed handles, direct
-  `Option(string)` extern returns without `err=null`, and structs/arrays that
-  fail the POD/element layout check still fail closed with a `tir:` or `llvm:`
-  diagnostic naming the shape, leaving the C backend as fallback.
+  Callbacks (`fn(...)` extern parameters), typed handles, and structs/arrays
+  that fail the POD/element layout check still fail closed with a `tir:` or
+  `llvm:` diagnostic naming the shape, leaving the C backend as fallback.
+  Direct `Option(string)` extern returns without `err=null` are lowered like
+  the C path's nullable pointer (NULL -> `None`, empty string -> `Some("")`).
 - Structs and tuples use packed LLVM structs with explicit
   padding fields placed from the TIR `offset`/`size` metadata (tuples use
   natural C struct alignment/tail padding), so layouts agree with the C struct
@@ -613,7 +614,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (96 differential cases: basics, control flow,
+exit status byte-for-byte (97 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -626,8 +627,10 @@ trap cases, two shim-linked `extern fn` FFI suites covering scalars, strings,
 bool, small/mixed/large POD structs, `out=`, `err=neg` and `err=null`, plus an
 ABI-breadth fixture (sized ints/f32, bytes params/returns, array params and
 returns, string/sized/POD arrays, inout scalar/f32/array/bytes/ptr, sized-field
-POD structs and arrays, pointer returns and `err=` adapters) with a commit-trap
-case, and a package-prefixed enum `str()` case, plus deep value-semantics cases covering
+POD structs and arrays, pointer returns, direct `Option(string)` extern returns
+without `err=null` and `err=` adapters) with a commit-trap case, a package-
+prefixed enum `str()` case, and a `core:os` package fixture proving the LLVM
+driver links corelib include roots/shims/weak-memfs fallback like the C path, plus deep value-semantics cases covering
 `match` payload mutation on arrays for user enums/Option/Result, copy
 independence for arrays/fixed/bounded arrays/nested arrays/structs/tuples and
 closures over those captures, assignment versus `inout`, swaps, returns and
@@ -694,9 +697,8 @@ capture/closure reductions, declared and computed widths, nested parallel),
 reductions), and six trap cases (`conc_chan_zero`,
 `conc_chan_send_closed`, `conc_chan_close_twice`, `conc_double_wait`,
 `conc_parfor_bad_width`, `conc_parfor_bad_width65`). It then checks
-fail-closed diagnostics and the C fallback for a callback extern, a handle
-extern and a direct `Option(string)` extern return without `err=null`, plus a
-`TYCHO_MAX_TASKS=1` deferred-join
+fail-closed diagnostics and the C fallback for a callback extern and a handle
+extern, plus a `TYCHO_MAX_TASKS=1` deferred-join
 trapping case and concurrency IR contract checks (`ty_ll_chan_*`, `ty_ll_task_*`,
 `@ty_spawn_` thunks, select pause and width check/NCPU calls),
 `--emit-llvm`/`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion,
@@ -766,6 +768,32 @@ vector map keys, packed-struct/array `to_bytes`/`from_bytes$`, `push(bytes)`,
 the `hash` builtin, and the C-runtime locale/roundtrip hooks. The checked-in
 `bootstrap/tycho_compiler.c` is regenerated from the updated compiler for
 `bootstrap-check`, and `docs/architecture.md` tracks the compiler line count.
+
+## Urani differential lane
+
+`Urani/tests/llvm_diff.sh` is the first Urani-level differential lane. The
+default manifest `Urani/tests/llvm_diff.list` covers 51 deterministic standalone
+Urani Tycho fixtures (`tests/vm` VM conformance, `tests/vm_trap` trap stderr/
+exit cases, `tests/vmgc` and the no-import `probehold/game` script); both
+backends build with `--fast --cc clang`, run under a bounded process-group
+timeout, and compare stdout, stderr and exit status byte-for-byte. Measured
+2026-12-25 on Linux x86_64: **51 pass, 0 fallback, 0 skip, 0 fail**, 46 s.
+
+`Urani/tests/llvm_diff.sh --packages` reads `Urani/tests/llvm_diff_packages.list` and
+builds corelib/Urani package-importing fixtures (`level_props`, `verify_model`,
+`memfs_effects`, `sim_services`) with `--fast --cc clang -Lbuild --link
+stdc++` in isolated cwd/HOME/TMPDIR per backend under the default environment.
+Measured: **4 pass, 0 fallback, 0 skip, 0 fail**, 27 s. This required the LLVM
+driver to add the package set's corelib include root, C shim sources, extern
+link libraries and pkg-config flags the same way the C path does; the LLVM
+runtime supplies weak memfs fallbacks so corelib shims link, and fails closed
+if `TYCHO_MEMFS=1` is enabled. Excluded package fixtures and why:
+`tests/scripts/conc_services` hangs because `parallel for` is still a
+single-worker sequential loop in the LLVM backend (cooperative cancellation
+waiters need real worker concurrency); `byte_scan_bench` prints wall-clock
+timings; `substitution_effects` uses memfs/net/clock substitution. The full
+Urani engine/test/cook/Zorah differential remains open; `--all` discovery lists
+non-curated standalone fixtures and their skip reasons.
 
 ## Performance benchmark
 
@@ -885,7 +913,7 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 96 differential
+recursive entry alignment, target attribute probing). All 97 differential
 cases stay byte-identical on Linux and macOS. The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
@@ -895,10 +923,9 @@ bounded-RSS contract.
 
 ## Remaining Phase 3 work
 
-The remaining FFI shapes outside the TIR-lowered surface (callbacks, typed
-handles and direct `Option(string)` extern returns without `err=null` — a
-callback trampoline or handle-ownership lowering boundary would be a separate
-phase), and generic breadth beyond the exercised instances (for example
+The remaining FFI shapes outside the TIR-lowered surface (callbacks and typed
+handles — a callback trampoline or handle-ownership lowering boundary would be
+a separate phase), and generic breadth beyond the exercised instances (for example
 lane-wise `math.min`/`max`/`clamp` at a vector still lowers as an ordinary
 generic call in TIR and fails closed there, while C synthesises its body)
 remain outside the subset. `reserve` lowers as
@@ -912,8 +939,11 @@ can therefore round differently than C's multi-chunk schedule), the channel-form
 `parallel(n) for x in ch` width range check (TIR lowers that form's width as a
 plain expression before the sequential drain loop), and finer select
 fairness/blocking (the C retry ladder is mirrored).
-Also open: Urani differential runs (the macOS arm64 run now passes the 96
-differential cases and curated corpus), the rest of arena/ownership parity
+Also open: the full Urani engine/test/cook/Zorah differential (the new Urani
+lane passes 51 standalone + 4 package-import fixtures on Linux; a true
+multi-worker parallel-for is needed before cooperative-cancellation fixtures
+such as `conc_services` can run, and this lane's macOS run remains to be
+rechecked), the rest of arena/ownership parity
 (loop scratch reset exists for provably non-escaping loops; still open are
 function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
@@ -922,6 +952,6 @@ teardown, and freeing closure environments outside reset loops), source loop
 attributes (`unroll(N)`/`unroll(never)` are not carried by TIR), debug
 scopes/lines for synthesised helpers and `dbg.value` lifecycle/parameter
 lines, per-function target features/multiversioning, IR-level PGO metadata,
-differential runs over the whole corpus/fuzz/Urani, bootstrapping the compiler
-with this backend, and only then switching the default and retiring the C
-emitter.
+differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed
+as above), bootstrapping the compiler with this backend, and only then
+switching the default and retiring the C emitter.
