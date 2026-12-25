@@ -690,6 +690,32 @@ fn main():
     println(str(b.n) + " " + b.tag + " " + str(b.xs[0]) + " " + str(total))
 TY
 
+mk own_chan_cell <<'TY'
+struct M:
+    s: string
+    xs: [int]
+
+fn main():
+    ch := channel(M, 4)
+    for i in 0..<2:
+        xs := []int
+        push(xs, i + 1)
+        m := M("v" + str(i), xs)
+        send(ch, m)
+    for i in 0..<2:
+        match recv(ch):
+            Some(x): println(x.s + " " + str(x.xs[0]))
+            None: println("none")
+    ch2 := channel(string, 2)
+    msg := "a" + "b"
+    send(ch2, msg)
+    select:
+        recv(ch2, v):
+            println("got " + v)
+        default:
+            println("none")
+TY
+
 mk own_map_push <<'TY'
 fn main():
     m := []int: [int]
@@ -782,7 +808,7 @@ fn main():
     println(str(with_chan()))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_map_push own_scope_view own_scope_escape own_scope_nested"
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested"
 bad=0
 pass=0
 for f in $CASES; do
@@ -854,7 +880,7 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_worker_escape_struct.ty" >"$T/own_worker_escape_struct.ll" 2>"$T/own_worker_escape_struct.ll.err" &&
-        grep -q 'call void @ty_ll_esc_begin()' "$T/own_worker_escape_struct.ll" &&
+        grep -q 'call ptr @ty_ll_chan_send_begin(ptr' "$T/own_worker_escape_struct.ll" &&
         grep -q 'call ptr @ty_ll_str_clone(ptr' "$T/own_worker_escape_struct.ll" &&
         grep -qE 'define .*@esc_[0-9]+' "$T/own_worker_escape_struct.ll"; then
     pass=$((pass + 1))
@@ -920,6 +946,16 @@ if "$TY" --emit-llvm "$T/own_scope_chan.ty" >"$T/own_scope_chan.ll" 2>"$T/own_sc
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: channel function unexpectedly got a scope" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_chan_cell.ty" >"$T/own_chan_cell.ll" 2>"$T/own_chan_cell.ll.err" &&
+        grep -q 'call ptr @ty_ll_chan_send_begin(ptr' "$T/own_chan_cell.ll" &&
+        grep -q 'call void @ty_ll_chan_send_commit(ptr' "$T/own_chan_cell.ll" &&
+        grep -q 'call ptr @ty_ll_chan_recv_claim(ptr' "$T/own_chan_cell.ll" &&
+        grep -q 'call void @ty_ll_chan_cell_done(ptr' "$T/own_chan_cell.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: channel cell-arena IR missing claim/send/cell-done" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_map_push.ty" >"$T/own_map_push.ll" 2>"$T/own_map_push.ll.err" &&

@@ -234,9 +234,67 @@ static __attribute__((noinline)) void *ty_bump_refill(size_t a) {
     return p;
 }
 
+/* Per-cell channel payload arena. A send deep-copies its payload into the
+ * claimed cell's arena; the next send on the same cell reuses those blocks
+ * after the receiver has cloned the payload out, and channel creation owns the
+ * block list until channel free. */
+typedef struct TyCellBlk {
+    struct TyCellBlk *next;
+    size_t cap;
+    size_t used;
+} TyCellBlk;
+typedef struct {
+    TyCellBlk *first;
+    TyCellBlk *cur;
+    TyCellBlk *last;
+} TyCellArena;
+#define TY_CELL_HDR ((sizeof(TyCellBlk) + 15u) & ~(size_t)15u)
+static __thread TyCellArena *ty_cell_arena;
+
+static void ty_cell_reset(TyCellArena *a) {
+    for (TyCellBlk *b = a->first; b; b = b->next) b->used = 0;
+    a->cur = a->first;
+}
+
+static void ty_cell_free(TyCellArena *a) {
+    TyCellBlk *b = a->first;
+    while (b) {
+        TyCellBlk *nx = b->next;
+        free(b);
+        b = nx;
+    }
+    a->first = NULL;
+    a->cur = NULL;
+    a->last = NULL;
+}
+
+static void *ty_cell_alloc(TyCellArena *a, size_t n) {
+    size_t al = (n + 15u) & ~(size_t)15u;
+    if (al < n) ty_ll_oom();
+    for (TyCellBlk *b = a->cur; b; b = b->next) {
+        if (b->cap - b->used >= al) {
+            void *p = (char *)b + TY_CELL_HDR + b->used;
+            b->used += al;
+            a->cur = b;
+            return p;
+        }
+    }
+    size_t cap = al > 65536u ? al : 65536u;
+    TyCellBlk *nb = (TyCellBlk *)malloc(TY_CELL_HDR + cap);
+    if (!nb) ty_ll_oom();
+    nb->next = NULL;
+    nb->cap = cap;
+    nb->used = al;
+    if (a->last) a->last->next = nb; else a->first = nb;
+    a->last = nb;
+    a->cur = nb;
+    return (char *)nb + TY_CELL_HDR;
+}
+
 static inline void *ty_bump(size_t n) {
     size_t a = (n + 15u) & ~(size_t)15u;
     if (a < n) ty_ll_oom();
+    if (ty_cell_arena) return ty_cell_alloc(ty_cell_arena, a);
     if (ty_esc_on) {
         if (ty_esc_blk && (size_t)(ty_esc_end - ty_esc_cur) >= a) {
             void *p = ty_esc_cur;
@@ -503,10 +561,12 @@ typedef struct {
     uint64_t magic;
     uint64_t bytes;
     void *own;
+    uint64_t pad;
 } TyBufHdr;
 #define TY_BUF_HDR ((size_t)sizeof(TyBufHdr))
 
 static int ty_in_scratch(void) {
+    if (ty_cell_arena) return 1;
     if (ty_esc_on) return 0;
     if (ty_bump_is_mt()) return ty_reg_tn > 0;
     return ty_reg_gn > 0;
@@ -571,6 +631,14 @@ static char *ty_ll_str_alloc(long long n) {
     if (n < 0) {
         fprintf(stderr, "tycho: string length %lld out of range\n", n);
         exit(1);
+    }
+    if (ty_cell_arena) {
+        char *base = (char *)malloc((size_t)n + 9u);
+        if (!base) ty_ll_oom();
+        *(long long *)base = n;
+        char *data = base + 8;
+        data[n] = '\0';
+        return data;
     }
     if ((size_t)n + 1u >= TY_LARGE_MIN && !ty_esc_on &&
             ty_scope_active()) {
@@ -2117,6 +2185,7 @@ typedef struct __attribute__((aligned(64))) {
     _Atomic long long seq;
     long long pos;
     void *val;
+    TyCellArena arena;
 } LLChanCell;
 
 typedef struct {
@@ -2243,6 +2312,24 @@ void ty_ll_chan_send(void *p, const void *src, long long size) {
     ty_ll_chan_wake(ch);
 }
 
+void *ty_ll_chan_send_begin(void *p) {
+    LLChan *ch = (LLChan *)p;
+    LLChanCell *c = ty_ll_chan_send_cell(ch);
+    ty_cell_reset(&c->arena);
+    ty_cell_arena = &c->arena;
+    return (void *)c;
+}
+
+void ty_ll_chan_send_commit(void *p, void *cell, const void *src, long long size) {
+    LLChan *ch = (LLChan *)p;
+    LLChanCell *c = (LLChanCell *)cell;
+    if (size < 1) size = 1;
+    memcpy(c->val, src, (size_t)size);
+    ty_cell_arena = NULL;
+    atomic_store_explicit(&c->seq, c->pos + 1, memory_order_release);
+    ty_ll_chan_wake(ch);
+}
+
 static LLChanCell *ty_ll_chan_recv_cell(LLChan *ch) {
     long long pos = atomic_load_explicit(&ch->deq, memory_order_relaxed);
     int spins = 0;
@@ -2313,6 +2400,44 @@ int ty_ll_chan_try_recv(void *p, void *dst, long long size) {
     return 1;
 }
 
+void *ty_ll_chan_recv_claim(void *p) {
+    LLChan *ch = (LLChan *)p;
+    return (void *)ty_ll_chan_recv_cell(ch);
+}
+
+void *ty_ll_chan_cell_val(void *cell) {
+    return ((LLChanCell *)cell)->val;
+}
+
+void ty_ll_chan_cell_done(void *p, void *cell) {
+    LLChan *ch = (LLChan *)p;
+    ty_ll_chan_recv_commit(ch, (LLChanCell *)cell);
+}
+
+int ty_ll_chan_try_claim(void *p, void **cellout) {
+    LLChan *ch = (LLChan *)p;
+    long long pos = atomic_load_explicit(&ch->deq, memory_order_relaxed);
+    for (;;) {
+        LLChanCell *cp = &ch->cells[pos & (ch->cap - 1)];
+        long long d = atomic_load_explicit(&cp->seq, memory_order_acquire) - (pos + 1);
+        if (d == 0) {
+            if (atomic_compare_exchange_weak_explicit(&ch->deq, &pos, pos + 1,
+                                                      memory_order_relaxed, memory_order_relaxed)) {
+                cp->pos = pos;
+                *cellout = (void *)cp;
+                return 1;
+            }
+        } else if (d < 0) {
+            if (atomic_load_explicit(&ch->closed, memory_order_acquire)
+                && atomic_load_explicit(&ch->enq, memory_order_acquire) == pos)
+                return 2;
+            return 0;
+        } else {
+            pos = atomic_load_explicit(&ch->deq, memory_order_relaxed);
+        }
+    }
+}
+
 void ty_ll_select_pause(void *sp) {
     long long *spins = (long long *)sp;
     (*spins)++;
@@ -2339,7 +2464,10 @@ void ty_ll_chan_close(void *p, const char *sf, long long sl) {
 void ty_ll_chan_free(void *p) {
     if (!p) return;
     LLChan *ch = (LLChan *)p;
-    for (long long i = 0; i < ch->cap; i++) free(ch->cells[i].val);
+    for (long long i = 0; i < ch->cap; i++) {
+        ty_cell_free(&ch->cells[i].arena);
+        free(ch->cells[i].val);
+    }
     ty_ll_aligned_free64(ch->cells);
     pthread_mutex_destroy(&ch->mu);
     pthread_cond_destroy(&ch->cv);

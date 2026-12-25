@@ -367,21 +367,33 @@ and pass the receiver's address implicitly.
   A `chan(T)`/`task(R)` local is an 8-byte `ptr` handle; its element/result type
   is registered for deep-clone helpers exactly when the type owns mutable
   storage. Channels are bounded Vyukov-style MPMC rings (minimum 2 cells, power
-  of two capacity) in `runtime/tycho_llvm_rt.c` with per-cell value buffers;
+  of two capacity) in `runtime/tycho_llvm_rt.c` with per-cell value buffers and
+  per-cell payload arenas;
   `channel(T, cap)` traps `tycho: channel capacity must be >= 1` for `cap < 1`
   and `tycho: channel capacity too large` on overflow, `send` on a closed
   channel traps `tycho: send on a closed channel`, `close` twice traps
   `tycho: channel already closed` with the C close call site (`at file:line`),
   `recv` drains buffered values after close and then returns `None`, and
-  `try_recv` is used internally by `select`. `send` deep-clones its payload
-  into a temporary before the runtime copies element bytes into the cell;
-  `recv` and `select` copy bytes out and deep-clone into the destination
-  (arrays/maps/structs/tuples/enums get fresh storage), so mutation on either
-  side is isolated like C's arena copies. Strings/bytes are immutable pointers
-  in this runtime and are shared rather than copied. Channel handles bound to
-  an internal alias (the hidden `$c` of a `for x in ch` or `parallel for x in
-  ch` lowering) are not finalized a second time; only the creating `LET` owns
-  the channel.
+  `try_recv` is used internally by `select`. For escape-supported element
+  types (including raw `ptr` leaves), `send` claims the cell
+  (`ty_ll_chan_send_begin`), resets/reuses its payload arena, deep-copies the
+  payload into it, commits the element bytes (`ty_ll_chan_send_commit`) and
+  publishes; `recv`/`select` claim the cell (`ty_ll_chan_recv_claim` /
+  `ty_ll_chan_try_claim`), clone the payload out of
+  `ty_ll_chan_cell_val` into the receiver's current arena or scratch region
+  (`_clone_val`: arrays/maps/structs/tuples/enums get fresh storage while
+  immutable strings/bytes pointers are shared), and release the cell
+  (`ty_ll_chan_cell_done`) before the next send can recycle its arena.
+  Channel-form parallel loops clone their loop variable out before releasing
+  the cell so the body owns receiver-side storage. On send, non-scratch
+  callers clone mutable storage into the cell arena and share durable
+  strings/bytes from their own arena (fresh expressions keep the legacy move
+  into the cell value); scratch-worker senders deep-copy arrays into the cell
+  arena and allocate cloned strings/bytes durably (not cell-owned) so the
+  receiver can share them after the cell is recycled. Unsupported element
+  types keep the legacy fixed-cell byte copy and pointer sharing. Channel handles bound to an internal alias (the hidden `$c`
+  of a `for x in ch` or `parallel for x in ch` lowering) are not finalized a
+  second time; only the creating `LET` owns the channel.
 - `spawn f(args)` allocates an `HTask` and a task-owned argument block (the
   first word is the task pointer, remaining fields laid out at natural size
   offsets), evaluates arguments left to right and deep-clones any owning value
@@ -397,7 +409,8 @@ and pass the receiver's address implicitly.
   are capped at `TYCHO_MAX_TASKS` (default 1024) with the C message
   `tycho: too many concurrent tasks (max N); raise TYCHO_MAX_TASKS to override`.
   `select` evaluates each channel arm once, tries arms left to right via
-  `ty_ll_chan_try_recv`, takes the first status-1 arm, records any status-0
+  `ty_ll_chan_try_claim` (legacy types via `ty_ll_chan_try_recv`), takes the
+  first status-1 arm, records any status-0
   (open-but-empty) arm, and repeats with the C `ty_ll_select_pause` ladder
   until a value arrives or all arms are closed/drained; `default:` and
   `closed:` follow the C emitter's precedence (with both present, closed wins
@@ -667,7 +680,8 @@ The allocator keeps the single-thread fast path: all storage bumps through
 zero-page blocks (`mmap` + `MADV_HUGEPAGE` on Linux, `malloc` elsewhere) with
 a 32-byte header; blocks are recycled through a per-thread pool. Large
 owner buffers (arrays and map key/value storage >= 1 MiB) allocated outside
-scratch/escape regions carry a 16-byte hidden header (`TyBufHdr`) and are
+scratch/escape regions carry a hidden header (`TyBufHdr`, 32 bytes with
+16-byte aligned data) and are
 malloc-backed, so geometric growth `realloc`s in place and releases the dead
 generation instead of abandoning every doubling in bump blocks; small buffers
 and scratch-region buffers stay pure bump, and interior/slice views (missing
@@ -805,9 +819,12 @@ closures, returns, calls/externs, channels/tasks, spawn/parallel); closure
 environments, SoA buffers and map descriptors/side-index arrays (still
 bump/`malloc`/`calloc` per map, freed only with the process); worker task
 threads keep their final active blocks in TLS until process exit because
-returned/channel-sent values may point into them; their free-list pool is
-flushed back to the OS when the worker trampoline exits (`ty_ll_pool_flush`,
-matching the C runtime's `tycho_pool_flush`). Move-on-last-use / sink moves,
+returned values may point into them until `wait` clones; their free-list pool
+is flushed back to the OS when the worker trampoline exits (`ty_ll_pool_flush`,
+matching the C runtime's `tycho_pool_flush`). Channel messages with
+escape-supported element types copy into the receiving cell's recycled payload
+arena instead of a worker escape block, and the arena is freed with the
+channel; receiver copies still live in the receiver's arena/scope. Move-on-last-use / sink moves,
 per-arena CoW and small-allocation function/block arenas remain open; copying
 every value is observably identical to C's sound elisions.
 

@@ -1233,6 +1233,12 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_chan_send(ptr, ptr, i64)\n" +
         "declare i32 @ty_ll_chan_recv(ptr, ptr, i64)\n" +
         "declare i32 @ty_ll_chan_try_recv(ptr, ptr, i64)\n" +
+        "declare ptr @ty_ll_chan_send_begin(ptr)\n" +
+        "declare void @ty_ll_chan_send_commit(ptr, ptr, ptr, i64)\n" +
+        "declare ptr @ty_ll_chan_recv_claim(ptr)\n" +
+        "declare ptr @ty_ll_chan_cell_val(ptr)\n" +
+        "declare void @ty_ll_chan_cell_done(ptr, ptr)\n" +
+        "declare i32 @ty_ll_chan_try_claim(ptr, ptr)\n" +
         "declare void @ty_ll_select_pause(ptr)\n" +
         "declare ptr @ty_ll_task_new()\n" +
         "declare ptr @ty_ll_task_arg(ptr, i64)\n" +
@@ -4554,11 +4560,22 @@ fn _select_stmt(g: inout G, n: tir.Node):
     for i := 0; i < nr; i += 1:
         et := ets[i]
         lt := _lty(&g, et)
+        escok := _chan_esc_ok(&g, et, 0)
         dst := _newtmp(&g)
-        _alloca(&g, dst + " = alloca " + lt + ", align 8")
+        cellp := ""
+        if escok:
+            cellp = _newtmp(&g)
+            _alloca(&g, cellp + " = alloca ptr, align 8")
+            _line(&g, "store ptr null, ptr " + cellp + ", align 8")
+        else:
+            _alloca(&g, dst + " = alloca " + lt + ", align 8")
         st := _newtmp(&g)
-        _line(&g, st + " = call i32 @ty_ll_chan_try_recv(ptr " + chv[i] + ", ptr " +
-            dst + ", i64 " + str(_sizeof(&g, et)) + ")")
+        if escok:
+            _line(&g, st + " = call i32 @ty_ll_chan_try_claim(ptr " + chv[i] + ", ptr " +
+                cellp + ")")
+        else:
+            _line(&g, st + " = call i32 @ty_ll_chan_try_recv(ptr " + chv[i] + ", ptr " +
+                dst + ", i64 " + str(_sizeof(&g, et)) + ")")
         c0 := _newtmp(&g)
         _line(&g, c0 + " = icmp eq i32 " + st + ", 0")
         z := _newtmp(&g)
@@ -4574,9 +4591,15 @@ fn _select_stmt(g: inout G, n: tir.Node):
         laft := _newlbl(&g)
         _term(&g, "br i1 " + c1 + ", label %" + lgot + ", label %" + laft)
         _start(&g, lgot)
-        raw := _newtmp(&g)
-        _line(&g, raw + " = load " + lt + ", ptr " + dst + ", align 1" + _bool_rng(&g, et))
-        cv := _clone_val(&g, et, raw)
+        cv := ""
+        if escok:
+            cell := _newtmp(&g)
+            _line(&g, cell + " = load ptr, ptr " + cellp + ", align 8")
+            cv = _chan_copy_out(&g, et, chv[i], cell, false)
+        else:
+            raw := _newtmp(&g)
+            _line(&g, raw + " = load " + lt + ", ptr " + dst + ", align 1" + _bool_rng(&g, et))
+            cv = _clone_val(&g, et, raw)
         slot := n.kids[3 * i + 1].i
         addr := _local_addr(&g, slot)
         _line(&g, "store " + lt + " " + cv + ", ptr " + addr + ", align " +
@@ -4807,22 +4830,38 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     if use_reg:
         _line(&g, "call void @ty_ll_reg_push()")
     if chan_slot >= 0:
+        et := f.locals[ivslot].ty
+        escok := _chan_esc_ok(&g, et, 0)
+        esz := _sizeof(&g, et)
         _term(&g, "br label %" + lcond)
         _start(&g, lcond)
         chad := _local_addr(&g, chan_slot)
         chp := _newtmp(&g)
         _line(&g, chp + " = load ptr, ptr " + chad + ", align 8")
-        esz := _sizeof(&g, f.locals[ivslot].ty)
-        rv := _newtmp(&g)
-        _line(&g, rv + " = call i32 @ty_ll_chan_recv(ptr " + chp + ", ptr " + ivaddr +
-            ", i64 " + str(esz) + ")")
-        rc := _newtmp(&g)
-        _line(&g, rc + " = icmp ne i32 " + rv + ", 0")
-        _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
+        cell := ""
+        if escok:
+            if use_reg:
+                _line(&g, "call void @ty_ll_reg_reset()")
+            cell = _newtmp(&g)
+            _line(&g, cell + " = call ptr @ty_ll_chan_recv_claim(ptr " + chp + ")")
+            rc := _newtmp(&g)
+            _line(&g, rc + " = icmp ne ptr " + cell + ", null")
+            _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
+        else:
+            rv := _newtmp(&g)
+            _line(&g, rv + " = call i32 @ty_ll_chan_recv(ptr " + chp + ", ptr " + ivaddr +
+                ", i64 " + str(esz) + ")")
+            rc := _newtmp(&g)
+            _line(&g, rc + " = icmp ne i32 " + rv + ", 0")
+            _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
         push(g.brk, lexit)
         push(g.cont, lcond)
         _start(&g, lbody)
-        if use_reg:
+        if escok:
+            cv := _chan_copy_out(&g, et, chp, cell, false)
+            lt := _lty(&g, et)
+            _line(&g, "store " + lt + " " + cv + ", ptr " + ivaddr + ", align 8")
+        elif use_reg:
             _line(&g, "call void @ty_ll_reg_reset()")
         sw0 := g.scratch_worker
         if use_reg:
@@ -5166,7 +5205,9 @@ fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
     f := g.m.funcs[g.cfi]
     ivslot := ivn.i
     ivaddr := _local_addr(&g, ivslot)
-    esz := _sizeof(&g, f.locals[ivslot].ty)
+    et := f.locals[ivslot].ty
+    escok := _chan_esc_ok(&g, et, 0)
+    esz := _sizeof(&g, et)
     lcond := _newlbl(&g)
     lbody := _newlbl(&g)
     lexit := _newlbl(&g)
@@ -5175,16 +5216,30 @@ fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
         _line(&g, "call void @ty_ll_reg_push()")
     _term(&g, "br label %" + lcond)
     _start(&g, lcond)
-    rv := _newtmp(&g)
-    _line(&g, rv + " = call i32 @ty_ll_chan_recv(ptr " + chv + ", ptr " + ivaddr +
-        ", i64 " + str(esz) + ")")
-    rc := _newtmp(&g)
-    _line(&g, rc + " = icmp ne i32 " + rv + ", 0")
-    _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
+    cell := ""
+    if escok:
+        if use_reg:
+            _line(&g, "call void @ty_ll_reg_reset()")
+        cell = _newtmp(&g)
+        _line(&g, cell + " = call ptr @ty_ll_chan_recv_claim(ptr " + chv + ")")
+        rc := _newtmp(&g)
+        _line(&g, rc + " = icmp ne ptr " + cell + ", null")
+        _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
+    else:
+        rv := _newtmp(&g)
+        _line(&g, rv + " = call i32 @ty_ll_chan_recv(ptr " + chv + ", ptr " + ivaddr +
+            ", i64 " + str(esz) + ")")
+        rc := _newtmp(&g)
+        _line(&g, rc + " = icmp ne i32 " + rv + ", 0")
+        _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
     push(g.brk, lexit)
     push(g.cont, lcond)
     _start(&g, lbody)
-    if use_reg:
+    if escok:
+        cv := _chan_copy_out(&g, et, chv, cell, false)
+        lt := _lty(&g, et)
+        _line(&g, "store " + lt + " " + cv + ", ptr " + ivaddr + ", align 8")
+    elif use_reg:
         _line(&g, "call void @ty_ll_reg_reset()")
     sw0 := g.scratch_worker
     if use_reg:
@@ -7892,6 +7947,84 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
         _line(&g, "call void @ty_ll_esc_end()")
     return ""
 
+fn _chan_copy_out(g: inout G, et: string, ch: string, cell: string, deep: bool) -> string:
+    lt := _lty(&g, et)
+    vp := _newtmp(&g)
+    _line(&g, vp + " = call ptr @ty_ll_chan_cell_val(ptr " + cell + ")")
+    raw := _newtmp(&g)
+    _line(&g, raw + " = load " + lt + ", ptr " + vp + ", align 1" + _bool_rng(&g, et))
+    cv := ""
+    if deep:
+        cv = _esc_val(&g, et, raw)
+    else:
+        cv = _clone_val(&g, et, raw)
+    _line(&g, "call void @ty_ll_chan_cell_done(ptr " + ch + ", ptr " + cell + ")")
+    return cv
+
+fn _chan_recv_opt(g: inout G, ch: string, et: string, nty: string, is_try: bool) -> string:
+    lt := _lty(&g, et)
+    res := _newtmp(&g)
+    _alloca(&g, res + " = alloca ptr, align 8")
+    _line(&g, "store ptr null, ptr " + res + ", align 8")
+    lsome := _newlbl(&g)
+    lnone := _newlbl(&g)
+    ldone := _newlbl(&g)
+    if _chan_esc_ok(&g, et, 0):
+        cellp := _newtmp(&g)
+        _alloca(&g, cellp + " = alloca ptr, align 8")
+        _line(&g, "store ptr null, ptr " + cellp + ", align 8")
+        cond := ""
+        if is_try:
+            st := _newtmp(&g)
+            _line(&g, st + " = call i32 @ty_ll_chan_try_claim(ptr " + ch + ", ptr " + cellp + ")")
+            cond = _newtmp(&g)
+            _line(&g, cond + " = icmp eq i32 " + st + ", 1")
+        else:
+            cell0 := _newtmp(&g)
+            _line(&g, cell0 + " = call ptr @ty_ll_chan_recv_claim(ptr " + ch + ")")
+            _line(&g, "store ptr " + cell0 + ", ptr " + cellp + ", align 8")
+            cond = _newtmp(&g)
+            _line(&g, cond + " = icmp ne ptr " + cell0 + ", null")
+        _term(&g, "br i1 " + cond + ", label %" + lsome + ", label %" + lnone)
+        _start(&g, lsome)
+        cell := _newtmp(&g)
+        _line(&g, cell + " = load ptr, ptr " + cellp + ", align 8")
+        cv := _chan_copy_out(&g, et, ch, cell, false)
+        oc := _mk_opt(&g, nty, 1, cv)
+        _line(&g, "store ptr " + oc + ", ptr " + res + ", align 8")
+        _term(&g, "br label %" + ldone)
+    else:
+        tmp := _newtmp(&g)
+        _alloca(&g, tmp + " = alloca " + lt + ", align 8")
+        got := _newtmp(&g)
+        cond := ""
+        if is_try:
+            _line(&g, got + " = call i32 @ty_ll_chan_try_recv(ptr " + ch + ", ptr " + tmp +
+                ", i64 " + str(_sizeof(&g, et)) + ")")
+            cond = _newtmp(&g)
+            _line(&g, cond + " = icmp eq i32 " + got + ", 1")
+        else:
+            _line(&g, got + " = call i32 @ty_ll_chan_recv(ptr " + ch + ", ptr " + tmp +
+                ", i64 " + str(_sizeof(&g, et)) + ")")
+            cond = _newtmp(&g)
+            _line(&g, cond + " = icmp ne i32 " + got + ", 0")
+        _term(&g, "br i1 " + cond + ", label %" + lsome + ", label %" + lnone)
+        _start(&g, lsome)
+        raw := _newtmp(&g)
+        _line(&g, raw + " = load " + lt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et))
+        cv := _clone_val(&g, et, raw)
+        oc := _mk_opt(&g, nty, 1, cv)
+        _line(&g, "store ptr " + oc + ", ptr " + res + ", align 8")
+        _term(&g, "br label %" + ldone)
+    _start(&g, lnone)
+    nc := _mk_opt(&g, nty, 0, "")
+    _line(&g, "store ptr " + nc + ", ptr " + res + ", align 8")
+    _term(&g, "br label %" + ldone)
+    _start(&g, ldone)
+    rv := _newtmp(&g)
+    _line(&g, rv + " = load ptr, ptr " + res + ", align 8")
+    return rv
+
 fn _builtin(g: inout G, n: tir.Node) -> string:
     nm := n.s
     if nm == "channel" and len(n.kids) >= 1:
@@ -7913,6 +8046,26 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             return ""
         ch := _expr(&g, n.kids[0])
         v := _expr(&g, n.kids[1])
+        lt := _lty(&g, et)
+        slot := _newtmp(&g)
+        _alloca(&g, slot + " = alloca " + lt + ", align 8")
+        if _chan_esc_ok(&g, et, 0):
+            if not g.scratch_worker and _fresh_expr(&g, n.kids[1]):
+                _line(&g, "store " + lt + " " + v + ", ptr " + slot + ", align 8")
+                _line(&g, "call void @ty_ll_chan_send(ptr " + ch + ", ptr " + slot +
+                    ", i64 " + str(_sizeof(&g, et)) + ")")
+                return ""
+            cell := _newtmp(&g)
+            _line(&g, cell + " = call ptr @ty_ll_chan_send_begin(ptr " + ch + ")")
+            cv := ""
+            if g.scratch_worker:
+                cv = _esc_val(&g, et, v)
+            else:
+                cv = _clone_val(&g, et, v)
+            _line(&g, "store " + lt + " " + cv + ", ptr " + slot + ", align 8")
+            _line(&g, "call void @ty_ll_chan_send_commit(ptr " + ch + ", ptr " + cell +
+                ", ptr " + slot + ", i64 " + str(_sizeof(&g, et)) + ")")
+            return ""
         cv := v
         if g.scratch_worker and _esc_supported(&g, et, 0):
             _line(&g, "call void @ty_ll_esc_begin()")
@@ -7920,9 +8073,6 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, "call void @ty_ll_esc_end()")
         elif not _fresh_expr(&g, n.kids[1]):
             cv = _clone_val(&g, et, v)
-        slot := _newtmp(&g)
-        lt := _lty(&g, et)
-        _alloca(&g, slot + " = alloca " + lt + ", align 8")
         _line(&g, "store " + lt + " " + cv + ", ptr " + slot + ", align 8")
         _line(&g, "call void @ty_ll_chan_send(ptr " + ch + ", ptr " + slot + ", i64 " +
             str(_sizeof(&g, et)) + ")")
@@ -7934,36 +8084,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 g.file + ":" + str(n.line) + ")")
             return "null"
         ch := _expr(&g, n.kids[0])
-        lt := _lty(&g, et)
-        tmp := _newtmp(&g)
-        _alloca(&g, tmp + " = alloca " + lt + ", align 8")
-        res := _newtmp(&g)
-        _alloca(&g, res + " = alloca ptr, align 8")
-        _line(&g, "store ptr null, ptr " + res + ", align 8")
-        got := _newtmp(&g)
-        _line(&g, got + " = call i32 @ty_ll_chan_recv(ptr " + ch + ", ptr " + tmp +
-            ", i64 " + str(_sizeof(&g, et)) + ")")
-        c := _newtmp(&g)
-        _line(&g, c + " = icmp ne i32 " + got + ", 0")
-        lsome := _newlbl(&g)
-        lnone := _newlbl(&g)
-        ldone := _newlbl(&g)
-        _term(&g, "br i1 " + c + ", label %" + lsome + ", label %" + lnone)
-        _start(&g, lsome)
-        raw := _newtmp(&g)
-        _line(&g, raw + " = load " + lt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et))
-        cv := _clone_val(&g, et, raw)
-        cell := _mk_opt(&g, n.ty, 1, cv)
-        _line(&g, "store ptr " + cell + ", ptr " + res + ", align 8")
-        _term(&g, "br label %" + ldone)
-        _start(&g, lnone)
-        nc := _mk_opt(&g, n.ty, 0, "")
-        _line(&g, "store ptr " + nc + ", ptr " + res + ", align 8")
-        _term(&g, "br label %" + ldone)
-        _start(&g, ldone)
-        rv := _newtmp(&g)
-        _line(&g, rv + " = load ptr, ptr " + res + ", align 8")
-        return rv
+        return _chan_recv_opt(&g, ch, et, n.ty, false)
     if nm == "try_recv" and len(n.kids) == 1:
         et := _chan_elt(&g, n.kids[0].ty)
         if len(et) == 0:
@@ -7971,36 +8092,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 g.file + ":" + str(n.line) + ")")
             return "null"
         ch := _expr(&g, n.kids[0])
-        lt := _lty(&g, et)
-        tmp := _newtmp(&g)
-        _alloca(&g, tmp + " = alloca " + lt + ", align 8")
-        res := _newtmp(&g)
-        _alloca(&g, res + " = alloca ptr, align 8")
-        _line(&g, "store ptr null, ptr " + res + ", align 8")
-        got := _newtmp(&g)
-        _line(&g, got + " = call i32 @ty_ll_chan_try_recv(ptr " + ch + ", ptr " + tmp +
-            ", i64 " + str(_sizeof(&g, et)) + ")")
-        c := _newtmp(&g)
-        _line(&g, c + " = icmp eq i32 " + got + ", 1")
-        lsome := _newlbl(&g)
-        lnone := _newlbl(&g)
-        ldone := _newlbl(&g)
-        _term(&g, "br i1 " + c + ", label %" + lsome + ", label %" + lnone)
-        _start(&g, lsome)
-        raw := _newtmp(&g)
-        _line(&g, raw + " = load " + lt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et))
-        cv := _clone_val(&g, et, raw)
-        cell := _mk_opt(&g, n.ty, 1, cv)
-        _line(&g, "store ptr " + cell + ", ptr " + res + ", align 8")
-        _term(&g, "br label %" + ldone)
-        _start(&g, lnone)
-        nc := _mk_opt(&g, n.ty, 0, "")
-        _line(&g, "store ptr " + nc + ", ptr " + res + ", align 8")
-        _term(&g, "br label %" + ldone)
-        _start(&g, ldone)
-        rv := _newtmp(&g)
-        _line(&g, rv + " = load ptr, ptr " + res + ", align 8")
-        return rv
+        return _chan_recv_opt(&g, ch, et, n.ty, true)
     if nm == "close" and len(n.kids) == 1:
         ck := _handle_kind(&g, n.kids[0].ty)
         if ck == "chan":
@@ -9560,7 +9652,7 @@ fn _fn_scratch_ok(g: inout G, fi: int, visiting: inout [int: bool],
             g.scratchok[fi] = 2
     return ok
 
-fn _esc_supported(g: inout G, t0: string, depth: int) -> bool:
+fn _esc_supported_k(g: inout G, t0: string, depth: int, allow_ptr: bool) -> bool:
     if depth > 32:
         return false
     t := _base_ty(&g, t0, 0)
@@ -9569,7 +9661,7 @@ fn _esc_supported(g: inout G, t0: string, depth: int) -> bool:
     if t == "string" or t == "bytes":
         return true
     if t == "ptr":
-        return false
+        return allow_ptr
     if _is_int(t) or t == "bool" or t == "char" or t == "float" or t == "f32":
         return true
     h := _head(t)
@@ -9579,19 +9671,19 @@ fn _esc_supported(g: inout G, t0: string, depth: int) -> bool:
         et := _arr_elt(t)
         if len(et) == 0:
             return false
-        return _esc_supported(&g, et, depth + 1)
+        return _esc_supported_k(&g, et, depth + 1, allow_ptr)
     if h == "soa":
         return false
     if h == "map":
         for a in _targs(t):
-            if not _esc_supported(&g, a, depth + 1):
+            if not _esc_supported_k(&g, a, depth + 1, allow_ptr):
                 return false
         return true
     if h == "fun" or h == "chan" or h == "task":
         return false
     if h == "tup" or h == "opt" or h == "res":
         for a in _targs(t):
-            if not _esc_supported(&g, a, depth + 1):
+            if not _esc_supported_k(&g, a, depth + 1, allow_ptr):
                 return false
         return true
     if _enum_shape(t):
@@ -9601,7 +9693,7 @@ fn _esc_supported(g: inout G, t0: string, depth: int) -> bool:
                 e := g.m.enums[g.eidx[nm]]
                 for v in e.variants:
                     for p in v.payload:
-                        if p != "void" and not _esc_supported(&g, p, depth + 1):
+                        if p != "void" and not _esc_supported_k(&g, p, depth + 1, allow_ptr):
                             return false
                 return true
         return false
@@ -9610,12 +9702,18 @@ fn _esc_supported(g: inout G, t0: string, depth: int) -> bool:
         if nm in g.sidx:
             st := g.m.structs[g.sidx[nm]]
             for f in st.fields:
-                if not _esc_supported(&g, f.ty, depth + 1):
+                if not _esc_supported_k(&g, f.ty, depth + 1, allow_ptr):
                     return false
             return true
         if nm in g.newtypes:
-            return _esc_supported(&g, g.newtypes[nm], depth + 1)
+            return _esc_supported_k(&g, g.newtypes[nm], depth + 1, allow_ptr)
     return false
+
+fn _esc_supported(g: inout G, t0: string, depth: int) -> bool:
+    return _esc_supported_k(&g, t0, depth, false)
+
+fn _chan_esc_ok(g: inout G, t0: string, depth: int) -> bool:
+    return _esc_supported_k(&g, t0, depth, true)
 
 fn _esc_val(g: inout G, ty: string, v: string) -> string:
     old := g.esc_mode
@@ -9676,7 +9774,7 @@ fn _worker_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -
             if len(n.kids) < 2:
                 return false
             et := _chan_elt(&g, n.kids[0].ty)
-            if len(et) == 0 or not _esc_supported(&g, et, 0):
+            if len(et) == 0 or not _chan_esc_ok(&g, et, 0):
                 return false
         if (nm == "push" or nm == "pop" or nm == "reserve") and len(n.kids) >= 1:
             r := _place_root(n.kids[0])

@@ -2913,7 +2913,8 @@ if ! "$TY" --emit-llvm "$T/conc_chan.ty" >"$T/conc_chan.ll" 2>"$T/conc_chan.ll.e
 else
     ok=1
     for pat in 'declare ptr @ty_ll_chan_new(i64, i64)' 'call ptr @ty_ll_chan_new' \
-            'call void @ty_ll_chan_send' 'call i32 @ty_ll_chan_recv' \
+            'call ptr @ty_ll_chan_send_begin' 'call void @ty_ll_chan_send_commit' \
+            'call ptr @ty_ll_chan_recv_claim' 'call void @ty_ll_chan_cell_done' \
             'call void @ty_ll_chan_close' 'call void @ty_ll_chan_free'; do
         if ! grep -qF "$pat" "$T/conc_chan.ll"; then
             echo "FAIL llvm-backend: channel IR lacks: $pat" >&2
@@ -2931,7 +2932,7 @@ else
             ok=0
         fi
     done
-    for pat in 'call i32 @ty_ll_chan_try_recv' 'call void @ty_ll_select_pause'; do
+    for pat in 'call i32 @ty_ll_chan_try_claim' 'call void @ty_ll_select_pause'; do
         if ! grep -qF "$pat" "$T/conc_select.ll"; then
             echo "FAIL llvm-backend: select IR lacks: $pat" >&2
             bad=1
