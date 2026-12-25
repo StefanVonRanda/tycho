@@ -485,7 +485,33 @@ fn main():
     println(str(ms[0].c[0]) + " " + str(ms[0].on) + " " + str(ps[2].v[1]))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_slice_view own_fixed_array_call"
+mk own_pure_call <<'TY'
+fn fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+fn main():
+    println(str(fib(12)))
+TY
+
+mk own_outer_scalar_field <<'TY'
+struct Box:
+    n: int
+    tag: string
+    xs: [int]
+fn main():
+    b := Box(0, "tag", [1, 2])
+    total := 0
+    for i := 0; i < 200; i += 1:
+        s := "tmp-" + str(i)
+        b.n += len(s)
+        total += len(s)
+        if i % 17 == 0:
+            b.xs[0] = i
+    println(str(b.n) + " " + b.tag + " " + str(b.xs[0]) + " " + str(total))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call"
 bad=0
 pass=0
 for f in $CASES; do
@@ -538,6 +564,22 @@ if "$TY" --emit-llvm "$T/own_fixed_array_call.ty" >"$T/own_fixed_array_call.ll" 
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: fixed-array-returning call wrapped in scratch region" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_pure_call.ty" >"$T/own_pure_call.ll" 2>"$T/own_pure_call.ll.err" &&
+        ! grep -q 'call void @ty_ll_reg_' "$T/own_pure_call.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: pure non-allocating call wrapped in scratch region" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_outer_scalar_field.ty" >"$T/own_outer_scalar_field.ll" 2>"$T/own_outer_scalar_field.ll.err" &&
+        grep -q 'call void @ty_ll_reg_push()' "$T/own_outer_scalar_field.ll" &&
+        grep -q 'call void @ty_ll_reg_reset()' "$T/own_outer_scalar_field.ll" &&
+        grep -q 'call void @ty_ll_reg_pop()' "$T/own_outer_scalar_field.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: outer scalar field write did not keep loop scratch region" >&2
     bad=1
 fi
 [ "$bad" -eq 0 ] || exit 1

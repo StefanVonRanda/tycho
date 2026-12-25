@@ -3932,6 +3932,9 @@ fn _call_scratch_ok(g: inout G, fi: int) -> bool:
     for i := 0; i < np; i += 1:
         if g.m.funcs[fi].locals[i].by_ref:
             return false
+    av := []int: bool
+    if not _fn_alloc_ok(&g, fi, &av, true, 0):
+        return false
     vis := []int: bool
     return _fn_scratch_ok(&g, fi, &vis, true, 0)
 
@@ -8957,6 +8960,17 @@ fn _fn_scratch_ok(g: inout G, fi: int, visiting: inout [int: bool],
             g.scratchok[fi] = 2
     return ok
 
+fn _place_has_map(g: inout G, n: tir.Node, depth: int) -> bool:
+    if depth > 64:
+        return true
+    if n.op == tir.INDEX and len(n.kids) >= 1:
+        if _head(_base_ty(&g, n.kids[0].ty, 0)) == "map":
+            return true
+        return _place_has_map(&g, n.kids[0], depth + 1)
+    if (n.op == tir.FIELD or n.op == tir.TUPIDX) and len(n.kids) >= 1:
+        return _place_has_map(&g, n.kids[0], depth + 1)
+    return false
+
 fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> bool:
     if depth > 200:
         return false
@@ -8978,7 +8992,11 @@ fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> 
         if r < 0:
             return false
         if not (r in locals) and _root_owns_heap(&g, r):
-            return false
+            # Writing a scalar field/element of an outer heap-bearing value
+            # allocates nothing and cannot leak scratch storage; map inserts
+            # and heap-typed stores can allocate or store scratch pointers.
+            if _owns_heap(&g, n.kids[0].ty, 0) or _place_has_map(&g, n.kids[0], 0):
+                return false
     if op == tir.MAPDEL and len(n.kids) >= 1:
         r := _place_root(n.kids[0])
         if r < 0 or not (r in locals):
@@ -9011,8 +9029,7 @@ fn _fn_alloc_ok(g: inout G, fi: int, visiting: inout [int: bool],
     if g.m.funcs[fi].ncaps >= 0:
         return false
     visiting[fi] = true
-    v := []int: bool
-    alloc := _loop_alloc_node(&g, g.m.funcs[fi].body, &v, depth)
+    alloc := _loop_alloc_node(&g, g.m.funcs[fi].body, &visiting, depth)
     visiting[fi] = false
     if cache:
         if alloc:

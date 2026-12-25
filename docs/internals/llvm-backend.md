@@ -656,13 +656,17 @@ A loop is eligible only when its condition, body and post satisfy all of:
   the reset. Calls to a scratch-safe function returning a non-heap value with
   no `inout` parameters also push/pop a call-scope region around the call
   itself, reclaiming the callee's internal temporaries even inside loops that
-  cannot use a loop region;
+  cannot use a loop region, but only when the callee body may actually
+  allocate heap storage (`_fn_alloc_ok`; pure scalar/recursive helpers emit no
+  region calls);
 - every `SET`, `MAPDEL`, `push`, `pop` and `reserve` whose place is rooted in a
   local declared outside the loop targets a local whose type carries no heap
-  storage (scalars, vectors, scalar-only inline aggregates/structs/tuples). A
-  write through a heap-bearing outer variable, field, element, map slot, slice
-  or container disables the reset for that loop, so a loop value can never be
-  stored into an outer place, container, map, SoA, struct field, closure
+  storage, or a scalar field/element of an outer heap-bearing value (a scalar
+  store allocates nothing and cannot leak scratch storage; heap-typed fields,
+  map inserts and outer pushes/pops/reserves still disable the reset). A write
+  through a heap-bearing outer variable, heap field, map slot, slice or
+  container disables the reset for that loop, so a loop value can never be
+  stored into an outer place, container, map, SoA, heap struct field, closure
   capture or channel;
 - the loop may actually allocate (string concatenation/slice, array/map/SoA
   construction, heap enum/Option/Result cells, closure environments, heap
