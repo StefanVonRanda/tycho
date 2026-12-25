@@ -117,6 +117,8 @@ struct G:
     enumbasecache: [string: int]
     enuminlinecache: [string: bool]
     tyllcache: [string: string]
+    strscope: bool
+    tameok: [int: int]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -140,7 +142,7 @@ fn _newg(m: tir.Module) -> G:
         false, false, []string: int, []string, []string: int, false, false, []int: bool,
         -1, false, false, []int: bool, []int: bool, []string: [string], []string: [string],
         []int: bool, []string: int, []string: int, []string: int, []string: int,
-        []string: int, []string: int, []string: bool, []string: string)
+        []string: int, []string: int, []string: bool, []string: string, false, []int: int)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -1247,6 +1249,9 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_reg_reset()\n" +
         "declare void @ty_ll_reg_pop()\n" +
         "declare void @ty_ll_esc_begin()\n" +
+        "declare void @ty_ll_str_scope_begin()\n" +
+        "declare void @ty_ll_str_scope_end()\n" +
+        "declare void @ty_ll_str_scope_pin(ptr)\n" +
         "declare void @ty_ll_esc_end()\n" +
         "declare noalias nonnull ptr @ty_ll_str_clone(ptr)\n" +
         "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n" +
@@ -2165,6 +2170,209 @@ fn _self_calls(n: tir.Node, nm: string) -> bool:
             return true
     return false
 
+fn _pin_has_str(g: inout G, t0: string, depth: int) -> bool:
+    if depth > 16:
+        return true
+    t := _base_ty(&g, t0, 0)
+    if t == "string" or t == "bytes":
+        return true
+    if not _owns_heap(&g, t, 0):
+        return false
+    h := _head(t)
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(t)
+        if len(et) == 0:
+            return true
+        return _pin_has_str(&g, et, depth + 1)
+    if h == "tup":
+        for a in _targs(t):
+            if _pin_has_str(&g, a, depth + 1):
+                return true
+        return false
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            st := g.m.structs[g.sidx[nm]]
+            for f in st.fields:
+                if _pin_has_str(&g, f.ty, depth + 1):
+                    return true
+            return false
+    return true
+
+fn _pin_supported(g: inout G, t0: string, depth: int) -> bool:
+    if depth > 16:
+        return false
+    t := _base_ty(&g, t0, 0)
+    if not _owns_heap(&g, t, 0):
+        return true
+    if t == "string" or t == "bytes":
+        return true
+    h := _head(t)
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(t)
+        if len(et) == 0:
+            return false
+        return _pin_supported(&g, et, depth + 1)
+    if h == "tup":
+        for a in _targs(t):
+            if not _pin_supported(&g, a, depth + 1):
+                return false
+        return true
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            st := g.m.structs[g.sidx[nm]]
+            for f in st.fields:
+                if not _pin_supported(&g, f.ty, depth + 1):
+                    return false
+            return true
+        return false
+    return false
+
+fn _tame_node(g: inout G, n: tir.Node, visiting: inout [int: bool], depth: int) -> bool:
+    if depth > 200:
+        return false
+    op := n.op
+    if op == tir.SPAWN or op == tir.PARFOR or op == tir.SELECT or
+            op == tir.CLOSURE or op == tir.CALLVAL:
+        return false
+    if op == tir.CALL:
+        if not (n.s in g.fmap):
+            return false
+        if not _fn_tame(&g, g.fmap[n.s], &visiting, depth + 1):
+            return false
+    if op == tir.BUILTIN:
+        nm := n.s
+        if nm == "channel" or nm == "send" or nm == "recv" or
+                nm == "try_recv" or nm == "close" or nm == "wait":
+            return false
+    for k in n.kids:
+        if not _tame_node(&g, k, &visiting, depth + 1):
+            return false
+    return true
+
+fn _fn_tame(g: inout G, fi: int, visiting: inout [int: bool], depth: int) -> bool:
+    if fi in g.tameok:
+        return g.tameok[fi] == 1
+    if fi in visiting and visiting[fi]:
+        return true
+    if depth > 120 or fi < 0 or fi >= len(g.m.funcs):
+        return false
+    if g.m.funcs[fi].ncaps >= 0:
+        g.tameok[fi] = 2
+        return false
+    visiting[fi] = true
+    ok := _tame_node(&g, g.m.funcs[fi].body, &visiting, depth)
+    visiting[fi] = false
+    g.tameok[fi] = 1
+    if not ok:
+        g.tameok[fi] = 2
+    return ok
+
+fn _str_scope_node(g: inout G, fi: int, n: tir.Node, depth: int) -> bool:
+    if depth > 200:
+        return false
+    op := n.op
+    if op == tir.SPAWN or op == tir.PARFOR or op == tir.SELECT or
+            op == tir.CLOSURE or op == tir.CALLVAL:
+        return false
+    if op == tir.ADDR and len(n.kids) > 0:
+        r := _place_root(n.kids[0])
+        if r >= 0 and r < g.m.funcs[fi].nparams:
+            return false
+    for k in n.kids:
+        if not _str_scope_node(&g, fi, k, depth + 1):
+            return false
+    return true
+
+fn _str_scope_ok(g: inout G, fi: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    f := g.m.funcs[fi]
+    if f.name == "main" or f.ncaps >= 0:
+        return false
+    for pi := 0; pi < f.nparams; pi += 1:
+        if f.locals[pi].by_ref:
+            return false
+    if f.ret != "void" and not _pin_supported(&g, f.ret, 0):
+        return false
+    vis := []int: bool
+    if not _fn_tame(&g, fi, &vis, 0):
+        return false
+    return _str_scope_node(&g, fi, f.body, 0)
+
+fn _pin_emit(g: inout G, ty: string, v: string, depth: int):
+    if depth > 24:
+        return
+    t := _base_ty(&g, ty, 0)
+    if not _pin_has_str(&g, t, 0):
+        return
+    if t == "string" or t == "bytes":
+        _line(&g, "call void @ty_ll_str_scope_pin(ptr " + v + ")")
+        return
+    h := _head(t)
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(t)
+        if len(et) == 0:
+            return
+        elt := _lty(&g, et)
+        data := _newtmp(&g)
+        _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
+        ln := _newtmp(&g)
+        _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
+        ip := _newtmp(&g)
+        _alloca(&g, ip + " = alloca i64, align 8")
+        _line(&g, "store i64 0, ptr " + ip + ", align 8")
+        lc := _newlbl(&g)
+        lb := _newlbl(&g)
+        ld := _newlbl(&g)
+        _term(&g, "br label %" + lc)
+        _start(&g, lc)
+        i := _newtmp(&g)
+        _line(&g, i + " = load i64, ptr " + ip + ", align 8")
+        cmp := _newtmp(&g)
+        _line(&g, cmp + " = icmp slt i64 " + i + ", " + ln)
+        _term(&g, "br i1 " + cmp + ", label %" + lb + ", label %" + ld)
+        _start(&g, lb)
+        p := _newtmp(&g)
+        _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
+            ", i64 " + i)
+        ev := _newtmp(&g)
+        _line(&g, ev + " = load " + elt + ", ptr " + p + ", align 1")
+        _pin_emit(&g, et, ev, depth + 1)
+        i2 := _newtmp(&g)
+        _line(&g, i2 + " = add i64 " + i + ", 1")
+        _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
+        _term(&g, "br label %" + lc)
+        _start(&g, ld)
+        return
+    if h == "tup":
+        ti := _tup_idx(&g, t)
+        if ti < 0:
+            return
+        st := "%T_" + str(ti)
+        k := 0
+        for a in _targs(t):
+            li := _tuple_field_llidx(&g, t, k)
+            ev := _newtmp(&g)
+            _line(&g, ev + " = extractvalue " + st + " " + v + ", " + str(li))
+            _pin_emit(&g, a, ev, depth + 1)
+            k += 1
+        return
+    if len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
+        si := g.sidx[t[1:]]
+        s := g.m.structs[si]
+        st := "%S_" + str(si)
+        for k := 0; k < len(s.fields); k += 1:
+            ft := s.fields[k].ty
+            if not _owns_heap(&g, ft, 0):
+                continue
+            li := _field_llidx(&g, si, k)
+            ev := _newtmp(&g)
+            _line(&g, ev + " = extractvalue " + st + " " + v + ", " + str(li))
+            _pin_emit(&g, ft, ev, depth + 1)
+        return
+
 fn _emit_fn(g: inout G, fi: int) -> string:
     f := g.m.funcs[fi]
     g.tmp = 0
@@ -2201,6 +2409,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.cur = "entry"
     g.code = []string
     g.pre = []string
+    use_sstr := _str_scope_ok(&g, fi)
+    g.strscope = use_sstr
+    if use_sstr:
+        _line(&g, "call void @ty_ll_str_scope_begin()")
     fscope := g.dbgscope
     for i := 0; i < len(f.locals); i += 1:
         l := f.locals[i]
@@ -2273,6 +2485,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     else:
         _stmt(&g, f.body)
     if not g.term:
+        if use_sstr:
+            _line(&g, "call void @ty_ll_str_scope_end()")
         if f.ret == "void":
             _term(&g, "ret void")
         else:
@@ -10009,6 +10223,8 @@ fn _stmt0(g: inout G, n: tir.Node):
             if len(n.kids) > 0:
                 _expr(&g, n.kids[0])
             _handle_cleanup(&g, 0)
+            if g.strscope:
+                _line(&g, "call void @ty_ll_str_scope_end()")
             _term(&g, "ret void")
             return
         oldret := g.retmove
@@ -10029,6 +10245,8 @@ fn _stmt0(g: inout G, n: tir.Node):
                 move = true
         if not move:
             v = _clone_val(&g, g.ret, v)
+        if g.strscope:
+            _pin_emit(&g, g.ret, v, 0)
         lt := _lty(&g, g.ret)
         _handle_cleanup(&g, 0)
         pops := 0
@@ -10037,6 +10255,8 @@ fn _stmt0(g: inout G, n: tir.Node):
                 pops += 1
         for j := 0; j < pops; j += 1:
             _line(&g, "call void @ty_ll_reg_pop()")
+        if g.strscope:
+            _line(&g, "call void @ty_ll_str_scope_end()")
         _term(&g, "ret " + lt + " " + v)
         return
     if op == tir.SELECT:
