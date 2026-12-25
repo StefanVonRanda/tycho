@@ -3368,6 +3368,69 @@ fn _expr_vec_lit(g: inout G, n: tir.Node, bt: string) -> string:
         cur = t
     return cur
 
+fn _const_scalar_node(g: inout G, n: tir.Node, d: int) -> bool:
+    if d > 8:
+        return false
+    if n.op == tir.INT or n.op == tir.FLOAT or n.op == tir.BOOL:
+        return true
+    if n.op == tir.CONV or n.op == tir.UN or n.op == tir.BIN:
+        for k in n.kids:
+            if not _const_scalar_node(&g, k, d + 1):
+                return false
+        return len(n.kids) > 0
+    if n.op == tir.BUILTIN and len(n.kids) == 1:
+        if n.s == "to_int" or n.s == "to_float" or n.s == "to_f32" or n.s == "to_bool" or
+                n.s == "to_char" or n.s == "to_u8" or n.s == "to_u16" or n.s == "to_u32" or
+                n.s == "to_u64" or n.s == "to_i8" or n.s == "to_i16" or n.s == "to_i32" or
+                n.s == "to_i64" or n.s == "to_under":
+            return _const_scalar_node(&g, n.kids[0], d + 1)
+    return false
+
+fn _same_const_node(a: tir.Node, b: tir.Node, d: int) -> bool:
+    if d > 8 or a.op != b.op or a.ty != b.ty or a.i != b.i or a.f != b.f or a.s != b.s:
+        return false
+    if len(a.kids) != len(b.kids):
+        return false
+    for i := 0; i < len(a.kids); i += 1:
+        if not _same_const_node(a.kids[i], b.kids[i], d + 1):
+            return false
+    return true
+
+fn _repeat_const_array(g: inout G, n: tir.Node, et: string, elt: string, data: string,
+        cnt: int) -> bool:
+    if cnt <= 32 or _needs_clone(&g, et) or not _const_scalar_node(&g, n.kids[0], 0):
+        return false
+    for i := 1; i < cnt; i += 1:
+        if not _same_const_node(n.kids[0], n.kids[i], 0):
+            return false
+    v := _expr(&g, n.kids[0])
+    ip := _newtmp(&g)
+    _alloca(&g, ip + " = alloca i64, align 8")
+    _line(&g, "store i64 0, ptr " + ip + ", align 8")
+    lcond := _newlbl(&g)
+    lbody := _newlbl(&g)
+    lpost := _newlbl(&g)
+    lexit := _newlbl(&g)
+    _term(&g, "br label %" + lcond)
+    _start(&g, lcond)
+    cur := _newtmp(&g)
+    _line(&g, cur + " = load i64, ptr " + ip + ", align 8")
+    c := _newtmp(&g)
+    _line(&g, c + " = icmp slt i64 " + cur + ", " + str(cnt))
+    _term(&g, "br i1 " + c + ", label %" + lbody + ", label %" + lexit)
+    _start(&g, lbody)
+    p := _newtmp(&g)
+    _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data + ", i64 " + cur)
+    _line(&g, "store " + elt + " " + v + ", ptr " + p + ", align 1")
+    _term(&g, "br label %" + lpost)
+    _start(&g, lpost)
+    nx := _newtmp(&g)
+    _line(&g, nx + " = add i64 " + cur + ", 1")
+    _line(&g, "store i64 " + nx + ", ptr " + ip + ", align 8")
+    _term(&g, "br label %" + lcond + _loop_md(&g, -1))
+    _start(&g, lexit)
+    return true
+
 fn _expr_array(g: inout G, n: tir.Node) -> string:
     bt := _base_ty(&g, n.ty, 0)
     h := _head(bt)
@@ -3406,13 +3469,14 @@ fn _expr_array(g: inout G, n: tir.Node) -> string:
     data := _newtmp(&g)
     _line(&g, data + " = extractvalue %tycho_arr " + t + ", 0")
     elt := _lty(&g, et)
-    for i := 0; i < cnt; i += 1:
-        v := _expr(&g, n.kids[i])
-        v = _clone_val(&g, et, v)
-        p := _newtmp(&g)
-        _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
-            ", i64 " + str(i))
-        _line(&g, "store " + elt + " " + v + ", ptr " + p + ", align 1")
+    if not _repeat_const_array(&g, n, et, elt, data, cnt):
+        for i := 0; i < cnt; i += 1:
+            v := _expr(&g, n.kids[i])
+            v = _clone_val(&g, et, v)
+            p := _newtmp(&g)
+            _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
+                ", i64 " + str(i))
+            _line(&g, "store " + elt + " " + v + ", ptr " + p + ", align 1")
     r := _newtmp(&g)
     _line(&g, r + " = insertvalue %tycho_arr " + t + ", i64 " + str(cnt) + ", 1")
     return r

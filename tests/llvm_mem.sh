@@ -3,7 +3,13 @@
 # long-running loop of string/slice temporaries must keep peak RSS close to
 # the C backend instead of growing linearly with iteration count.
 set -u
-# Hard memory cap for LLVM backend compiles/tests (Linux ulimit -v in KiB).
+# Re-exec under the guard wrapper (memory cap + timeout) unless already guarded
+# or explicitly uncapped; fallback to Linux ulimit -v if the wrapper is absent.
+if [ "${TYCHO_LLVM_GUARDED:-0}" != 1 ] && [ -z "${TYCHO_LLVM_UNCAPPED:-}" ] && [ -x tools/llvm-guard.sh ]; then
+    TYCHO_LLVM_GUARDED=1
+    export TYCHO_LLVM_GUARDED
+    exec sh tools/llvm-guard.sh --mem-mb "${TYCHO_LLVM_MEM_MB:-4096}" --timeout "${TYCHO_LLVM_TIMEOUT:-900}" -- sh "$0" "$@"
+fi
 if [ "$(uname -s)" = Linux ] && [ -z "${TYCHO_LLVM_UNCAPPED:-}" ]; then
     ulimit -v "${TYCHO_LLVM_MEM_KB:-4194304}" 2>/dev/null || true
 fi

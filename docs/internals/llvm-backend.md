@@ -647,7 +647,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (103 differential cases: basics, control flow,
+exit status byte-for-byte (104 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -719,7 +719,8 @@ bytes comparison and string/chr/char_at builtins), `unroll_attrs`
 (`unroll(7)`/`unroll(never)`/`unroll(2)`/`unroll(3)` loops with IR contract
 checks for the distinct count/disable loop metadata), `vector_math`
 (`math.min`/`max`/`clamp` over float/int/f32 vectors), `ufcs_inout`
-(`core:buffer` methods whose free function takes an `inout` receiver), and
+(`core:buffer` methods whose free function takes an `inout` receiver),
+`repeat_arrays` (large repeated scalar constant fixed arrays), and
 `corelib_builtin_breadth` (a package importing `core:math` min/max/clamp/abs/
 gcd/ipow/sign, `core:fmath` round/trunc/lerp/ceil_f32/sqrt_f32, `core:result`
 helpers and `core:strings.trim`), plus twelve concurrency cases: `conc_chan` (bounded FIFO, close/drain/None,
@@ -957,11 +958,11 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 103 differential
+recursive entry alignment, target attribute probing). All 104 differential
 cases stay byte-identical on Linux and macOS (Linux verified on the current
-103 cases; the last macOS arm64 recheck was 101/101 before the vector_math and
-ufcs_inout fixtures, with own 16/16, mem PASS, perf 9/9 <=1.00x; Urani 51
-standalone + 5 package fixtures also pass). The loop-region slice (see
+104 cases; the last macOS arm64 recheck was 101/101 before the vector_math,
+ufcs_inout and repeat_arrays fixtures, with own 16/16, mem PASS, perf 9/9
+<=1.00x; Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
 12.32 MiB), `map_string` (1.91 vs 3.82 MiB) and the other rows stay within a
@@ -976,12 +977,23 @@ instead of appending `g.code = g.code + line` on every emitted instruction;
 use the same buffered join. The old quadratic string growth reached ~106 GB RSS
 on large modules and triggered global OOM (including the Urani engine
 `--emit-llvm` attempt); after the fix, Urani engine `--emit-llvm` under a 2 GB
-`ulimit -v` cap completes with `maxrss=938348` KiB, and the 103-case
-`tests/llvm_backend.sh` suite peaks at `maxrss=152468` KiB. The LLVM test
-scripts self-cap Linux virtual memory (`TYCHO_LLVM_MEM_KB`, default 4 GiB,
-`TYCHO_LLVM_UNCAPPED=1` to override), and `tools/llvm-guard.sh --mem-mb N
---timeout S -- command` applies the cap + timeout to ad-hoc/engine LLVM
-compiles.
+cap completes with `maxrss=938348` KiB, and the 104-case `tests/llvm_backend.sh`
+suite peaks at `maxrss=152468` KiB. Large repeated scalar constant fixed
+arrays now lower to a compact constant-fill loop with `llvm.loop.unroll.disable`
+instead of unrolling every element; Urani engine IR dropped from 118 MB/2.13M
+lines to 77 MB/1.39M lines (the 394k-line `compress___raw_deflate_impl` fell to
+normal size). A guarded `--backend=llvm --fast` engine build under 8 GiB/90 s
+still timed out in clang compilation (exit 124, no OOM), so full engine
+build/run remains open pending a longer guarded timeout or split compile.
+
+The LLVM test scripts re-exec under `tools/llvm-guard.sh` (`TYCHO_LLVM_GUARDED`
+prevents recursion; `TYCHO_LLVM_MEM_MB`, default 4096; `TYCHO_LLVM_TIMEOUT`,
+default 900; `TYCHO_LLVM_UNCAPPED=1` override). `tools/llvm-guard.sh --mem-mb N
+--timeout S -- command` uses `tools/llvm_guard.py` (RLIMIT_AS + process-group
+RSS watchdog + process-group kill on timeout, portable to macOS) with a
+`ulimit -v`/`timeout` shell fallback. `tests/llvm_compiler_mem.sh` (wired into
+`make test`) compiles large repeated-array fixtures under a 1 GiB/30 s guard and
+fails if IR grows past 5,000 lines or loses the fill-loop metadata.
 
 ## Remaining Phase 3 work
 

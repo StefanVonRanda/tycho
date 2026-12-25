@@ -2,9 +2,17 @@
 # Run a potentially large LLVM backend compile/run under a hard memory cap and
 # a wall-clock timeout. Usage:
 #   tools/llvm-guard.sh [--mem-mb N] [--timeout SEC] -- command [args...]
-# Linux caps virtual memory with ulimit -v; Darwin applies ulimit -v when the
-# shell supports it. Always pass a timeout for engine/package-sized inputs.
+# Uses tools/llvm_guard.py (RLIMIT_AS + process-group RSS watchdog) when
+# python3 is available; otherwise falls back to ulimit -v + timeout.
 set -u
+if [ -z "${TYCHO_LLVM_GUARDED:-}" ]; then
+    TYCHO_LLVM_GUARDED=1
+    export TYCHO_LLVM_GUARDED
+fi
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if command -v python3 >/dev/null 2>&1 && [ -f "$DIR/llvm_guard.py" ]; then
+    exec python3 "$DIR/llvm_guard.py" "$@"
+fi
 MEM_MB=4096
 SECS=120
 while [ "$#" -gt 0 ]; do

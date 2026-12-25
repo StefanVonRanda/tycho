@@ -257,6 +257,7 @@ test: tychoc
 	@sh tests/llvm_backend.sh
 	@sh tests/llvm_own.sh
 	@sh tests/llvm_mem.sh
+	@sh tests/llvm_compiler_mem.sh
 	@sh tests/result_expect.sh
 	@sh tests/compress_limits.sh
 	@sh tests/accumulator_scope.sh
