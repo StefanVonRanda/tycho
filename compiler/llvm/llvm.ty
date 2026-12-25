@@ -1502,7 +1502,7 @@ fn _dbg_block(g: inout G, parent: int, file: string, line: int) -> int:
     g.dbgblk[key] = id
     return id
 
-fn _dbg_helper(g: inout G, nm: string) -> int:
+fn _dbg_helper(g: inout G, nm: string, line: int) -> int:
     if g.dbgcu <= 0:
         return 0
     if nm in g.dbghlp:
@@ -1510,6 +1510,8 @@ fn _dbg_helper(g: inout G, nm: string) -> int:
     fid := _dbg_file(&g, "<tycho-helper>")
     if fid <= 0:
         return 0
+    if line < 0:
+        line = 0
     st := 0
     if "#helper" in g.dbgsub:
         st = g.dbgsub["#helper"]
@@ -1519,8 +1521,8 @@ fn _dbg_helper(g: inout G, nm: string) -> int:
         g.dbgsub["#helper"] = st
     id := _mnode(&g, "distinct !DISubprogram(name: \"" + _mstr(nm) +
         "\", linkageName: \"" + _mstr(nm) + "\", scope: !" + str(fid) +
-        ", file: !" + str(fid) + ", line: 0, type: !" + str(st) +
-        ", scopeLine: 0, spFlags: DISPFlagDefinition, unit: !" + str(g.dbgcu) + ")")
+        ", file: !" + str(fid) + ", line: " + str(line) + ", type: !" + str(st) +
+        ", scopeLine: " + str(line) + ", spFlags: DISPFlagDefinition, unit: !" + str(g.dbgcu) + ")")
     g.dbghlp[nm] = id
     return id
 
@@ -2792,7 +2794,6 @@ fn _emit_eq_enum(g: inout G, idx: int, t: string) -> string:
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.dbgscope = _dbg_helper(&g, "eqE_" + str(idx))
     g.accslots = []int: bool
     g.accstate = []string: string
     if t in g.eqf:
@@ -2800,6 +2801,7 @@ fn _emit_eq_enum(g: inout G, idx: int, t: string) -> string:
         g.line = g.eql[t]
     else:
         g.line = 0
+    g.dbgscope = _dbg_helper(&g, "eqE_" + str(idx), g.line)
     g.ret = "bool"
     g.brk = []string
     g.cont = []string
@@ -4128,8 +4130,8 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
     g.ret = "void"
     g.brk = []string
     g.cont = []string
-    g.dbgscope = _dbg_helper(&g, "ty_spawn_" + spid)
     g.line = line
+    g.dbgscope = _dbg_helper(&g, "ty_spawn_" + spid, g.line)
     g.accslots = []int: bool
     g.accstate = []string: string
     t := _newtmp(&g)
@@ -4425,11 +4427,11 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     g.ret = "void"
     g.brk = []string
     g.cont = []string
-    g.dbgscope = _dbg_helper(&g, "ty_parfor_" + id)
     g.dbgsynth = true
     g.accslots = []int: bool
     g.accstate = []string: string
     g.line = body.line
+    g.dbgscope = _dbg_helper(&g, "ty_parfor_" + id, g.line)
     g.hs = []int
     g.hsk = []string
     g.bmarks = []int
@@ -5400,10 +5402,10 @@ fn _map_beg(g: inout G, nm: string, mi: int):
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.dbgscope = _dbg_helper(&g, nm)
     g.line = 0
     if mi >= 0 and mi < len(g.maptys) and g.maptys[mi] in g.mapl:
         g.line = g.mapl[g.maptys[mi]]
+    g.dbgscope = _dbg_helper(&g, nm, g.line)
     g.accslots = []int: bool
     g.accstate = []string: string
     g.brk = []string
@@ -5871,10 +5873,10 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.dbgscope = _dbg_helper(&g, "clone_" + str(idx))
     g.line = 0
     if t in g.cll:
         g.line = g.cll[t]
+    g.dbgscope = _dbg_helper(&g, "clone_" + str(idx), g.line)
     g.accslots = []int: bool
     g.accstate = []string: string
     g.ret = t
@@ -6258,8 +6260,8 @@ fn _emit_fnref(g: inout G, fi: int) -> string:
     rt := "void"
     if f.ret != "void":
         rt = _lty(&g, f.ret)
-    g.dbgscope = _dbg_helper(&g, "fnref_" + str(fi))
     g.line = f.line
+    g.dbgscope = _dbg_helper(&g, "fnref_" + str(fi), g.line)
     dbg := _dbg_loc(&g)
     if rt == "void":
         return _tag_def(&g, "define void @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  call void @fn_" +
@@ -6401,7 +6403,6 @@ fn _emit_str_helper(g: inout G, idx: int, t: string) -> string:
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.dbgscope = _dbg_helper(&g, "strH_" + str(idx))
     g.accslots = []int: bool
     g.accstate = []string: string
     if t in g.strf:
@@ -6409,6 +6410,7 @@ fn _emit_str_helper(g: inout G, idx: int, t: string) -> string:
         g.line = g.strl[t]
     else:
         g.line = 0
+    g.dbgscope = _dbg_helper(&g, "strH_" + str(idx), g.line)
     g.ret = "string"
     g.brk = []string
     g.cont = []string
@@ -9431,11 +9433,11 @@ fn _stmt(g: inout G, n: tir.Node):
     g.line = ol
 
 fn _main_wrapper(g: inout G, mi: int) -> string:
-    g.dbgscope = _dbg_helper(&g, "main")
     g.accslots = []int: bool
     g.accstate = []string: string
     f := g.m.funcs[mi]
     g.line = f.line
+    g.dbgscope = _dbg_helper(&g, "main", g.line)
     if f.nparams > 0:
         _err(&g, "llvm: main with parameters is not in the LLVM backend subset (" +
             f.file + ":" + str(f.line) + ")")

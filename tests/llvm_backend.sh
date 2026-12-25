@@ -4043,6 +4043,7 @@ if "$TY" --emit-llvm "$T/helper_dbg.ty" >"$T/helper_dbg.ll" 2>"$T/helper_dbg.err
     wid=$(sed -n 's/^!\([0-9]*\) = distinct !DISubprogram(name: "main", linkageName: "main".*/\1/p' "$T/helper_dbg.ll" | head -1)
     if [ -n "$cid" ] && [ -n "$mid" ] && [ -n "$sid" ] && [ -n "$fid" ] &&
             [ -n "$tid" ] && [ -n "$pid" ] && [ -n "$wid" ] &&
+            grep -qE 'DISubprogram\(name: "clone_[0-9]+".* line: [1-9][0-9]*, type:' "$T/helper_dbg.ll" &&
             grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$cid\)" "$T/helper_dbg.ll" &&
             grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$mid\)" "$T/helper_dbg.ll" &&
             grep -qE "!DILocation\(line: [1-9][0-9]*, column: 0, scope: !$sid\)" "$T/helper_dbg.ll" &&

@@ -509,13 +509,14 @@ Emitted by this backend from TIR/layout information:
   unless `-g` is passed, and don't change program output. Synthetic helpers
   (clone/equality/`str`/map helpers, `@fnref_` adapters, spawn thunks,
   parallel-for workers and the `@main` wrapper) each get a cached
-  `DISubprogram` scoped to a synthetic `<tycho-helper>` file with `line: 0`,
-  attached to the `define` via `!dbg`; their instructions carry locations in
-  that helper scope, while `dbg.declare`/`dbg.value` for captured source locals
-  are suppressed inside synthetic worker bodies so debug scopes never
-  mismatch. Clone, `str`, equality and map helpers reuse the trigger file/line
-  recorded when the type was first needed; spawn thunks, fnref adapters and
-  the `@main` wrapper use the spawn expression's or source function's line;
+  `DISubprogram` scoped to a synthetic `<tycho-helper>` file whose
+  `line`/`scopeLine` reuse the helper's trigger line (0 when none), attached to
+  the `define` via `!dbg`; their instructions carry locations in that helper
+  scope, while `dbg.declare`/`dbg.value` for captured source locals are
+  suppressed inside synthetic worker bodies so debug scopes never mismatch.
+  Clone, `str`, equality and map helpers reuse the trigger file/line recorded
+  when the type was first needed; spawn thunks, fnref adapters and the `@main`
+  wrapper use the spawn expression's or source function's line;
 - sound value metadata: `!range !{i32 0, i32 2}` on every `bool` load; enum tag
   loads carry `!range !{i32 0, i32 nvariants}` for pointer-cell enums and
   `!range !{i8 0, i8 nvariants}` for inline enums up to 127 variants (TIR
