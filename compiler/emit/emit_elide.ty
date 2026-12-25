@@ -4897,11 +4897,9 @@ fn _ro_borrow(cs: inout C, n: string, rhs: ast.Expr, line: int) -> bool:
     if _rb_conc_b(cs.pbody):
         return false
     # the source's own index expressions are evaluated once, at the binding
-    rest, found := _rb_after(cs.pbody, n, line)
-    if not found:
-        return false
     fp, _ := _rb_fpath(rhs, r)
-    return _rb_ok_b(&cs, rest, n, "") and _rb_ok_b(&cs, rest, r, fp)
+    ok, found := _rb_after_ok(&cs, cs.pbody, n, line, r, fp)
+    return found and ok
 
 fn _rb_has_idx(e: ast.Expr) -> bool:
     match e:
@@ -4948,155 +4946,285 @@ fn _rb_root(e: ast.Expr) -> string:
     return ""
 
 # The statements after `n := ...` on `line`, in the block that declares it.
-fn _rb_after(b: [ast.Stmt], n: string, line: int) -> ([ast.Stmt], bool):
+fn _rb_after_ok(cs: inout C, b: [ast.Stmt], n: string, line: int, r: string,
+        fp: string) -> (bool, bool):
     for i := 0; i < len(b); i += 1:
-        match b[i]:
+        s := b[i]
+        match s:
             ast.Decl(l, dn, t, k, vb):
                 if dn == n and l == line:
-                    return (b[i + 1:len(b)], true)
+                    for j := i + 1; j < len(b); j += 1:
+                        if not _rb_ok_s(&cs, b[j], n, ""):
+                            return (false, true)
+                        if not _rb_ok_s(&cs, b[j], r, fp):
+                            return (false, true)
+                    return (true, true)
             _: pass
-        for sub in _rb_blocks(b[i]):
-            r, ok := _rb_after(sub, n, line)
-            if ok:
-                return (r, true)
-    return ([]ast.Stmt, false)
+        ok, found := _rb_after_in_s(&cs, s, n, line, r, fp)
+        if found:
+            return (ok, true)
+    return (true, false)
 
-# The statement lists nested directly in a statement.
-fn _rb_blocks(s: ast.Stmt) -> [[ast.Stmt]]:
-    out := [][ast.Stmt]
+fn _rb_after_in_s(cs: inout C, s: ast.Stmt, n: string, line: int, r: string,
+        fp: string) -> (bool, bool):
     match s:
-        ast.Decl(l, n, t, k, vb): push(out, vb)
+        ast.Decl(l, n2, t, k, vb):
+            return _rb_after_ok(&cs, vb, n, line, r, fp)
         ast.IfS(l, arms, e):
             for a in arms:
-                push(out, a.body)
-            push(out, e)
-        ast.WhileS(l, c, b, _): push(out, b)
+                ok, found := _rb_after_ok(&cs, a.body, n, line, r, fp)
+                if found:
+                    return (ok, true)
+            return _rb_after_ok(&cs, e, n, line, r, fp)
+        ast.WhileS(l, c, b, _): return _rb_after_ok(&cs, b, n, line, r, fp)
         ast.For3(l, ip, c, b, _):
-            push(out, ip)
-            push(out, b)
-        ast.ForIn(l, n, c, b, p, _): push(out, b)
-        ast.ForRange(l, n, c, b): push(out, b)
-        ast.ParallelS(l, w, b): push(out, b)
+            ok, found := _rb_after_ok(&cs, ip, n, line, r, fp)
+            if found:
+                return (ok, true)
+            return _rb_after_ok(&cs, b, n, line, r, fp)
+        ast.ForIn(l, v, c, b, p, _): return _rb_after_ok(&cs, b, n, line, r, fp)
+        ast.ForRange(l, v, c, b): return _rb_after_ok(&cs, b, n, line, r, fp)
+        ast.ParallelS(l, w, b): return _rb_after_ok(&cs, b, n, line, r, fp)
         ast.MatchS(l, c, arms):
             for a in arms:
-                push(out, a.body)
+                ok, found := _rb_after_ok(&cs, a.body, n, line, r, fp)
+                if found:
+                    return (ok, true)
+            return (true, false)
         ast.SelectS(l, arms):
             for a in arms:
-                push(out, a.body)
+                ok, found := _rb_after_ok(&cs, a.body, n, line, r, fp)
+                if found:
+                    return (ok, true)
+            return (true, false)
         _: pass
-    return out
+    return (true, false)
 
 fn _rb_conc_b(b: [ast.Stmt]) -> bool:
-    for s in b:
-        match s:
-            ast.ParallelS(l, w, bb): return true
-            ast.ForRange(l, n, c, bb): return true
-            ast.ForIn(l, n, c, bb, p, _):
-                if p:
+    for i := 0; i < len(b); i += 1:
+        if _rb_conc_s(b[i]):
+            return true
+    return false
+
+fn _rb_conc_s(s: ast.Stmt) -> bool:
+    match s:
+        ast.ExprStmt(l, k):
+            for i := 0; i < len(k); i += 1:
+                if _rb_conc_e(k[i]):
                     return true
-            _: pass
-        for e in _rb_exprs(s):
-            if _rb_conc_e(e):
+        ast.Decl(l, n, t, k, vb):
+            for i := 0; i < len(k); i += 1:
+                if _rb_conc_e(k[i]):
+                    return true
+            if _rb_conc_b(vb):
                 return true
-        for sub in _rb_blocks(s):
-            if _rb_conc_b(sub):
+        ast.MDecl(l, d, ns, k):
+            for i := 0; i < len(k); i += 1:
+                if _rb_conc_e(k[i]):
+                    return true
+        ast.Assign(l, n, k):
+            for i := 0; i < len(k); i += 1:
+                if _rb_conc_e(k[i]):
+                    return true
+        ast.PlaceSet(l, k):
+            for i := 0; i < len(k); i += 1:
+                if _rb_conc_e(k[i]):
+                    return true
+        ast.ConstS(l, n, k):
+            for i := 0; i < len(k); i += 1:
+                if _rb_conc_e(k[i]):
+                    return true
+        ast.ReturnS(l, k):
+            for i := 0; i < len(k); i += 1:
+                if _rb_conc_e(k[i]):
+                    return true
+        ast.IfS(l, arms, e):
+            for a in arms:
+                for i := 0; i < len(a.cond); i += 1:
+                    if _rb_conc_e(a.cond[i]):
+                        return true
+                if _rb_conc_b(a.body):
+                    return true
+            if _rb_conc_b(e):
                 return true
+        ast.WhileS(l, c, b, _):
+            for i := 0; i < len(c); i += 1:
+                if _rb_conc_e(c[i]):
+                    return true
+            if _rb_conc_b(b):
+                return true
+        ast.For3(l, ip, c, b, _):
+            for i := 0; i < len(c); i += 1:
+                if _rb_conc_e(c[i]):
+                    return true
+            if _rb_conc_b(ip) or _rb_conc_b(b):
+                return true
+        ast.ForIn(l, n, c, b, p, _):
+            if p:
+                return true
+            for i := 0; i < len(c); i += 1:
+                if _rb_conc_e(c[i]):
+                    return true
+            if _rb_conc_b(b):
+                return true
+        ast.ForRange(l, n, c, b): return true
+        ast.ParallelS(l, w, b): return true
+        ast.MatchS(l, c, arms):
+            for i := 0; i < len(c); i += 1:
+                if _rb_conc_e(c[i]):
+                    return true
+            for a in arms:
+                if _rb_conc_b(a.body):
+                    return true
+        ast.SelectS(l, arms):
+            for a in arms:
+                for i := 0; i < len(a.ch); i += 1:
+                    if _rb_conc_e(a.ch[i]):
+                        return true
+                if _rb_conc_b(a.body):
+                    return true
+        ast.DeleteS(l, k):
+            for i := 0; i < len(k); i += 1:
+                if _rb_conc_e(k[i]):
+                    return true
+        _: pass
+    return false
+
+fn _rb_conc_list(es: [ast.Expr]) -> bool:
+    for i := 0; i < len(es); i += 1:
+        if _rb_conc_e(es[i]):
+            return true
     return false
 
 fn _rb_conc_e(e: ast.Expr) -> bool:
     match e:
         ast.SpawnE(l, k): return true
-        _: pass
-    for k in _rb_kids(e):
-        if _rb_conc_e(k):
-            return true
-    return false
+        ast.FStrLit(l, s, h): return _rb_conc_list(h)
+        ast.Field(l, k, f): return _rb_conc_list(k)
+        ast.TupIdx(l, k, i): return _rb_conc_list(k)
+        ast.Index(l, k): return _rb_conc_list(k)
+        ast.Slice(l, a, b, k): return _rb_conc_list(k)
+        ast.Call(l, q, n, ts, a): return _rb_conc_list(a)
+        ast.CallVal(l, k): return _rb_conc_list(k)
+        ast.Named(l, n, k): return _rb_conc_list(k)
+        ast.Binop(l, op, k): return _rb_conc_list(k)
+        ast.Unop(l, op, k): return _rb_conc_list(k)
+        ast.IsVar(l, k, q, v): return _rb_conc_list(k)
+        ast.ArrLit(l, k): return _rb_conc_list(k)
+        ast.ArrRep(l, k): return _rb_conc_list(k)
+        ast.MapLit(l, k): return _rb_conc_list(k)
+        ast.Tuple(l, k): return _rb_conc_list(k)
+        ast.SomeE(l, k): return _rb_conc_list(k)
+        ast.OkE(l, k): return _rb_conc_list(k)
+        ast.ErrE(l, k): return _rb_conc_list(k)
+        ast.OrRet(l, b, k): return _rb_conc_list(k)
+        ast.Spread(l, k): return _rb_conc_list(k)
+        ast.Addr(l, k): return _rb_conc_list(k)
+        ast.ChanE(l, t, k): return _rb_conc_list(k)
+        ast.Lambda(l, p, r, b): return _rb_conc_list(b)
+        _: return false
 
-# The expressions a statement evaluates itself (not those of nested blocks).
-fn _rb_exprs(s: ast.Stmt) -> [ast.Expr]:
+fn _rb_ok_list(cs: inout C, es: [ast.Expr], n: string, fp: string) -> bool:
+    for i := 0; i < len(es); i += 1:
+        if not _rb_ok_e(&cs, es[i], n, fp):
+            return false
+    return true
+
+fn _rb_ok_s(cs: inout C, s: ast.Stmt, n: string, fp: string) -> bool:
     match s:
-        ast.ExprStmt(l, k): return k
-        ast.Decl(l, n, t, k, vb): return k
-        ast.MDecl(l, d, ns, k): return k
-        ast.Assign(l, n, k): return k
-        ast.PlaceSet(l, k): return k
-        ast.ConstS(l, n, k): return k
-        ast.ReturnS(l, k): return k
+        ast.Decl(l, dn, t, k, vb):
+            if dn == n:
+                return false
+            if not _rb_ok_list(&cs, k, n, fp):
+                return false
+            return _rb_ok_b(&cs, vb, n, fp)
+        ast.ConstS(l, dn, k):
+            if dn == n:
+                return false
+            return _rb_ok_list(&cs, k, n, fp)
+        ast.MDecl(l, d, ns, k):
+            for i := 0; i < len(ns); i += 1:
+                if ns[i] == n:
+                    return false
+            return _rb_ok_list(&cs, k, n, fp)
+        ast.Assign(l, an, k):
+            if an == n:
+                return false
+            return _rb_ok_list(&cs, k, n, fp)
+        ast.PlaceSet(l, k):
+            pp, pok := _rb_fpath(k[0], n)
+            if pok and _rb_overlaps(pp, fp):
+                return false
+            return _rb_ok_list(&cs, k, n, fp)
+        ast.DeleteS(l, k):
+            dp, dok := _rb_fpath(k[0], n)
+            if dok and _rb_overlaps(dp, fp):
+                return false
+            return _rb_ok_list(&cs, k, n, fp)
+        ast.ExprStmt(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.ReturnS(l, k): return _rb_ok_list(&cs, k, n, fp)
         ast.IfS(l, arms, e):
-            out := []ast.Expr
             for a in arms:
-                for c in a.cond:
-                    push(out, c)
-            return out
-        ast.WhileS(l, c, b, _): return c
-        ast.For3(l, ip, c, b, _): return c
-        ast.ForIn(l, n, c, b, p, _): return c
-        ast.ForRange(l, n, c, b): return c
-        ast.ParallelS(l, w, b): return w
-        ast.MatchS(l, c, arms): return c
-        ast.SelectS(l, arms):
-            out2 := []ast.Expr
-            for a in arms:
-                for c in a.ch:
-                    push(out2, c)
-            return out2
-        ast.DeleteS(l, k): return k
-        _: return []ast.Expr
-    return []ast.Expr
-
-# Every name a statement binds.
-fn _rb_binds(s: ast.Stmt) -> [string]:
-    match s:
-        ast.Decl(l, n, t, k, vb): return [n]
-        ast.ConstS(l, n, k): return [n]
-        ast.MDecl(l, d, ns, k): return ns
-        ast.ForIn(l, n, c, b, p, _): return [n]
-        ast.ForRange(l, n, c, b): return [n]
+                if not _rb_ok_list(&cs, a.cond, n, fp):
+                    return false
+                if not _rb_ok_b(&cs, a.body, n, fp):
+                    return false
+            return _rb_ok_b(&cs, e, n, fp)
+        ast.WhileS(l, c, b, _):
+            if not _rb_ok_list(&cs, c, n, fp):
+                return false
+            return _rb_ok_b(&cs, b, n, fp)
+        ast.For3(l, ip, c, b, _):
+            if not _rb_ok_list(&cs, c, n, fp):
+                return false
+            if not _rb_ok_b(&cs, ip, n, fp):
+                return false
+            return _rb_ok_b(&cs, b, n, fp)
+        ast.ForIn(l, v, c, b, p, _):
+            if v == n:
+                return false
+            if not _rb_ok_list(&cs, c, n, fp):
+                return false
+            return _rb_ok_b(&cs, b, n, fp)
+        ast.ForRange(l, v, c, b):
+            if v == n:
+                return false
+            if not _rb_ok_list(&cs, c, n, fp):
+                return false
+            return _rb_ok_b(&cs, b, n, fp)
+        ast.ParallelS(l, w, b):
+            if not _rb_ok_list(&cs, w, n, fp):
+                return false
+            return _rb_ok_b(&cs, b, n, fp)
         ast.MatchS(l, c, arms):
-            out := []string
+            if not _rb_ok_list(&cs, c, n, fp):
+                return false
             for a in arms:
-                for x in a.binds:
-                    push(out, x)
-                for x in a.subbinds:
-                    push(out, x)
-            return out
+                for i := 0; i < len(a.binds); i += 1:
+                    if a.binds[i] == n:
+                        return false
+                for i := 0; i < len(a.subbinds); i += 1:
+                    if a.subbinds[i] == n:
+                        return false
+                if not _rb_ok_b(&cs, a.body, n, fp):
+                    return false
+            return true
         ast.SelectS(l, arms):
-            out2 := []string
             for a in arms:
-                for x in a.binds:
-                    push(out2, x)
-            return out2
-        _: return []string
-    return []string
+                for i := 0; i < len(a.binds); i += 1:
+                    if a.binds[i] == n:
+                        return false
+                if not _rb_ok_list(&cs, a.ch, n, fp):
+                    return false
+                if not _rb_ok_b(&cs, a.body, n, fp):
+                    return false
+            return true
+        _: return true
 
 fn _rb_ok_b(cs: inout C, b: [ast.Stmt], n: string, fp: string) -> bool:
-    for s in b:
-        for x in _rb_binds(s):
-            if x == n:
-                return false                  # a re-declaration: the name means something else after it
-        match s:
-            ast.Assign(l, an, k):
-                if an == n:
-                    return false
-            ast.MDecl(l, d, ns, k):
-                for x in ns:
-                    if x == n:
-                        return false
-            ast.PlaceSet(l, k):
-                pp, pok := _rb_fpath(k[0], n)
-                if pok and _rb_overlaps(pp, fp):
-                    return false              # a store into it or an overlapping field
-            ast.DeleteS(l, k):
-                dp, dok := _rb_fpath(k[0], n)
-                if dok and _rb_overlaps(dp, fp):
-                    return false
-            _: pass
-        for e in _rb_exprs(s):
-            if not _rb_ok_e(&cs, e, n, fp):
-                return false
-        for sub in _rb_blocks(s):
-            if not _rb_ok_b(&cs, sub, n, fp):
-                return false
+    for i := 0; i < len(b); i += 1:
+        if not _rb_ok_s(&cs, b[i], n, fp):
+            return false
     return true
 
 # Is argument i of a call to nm (qualified by q) a plain by-value parameter --
@@ -5123,18 +5251,22 @@ fn _rb_ok_e(cs: inout C, e: ast.Expr, n: string, fp: string) -> bool:
         ast.Field(l, k, f):
             if _rb_root(e) == n:
                 return _rb_chain_ok(&cs, e, n, fp)
+            return _rb_ok_list(&cs, k, n, fp)
         ast.Index(l, k):
             if _rb_root(e) == n:
                 return _rb_chain_ok(&cs, e, n, fp)
+            return _rb_ok_list(&cs, k, n, fp)
         ast.TupIdx(l, k, i):
             if _rb_root(e) == n:
                 return _rb_chain_ok(&cs, e, n, fp)
+            return _rb_ok_list(&cs, k, n, fp)
         ast.Addr(l, k):
             ap, aok := _rb_fpath(k[0], n)
             if aok:
                 if _rb_overlaps(ap, fp):
                     return false              # &n... overlapping fp: an inout argument writes it
                 return _rb_chain_ok(&cs, k[0], n, fp)
+            return _rb_ok_list(&cs, k, n, fp)
         ast.Call(l, q, nm, ts, args):
             if q == n:
                 return false                  # a method call may take the receiver inout
@@ -5163,13 +5295,27 @@ fn _rb_ok_e(cs: inout C, e: ast.Expr, n: string, fp: string) -> bool:
                     if mok and _rb_overlaps(mp, fp):
                         return false          # a method call through an overlapping chain rooted at n
                 _: pass
+            return _rb_ok_list(&cs, k, n, fp)
         ast.Lambda(l, ps, rt, body):
             return not _rb_mentions(body, n)
-        _: pass
-    for k in _rb_kids(e):
-        if not _rb_ok_e(&cs, k, n, fp):
-            return false
-    return true
+        ast.FStrLit(l, s, h): return _rb_ok_list(&cs, h, n, fp)
+        ast.Slice(l, a, b, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.Named(l, nm2, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.Binop(l, op, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.Unop(l, op, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.IsVar(l, k, q, v): return _rb_ok_list(&cs, k, n, fp)
+        ast.ArrLit(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.ArrRep(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.MapLit(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.Tuple(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.SomeE(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.OkE(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.ErrE(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.SpawnE(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.OrRet(l, b, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.Spread(l, k): return _rb_ok_list(&cs, k, n, fp)
+        ast.ChanE(l, t, k): return _rb_ok_list(&cs, k, n, fp)
+        _: return true
 
 # A read chain rooted at n: only its index expressions need checking.
 fn _rb_chain_ok(cs: inout C, e: ast.Expr, n: string, fp: string) -> bool:
@@ -5182,45 +5328,40 @@ fn _rb_chain_ok(cs: inout C, e: ast.Expr, n: string, fp: string) -> bool:
     return false
 
 fn _rb_mentions(es: [ast.Expr], n: string) -> bool:
-    for e in es:
-        match e:
-            ast.Name(l, m):
-                if m == n:
-                    return true
-            _: pass
-        if _rb_mentions(_rb_kids(e), n):
+    for i := 0; i < len(es); i += 1:
+        if _rb_mentions_e(es[i], n):
             return true
     return false
 
-# The sub-expressions of an expression.
-fn _rb_kids(e: ast.Expr) -> [ast.Expr]:
+fn _rb_mentions_e(e: ast.Expr, n: string) -> bool:
     match e:
-        ast.FStrLit(l, s, h): return h
-        ast.Field(l, k, f): return k
-        ast.TupIdx(l, k, i): return k
-        ast.Index(l, k): return k
-        ast.Slice(l, a, b, k): return k
-        ast.Call(l, q, n, ts, a): return a
-        ast.CallVal(l, k): return k
-        ast.Named(l, n, k): return k
-        ast.Binop(l, op, k): return k
-        ast.Unop(l, op, k): return k
-        ast.IsVar(l, k, q, v): return k
-        ast.ArrLit(l, k): return k
-        ast.ArrRep(l, k): return k
-        ast.MapLit(l, k): return k
-        ast.Tuple(l, k): return k
-        ast.SomeE(l, k): return k
-        ast.OkE(l, k): return k
-        ast.ErrE(l, k): return k
-        ast.SpawnE(l, k): return k
-        ast.OrRet(l, b, k): return k
-        ast.Spread(l, k): return k
-        ast.Addr(l, k): return k
-        ast.ChanE(l, t, k): return k
-        ast.Lambda(l, p, r, b): return b
-        _: return []ast.Expr
-    return []ast.Expr
+        ast.Name(l, m):
+            return m == n
+        ast.FStrLit(l, s, h): return _rb_mentions(h, n)
+        ast.Field(l, k, f): return _rb_mentions(k, n)
+        ast.TupIdx(l, k, i): return _rb_mentions(k, n)
+        ast.Index(l, k): return _rb_mentions(k, n)
+        ast.Slice(l, a, b, k): return _rb_mentions(k, n)
+        ast.Call(l, q, nm, ts, a): return _rb_mentions(a, n)
+        ast.CallVal(l, k): return _rb_mentions(k, n)
+        ast.Named(l, nm, k): return _rb_mentions(k, n)
+        ast.Binop(l, op, k): return _rb_mentions(k, n)
+        ast.Unop(l, op, k): return _rb_mentions(k, n)
+        ast.IsVar(l, k, q, v): return _rb_mentions(k, n)
+        ast.ArrLit(l, k): return _rb_mentions(k, n)
+        ast.ArrRep(l, k): return _rb_mentions(k, n)
+        ast.MapLit(l, k): return _rb_mentions(k, n)
+        ast.Tuple(l, k): return _rb_mentions(k, n)
+        ast.SomeE(l, k): return _rb_mentions(k, n)
+        ast.OkE(l, k): return _rb_mentions(k, n)
+        ast.ErrE(l, k): return _rb_mentions(k, n)
+        ast.SpawnE(l, k): return _rb_mentions(k, n)
+        ast.OrRet(l, b, k): return _rb_mentions(k, n)
+        ast.Spread(l, k): return _rb_mentions(k, n)
+        ast.Addr(l, k): return _rb_mentions(k, n)
+        ast.ChanE(l, t, k): return _rb_mentions(k, n)
+        ast.Lambda(l, p, r, b): return _rb_mentions(b, n)
+        _: return false
 
 fn _is_zero_scalar_type(t: string) -> bool:
     return t == "int" or t == "float" or t == "bool" or t == "f32" or

@@ -1633,8 +1633,26 @@ fn _own_scan_site(cs: inout C, program: types.Program, f: ast.Fn, s: ast.Stmt):
 fn _own_scan_block(cs: inout C, program: types.Program, f: ast.Fn, b: [ast.Stmt]):
     for s in b:
         _own_scan_site(&cs, program, f, s)
-        for sb in _stmt_bs(s):
-            _own_scan_block(&cs, program, f, sb)
+        match s:
+            ast.Decl(l, n, t, r, v): _own_scan_block(&cs, program, f, v)
+            ast.IfS(l, arms, e):
+                for arm in arms:
+                    _own_scan_block(&cs, program, f, arm.body)
+                _own_scan_block(&cs, program, f, e)
+            ast.WhileS(l, c2, b2, _): _own_scan_block(&cs, program, f, b2)
+            ast.For3(l, ip, c2, b2, _):
+                _own_scan_block(&cs, program, f, ip)
+                _own_scan_block(&cs, program, f, b2)
+            ast.ForIn(l, n, c2, b2, zpf, _): _own_scan_block(&cs, program, f, b2)
+            ast.ForRange(l, n, c2, b2): _own_scan_block(&cs, program, f, b2)
+            ast.ParallelS(l, w, b2): _own_scan_block(&cs, program, f, b2)
+            ast.MatchS(l, c2, a):
+                for x in a:
+                    _own_scan_block(&cs, program, f, x.body)
+            ast.SelectS(l, a):
+                for x in a:
+                    _own_scan_block(&cs, program, f, x.body)
+            _: pass
 
 fn _own_find(cs: inout C, program: types.Program):
     # Benchmark control: the same compiler, variants not generated.

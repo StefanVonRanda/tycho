@@ -457,6 +457,56 @@ char *ty_ll_str_concat6(const char *a, const char *b, const char *c, const char 
     return ty_ll_str_catv(p, 6);
 }
 
+/* Geometric in-place string accumulator (`out = out + piece`). The append
+ * state remembers the buffer this accumulator owns; the first append copies the
+ * initial (possibly shared/literal) string into a fresh buffer, and later
+ * appends grow geometrically in place. Mirrors the C runtime's TychoStrAppend
+ * soundness contract (a moved/aliased binding never reuses the state). */
+typedef struct {
+    char *data;
+    long long cap;
+} LLStrAppend;
+
+static long long ty_ll_str_append_room(char **slot, LLStrAppend *st, long long extra) {
+    const char *s = *slot;
+    long long len = ty_ll_str_len(s);
+    if (len < 0 || extra < 0 || len > INT64_MAX - extra - 1) ty_ll_oom();
+    long long need = len + extra + 1;
+    long long cap = (st->data == *slot) ? st->cap : 0;
+    if (need > cap) {
+        long long nc = cap ? cap : 16;
+        while (nc < need) {
+            if (nc > INT64_MAX / 2) { nc = need; break; }
+            nc *= 2;
+        }
+        char *base = (char *)ty_bump((size_t)nc + 8u);
+        char *data = base + 8;
+        *(long long *)base = len;
+        if (len > 0 && s) memcpy(data, s, (size_t)len);
+        data[len] = '\0';
+        *slot = data;
+        st->data = data;
+        st->cap = nc;
+    }
+    return len;
+}
+
+void ty_ll_str_append(char **slot, LLStrAppend *st, const char *e) {
+    long long el = ty_ll_str_len(e);
+    long long len = ty_ll_str_append_room(slot, st, el);
+    if (el > 0 && e) memmove(*slot + len, e, (size_t)el);
+    len += el;
+    (*slot)[len] = '\0';
+    ((long long *)*slot)[-1] = len;
+}
+
+void ty_ll_str_append_char(char **slot, LLStrAppend *st, long long c) {
+    long long len = ty_ll_str_append_room(slot, st, 1);
+    (*slot)[len++] = (char)c;
+    (*slot)[len] = '\0';
+    ((long long *)*slot)[-1] = len;
+}
+
 /* C boundary: ingest a bare NUL-terminated char* (NULL stays NULL and reads
  * as the empty string everywhere, so err=null can still see the NULL). */
 char *ty_ll_str_from_c(const char *p) {
@@ -1084,6 +1134,24 @@ void ty_ll_arr_slice(TyArr *out, const TyArr *src, long long has_start,
     out->data = n > 0 ? ty_bump((size_t)n * (size_t)esz) : NULL;
     if (n > 0 && src->data)
         memcpy(out->data, (const char *)src->data + lo * esz, (size_t)n * (size_t)esz);
+}
+
+void ty_ll_arr_view(TyArr *out, const TyArr *src, long long has_start,
+                    long long start, long long has_end, long long end,
+                    long long esz, const char *file, long long line) {
+    long long lo = has_start ? start : 0;
+    long long hi = has_end ? end : src->len;
+    if (lo < 0 || hi > src->len || lo > hi) {
+        fprintf(stderr, "tycho: slice [%lld:%lld] out of bounds (len %lld)\n",
+                lo, hi, src->len);
+        ty_ll_at(file, line);
+        exit(1);
+    }
+    long long n = hi - lo;
+    if (esz < 1) esz = 1;
+    out->len = n;
+    out->cap = n;
+    out->data = n > 0 ? (void *)((char *)src->data + lo * esz) : NULL;
 }
 
 void ty_ll_arr_pop(TyArr *a, void *out, long long esz,

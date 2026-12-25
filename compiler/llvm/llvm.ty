@@ -79,6 +79,10 @@ struct G:
     cfi: int
     lreg: [bool]
     parforn: int
+    scratchok: [int: int]
+    blocked: [int: bool]
+    accslots: [int: bool]
+    accstate: [string: string]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -96,7 +100,8 @@ fn _newg(m: tir.Module) -> G:
         []string: int, []string, []string, []string, []string: int, []string: int,
         []string: int, []string: int, []string: int, []string, false,
         []int, []string: int, []string: int, []string: int, 0, []string: int, "", "",
-        []int, []string, []int, []int, 0, -1, 0, []bool, 0)
+        []int, []string, []int, []int, 0, -1, 0, []bool, 0, []int: int, []int: bool,
+        []int: bool, []string: string)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -926,7 +931,8 @@ fn _addf(body: string, fld: string, first: bool) -> string:
 fn _emit_structs(g: inout G) -> string:
     out := "%tycho_arr = type { ptr, i64, i64 }\n" +
         "%tycho_fn = type { ptr, i64, i64 }\n" +
-        "%tycho_map = type { ptr, i32 }\n"
+        "%tycho_map = type { ptr, i32 }\n" +
+        "%LLStrAppend = type { ptr, i64 }\n"
     for si := 0; si < len(g.m.structs); si += 1:
         s := g.m.structs[si]
         body := ""
@@ -1032,6 +1038,8 @@ fn _runtime_decls() -> string:
     return "declare noalias nonnull ptr @ty_ll_alloc(i64)\n" +
         "declare i64 @ty_ll_str_len(ptr)\n" +
         "declare noalias nonnull ptr @ty_ll_str_concat(ptr, ptr)\n" +
+        "declare void @ty_ll_str_append(ptr, ptr, ptr)\n" +
+        "declare void @ty_ll_str_append_char(ptr, ptr, i64)\n" +
         "declare noalias nonnull ptr @ty_ll_str_concat_char(ptr, i64)\n" +
         "declare noalias nonnull ptr @ty_ll_str_concat3(ptr, ptr, ptr)\n" +
         "declare noalias nonnull ptr @ty_ll_str_concat4(ptr, ptr, ptr, ptr)\n" +
@@ -1055,6 +1063,7 @@ fn _runtime_decls() -> string:
         "declare ptr @ty_ll_bytes_from_c(ptr, i64)\n" +
         "declare ptr @ty_ll_arr_take(ptr, ptr, i64)\n" +
         "declare void @ty_ll_arr_slice(ptr, ptr, i64, i64, i64, i64, i64, ptr, i64)\n" +
+        "declare void @ty_ll_arr_view(ptr, ptr, i64, i64, i64, i64, i64, ptr, i64)\n" +
         "declare i32 @ty_ll_str_eq(ptr, ptr)\n" +
         "declare i32 @ty_ll_str_cmp(ptr, ptr)\n" +
         "declare void @ty_ll_str_oob(i64, i64, ptr, i64)\n" +
@@ -1998,6 +2007,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.cont = []string
     g.addrs = []string
     g.addral = []int
+    g.blocked = []int: bool
+    _blocked_scan(f.body, &g.blocked, 0)
+    g.accslots = _acc_find(&g, fi)
+    g.accstate = []string: string
     g.hs = []int
     g.hsk = []string
     g.bmarks = []int
@@ -2063,6 +2076,12 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             _dbg_local(&g, nm, f.file, lline, l.ty, argno, an, i)
             if len(av) > 0:
                 _dbg_val(&g, i, l.ty, av)
+    for i := 0; i < len(f.locals); i += 1:
+        if i in g.accslots:
+            st := "%accstate" + str(i)
+            _alloca(&g, st + " = alloca %LLStrAppend, align 8")
+            _line(&g, "store %LLStrAppend zeroinitializer, ptr " + st + ", align 8")
+            g.accstate[str(i)] = st
     g.line = f.line
     if len(f.body.kids) > 0 or f.body.op != tir.BLOCK:
         _stmt(&g, f.body)
@@ -2662,6 +2681,8 @@ fn _emit_eq_enum(g: inout G, idx: int, t: string) -> string:
     g.lbl = 0
     g.term = false
     g.dbgscope = 0
+    g.accslots = []int: bool
+    g.accstate = []string: string
     if t in g.eqf:
         g.file = g.eqf[t]
         g.line = g.eql[t]
@@ -3523,7 +3544,8 @@ fn _expr_array(g: inout G, n: tir.Node) -> string:
     if not _repeat_const_array(&g, n, et, elt, data, cnt):
         for i := 0; i < cnt; i += 1:
             v := _expr(&g, n.kids[i])
-            v = _clone_val(&g, et, v)
+            if not _fresh_expr(&g, n.kids[i]):
+                v = _clone_val(&g, et, v)
             p := _newtmp(&g)
             _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
                 ", i64 " + str(i))
@@ -3545,7 +3567,8 @@ fn _expr_new(g: inout G, n: tir.Node) -> string:
     for k := 0; k < len(n.kids) and k < len(s.fields); k += 1:
         v := _expr(&g, n.kids[k])
         f := s.fields[k]
-        v = _clone_val(&g, f.ty, v)
+        if not _fresh_expr(&g, n.kids[k]):
+            v = _clone_val(&g, f.ty, v)
         ft := _lty(&g, f.ty)
         li := _field_llidx(&g, si, k)
         t := _newtmp(&g)
@@ -3567,7 +3590,8 @@ fn _expr_tuple(g: inout G, n: tir.Node) -> string:
     cur := "zeroinitializer"
     for k := 0; k < len(n.kids); k += 1:
         v := _expr(&g, n.kids[k])
-        v = _clone_val(&g, n.kids[k].ty, v)
+        if not _fresh_expr(&g, n.kids[k]):
+            v = _clone_val(&g, n.kids[k].ty, v)
         ft := _lty(&g, n.kids[k].ty)
         li := _tuple_field_llidx(&g, t, k)
         tmp := _newtmp(&g)
@@ -3670,7 +3694,8 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
                 str(_enum_base_off(&g, et)))
             for k := 0; k < len(pays); k += 1:
                 pv := _expr(&g, n.kids[k])
-                pv = _clone_val(&g, pays[k], pv)
+                if not _fresh_expr(&g, n.kids[k]):
+                    pv = _clone_val(&g, pays[k], pv)
                 plt := _lty(&g, pays[k])
                 fp := _newtmp(&g)
                 _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
@@ -3694,7 +3719,8 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
         _line(&g, base + " = getelementptr inbounds i8, ptr " + cell + ", i64 " + str(boff))
         for k := 0; k < len(pays); k += 1:
             pv := _expr(&g, n.kids[k])
-            pv = _clone_val(&g, pays[k], pv)
+            if not _fresh_expr(&g, n.kids[k]):
+                pv = _clone_val(&g, pays[k], pv)
             plt := _lty(&g, pays[k])
             fp := _newtmp(&g)
             _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
@@ -3801,6 +3827,16 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         g.file + ":" + str(n.line) + ")")
     return "0"
 
+fn _call_scratch_ok(g: inout G, fi: int) -> bool:
+    if _owns_heap(&g, g.m.funcs[fi].ret, 0):
+        return false
+    np := g.m.funcs[fi].nparams
+    for i := 0; i < np; i += 1:
+        if g.m.funcs[fi].locals[i].by_ref:
+            return false
+    vis := []int: bool
+    return _fn_scratch_ok(&g, fi, &vis, true, 0)
+
 fn _call(g: inout G, n: tir.Node) -> string:
     if not (n.s in g.fmap):
         _err(&g, "llvm: call to unknown function '" + n.s + "' (" +
@@ -3833,16 +3869,27 @@ fn _call(g: inout G, n: tir.Node) -> string:
                 ap = _addr(&g, kid)
             args = args + "ptr " + ap
         else:
-            v := _expr(&g, n.kids[i])
+            v := ""
+            if n.kids[i].op == tir.SLICE and not l.sink:
+                v = _slice(&g, n.kids[i], true)
+            else:
+                v = _expr(&g, n.kids[i])
             args = args + _lty(&g, l.ty) + " " + v
     rt := "void"
     if f.ret != "void":
         rt = _lty(&g, f.ret)
+    scratch := _call_scratch_ok(&g, fi)
+    if scratch:
+        _line(&g, "call void @ty_ll_reg_push()")
     if rt == "void":
         _line(&g, "call void @fn_" + str(fi) + "(" + args + ")")
+        if scratch:
+            _line(&g, "call void @ty_ll_reg_pop()")
         return ""
     t := _newtmp(&g)
     _line(&g, t + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
+    if scratch:
+        _line(&g, "call void @ty_ll_reg_pop()")
     return t
 
 fn _handle_kind(g: inout G, t0: string) -> string:
@@ -3965,6 +4012,8 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int]):
     g.brk = []string
     g.cont = []string
     g.dbgscope = 0
+    g.accslots = []int: bool
+    g.accstate = []string: string
     t := _newtmp(&g)
     _line(&g, t + " = load ptr, ptr %arg0, align 8")
     args := ""
@@ -4258,6 +4307,8 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     g.brk = []string
     g.cont = []string
     g.dbgscope = 0
+    g.accslots = []int: bool
+    g.accstate = []string: string
     g.line = body.line
     g.hs = []int
     g.hsk = []string
@@ -4798,6 +4849,216 @@ fn _needs_clone(g: inout G, t0: string) -> bool:
             return true
     return false
 
+# An expression whose result is uniquely owned by the evaluating frame: a
+# fresh construction, slice, map lookup (which clones) or call return (callees
+# move locals and clone borrowed params). Storing it into a local, container,
+# channel or return value needs no second deep clone.
+fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
+    op := n.op
+    return op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or
+        op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
+        op == tir.CALL or op == tir.MAPGET
+
+fn _blocked_mention(n: tir.Node, blocked: inout [int: bool], depth: int):
+    if depth > 300:
+        blocked[-1] = true
+        return
+    if n.op == tir.LOCAL:
+        blocked[n.i] = true
+    for i := 0; i < len(n.kids); i += 1:
+        _blocked_mention(n.kids[i], &blocked, depth + 1)
+
+fn _blocked_scan(n: tir.Node, blocked: inout [int: bool], depth: int):
+    if depth > 300:
+        blocked[-1] = true
+        return
+    op := n.op
+    if op == tir.SET and len(n.kids) >= 1:
+        r := _place_root(n.kids[0])
+        if r >= 0:
+            blocked[r] = true
+    if op == tir.ADDR and len(n.kids) >= 1:
+        r := _place_root(n.kids[0])
+        if r >= 0:
+            blocked[r] = true
+    if op == tir.MAPDEL and len(n.kids) >= 1:
+        r := _place_root(n.kids[0])
+        if r >= 0:
+            blocked[r] = true
+    if op == tir.BUILTIN and (n.s == "push" or n.s == "pop" or n.s == "reserve") and
+            len(n.kids) >= 1:
+        r := _place_root(n.kids[0])
+        if r >= 0:
+            blocked[r] = true
+    if op == tir.RETURN or op == tir.CLOSURE or op == tir.SPAWN or op == tir.PARFOR:
+        _blocked_mention(n, &blocked, depth)
+    for i := 0; i < len(n.kids); i += 1:
+        _blocked_scan(n.kids[i], &blocked, depth + 1)
+
+# A read-only binding of a place whose root is never mutated (nor is the
+# binding) may share the source's storage instead of deep-cloning. This is the
+# common `for x in xs` binding and hidden loop snapshot: both are read-only and
+# their source array/param is immutable, so cloning every element/subtree is
+# unobservable waste.
+fn _borrow_safe(g: inout G, n: tir.Node) -> bool:
+    if len(n.kids) < 1:
+        return false
+    rhs := n.kids[0]
+    r := -1
+    if rhs.op == tir.LOCAL or rhs.op == tir.FIELD or rhs.op == tir.INDEX or
+            rhs.op == tir.TUPIDX:
+        r = _place_root(rhs)
+    elif rhs.op == tir.PAYLOAD and len(rhs.kids) >= 1:
+        r = _place_root(rhs.kids[0])
+    if r < 0 or r == n.i:
+        return false
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return false
+    if -1 in g.blocked:
+        return false
+    if n.i in g.blocked or r in g.blocked:
+        return false
+    return true
+
+fn _node_mentions(n: tir.Node, slot: int, depth: int) -> bool:
+    if depth > 300:
+        return true
+    if n.op == tir.LOCAL and n.i == slot:
+        return true
+    for i := 0; i < len(n.kids); i += 1:
+        if _node_mentions(n.kids[i], slot, depth + 1):
+            return true
+    return false
+
+fn _acc_left_ok(g: inout G, n: tir.Node, slot: int, depth: int) -> bool:
+    if depth > 300:
+        return false
+    if n.op == tir.BIN and n.s == "+" and (n.ty == "string" or n.ty == "bytes") and
+            len(n.kids) == 2:
+        if _node_mentions(n.kids[1], slot, 0):
+            return false
+        return _acc_left_ok(&g, n.kids[0], slot, depth + 1)
+    return n.op == tir.LOCAL and n.i == slot
+
+fn _acc_self_shape(g: inout G, n: tir.Node, slot: int) -> bool:
+    if n.op != tir.BIN or n.s != "+" or (n.ty != "string" and n.ty != "bytes") or
+            len(n.kids) != 2:
+        return false
+    return _acc_left_ok(&g, n, slot, 0)
+
+fn _is_str_slot(g: inout G, slot: int) -> bool:
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return false
+    if slot < 0 or slot >= len(g.m.funcs[g.cfi].locals):
+        return false
+    t := _base_ty(&g, g.m.funcs[g.cfi].locals[slot].ty, 0)
+    return t == "string" or t == "bytes"
+
+fn _acc_walk(g: inout G, n: tir.Node, cand: inout [int: bool], bad: inout [int: bool],
+        letset: inout [int: bool], retain: bool, depth: int, ok: inout bool):
+    if not ok:
+        return
+    if depth > 250:
+        ok = false
+        return
+    op := n.op
+    if op == tir.LOCAL:
+        if retain and _is_str_slot(&g, n.i):
+            bad[n.i] = true
+        return
+    if op == tir.LET:
+        if len(n.kids) > 0:
+            if _is_str_slot(&g, n.i):
+                letset[n.i] = true
+            _acc_walk(&g, n.kids[0], &cand, &bad, &letset, true, depth + 1, &ok)
+        return
+    if op == tir.SET:
+        if len(n.kids) < 2:
+            return
+        lhs := n.kids[0]
+        rhs := n.kids[1]
+        if lhs.op == tir.LOCAL and _is_str_slot(&g, lhs.i) and
+                _acc_self_shape(&g, rhs, lhs.i):
+            cand[lhs.i] = true
+            _acc_walk(&g, rhs, &cand, &bad, &letset, false, depth + 1, &ok)
+            return
+        if lhs.op == tir.LOCAL and _is_str_slot(&g, lhs.i):
+            bad[lhs.i] = true
+        _acc_walk(&g, lhs, &cand, &bad, &letset, true, depth + 1, &ok)
+        _acc_walk(&g, rhs, &cand, &bad, &letset, true, depth + 1, &ok)
+        return
+    if op == tir.RETURN:
+        for i := 0; i < len(n.kids); i += 1:
+            _acc_walk(&g, n.kids[i], &cand, &bad, &letset, false, depth + 1, &ok)
+        return
+    if op == tir.BUILTIN:
+        nm := n.s
+        if nm == "len" or nm == "print" or nm == "println" or nm == "eprint" or
+                nm == "eprintln":
+            for i := 0; i < len(n.kids); i += 1:
+                _acc_walk(&g, n.kids[i], &cand, &bad, &letset, false, depth + 1, &ok)
+            return
+        if nm == "push" or nm == "send":
+            for i := 0; i < len(n.kids); i += 1:
+                _acc_walk(&g, n.kids[i], &cand, &bad, &letset, true, depth + 1, &ok)
+            return
+        for i := 0; i < len(n.kids); i += 1:
+            _acc_walk(&g, n.kids[i], &cand, &bad, &letset, retain, depth + 1, &ok)
+        return
+    if op == tir.CALL or op == tir.EXTERN or op == tir.CALLVAL or op == tir.SPAWN or
+            op == tir.PARFOR or op == tir.CLOSURE:
+        for i := 0; i < len(n.kids); i += 1:
+            _acc_walk(&g, n.kids[i], &cand, &bad, &letset, retain, depth + 1, &ok)
+        return
+    if op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or op == tir.NEW or
+            op == tir.VARIANT:
+        for i := 0; i < len(n.kids); i += 1:
+            _acc_walk(&g, n.kids[i], &cand, &bad, &letset, true, depth + 1, &ok)
+        return
+    if op == tir.BIN or op == tir.UN or op == tir.CONV or op == tir.SLICE or
+            op == tir.FIELD or op == tir.INDEX or op == tir.TUPIDX or op == tir.TAG or
+            op == tir.PAYLOAD or op == tir.SWIZZLE:
+        for i := 0; i < len(n.kids); i += 1:
+            _acc_walk(&g, n.kids[i], &cand, &bad, &letset, false, depth + 1, &ok)
+        return
+    for i := 0; i < len(n.kids); i += 1:
+        _acc_walk(&g, n.kids[i], &cand, &bad, &letset, retain, depth + 1, &ok)
+
+fn _acc_find(g: inout G, fi: int) -> [int: bool]:
+    out := []int: bool
+    if fi < 0 or fi >= len(g.m.funcs):
+        return out
+    cand := []int: bool
+    bad := []int: bool
+    letset := []int: bool
+    ok := true
+    _acc_walk(&g, g.m.funcs[fi].body, &cand, &bad, &letset, false, 0, &ok)
+    if not ok:
+        return out
+    np := g.m.funcs[fi].nparams
+    nloc := len(g.m.funcs[fi].locals)
+    for i := 0; i < nloc; i += 1:
+        if i >= np and (i in cand) and (i in letset) and not (i in bad) and
+                _is_str_slot(&g, i):
+            out[i] = true
+    return out
+
+fn _acc_emit(g: inout G, n: tir.Node, addr: string, st: string, depth: int):
+    if depth > 300:
+        return
+    if n.op == tir.BIN and n.s == "+" and (n.ty == "string" or n.ty == "bytes") and
+            len(n.kids) == 2:
+        _acc_emit(&g, n.kids[0], addr, st, depth + 1)
+        piece := n.kids[1]
+        v := _expr(&g, piece)
+        if _base_ty(&g, piece.ty, 0) == "char":
+            _line(&g, "call void @ty_ll_str_append_char(ptr " + addr + ", ptr " + st +
+                ", i64 " + v + ")")
+        else:
+            _line(&g, "call void @ty_ll_str_append(ptr " + addr + ", ptr " + st +
+                ", ptr " + v + ")")
+        return
+
 fn _reg_cl(g: inout G, t0: string):
     t := _base_ty(&g, t0, 0)
     if not _needs_clone(&g, t):
@@ -5015,6 +5276,8 @@ fn _map_beg(g: inout G):
     g.lbl = 0
     g.term = false
     g.dbgscope = 0
+    g.accslots = []int: bool
+    g.accstate = []string: string
     g.brk = []string
     g.cont = []string
     g.addrs = []string
@@ -5483,6 +5746,8 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
     g.lbl = 0
     g.term = false
     g.dbgscope = 0
+    g.accslots = []int: bool
+    g.accstate = []string: string
     g.ret = t
     g.brk = []string
     g.cont = []string
@@ -6005,6 +6270,8 @@ fn _emit_str_helper(g: inout G, idx: int, t: string) -> string:
     g.lbl = 0
     g.term = false
     g.dbgscope = 0
+    g.accslots = []int: bool
+    g.accstate = []string: string
     if t in g.strf:
         g.file = g.strf[t]
         g.line = g.strl[t]
@@ -6798,7 +7065,9 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             return ""
         ch := _expr(&g, n.kids[0])
         v := _expr(&g, n.kids[1])
-        cv := _clone_val(&g, et, v)
+        cv := v
+        if not _fresh_expr(&g, n.kids[1]):
+            cv = _clone_val(&g, et, v)
         slot := _newtmp(&g)
         lt := _lty(&g, et)
         _alloca(&g, slot + " = alloca " + lt + ", align 8")
@@ -7119,7 +7388,8 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             ln := _newtmp(&g)
             _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
             v := _expr(&g, kid1)
-            v = _clone_val(&g, et, v)
+            if not _fresh_expr(&g, kid1):
+                v = _clone_val(&g, et, v)
             elt := _lty(&g, et)
             p := _newtmp(&g)
             _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
@@ -7132,7 +7402,8 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, "store %tycho_arr " + av2 + ", ptr " + ap + ", align 8")
             return ""
         v := _expr(&g, n.kids[1])
-        v = _clone_val(&g, et, v)
+        if not _fresh_expr(&g, n.kids[1]):
+            v = _clone_val(&g, et, v)
         elt := _lty(&g, et)
         tmp := _newtmp(&g)
         _alloca(&g, tmp + " = alloca " + elt + ", align 8")
@@ -7559,7 +7830,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         g.file + ":" + str(n.line) + ")")
     return "0"
 
-fn _slice(g: inout G, n: tir.Node) -> string:
+fn _slice(g: inout G, n: tir.Node, view: bool) -> string:
     if len(n.kids) < 1:
         _err(&g, "llvm: slice without subject (" + g.file + ":" + str(n.line) + ")")
         return "null"
@@ -7685,13 +7956,16 @@ fn _slice(g: inout G, n: tir.Node) -> string:
         oslot := _newtmp(&g)
         _alloca(&g, oslot + " = alloca %tycho_arr, align 8")
         fp := _fileptr(&g)
-        _line(&g, "call void @ty_ll_arr_slice(ptr " + oslot + ", ptr " + sslot +
+        helper := "@ty_ll_arr_slice"
+        if view:
+            helper = "@ty_ll_arr_view"
+        _line(&g, "call void " + helper + "(ptr " + oslot + ", ptr " + sslot +
             ", i64 " + str(has_s) + ", i64 " + spos + ", i64 " + str(has_e) +
             ", i64 " + epos + ", i64 " + str(_sizeof(&g, et)) + ", ptr " + fp +
             ", i64 " + str(n.line) + ")")
         t := _newtmp(&g)
         _line(&g, t + " = load %tycho_arr, ptr " + oslot + ", align 1")
-        if _needs_clone(&g, et):
+        if not view and _needs_clone(&g, et):
             ln := _newtmp(&g)
             _line(&g, ln + " = extractvalue %tycho_arr " + t + ", 1")
             ddata := _newtmp(&g)
@@ -8301,7 +8575,9 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
             kv := _expr(&g, n.kids[i])
             kk := _map_key_in(&g, k, kv)
             vv := _expr(&g, n.kids[i + 1])
-            cv := _clone_val(&g, v, vv)
+            cv := vv
+            if not _fresh_expr(&g, n.kids[i + 1]):
+                cv = _clone_val(&g, v, vv)
             _line(&g, "call void @map_" + str(mi) + "_put(ptr " + slot + ", " +
                 kll + " " + kk + ", " + vll + " " + cv + ")")
             i += 2
@@ -8351,7 +8627,7 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
     if op == tir.PAYLOAD:
         return _expr_payload(&g, n)
     if op == tir.SLICE:
-        return _slice(&g, n)
+        return _slice(&g, n, false)
     if op == tir.SWIZZLE:
         return _expr_swizzle(&g, n)
     if op == tir.EXTERN:
@@ -8522,12 +8798,67 @@ fn _root_owns_heap(g: inout G, r: int) -> bool:
         return true
     return _owns_heap(&g, f.locals[r].ty, 0)
 
-fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool]) -> bool:
-    op := n.op
-    if op == tir.CALL or op == tir.EXTERN or op == tir.CALLVAL or
-            op == tir.SPAWN or op == tir.PARFOR or op == tir.SELECT or
-            op == tir.RETURN or op == tir.ADDR:
+fn _fn_scratch_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
+        depth: int) -> bool:
+    if depth > 200:
         return false
+    op := n.op
+    if op == tir.EXTERN or op == tir.CALLVAL or op == tir.SPAWN or
+            op == tir.PARFOR or op == tir.SELECT or op == tir.ADDR:
+        return false
+    if op == tir.CALL:
+        if not (n.s in g.fmap):
+            return false
+        if not _fn_scratch_ok(&g, g.fmap[n.s], &visiting, false, depth + 1):
+            return false
+    if op == tir.BUILTIN:
+        nm := n.s
+        if nm == "channel" or nm == "send" or nm == "recv" or
+                nm == "try_recv" or nm == "close" or nm == "wait":
+            return false
+    for i := 0; i < len(n.kids); i += 1:
+        if not _fn_scratch_node(&g, n.kids[i], &visiting, depth + 1):
+            return false
+    return true
+
+fn _fn_scratch_ok(g: inout G, fi: int, visiting: inout [int: bool],
+        cache: bool, depth: int) -> bool:
+    if fi in g.scratchok:
+        return g.scratchok[fi] == 1
+    if fi in visiting and visiting[fi]:
+        return true
+    if depth > 120 or fi < 0 or fi >= len(g.m.funcs):
+        return false
+    if g.m.funcs[fi].ncaps >= 0:
+        if cache:
+            g.scratchok[fi] = 2
+        return false
+    visiting[fi] = true
+    ok := _fn_scratch_node(&g, g.m.funcs[fi].body, &visiting, depth)
+    visiting[fi] = false
+    if cache:
+        if ok:
+            g.scratchok[fi] = 1
+        else:
+            g.scratchok[fi] = 2
+    return ok
+
+fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> bool:
+    if depth > 200:
+        return false
+    op := n.op
+    if op == tir.EXTERN or op == tir.CALLVAL or op == tir.SPAWN or
+            op == tir.PARFOR or op == tir.SELECT or op == tir.ADDR:
+        return false
+    if op == tir.RETURN:
+        if len(n.kids) > 0 and _owns_heap(&g, n.kids[0].ty, 0):
+            return false
+    if op == tir.CALL:
+        if not (n.s in g.fmap):
+            return false
+        vis := []int: bool
+        if not _fn_scratch_ok(&g, g.fmap[n.s], &vis, true, 0):
+            return false
     if op == tir.SET and len(n.kids) >= 1:
         r := _place_root(n.kids[0])
         if r < 0:
@@ -8549,13 +8880,43 @@ fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool]) -> bool:
                 return false
             if not (r in locals) and _root_owns_heap(&g, r):
                 return false
-    for k in n.kids:
-        if not _loop_safe_node(&g, k, locals):
+    for i := 0; i < len(n.kids); i += 1:
+        if not _loop_safe_node(&g, n.kids[i], locals, depth + 1):
             return false
     return true
 
-fn _loop_alloc_node(g: inout G, n: tir.Node) -> bool:
+fn _fn_alloc_ok(g: inout G, fi: int, visiting: inout [int: bool],
+        cache: bool, depth: int) -> bool:
+    key := -1 - fi
+    if key in g.scratchok:
+        return g.scratchok[key] == 1
+    if fi in visiting and visiting[fi]:
+        return false
+    if depth > 120 or fi < 0 or fi >= len(g.m.funcs):
+        return true
+    if g.m.funcs[fi].ncaps >= 0:
+        return false
+    visiting[fi] = true
+    v := []int: bool
+    alloc := _loop_alloc_node(&g, g.m.funcs[fi].body, &v, depth)
+    visiting[fi] = false
+    if cache:
+        if alloc:
+            g.scratchok[key] = 1
+        else:
+            g.scratchok[key] = 2
+    return alloc
+
+fn _loop_alloc_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
+        depth: int) -> bool:
+    if depth > 200:
+        return true
     op := n.op
+    if op == tir.CALL:
+        if not (n.s in g.fmap):
+            return true
+        if _fn_alloc_ok(&g, g.fmap[n.s], &visiting, false, depth + 1):
+            return true
     if op == tir.BIN:
         if n.s == "+" and (_base_ty(&g, n.ty, 0) == "string" or _base_ty(&g, n.ty, 0) == "bytes"):
             return true
@@ -8593,8 +8954,8 @@ fn _loop_alloc_node(g: inout G, n: tir.Node) -> bool:
             return true
         if _owns_heap(&g, n.ty, 0):
             return true
-    for k in n.kids:
-        if _loop_alloc_node(&g, k):
+    for i := 0; i < len(n.kids); i += 1:
+        if _loop_alloc_node(&g, n.kids[i], &visiting, depth + 1):
             return true
     return false
 
@@ -8605,10 +8966,11 @@ fn _loop_scratch(g: inout G, n: tir.Node) -> bool:
     for k in n.kids:
         _collect_loop_lets(k, &locals)
     for k in n.kids:
-        if not _loop_safe_node(&g, k, locals):
+        if not _loop_safe_node(&g, k, locals, 0):
             return false
+    vis := []int: bool
     for k in n.kids:
-        if _loop_alloc_node(&g, k):
+        if _loop_alloc_node(&g, k, &vis, 0):
             return true
     return false
 
@@ -8661,8 +9023,19 @@ fn _stmt0(g: inout G, n: tir.Node):
         if n.kids[0].ty == "void":
             _expr(&g, n.kids[0])
             return
-        v := _expr(&g, n.kids[0])
-        v = _clone_val(&g, n.kids[0].ty, v)
+        v := ""
+        slice_view := false
+        if n.kids[0].op == tir.SLICE and not (n.i in g.blocked) and
+                len(n.kids[0].kids) > 0:
+            sr := _place_root(n.kids[0].kids[0])
+            if sr < 0 or not (sr in g.blocked):
+                slice_view = true
+        if slice_view:
+            v = _slice(&g, n.kids[0], true)
+        else:
+            v = _expr(&g, n.kids[0])
+        if not _fresh_expr(&g, n.kids[0]) and not _borrow_safe(&g, n):
+            v = _clone_val(&g, n.kids[0].ty, v)
         lt := _lty(&g, n.kids[0].ty)
         addr := _local_addr(&g, n.i)
         _line(&g, "store " + lt + " " + v + ", ptr " + addr + ", align " +
@@ -8682,6 +9055,19 @@ fn _stmt0(g: inout G, n: tir.Node):
     if op == tir.SET:
         if len(n.kids) < 2:
             _err(&g, "llvm: set without place/value (" + g.file + ":" + str(n.line) + ")")
+            return
+        if n.kids[0].op == tir.LOCAL and (n.kids[0].i in g.accslots) and
+                (str(n.kids[0].i) in g.accstate) and
+                _acc_self_shape(&g, n.kids[1], n.kids[0].i):
+            slot := n.kids[0].i
+            addr := _local_addr(&g, slot)
+            st := g.accstate[str(slot)]
+            _acc_emit(&g, n.kids[1], addr, st, 0)
+            if g.dbgscope > 0:
+                ty := n.kids[0].ty
+                vv := _newtmp(&g)
+                _line(&g, vv + " = load " + _lty(&g, ty) + ", ptr " + addr + ", align 8")
+                _dbg_val(&g, slot, ty, vv)
             return
         if n.kids[0].op == tir.INDEX and len(n.kids[0].kids) >= 2:
             sbt := _base_ty(&g, n.kids[0].kids[0].ty, 0)
@@ -8729,7 +9115,8 @@ fn _stmt0(g: inout G, n: tir.Node):
         ty := n.kids[0].ty
         if len(ty) == 0:
             ty = n.kids[1].ty
-        v = _clone_val(&g, ty, v)
+        if not _fresh_expr(&g, n.kids[1]):
+            v = _clone_val(&g, ty, v)
         pos := 0
         p := _late_addr(&g, n.kids[0], ivs, &pos)
         lt := _lty(&g, ty)
@@ -8846,9 +9233,25 @@ fn _stmt0(g: inout G, n: tir.Node):
             _term(&g, "ret void")
             return
         v := _expr(&g, n.kids[0])
-        v = _clone_val(&g, g.ret, v)
+        # Returning a function-local value moves it: the local dies at return
+        # and the bump allocator never reuses its storage, so a deep clone is
+        # wasted (and quadratic on recursive AST/array builders). Parameters
+        # and captures are still cloned because the caller/env may alias them.
+        move := _fresh_expr(&g, n.kids[0])
+        if n.kids[0].op == tir.LOCAL:
+            li := n.kids[0].i
+            if g.cfi >= 0 and g.cfi < len(g.m.funcs) and li >= g.m.funcs[g.cfi].nparams:
+                move = true
+        if not move:
+            v = _clone_val(&g, g.ret, v)
         lt := _lty(&g, g.ret)
         _handle_cleanup(&g, 0)
+        pops := 0
+        for b in g.lreg:
+            if b:
+                pops += 1
+        for j := 0; j < pops; j += 1:
+            _line(&g, "call void @ty_ll_reg_pop()")
         _term(&g, "ret " + lt + " " + v)
         return
     if op == tir.SELECT:
@@ -8875,6 +9278,8 @@ fn _stmt(g: inout G, n: tir.Node):
 
 fn _main_wrapper(g: inout G, mi: int) -> string:
     g.dbgscope = 0
+    g.accslots = []int: bool
+    g.accstate = []string: string
     f := g.m.funcs[mi]
     if f.nparams > 0:
         _err(&g, "llvm: main with parameters is not in the LLVM backend subset (" +

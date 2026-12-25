@@ -181,8 +181,10 @@ fn _fidx(cs: inout C, n: string) -> int:
             if not (cs.fds[i].name in cs.fmap):
                 cs.fmap[cs.fds[i].name] = i
     p := _pfx(&cs)
-    if len(p) > 0 and (p + n) in cs.fmap:
-        return cs.fmap[p + n]
+    if len(p) > 0:
+        pn := p + n
+        if pn in cs.fmap:
+            return cs.fmap[pn]
     if n in cs.fmap:
         return cs.fmap[n]
     return -1
@@ -225,8 +227,9 @@ fn _apfx(cs: inout C, elem: string) -> string:
 fn _gsidx(cs: inout C, n: string) -> int:
     p := _pfx(&cs)
     if len(p) > 0:
+        pn := p + n
         for i := 0; i < len(cs.gs); i += 1:
-            if cs.gs[i].name == p + n:
+            if cs.gs[i].name == pn:
                 return i
     for i := 0; i < len(cs.gs); i += 1:
         if cs.gs[i].name == n:
@@ -236,8 +239,9 @@ fn _gsidx(cs: inout C, n: string) -> int:
 fn _geidx(cs: inout C, n: string) -> int:
     p := _pfx(&cs)
     if len(p) > 0:
+        pn := p + n
         for i := 0; i < len(cs.ge); i += 1:
-            if cs.ge[i].name == p + n:
+            if cs.ge[i].name == pn:
                 return i
     for i := 0; i < len(cs.ge); i += 1:
         if cs.ge[i].name == n:
@@ -247,8 +251,9 @@ fn _geidx(cs: inout C, n: string) -> int:
 fn _gfidx(cs: inout C, n: string) -> int:
     p := _pfx(&cs)
     if len(p) > 0:
+        pn := p + n
         for i := 0; i < len(cs.gf); i += 1:
-            if cs.gf[i].name == p + n:
+            if cs.gf[i].name == pn:
                 return i
     for i := 0; i < len(cs.gf); i += 1:
         if cs.gf[i].name == n:

@@ -313,7 +313,155 @@ fn main():
     println(str(total))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send"
+mk own_return_move <<'TY'
+fn build(n: int) -> [[int]]:
+    out := [][int]
+    for i := 0; i < n; i += 1:
+        row := []int
+        push(row, i)
+        push(row, i + 1)
+        push(out, row)
+    return out
+fn main():
+    a := build(5)
+    b := build(5)
+    a[0][0] = 99
+    println(str(len(a)) + " " + str(a[0][0]) + " " + str(b[0][0]) + " " + str(len(a[4])))
+TY
+
+mk own_fresh_move <<'TY'
+struct Box:
+    xs: [int]
+enum E:
+    A([int])
+    B
+fn mk() -> [int]:
+    return [1, 2]
+fn main():
+    a := mk()
+    b := mk()
+    a[0] = 9
+    xs := [1, 2]
+    p := Box(xs)
+    xs[0] = 7
+    e := A(mk())
+    q := p
+    q.xs[1] = 8
+    match e:
+        A(ys): println(str(len(a)) + " " + str(a[0]) + " " + str(b[0]) + " " + str(p.xs[0]) + " " + str(q.xs[1]) + " " + str(len(ys)))
+        B: println("b")
+TY
+
+mk own_borrow_let <<'TY'
+struct P:
+    v: int
+fn main():
+    xs := [P(1), P(2)]
+    for p in xs:
+        p.v = 9
+    s := 0
+    ys := [1, 2, 3]
+    for y in ys:
+        ys[0] = 7
+        s += y
+    println(str(xs[0].v) + " " + str(xs[1].v) + " " + str(s) + " " + str(ys[0]))
+TY
+
+mk own_payload_borrow <<'TY'
+enum E:
+    A([int])
+    B
+fn total(e: E) -> int:
+    match e:
+        A(xs): return len(xs)
+        B: return 0
+fn main():
+    e := A([1, 2, 3])
+    println(str(total(e)))
+    match e:
+        A(xs):
+            xs[0] = 9
+            println(str(xs[0]))
+        B: pass
+    match e:
+        A(xs): println(str(xs[0]))
+        B: pass
+TY
+
+mk own_call_scratch <<'TY'
+fn f(x: int) -> int:
+    return x * 2
+fn main():
+    s := 0
+    for i := 0; i < 100; i += 1:
+        t := "x" + str(f(i))
+        s += len(t)
+    println(str(s))
+TY
+
+mk own_scratch_return <<'TY'
+fn has(xs: [int], t: int) -> bool:
+    for x in xs:
+        s := "v" + str(x)
+        if len(s) > t:
+            return true
+    return false
+fn main():
+    println(str(has([1, 2, 3], 1)))
+TY
+
+mk own_call_region <<'TY'
+fn f(x: int) -> int:
+    t := "x" + str(x)
+    return len(t)
+fn g(x: int) -> int:
+    a := [1, 2, 3]
+    push(a, x)
+    return len(a)
+fn main():
+    s := 0
+    for i := 0; i < 50; i += 1:
+        s += f(i) + g(i)
+    println(str(s))
+TY
+
+mk own_string_accum <<'TY'
+fn build(n: int) -> string:
+    out := "pre:"
+    for i := 0; i < n; i += 1:
+        out = out + "x" + str(i) + ","
+    return out
+fn letters() -> string:
+    s := ""
+    for i := 0; i < 4; i += 1:
+        s = s + chr(65 + i)
+    return s
+fn alias():
+    a := "x"
+    b := a
+    a = a + "y"
+    a = a + "z"
+    println(a + " " + b)
+fn main():
+    println(build(5))
+    println(letters())
+    alias()
+TY
+
+mk own_slice_view <<'TY'
+fn first(xs: [int]) -> int:
+    return xs[0]
+fn main():
+    a := [1, 2, 3, 4]
+    b := a[1:3]
+    a[1] = 9
+    c := [5, 6, 7, 8]
+    println(str(first(c[1:3])) + " " + str(b[0]) + " " + str(len(b)) + " " + str(c[1]))
+    c[1] = 0
+    println(str(first(c[1:3])))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_slice_view"
 bad=0
 pass=0
 for f in $CASES; do

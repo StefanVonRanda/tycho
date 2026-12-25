@@ -540,9 +540,18 @@ aggregate enum payload/SoA/map storage.
 
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments
-(deep-copied into the callee frame at entry), returns, array/tuple/struct/enum
+(borrowed read-only parameters; sink parameters deep-copied into the callee
+frame at entry), returns of parameters/captures (returning a function-local
+value or a fresh construction/call result moves it, since the source dies or
+is uniquely owned and bump storage is never reused), array/tuple/struct/enum
 and Option/Result construction, `push`, slice elements and closure captures all
-go through per-type `@clone_<n>` helpers emitted on demand. Array/fixed/bounded
+go through per-type `@clone_<n>` helpers emitted on demand, except that
+uniquely owned fresh expressions (`NEW`/`VARIANT`/`ARRAY`/`MAPLIT`/`TUPLE`/
+`SLICE`/`MAPGET`/`CALL` results) are moved into their destination without a
+second deep clone. A `LET` binding of a place (or a `match` payload of a place) whose root and
+binding are never mutated, address-taken, returned or captured (notably
+`for x in xs` loop variables, hidden loop snapshots and match payloads)
+borrows the source storage instead of deep-cloning each element. Array/fixed/bounded
 helpers allocate a fresh buffer of `len` elements through `ty_ll_arr_new` (or
 `ty_ll_arr_clone` when the element type is plain) and clone nested elements;
 struct/tuple helpers rebuild the value cloning heap-bearing fields; heap-enum
@@ -564,7 +573,12 @@ borrow-on-read elision and removes the quadratic token-array copies that made
 the engine's embedded script compiler exhaust memory under the LLVM backend
 (now `urani script` on the base scripts matches the C engine byte-for-byte).
 
-Read-only operations avoid unnecessary copies without changing semantics:
+Array slices passed directly to a non-sink by-value call argument, or bound to a
+local that is never mutated/address-taken/returned/captured while the source root
+is likewise unmutated, use `@ty_ll_arr_view` (a shallow `{data+lo*esz, len, cap}`
+descriptor) instead of copying elements; read-only callees cannot retain or
+mutate the view, and any retained/mutated destination takes the copying slice
+path. Read-only operations avoid unnecessary copies without changing semantics:
 inline-enum `TAG`/`PAYLOAD` extraction reads the operand's storage in place
 through `_base_addr` when it is a place (local, field, index, tuple element),
 so `match` arms do not copy the enum value to a temporary stack slot or reload
@@ -572,6 +586,11 @@ it; only non-place operands (calls, constructions) use a stack copy. String and
 bytes concatenation chains (`a + b + c + ...`) flatten up to six evaluated
 operands into one `@ty_ll_str_concat3..6` call instead of allocating each
 intermediate string; overflow chains fold pairwise through `@ty_ll_str_concat`.
+A read-only string/bytes local whose only assignment shape is `s = s + piece`
+(with no other aliasing uses) is compiled as a geometric in-place accumulator
+through `@ty_ll_str_append`/`@ty_ll_str_append_char` and a per-local
+`%LLStrAppend` state; the first append copies the initial string into a fresh
+buffer, so shared literals/aliases are never mutated.
 Both are unobservable to programs (enum reads, string immutability) and keep
 the C backend's evaluation order. Emitted user functions get `internal`
 linkage and `inlinehint` (matching the C emitter's `static inline`) so small
@@ -610,10 +629,17 @@ active region.
 
 A loop is eligible only when its condition, body and post satisfy all of:
 
-- no `CALL`, `EXTERN`, `CALLVAL`, `SPAWN`, `PARFOR`, `SELECT`, `RETURN` or
-  `ADDR` node, and no channel/task builtins (`channel`, `send`, `recv`,
-  `try_recv`, `close`, `wait`); this keeps callee/FFI/channel/task effects and
-  inout aliasing out of the reset scope;
+- no `EXTERN`, `CALLVAL`, `SPAWN`, `PARFOR`, `SELECT` or `ADDR` node, and no
+  channel/task builtins (`channel`, `send`, `recv`, `try_recv`, `close`,
+  `wait`); a `CALL` is allowed only when its callee (transitively) has the same
+  restriction and no closure captures, so pure helpers can allocate inside the
+  reset scope without leaking across iterations (only callees that may allocate
+  trigger a reset region); a scalar/void `RETURN` is allowed and emits the
+  active region pops before returning (heap returns stay rejected). Calls to a
+  scratch-safe function returning a non-heap value with no `inout` parameters
+  also push/pop a call-scope region around the call itself, reclaiming the
+  callee's internal temporaries even inside loops that cannot use a loop
+  region;
 - every `SET`, `MAPDEL`, `push`, `pop` and `reserve` whose place is rooted in a
   local declared outside the loop targets a local whose type carries no heap
   storage (scalars, vectors, scalar-only inline aggregates/structs/tuples). A
@@ -788,12 +814,14 @@ declarations, the FFI ABI declarations and bytes/array runtime calls,
 is absent.
 
 `tests/llvm_own.sh` (`make llvm-own`, wired into `make test`) is the focused
-ownership/region differential lane: 16 fixtures covering non-escaping loop
+ownership/region differential lane: 22 fixtures covering non-escaping loop
 string/slice/container temporaries with break/continue, escaping outer
 string/array pushes, slice/array escapes, outer map/struct/closure assignment,
 returns from loops, nested loops (both reset and outer-local escape), spawn
 loops, escaping return containers, the large temp loop, borrowed read-only
-parameters and worker scratch/channel-sent values, plus two IR contracts (eligible loop emits `@ty_ll_reg_push/reset/pop`; an escaping push
+parameters, worker scratch/channel-sent values, return-local move and fresh
+expression moves, read-only loop/place/payload borrows, pure-call loop scratch
+and early scalar return from scratch, plus two IR contracts (eligible loop emits `@ty_ll_reg_push/reset/pop`; an escaping push
 loop emits none). `tests/llvm_mem.sh` (`make llvm-mem`) runs the large temp
 loop under `/usr/bin/time -v` on Linux or `time -l` on macOS, requires output
 parity and fails if LLVM peak RSS exceeds C's by more than 64 MiB.
@@ -987,7 +1015,7 @@ No workload-specific shortcuts: the fixes apply to the general constructs
 recursive entry alignment, target attribute probing). All 109 differential
 cases stay byte-identical on Linux and macOS (Linux verified on the current
 109 cases; the last macOS arm64 recheck was 106/106 at commit 49206f70
-(before the dbg.value and channel-parallel slices), with own 18/18, mem PASS;
+(before the dbg.value and channel-parallel slices), with own 24/24, mem PASS;
 Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
