@@ -2637,6 +2637,21 @@ fn main():
 TY
 
 # Concurrency cases complete quickly and deterministically; bound each run
+mk unroll_attrs <<'TY'
+fn main():
+    s := 0
+    unroll(7) for i := 0; i < 8; i += 1:
+        s += i
+    unroll(never) for j := 0; j < 4; j += 1:
+        s += j * 10
+    unroll(2) for k in 0..<3:
+        s += k * 100
+    xs := [1, 2, 3]
+    unroll(3) for v in xs:
+        s += v
+    println(str(s))
+TY
+
 # with a wall-clock timeout where the host has one so a scheduler bug cannot
 # hang the suite (conc_stream's cap-1 channel and select retry would block).
 RUN=""
@@ -2646,7 +2661,7 @@ elif command -v gtimeout >/dev/null 2>&1; then
     RUN="gtimeout 30"
 fi
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth; do
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -3471,6 +3486,23 @@ else
 fi
 
 diff_pass=$pass
+
+# Explicit loop unroll attributes lower into LLVM loop metadata (count N for
+# unroll(N), unroll.disable for unroll(never)), distinct from the automatic
+# flat-loop hint metadata.
+if ! "$TY" --emit-llvm "$T/unroll_attrs.ty" >"$T/unroll_attrs.ll" 2>"$T/unroll_attrs.ll.err"; then
+    echo "FAIL llvm-backend unroll_attrs: --emit-llvm failed" >&2
+    cat "$T/unroll_attrs.ll.err" >&2
+    bad=1
+elif ! grep -qF 'llvm.loop.unroll.count", i32 7' "$T/unroll_attrs.ll" ||
+        ! grep -qF 'llvm.loop.unroll.count", i32 2' "$T/unroll_attrs.ll" ||
+        ! grep -qF 'llvm.loop.unroll.count", i32 3' "$T/unroll_attrs.ll" ||
+        ! grep -qF 'llvm.loop.unroll.disable' "$T/unroll_attrs.ll"; then
+    echo "FAIL llvm-backend unroll_attrs: loop metadata missing" >&2
+    bad=1
+else
+    pass=$((pass + 1))
+fi
 
 if "$TY" --emit-llvm "$T/soa_nested.ty" >"$T/soa.ll" 2>/dev/null &&
         grep -qF '%Soa_0 = type { ptr, ptr, i64, i64 }' "$T/soa.ll" &&

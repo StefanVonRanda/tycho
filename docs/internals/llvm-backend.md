@@ -453,11 +453,14 @@ Emitted by this backend from TIR/layout information:
   entry alignment for functions that cannot be inlined into their caller);
   non-recursive functions keep the default alignment so inlining them into
   `@main` does not shift unrelated hot-loop layout;
-- `!llvm.loop !0` (`llvm.loop.unroll.count` 4) on TIR loops whose body and post
-  block contain no nested `if`/loop/`break`/`continue`, mirroring the C
-  emitter's clang unroll hint for straight-line bodies; other loops carry no
-  loop metadata. TIR does not retain the source `unroll(...)` attribute, so the
-  hint is structural;
+- the source `unroll(N)`/`unroll(never)` attribute is carried in the TIR `LOOP`
+  node (`i`: 0 none, -1 never, 1..64 count) and emitted as a distinct
+  `llvm.loop` metadata node with `llvm.loop.unroll.count N` or
+  `llvm.loop.unroll.disable`, overriding the automatic hint; unattributed loops
+  whose body and post block contain no nested `if`/loop/`break`/`continue`
+  carry `!llvm.loop !0` (`llvm.loop.unroll.count` 4), mirroring the C emitter's
+  clang unroll hint for straight-line bodies; other unattributed loops carry no
+  loop metadata;
 - debug metadata for user functions: `!llvm.dbg.cu`, `!llvm.module.flags`,
   `!DIFile`, a per-signature `!DISubroutineType` (return and visible parameter
   debug types), `!DISubprogram`, and `!DILocation` with the exact TIR node line
@@ -639,7 +642,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (100 differential cases: basics, control flow,
+exit status byte-for-byte (101 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -707,7 +710,9 @@ vectors plus recursive-enum maps), `vectors_divmod` (signed vector and
 array element-wise `/` and `%` over valid lanes and scalar broadcast),
 `generic_builtin_breadth` (generic array/map/struct functions, scalar
 `mymin`/`mymax`/`myabs`, Option/Result matches, `pow`/`floor`/`fabs`/`sqrt`,
-bytes comparison and string/chr/char_at builtins), and
+bytes comparison and string/chr/char_at builtins), `unroll_attrs`
+(`unroll(7)`/`unroll(never)`/`unroll(2)`/`unroll(3)` loops with IR contract
+checks for the distinct count/disable loop metadata), and
 `corelib_builtin_breadth` (a package importing `core:math` min/max/clamp/abs/
 gcd/ipow/sign, `core:fmath` round/trunc/lerp/ceil_f32/sqrt_f32, `core:result`
 helpers and `core:strings.trim`), plus twelve concurrency cases: `conc_chan` (bounded FIFO, close/drain/None,
@@ -945,11 +950,11 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 100 differential
+recursive entry alignment, target attribute probing). All 101 differential
 cases stay byte-identical on Linux and macOS (rechecked 2026-12-25 on macOS
-arm64: 100/100 backend cases including ffi_callback and ffi_handle, own 16/16,
-mem PASS, perf 9/9 <=1.00x in the previous recheck; Urani 51 standalone + 5
-package fixtures also pass). The loop-region slice (see
+arm64: 101/101 backend cases including the unroll fixture, own 16/16, mem PASS,
+perf 9/9 <=1.00x in the previous recheck; Urani 51 standalone + 5 package
+fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
 12.32 MiB), `map_string` (1.91 vs 3.82 MiB) and the other rows stay within a
@@ -983,8 +988,7 @@ including `conc_services`), the rest of arena/ownership parity
 function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
 owning parent arena instead of never-freed bump, per-task thread arena
-teardown, and freeing closure environments outside reset loops), source loop
-attributes (`unroll(N)`/`unroll(never)` are not carried by TIR), debug
+teardown, and freeing closure environments outside reset loops), debug
 scopes/lines for synthesised helpers and `dbg.value` lifecycle/parameter
 lines, per-function target features/multiversioning, IR-level PGO metadata,
 differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed

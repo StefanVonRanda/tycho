@@ -1173,6 +1173,16 @@ fn _mnode(g: inout G, body: string) -> int:
     push(g.dbgnodes, "!" + str(id) + " = " + body)
     return id
 
+fn _loop_md(g: inout G, unr: int) -> string:
+    pid := 3 + len(g.dbgnodes)
+    if unr < 0:
+        push(g.dbgnodes, "!" + str(pid) + " = !{!\"llvm.loop.unroll.disable\"}")
+    else:
+        push(g.dbgnodes, "!" + str(pid) + " = !{!\"llvm.loop.unroll.count\", i32 " + str(unr) + "}")
+    lid := 3 + len(g.dbgnodes)
+    push(g.dbgnodes, "!" + str(lid) + " = distinct !{!" + str(lid) + ", !" + str(pid) + "}")
+    return ", !llvm.loop !" + str(lid)
+
 fn _dbg_basic(g: inout G, t: string) -> int:
     key := "b:" + t
     if key in g.dbgty:
@@ -8509,7 +8519,9 @@ fn _stmt0(g: inout G, n: tir.Node):
         _start(&g, pl)
         _stmt(&g, n.kids[2])
         if not g.term:
-            if _loop_flat(n.kids[1]) and _loop_flat(n.kids[2]):
+            if n.i < 0 or n.i > 0:
+                _term(&g, "br label %" + cl + _loop_md(&g, n.i))
+            elif _loop_flat(n.kids[1]) and _loop_flat(n.kids[2]):
                 _term(&g, "br label %" + cl + ", !llvm.loop !0")
             else:
                 _term(&g, "br label %" + cl)
