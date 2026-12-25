@@ -545,8 +545,11 @@ Emitted by this backend from TIR/layout information:
   `ty_ll_alloc`, the string concat/slice/format helpers, `ty_ll_chr` and
   `ty_ll_map_new` (the runtime aborts on OOM and always returns fresh non-null
   storage). `ty_ll_buf_copy/grow/slice` can return NULL for empty input, so
-  they keep `noalias` without `nonnull`; user pointers get no `noalias` or
-  `nonnull` claims (an `inout`/`ptr` may alias);
+  they keep `noalias` without `nonnull`; user `by_ref` (`inout`) pointer
+  parameters get `nonnull`, plus `readonly` when the module read-only inout
+  fixed point proves the function never mutates through any inout parameter;
+  plain `ptr` parameters keep no alias/nonnull claims (they may alias or be
+  null);
 - conservative TBAA: a `!{!"Tycho TBAA"}` root with one child node per scalar
   access type (`int`, `char`, `bool`, `float`, `f32`, sized ints; all pointer
   spellings share one `ptr` node), attached only to scalar local/parameter/

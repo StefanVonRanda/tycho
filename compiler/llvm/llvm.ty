@@ -2511,7 +2511,13 @@ fn _emit_fn(g: inout G, fi: int) -> string:
                 pt = _lty(&g, l.ty)
         if len(params) > 0:
             params = params + ", "
-        params = params + pt + " %arg" + str(i)
+        if l.by_ref:
+            at := "nonnull"
+            if not (fi in g.fnmut):
+                at = at + " readonly"
+            params = params + pt + " " + at + " %arg" + str(i)
+        else:
+            params = params + pt + " %arg" + str(i)
     rt := "void"
     if f.ret != "void":
         rt = _lty(&g, f.ret)
