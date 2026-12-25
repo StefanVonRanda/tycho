@@ -647,7 +647,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (104 differential cases: basics, control flow,
+exit status byte-for-byte (105 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -720,7 +720,9 @@ bytes comparison and string/chr/char_at builtins), `unroll_attrs`
 checks for the distinct count/disable loop metadata), `vector_math`
 (`math.min`/`max`/`clamp` over float/int/f32 vectors), `ufcs_inout`
 (`core:buffer` methods whose free function takes an `inout` receiver),
-`repeat_arrays` (large repeated scalar constant fixed arrays), and
+`repeat_arrays` (large repeated scalar constant fixed arrays), `fmath_collision`
+(package `core:fmath` sin/cos with an unrelated `extern "m" fn sin` in scope),
+and
 `corelib_builtin_breadth` (a package importing `core:math` min/max/clamp/abs/
 gcd/ipow/sign, `core:fmath` round/trunc/lerp/ceil_f32/sqrt_f32, `core:result`
 helpers and `core:strings.trim`), plus twelve concurrency cases: `conc_chan` (bounded FIFO, close/drain/None,
@@ -958,11 +960,11 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 104 differential
+recursive entry alignment, target attribute probing). All 105 differential
 cases stay byte-identical on Linux and macOS (Linux verified on the current
-104 cases; the last macOS arm64 recheck was 101/101 before the vector_math,
-ufcs_inout and repeat_arrays fixtures, with own 16/16, mem PASS, perf 9/9
-<=1.00x; Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
+105 cases; the last macOS arm64 recheck was 101/101 before the vector_math,
+ufcs_inout, repeat_arrays and fmath_collision fixtures, with own 16/16, mem
+PASS, perf 9/9 <=1.00x; Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
 12.32 MiB), `map_string` (1.91 vs 3.82 MiB) and the other rows stay within a
@@ -982,9 +984,14 @@ suite peaks at `maxrss=152468` KiB. Large repeated scalar constant fixed
 arrays now lower to a compact constant-fill loop with `llvm.loop.unroll.disable`
 instead of unrolling every element; Urani engine IR dropped from 118 MB/2.13M
 lines to 77 MB/1.39M lines (the 394k-line `compress___raw_deflate_impl` fell to
-normal size). A guarded `--backend=llvm --fast` engine build under 8 GiB/90 s
-still timed out in clang compilation (exit 124, no OOM), so full engine
-build/run remains open pending a longer guarded timeout or split compile.
+normal size). A guarded `--backend=llvm --fast` engine build under 8 GiB/300 s
+now succeeds and produces a 59 MB `urani` binary; guarded smoke tests pass
+(`--version` prints `urani 0.0.1`, `help` prints the usage and exits 2). Two
+link blockers were fixed on the way: TIR lowering now recognizes an extern call
+by its resolved symbol (`sg.name in cs.extfn`) so package functions like
+`fmath.sin`/`detmath.sin` are not misclassified when another package declares
+`extern "m" fn sin`, and the LLVM runtime provides a weak `tycho_arena_owners`
+stub for `prof_shim.c`. Full engine test/cook/Zorah differential remains open.
 
 The LLVM test scripts re-exec under `tools/llvm-guard.sh` (`TYCHO_LLVM_GUARDED`
 prevents recursion; `TYCHO_LLVM_MEM_MB`, default 4096; `TYCHO_LLVM_TIMEOUT`,

@@ -44926,7 +44926,7 @@ static TYCHO_UNUSED S_tir__Node h_types___lw_named(Arena *_parent, S_types__C *h
             { S_tir__Node _ret = h_types___lw_builtin(_parent, &((*h_cs)), _ina_h_cs, &((*h_lw)), _ina_h_lw, h_l, h_nm, h_args, h_t, h_si); arena_free(&_scope); return _ret; }
         }
 #line 2769 "compiler/driver/../emit/../types/lower.ty"
-        if (tycho_mapM2_has((((*h_cs)).f_extfn), h_m) || tycho_mapM2_has((((*h_cs)).f_extfn), h_nm)) {
+        if (tycho_mapM2_has((((*h_cs)).f_extfn), ((h_sg).f_name))) {
 #line 2773 "compiler/driver/../emit/../types/lower.ty"
             {
                 tycho_int h_k = 0LL;

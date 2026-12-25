@@ -3584,6 +3584,38 @@ else
     fi
 fi
 
+# Package function names that collide with an extern C symbol in another
+# package (fmath.sin vs mesh's extern "m" fn sin) must still lower as Tycho
+# calls, not extern declarations.
+mkdir -p "$T/fmath_collision"
+cat > "$T/fmath_collision/main.ty" <<'TY'
+package main
+import "core:fmath"
+extern "m" fn sin(x: float) -> float
+fn main():
+    println(str(fmath.sin(0.5)) + " " + str(fmath.cos(0.5)))
+TY
+if ! "$TY" "$T/fmath_collision/main.ty" -o "$T/fc_c" >"$T/fc_c.build" 2>&1; then
+    echo "FAIL llvm-backend fmath_collision: C build failed" >&2
+    cat "$T/fc_c.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm "$T/fmath_collision/main.ty" -o "$T/fc_ll" >"$T/fc_ll.build" 2>&1; then
+    echo "FAIL llvm-backend fmath_collision: LLVM build failed" >&2
+    cat "$T/fc_ll.build" >&2
+    bad=1
+else
+    "$T/fc_c" >"$T/fc_c.out" 2>"$T/fc_c.err"; rc_c=$?
+    "$T/fc_ll" >"$T/fc_ll.out" 2>"$T/fc_ll.err"; rc_ll=$?
+    if [ "$rc_c" != "$rc_ll" ] || ! cmp -s "$T/fc_c.out" "$T/fc_ll.out" ||
+            ! cmp -s "$T/fc_c.err" "$T/fc_ll.err"; then
+        echo "FAIL llvm-backend fmath_collision: C vs LLVM mismatch" >&2
+        diff -u "$T/fc_c.out" "$T/fc_ll.out" | head -20 >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+
 diff_pass=$pass
 
 # Explicit loop unroll attributes lower into LLVM loop metadata (count N for

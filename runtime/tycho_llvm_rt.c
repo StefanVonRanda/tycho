@@ -2037,6 +2037,12 @@ void ty_ll_task_finish(void *p) {
  * enabling TYCHO_MEMFS fails closed rather than touching the real filesystem.
  * When disabled the shims never call the other stubs. Weak symbols keep a full
  * runtime authoritative if one is ever linked beside this one. */
+__attribute__((weak)) unsigned long tycho_arena_owners(const char **names, unsigned long long *bytes,
+        unsigned long long *used, unsigned long long *blocks, unsigned long cap) {
+    (void)names; (void)bytes; (void)used; (void)blocks; (void)cap;
+    return 0;
+}
+
 __attribute__((weak)) int tycho_memfs_enabled(void) {
     const char *e = getenv("TYCHO_MEMFS");
     if (e && *e && strcmp(e, "0") != 0) {

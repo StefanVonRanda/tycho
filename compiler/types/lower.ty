@@ -2766,7 +2766,7 @@ fn _lw_named(cs: inout C, lw: inout Lw, l: int, m: string, nm: string, args: [as
             return _lw_instcall(&cs, &lw, l, nm, args, t, ik, sg.name)
         if sg.builtin:
             return _lw_builtin(&cs, &lw, l, nm, args, t, si)
-        if m in cs.extfn or nm in cs.extfn:
+        if sg.name in cs.extfn:
             # a call out to the host: scalars, strings and records of scalars
             # cross. An adapter's visible Result/Option never does: C sees
             # `rawret`, plus the hidden `out=` pointer, so THOSE must cross.
