@@ -9,12 +9,12 @@ import "../tir"
 
 struct G:
     m: tir.Module
-    defs: string
+    defs: [string]
     globs: [string]
     errs: [string]
     tmp: int
     lbl: int
-    code: string
+    code: [string]
     cur: string
     term: bool
     addrs: [string]
@@ -60,7 +60,7 @@ struct G:
     cldone: [string: int]
     eqdone: [string: int]
     strdone: [string: int]
-    pre: string
+    pre: [string]
     arm64_darwin: bool
     addral: [int]
     dbgty: [string: int]
@@ -86,7 +86,7 @@ const ARM64_DARWIN_DATALAYOUT = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i
 const ARM64_DARWIN_TRIPLE = "arm64-apple-darwin"
 
 fn _newg(m: tir.Module) -> G:
-    g := G(m, "", []string, []string, 0, 0, "", "", false, []string, []string, []string,
+    g := G(m, []string, []string, []string, 0, 0, []string, "", false, []string, []string, []string,
         []string: int, []string: int, []string: string, "", 0, []string: string, false, "",
         []string: int, []string: int, []string, []string, []string: int,
         []string: int, []string: string, []string: int,
@@ -94,7 +94,7 @@ fn _newg(m: tir.Module) -> G:
         []string, []string: int, []string: string, []string: int, []string,
         []string, []string: int,
         []string: int, []string, []string, []string, []string: int, []string: int,
-        []string: int, []string: int, []string: int, "", false,
+        []string: int, []string: int, []string: int, []string, false,
         []int, []string: int, []string: int, []string: int, 0, []string: int, "", "",
         []int, []string, []int, []int, 0, -1, 0, []bool, 0)
     for i := 0; i < len(m.funcs); i += 1:
@@ -107,6 +107,18 @@ fn _newg(m: tir.Module) -> G:
         nt := m.newtypes[i]
         g.newtypes[_nm(nt.name)] = nt.base
     return g
+
+# IR text is accumulated as string parts and joined once: repeated `s = s + t`
+# in the hot emission loop is quadratic in the function's IR size (a large
+# module reached >100 GB RSS before this buffer).
+fn _join_parts(parts: [string]) -> string:
+    out := []u8
+    for part in parts:
+        if len(part) > 0:
+            push(out, to_bytes(part))
+    if len(out) == 0:
+        return ""
+    return to_str(to_bytes(out))
 
 fn _contains(s: string, p: string) -> bool:
     if len(p) == 0:
@@ -1443,8 +1455,8 @@ fn _dbg_local(g: inout G, name: string, file: string, line: int, ty: string,
     vid := _mnode(&g, lb)
     ol := g.line
     g.line = line
-    g.pre = g.pre + "  call void @llvm.dbg.declare(metadata ptr " + addr +
-        ", metadata !" + str(vid) + ", metadata !DIExpression())" + _dbg_loc(&g) + "\n"
+    push(g.pre, "  call void @llvm.dbg.declare(metadata ptr " + addr +
+        ", metadata !" + str(vid) + ", metadata !DIExpression())" + _dbg_loc(&g) + "\n")
     g.line = ol
 
 fn _scan_locals(n: tir.Node, out: inout [string: int]):
@@ -1549,10 +1561,10 @@ fn _newtmp(g: inout G) -> string:
     return "%t" + str(g.tmp)
 
 fn _alloca(g: inout G, s: string):
-    g.pre = g.pre + "  " + s + _dbg_loc(&g) + "\n"
+    push(g.pre, "  " + s + _dbg_loc(&g) + "\n")
 
 fn _fncode(g: inout G) -> string:
-    return "entry:\n" + g.pre + g.code[7:]
+    return "entry:\n" + _join_parts(g.pre) + _join_parts(g.code)
 
 fn _newlbl(g: inout G) -> string:
     g.lbl += 1
@@ -1562,16 +1574,16 @@ fn _line(g: inout G, s: string):
     if g.term:
         l := _newlbl(&g)
         g.cur = l
-        g.code = g.code + l + ":\n"
+        push(g.code, l + ":\n")
         g.term = false
-    g.code = g.code + "  " + s + _dbg_loc(&g) + "\n"
+    push(g.code, "  " + s + _dbg_loc(&g) + "\n")
 
 fn _term(g: inout G, s: string):
-    g.code = g.code + "  " + s + _dbg_loc(&g) + "\n"
+    push(g.code, "  " + s + _dbg_loc(&g) + "\n")
     g.term = true
 
 fn _start(g: inout G, l: string):
-    g.code = g.code + l + ":\n"
+    push(g.code, l + ":\n")
     g.cur = l
     g.term = false
 
@@ -1953,8 +1965,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     llines := []string: int
     _scan_locals(f.body, &llines)
     g.cur = "entry"
-    g.code = "entry:\n"
-    g.pre = ""
+    g.code = []string
+    g.pre = []string
     for i := 0; i < len(f.locals); i += 1:
         l := f.locals[i]
         if l.ty == "void":
@@ -2608,8 +2620,8 @@ fn _emit_eq_enum(g: inout G, idx: int, t: string) -> string:
     g.addrs = []string
     g.addral = []int
     g.cur = "entry"
-    g.code = "entry:\n"
-    g.pre = ""
+    g.code = []string
+    g.pre = []string
     ta := _cell_tag_i32(&g, t, "%arg0")
     tb := _cell_tag_i32(&g, t, "%arg1")
     teq := _newtmp(&g)
@@ -3830,10 +3842,10 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int]):
     sline := g.line
     g.tmp = 0
     g.lbl = 0
-    g.code = "entry:\n"
+    g.code = []string
     g.cur = "entry"
     g.term = false
-    g.pre = ""
+    g.pre = []string
     g.ret = "void"
     g.brk = []string
     g.cont = []string
@@ -3864,7 +3876,7 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int]):
     _term(&g, "ret ptr null")
     body := _fncode(&g)
     th := "define internal ptr @ty_spawn_" + spid + "(ptr %arg0) {\n" + body + "}\n"
-    g.defs = g.defs + "\n" + th
+    push(g.defs, "\n" + th)
     g.tmp = stmp
     g.lbl = slbl
     g.code = scode
@@ -4123,9 +4135,9 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.code = "entry:\n"
+    g.code = []string
     g.cur = "entry"
-    g.pre = ""
+    g.pre = []string
     g.ret = "void"
     g.brk = []string
     g.cont = []string
@@ -4272,7 +4284,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     g.bmarks = sbmarks
     g.lmarks = slmarks
     g.lreg = slreg
-    g.defs = g.defs + "\n" + text
+    push(g.defs, "\n" + text)
 
 fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
         ivslot: int, body: tir.Node) -> bool:
@@ -4799,8 +4811,8 @@ fn _map_beg(g: inout G):
     g.addral = []int
     g.lreg = []bool
     g.cur = "entry"
-    g.code = "entry:\n"
-    g.pre = ""
+    g.code = []string
+    g.pre = []string
     g.ret = ""
 
 fn _zero_ll(g: inout G, ty: string) -> string:
@@ -5267,8 +5279,8 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
     g.addrs = []string
     g.addral = []int
     g.cur = "entry"
-    g.code = "entry:\n"
-    g.pre = ""
+    g.code = []string
+    g.pre = []string
     h := _head(t)
     if h == "map":
         mi := _map_reg(&g, t)
@@ -5792,8 +5804,8 @@ fn _emit_str_helper(g: inout G, idx: int, t: string) -> string:
     g.addrs = []string
     g.addral = []int
     g.cur = "entry"
-    g.code = "entry:\n"
-    g.pre = ""
+    g.code = []string
+    g.pre = []string
     if _is_enum_t(&g, t):
         vn := _enum_vnames(&g, t)
         if len(vn) == 0:
@@ -8688,12 +8700,12 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
     g.tgtfeat = feat
     _prep(&g)
     types := _emit_structs(&g)
-    defs := ""
+    defparts := []string
     for fi := 0; fi < len(m.funcs); fi += 1:
-        defs = defs + _emit_fn(&g, fi)
+        push(defparts, _emit_fn(&g, fi))
     for nm in g.fnrefs:
         if nm in g.fmap:
-            defs = defs + _emit_fnref(&g, g.fmap[nm])
+            push(defparts, _emit_fnref(&g, g.fmap[nm]))
     mi := -1
     for i := 0; i < len(m.funcs); i += 1:
         if m.funcs[i].name == "main":
@@ -8701,7 +8713,7 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
     if mi < 0:
         _err(&g, "llvm: no main function")
     else:
-        defs = defs + _main_wrapper(&g, mi)
+        push(defparts, _main_wrapper(&g, mi))
     changed := true
     for changed:
         changed = false
@@ -8710,7 +8722,7 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
             t := g.cltypes[ci]
             if not (t in g.cldone):
                 g.cldone[t] = 1
-                defs = defs + _emit_clone_helper(&g, ci, t)
+                push(defparts, _emit_clone_helper(&g, ci, t))
                 changed = true
             ci += 1
         ei := 0
@@ -8718,7 +8730,7 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
             t := g.eqtypes[ei]
             if t in g.eqused and not (t in g.eqdone):
                 g.eqdone[t] = 1
-                defs = defs + _emit_eq_enum(&g, ei, t)
+                push(defparts, _emit_eq_enum(&g, ei, t))
                 changed = true
             ei += 1
         si := 0
@@ -8726,7 +8738,7 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
             t := g.strtypes[si]
             if not (t in g.strdone):
                 g.strdone[t] = 1
-                defs = defs + _emit_str_helper(&g, si, t)
+                push(defparts, _emit_str_helper(&g, si, t))
                 changed = true
             si += 1
         mi := 0
@@ -8741,36 +8753,40 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
             if (bits & 1) == 0:
                 g.mapemit[t] = bits | 1
                 bits = bits | 1
-                defs = defs + _emit_map_core(&g, mi, t)
+                push(defparts, _emit_map_core(&g, mi, t))
                 changed = true
             if (bits & 2) == 0 and (used & 1) != 0:
                 g.mapemit[t] = bits | 2
                 bits = bits | 2
-                defs = defs + _emit_map_eq(&g, mi, t)
+                push(defparts, _emit_map_eq(&g, mi, t))
                 changed = true
             if (bits & 4) == 0 and (used & 2) != 0:
                 g.mapemit[t] = bits | 4
                 bits = bits | 4
-                defs = defs + _emit_map_str(&g, mi, t)
+                push(defparts, _emit_map_str(&g, mi, t))
                 changed = true
             mi += 1
     if len(g.errs) > 0:
         return ("", g.errs)
-    xdecls := ""
+    xparts := []string
     for x in g.m.externs:
-        xdecls = xdecls + _emit_extern_decl(&g, x)
+        push(xparts, _emit_extern_decl(&g, x))
+    xdecls := _join_parts(xparts)
     if len(g.errs) > 0:
         return ("", g.errs)
-    globs := ""
+    gparts := []string
     for gl in g.globs:
-        globs = globs + gl + "\n"
-    meta := "!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.unroll.count\", i32 4}\n" +
-        "!2 = !{i32 0, i32 2}\n"
+        push(gparts, gl + "\n")
+    globs := _join_parts(gparts)
+    mparts := []string
+    push(mparts, "!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.unroll.count\", i32 4}\n" +
+        "!2 = !{i32 0, i32 2}\n")
     if g.dbgcu > 0:
-        meta = meta + "!llvm.dbg.cu = !{!" + str(g.dbgcu) + "}\n" +
-            "!llvm.module.flags = !{!" + str(g.dbgmf1) + ", !" + str(g.dbgmf2) + "}\n"
+        push(mparts, "!llvm.dbg.cu = !{!" + str(g.dbgcu) + "}\n" +
+            "!llvm.module.flags = !{!" + str(g.dbgmf1) + ", !" + str(g.dbgmf2) + "}\n")
     for nd in g.dbgnodes:
-        meta = meta + nd + "\n"
+        push(mparts, nd + "\n")
+    meta := _join_parts(mparts)
     attrs := ""
     if len(g.tgtcpu) > 0 or len(g.tgtfeat) > 0:
         attrs = "attributes #0 = {"
@@ -8786,5 +8802,5 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
         tr = ARM64_DARWIN_TRIPLE
     head := "target datalayout = \"" + dl + "\"\ntarget triple = \"" + tr + "\"\n\n"
     out := head + types + "\n" + _runtime_decls() + xdecls + "\n" + globs + "\n" +
-        g.defs + defs + "\n" + meta + attrs
+        _join_parts(g.defs) + _join_parts(defparts) + "\n" + meta + attrs
     return (out, []string)

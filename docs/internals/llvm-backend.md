@@ -965,6 +965,18 @@ Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 few MiB of C; `tests/llvm_own.sh` and `tests/llvm_mem.sh` lock the parity and
 bounded-RSS contract.
 
+## Compiler memory safety
+
+IR text is accumulated as arrays of string parts and joined once (`_join_parts`)
+instead of appending `g.code = g.code + line` on every emitted instruction;
+`g.pre`, `g.defs`, global declarations, metadata and the final module assembly
+use the same buffered join. The old quadratic string growth reached ~106 GB RSS
+on large modules and triggered global OOM (including the Urani engine
+`--emit-llvm` attempt); after the fix, Urani engine `--emit-llvm` under a 2 GB
+`ulimit -v` cap completes with `maxrss=938348` KiB, and the 103-case
+`tests/llvm_backend.sh` suite peaks at `maxrss=152468` KiB. Large LLVM backend
+compiles should still be run under an explicit memory cap.
+
 ## Remaining Phase 3 work
 
 The TIR/LLVM FFI surface now covers callbacks and typed handles; remaining

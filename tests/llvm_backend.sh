@@ -2652,37 +2652,6 @@ fn main():
     println(str(s))
 TY
 
-mk vector_math <<'TY'
-package main
-import "core:math"
-
-fn main():
-    a: vector[4]float = [1.0, 5.0, 0.0, 3.0]
-    b: vector[4]float = [2.0, 2.0, 0.0, 4.0]
-    hi := math.max(a, b)
-    lo := math.min(a, b)
-    cl := math.clamp(a, b, hi)
-    println(str(lo) + " " + str(hi) + " " + str(cl))
-    x: vector[4]int = [3, 0 - 2, 7, 0]
-    y: vector[4]int = [1, 5, 7, 0 - 1]
-    println(str(math.min(x, y)) + " " + str(math.max(x, y)) + " " + str(math.clamp(x, y, x)))
-    u: vector[4]f32 = [1.0, 5.0, 0.0, 3.0]
-    v: vector[4]f32 = [2.0, 2.0, 0.0, 4.0]
-    println(str(math.min(u, v)) + " " + str(math.max(u, v)))
-TY
-
-mk ufcs_inout <<'TY'
-package main
-import "core:buffer"
-
-fn main():
-    buf := buffer.new()
-    buf.write_u32_le(to_u32(1))
-    buf.write_u32_le(to_u32(0x31464453))
-    buf.write_byte(65)
-    println(str(buffer.size(buf)))
-TY
-
 # with a wall-clock timeout where the host has one so a scheduler bug cannot
 # hang the suite (conc_stream's cap-1 channel and select retry would block).
 RUN=""
@@ -2692,7 +2661,7 @@ elif command -v gtimeout >/dev/null 2>&1; then
     RUN="gtimeout 30"
 fi
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs vector_math ufcs_inout; do
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -3510,6 +3479,79 @@ else
         echo "FAIL llvm-backend corelib_os_pkg: C vs LLVM mismatch" >&2
         diff -u "$T/os_pkg_c.out" "$T/os_pkg_ll.out" | head -20 >&2
         diff -u "$T/os_pkg_c.err" "$T/os_pkg_ll.err" | head -20 >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+
+# Vector lane-wise core:math min/max/clamp and inout UFCS methods: package
+# fixtures live in their own directories so the temp-dir package stays pure.
+mkdir -p "$T/vector_math" "$T/ufcs_inout"
+cat > "$T/vector_math/main.ty" <<'TY'
+package main
+import "core:math"
+
+fn main():
+    a: vector[4]float = [1.0, 5.0, 0.0, 3.0]
+    b: vector[4]float = [2.0, 2.0, 0.0, 4.0]
+    hi := math.max(a, b)
+    lo := math.min(a, b)
+    cl := math.clamp(a, b, hi)
+    println(str(lo) + " " + str(hi) + " " + str(cl))
+    x: vector[4]int = [3, 0 - 2, 7, 0]
+    y: vector[4]int = [1, 5, 7, 0 - 1]
+    println(str(math.min(x, y)) + " " + str(math.max(x, y)) + " " + str(math.clamp(x, y, x)))
+    u: vector[4]f32 = [1.0, 5.0, 0.0, 3.0]
+    v: vector[4]f32 = [2.0, 2.0, 0.0, 4.0]
+    println(str(math.min(u, v)) + " " + str(math.max(u, v)))
+TY
+if ! "$TY" "$T/vector_math/main.ty" -o "$T/vm_c" >"$T/vm_c.build" 2>&1; then
+    echo "FAIL llvm-backend vector_math: C build failed" >&2
+    cat "$T/vm_c.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm "$T/vector_math/main.ty" -o "$T/vm_ll" >"$T/vm_ll.build" 2>&1; then
+    echo "FAIL llvm-backend vector_math: LLVM build failed" >&2
+    cat "$T/vm_ll.build" >&2
+    bad=1
+else
+    "$T/vm_c" >"$T/vm_c.out" 2>"$T/vm_c.err"; rc_c=$?
+    "$T/vm_ll" >"$T/vm_ll.out" 2>"$T/vm_ll.err"; rc_ll=$?
+    if [ "$rc_c" != "$rc_ll" ] || ! cmp -s "$T/vm_c.out" "$T/vm_ll.out" ||
+            ! cmp -s "$T/vm_c.err" "$T/vm_ll.err"; then
+        echo "FAIL llvm-backend vector_math: C vs LLVM mismatch" >&2
+        diff -u "$T/vm_c.out" "$T/vm_ll.out" | head -20 >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+cat > "$T/ufcs_inout/main.ty" <<'TY'
+package main
+import "core:buffer"
+
+fn main():
+    buf := buffer.new()
+    buf.write_u32_le(to_u32(1))
+    buf.write_u32_le(to_u32(0x31464453))
+    buf.write_byte(65)
+    println(str(buffer.size(buf)))
+TY
+if ! "$TY" "$T/ufcs_inout/main.ty" -o "$T/ui_c" >"$T/ui_c.build" 2>&1; then
+    echo "FAIL llvm-backend ufcs_inout: C build failed" >&2
+    cat "$T/ui_c.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm "$T/ufcs_inout/main.ty" -o "$T/ui_ll" >"$T/ui_ll.build" 2>&1; then
+    echo "FAIL llvm-backend ufcs_inout: LLVM build failed" >&2
+    cat "$T/ui_ll.build" >&2
+    bad=1
+else
+    "$T/ui_c" >"$T/ui_c.out" 2>"$T/ui_c.err"; rc_c=$?
+    "$T/ui_ll" >"$T/ui_ll.out" 2>"$T/ui_ll.err"; rc_ll=$?
+    if [ "$rc_c" != "$rc_ll" ] || ! cmp -s "$T/ui_c.out" "$T/ui_ll.out" ||
+            ! cmp -s "$T/ui_c.err" "$T/ui_ll.err"; then
+        echo "FAIL llvm-backend ufcs_inout: C vs LLVM mismatch" >&2
+        diff -u "$T/ui_c.out" "$T/ui_ll.out" | head -20 >&2
         bad=1
     else
         pass=$((pass + 1))
