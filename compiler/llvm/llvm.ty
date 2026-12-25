@@ -2638,12 +2638,12 @@ fn _enum_cell_ptr(g: inout G, t: string, v: string) -> string:
 fn _cell_tag_i32(g: inout G, t: string, cell: string) -> string:
     if _enum_inline(&g, t):
         b := _newtmp(&g)
-        _line(&g, b + " = load i8, ptr " + cell + ", align 1" + _enum_rng(&g, t, 8))
+        _line(&g, b + " = load i8, ptr " + cell + ", align 1" + _enum_rng(&g, t, 8) + _tbaa(&g, "u8"))
         r := _newtmp(&g)
         _line(&g, r + " = zext i8 " + b + " to i32")
         return r
     r := _newtmp(&g)
-    _line(&g, r + " = load i32, ptr " + cell + ", align 4" + _enum_rng(&g, t, 32))
+    _line(&g, r + " = load i32, ptr " + cell + ", align 4" + _enum_rng(&g, t, 32) + _tbaa(&g, "i32"))
     return r
 
 fn _cell_base(g: inout G, t: string, cell: string) -> string:
@@ -3745,13 +3745,13 @@ fn _expr_tag(g: inout G, n: tir.Node) -> string:
     if _enum_inline(&g, et):
         cell := _base_addr(&g, kid)
         b := _newtmp(&g)
-        _line(&g, b + " = load i8, ptr " + cell + ", align 1" + _enum_rng(&g, et, 8))
+        _line(&g, b + " = load i8, ptr " + cell + ", align 1" + _enum_rng(&g, et, 8) + _tbaa(&g, "u8"))
         r := _newtmp(&g)
         _line(&g, r + " = zext i8 " + b + " to i64")
         return r
     v := _expr(&g, kid)
     b := _newtmp(&g)
-    _line(&g, b + " = load i32, ptr " + v + ", align 4" + _enum_rng(&g, et, 32))
+    _line(&g, b + " = load i32, ptr " + v + ", align 4" + _enum_rng(&g, et, 32) + _tbaa(&g, "i32"))
     r := _newtmp(&g)
     _line(&g, r + " = zext i32 " + b + " to i64")
     return r
@@ -3811,7 +3811,7 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
         slot := _newtmp(&g)
         _alloca(&g, slot + " = alloca " + lt + ", align 8")
         _line(&g, "store " + lt + " zeroinitializer, ptr " + slot + ", align 8")
-        _line(&g, "store i8 " + str(n.i) + ", ptr " + slot + ", align 1")
+        _line(&g, "store i8 " + str(n.i) + ", ptr " + slot + ", align 1" + _tbaa(&g, "u8"))
         if len(pays) > 0:
             sz, offs := _payload_layout(&g, pays)
             base := _newtmp(&g)
@@ -3837,7 +3837,7 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
     csz = _up(csz, al)
     cell := _newtmp(&g)
     _line(&g, cell + " = call ptr @ty_ll_alloc(i64 " + str(csz) + ")")
-    _line(&g, "store i32 " + str(n.i) + ", ptr " + cell + ", align 4")
+    _line(&g, "store i32 " + str(n.i) + ", ptr " + cell + ", align 4" + _tbaa(&g, "i32"))
     if len(pays) > 0:
         sz, offs := _payload_layout(&g, pays)
         base := _newtmp(&g)
@@ -4106,7 +4106,7 @@ fn _mk_opt(g: inout G, ot: string, tag: int, val: string) -> string:
     csz = _up(csz, al)
     cell := _newtmp(&g)
     _line(&g, cell + " = call ptr @ty_ll_alloc(i64 " + str(csz) + ")")
-    _line(&g, "store i32 " + str(tag) + ", ptr " + cell + ", align 4")
+    _line(&g, "store i32 " + str(tag) + ", ptr " + cell + ", align 4" + _tbaa(&g, "i32"))
     if tag == 1 and len(val) > 0:
         pays := _enum_pays(&g, ot, 1)
         if len(pays) > 0:
@@ -6129,8 +6129,8 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         cell := _newtmp(&g)
         _line(&g, cell + " = call ptr @ty_ll_alloc(i64 " + str(csz) + ")")
         tg := _newtmp(&g)
-        _line(&g, tg + " = load i32, ptr %arg0, align 4")
-        _line(&g, "store i32 " + tg + ", ptr " + cell + ", align 4")
+        _line(&g, tg + " = load i32, ptr %arg0, align 4" + _tbaa(&g, "i32"))
+        _line(&g, "store i32 " + tg + ", ptr " + cell + ", align 4" + _tbaa(&g, "i32"))
         vn := _enum_vnames(&g, t)
         if len(vn) == 0:
             _term(&g, "ret ptr " + cell)

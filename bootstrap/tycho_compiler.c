@@ -142408,7 +142408,7 @@ static inline TYCHO_UNUSED char *h_llvm___cell_tag_i32(Arena *_parent, S_llvm__G
 #line 2640 "compiler/driver/../llvm/llvm.ty"
         char *h_b = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
 #line 2641 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_b, TYCHO_LIT(" = load i8, ptr "), h_cell, TYCHO_LIT(", align 1"), h_llvm___enum_rng(&_t, &((*h_g)), _ina_h_g, h_t, 8LL))); arena_free(&_t); }
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, h_b, TYCHO_LIT(" = load i8, ptr "), h_cell, TYCHO_LIT(", align 1"), h_llvm___enum_rng(&_t, &((*h_g)), _ina_h_g, h_t, 8LL), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, TYCHO_LIT("u8")))); arena_free(&_t); }
 #line 2642 "compiler/driver/../llvm/llvm.ty"
         char *h_r = h_llvm___newtmp(_parent, &((*h_g)), _ina_h_g);
 #line 2643 "compiler/driver/../llvm/llvm.ty"
@@ -142419,7 +142419,7 @@ static inline TYCHO_UNUSED char *h_llvm___cell_tag_i32(Arena *_parent, S_llvm__G
 #line 2645 "compiler/driver/../llvm/llvm.ty"
     char *h_r = h_llvm___newtmp(_parent, &((*h_g)), _ina_h_g);
 #line 2646 "compiler/driver/../llvm/llvm.ty"
-    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_r, TYCHO_LIT(" = load i32, ptr "), h_cell, TYCHO_LIT(", align 4"), h_llvm___enum_rng(&_t, &((*h_g)), _ina_h_g, h_t, 32LL))); arena_free(&_t); }
+    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, h_r, TYCHO_LIT(" = load i32, ptr "), h_cell, TYCHO_LIT(", align 4"), h_llvm___enum_rng(&_t, &((*h_g)), _ina_h_g, h_t, 32LL), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, TYCHO_LIT("i32")))); arena_free(&_t); }
 #line 2647 "compiler/driver/../llvm/llvm.ty"
     { char *_ret = h_r; arena_free(&_scope); return _ret; }
 }
@@ -144998,7 +144998,7 @@ static TYCHO_UNUSED char *h_llvm___expr_tag(Arena *_parent, S_llvm__G *h_g, Aren
 #line 3747 "compiler/driver/../llvm/llvm.ty"
         char *h_b = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
 #line 3748 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_b, TYCHO_LIT(" = load i8, ptr "), h_cell, TYCHO_LIT(", align 1"), h_llvm___enum_rng(&_t, &((*h_g)), _ina_h_g, h_et, 8LL))); arena_free(&_t); }
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, h_b, TYCHO_LIT(" = load i8, ptr "), h_cell, TYCHO_LIT(", align 1"), h_llvm___enum_rng(&_t, &((*h_g)), _ina_h_g, h_et, 8LL), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, TYCHO_LIT("u8")))); arena_free(&_t); }
 #line 3749 "compiler/driver/../llvm/llvm.ty"
         char *h_r = h_llvm___newtmp(_parent, &((*h_g)), _ina_h_g);
 #line 3750 "compiler/driver/../llvm/llvm.ty"
@@ -145011,7 +145011,7 @@ static TYCHO_UNUSED char *h_llvm___expr_tag(Arena *_parent, S_llvm__G *h_g, Aren
 #line 3753 "compiler/driver/../llvm/llvm.ty"
     char *h_b = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
 #line 3754 "compiler/driver/../llvm/llvm.ty"
-    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_b, TYCHO_LIT(" = load i32, ptr "), h_v, TYCHO_LIT(", align 4"), h_llvm___enum_rng(&_t, &((*h_g)), _ina_h_g, h_et, 32LL))); arena_free(&_t); }
+    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, h_b, TYCHO_LIT(" = load i32, ptr "), h_v, TYCHO_LIT(", align 4"), h_llvm___enum_rng(&_t, &((*h_g)), _ina_h_g, h_et, 32LL), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, TYCHO_LIT("i32")))); arena_free(&_t); }
 #line 3755 "compiler/driver/../llvm/llvm.ty"
     char *h_r = h_llvm___newtmp(_parent, &((*h_g)), _ina_h_g);
 #line 3756 "compiler/driver/../llvm/llvm.ty"
@@ -145143,7 +145143,7 @@ static TYCHO_UNUSED char *h_llvm___expr_variant(Arena *_parent, S_llvm__G *h_g, 
 #line 3813 "compiler/driver/../llvm/llvm.ty"
         { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("store "), h_lt, TYCHO_LIT(" zeroinitializer, ptr "), h_slot, TYCHO_LIT(", align 8"))); arena_free(&_t); }
 #line 3814 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("store i8 "), tycho_int_to_str(&_t, ((h_n).f_i)), TYCHO_LIT(", ptr "), h_slot, TYCHO_LIT(", align 1"))); arena_free(&_t); }
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, TYCHO_LIT("store i8 "), tycho_int_to_str(&_t, ((h_n).f_i)), TYCHO_LIT(", ptr "), h_slot, TYCHO_LIT(", align 1"), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, TYCHO_LIT("u8")))); arena_free(&_t); }
 #line 3815 "compiler/driver/../llvm/llvm.ty"
         if (((h_pays).len) > 0LL) {
 #line 3816 "compiler/driver/../llvm/llvm.ty"
@@ -145235,7 +145235,7 @@ static TYCHO_UNUSED char *h_llvm___expr_variant(Arena *_parent, S_llvm__G *h_g, 
 #line 3839 "compiler/driver/../llvm/llvm.ty"
     { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_cell, TYCHO_LIT(" = call ptr @ty_ll_alloc(i64 "), tycho_int_to_str(&_t, h_csz), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 3840 "compiler/driver/../llvm/llvm.ty"
-    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("store i32 "), tycho_int_to_str(&_t, ((h_n).f_i)), TYCHO_LIT(", ptr "), h_cell, TYCHO_LIT(", align 4"))); arena_free(&_t); }
+    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, TYCHO_LIT("store i32 "), tycho_int_to_str(&_t, ((h_n).f_i)), TYCHO_LIT(", ptr "), h_cell, TYCHO_LIT(", align 4"), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, TYCHO_LIT("i32")))); arena_free(&_t); }
 #line 3841 "compiler/driver/../llvm/llvm.ty"
     if (((h_pays).len) > 0LL) {
 #line 3842 "compiler/driver/../llvm/llvm.ty"
@@ -145869,7 +145869,7 @@ static TYCHO_UNUSED char *h_llvm___mk_opt(Arena *_parent, S_llvm__G *h_g, Arena 
 #line 4108 "compiler/driver/../llvm/llvm.ty"
     { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_cell, TYCHO_LIT(" = call ptr @ty_ll_alloc(i64 "), tycho_int_to_str(&_t, h_csz), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 4109 "compiler/driver/../llvm/llvm.ty"
-    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("store i32 "), tycho_int_to_str(&_t, h_tag), TYCHO_LIT(", ptr "), h_cell, TYCHO_LIT(", align 4"))); arena_free(&_t); }
+    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, TYCHO_LIT("store i32 "), tycho_int_to_str(&_t, h_tag), TYCHO_LIT(", ptr "), h_cell, TYCHO_LIT(", align 4"), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, TYCHO_LIT("i32")))); arena_free(&_t); }
 #line 4110 "compiler/driver/../llvm/llvm.ty"
     if ((h_tag == 1LL) && (tycho_str_len(h_val) > 0LL)) {
 #line 4111 "compiler/driver/../llvm/llvm.ty"
@@ -151039,9 +151039,9 @@ static TYCHO_UNUSED char *h_llvm___emit_clone_helper(Arena *_parent, S_llvm__G *
 #line 6131 "compiler/driver/../llvm/llvm.ty"
         char *h_tg = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
 #line 6132 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, h_tg, TYCHO_LIT(" = load i32, ptr %arg0, align 4"))); arena_free(&_t); }
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat3(&_t, h_tg, TYCHO_LIT(" = load i32, ptr %arg0, align 4"), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, TYCHO_LIT("i32")))); arena_free(&_t); }
 #line 6133 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("store i32 "), h_tg, TYCHO_LIT(", ptr "), h_cell, TYCHO_LIT(", align 4"))); arena_free(&_t); }
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, TYCHO_LIT("store i32 "), h_tg, TYCHO_LIT(", ptr "), h_cell, TYCHO_LIT(", align 4"), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, TYCHO_LIT("i32")))); arena_free(&_t); }
 #line 6134 "compiler/driver/../llvm/llvm.ty"
         TychoArrStr h_vn = h_llvm___enum_vnames(&_scope, &((*h_g)), _ina_h_g, h_t);
 #line 6135 "compiler/driver/../llvm/llvm.ty"

@@ -538,8 +538,10 @@ Emitted by this backend from TIR/layout information:
   access type (`int`, `char`, `bool`, `float`, `f32`, sized ints; all pointer
   spellings share one `ptr` node), attached only to scalar local/parameter/
   field/tuple/array-element loads and stores emitted from typed source places.
-  Aggregate copies, byte/string data, enum tag/payload accesses and extern/
-  runtime calls are left untagged so they remain may-alias with everything.
+  Enum tag reads/writes (inline `i8` tags and pointer-cell `i32` tags) also
+  carry scalar TBAA tags (`u8`/`i32`); aggregate copies, byte/string data,
+  aggregate payload accesses and extern/runtime calls are left untagged so
+  they remain may-alias with everything.
 
 `likely(cond)`/`unlikely(cond)` attach cached `!prof !{!"branch_weights", i32
 2000, i32 1}` / `!{!"branch_weights", i32 1, i32 2000}` metadata to the
