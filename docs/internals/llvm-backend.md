@@ -1028,6 +1028,13 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
    Non-recursive functions keep default alignment so inlining into `@main`
    does not shift unrelated loop layout.
 
+`tests/llvm_fuzz.sh` (wired into `make test` and `make llvm-fuzz`) generates
+deterministic `fuzz/gen.py` programs, builds each through the C backend (with
+`fuzz/ffi_shim.c`) and `--backend=llvm --shim fuzz/ffi_shim.c`, and compares
+stdout/stderr/exit status; LLVM subset refusals count as fallbacks and any
+other build/run failure or divergence fails. Default 20 seeds (22 s) currently
+report 20 pass / 0 fallback / 0 skip / 0 fail.
+
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
 recursive entry alignment, target attribute probing). All 112 differential
