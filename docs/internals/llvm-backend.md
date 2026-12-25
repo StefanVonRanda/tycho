@@ -541,9 +541,11 @@ Emitted by this backend from TIR/layout information:
   Enum tag reads/writes (inline `i8` tags and pointer-cell `i32` tags) also
   carry scalar TBAA tags (`u8`/`i32`), and generated map helpers tag scalar
   key/value loads/stores in `_find`/`_slot`/`_put`/`_get`/`_keys`/equality/
-  `str`/clone with the key/value type's tag; aggregate copies, byte/string
-  data, aggregate payload accesses, SoA field buffers and extern/runtime calls
-  are left untagged so they remain may-alias with everything.
+  `str`/clone with the key/value type's tag, and SoA field-buffer scalar
+  loads/stores (gather/scatter, push/pop, equality, field stores) carry the
+  field type's tag; aggregate copies, byte/string data, aggregate payload
+  accesses and extern/runtime calls are left untagged so they remain
+  may-alias with everything.
 
 `likely(cond)`/`unlikely(cond)` attach cached `!prof !{!"branch_weights", i32
 2000, i32 1}` / `!{!"branch_weights", i32 1, i32 2000}` metadata to the

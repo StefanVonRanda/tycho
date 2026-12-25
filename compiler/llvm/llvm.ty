@@ -3016,9 +3016,9 @@ fn _eq_soa_i1(g: inout G, t0: string, a: string, b: string) -> string:
         _line(&g, pb + " = getelementptr inbounds i8, ptr " + p1 + ", i64 " + off)
         lt := _lty(&g, ft)
         va := _newtmp(&g)
-        _line(&g, va + " = load " + lt + ", ptr " + pa + ", align 1" + _bool_rng(&g, ft))
+        _line(&g, va + " = load " + lt + ", ptr " + pa + ", align 1" + _bool_rng(&g, ft) + _tbaa(&g, ft))
         vb := _newtmp(&g)
-        _line(&g, vb + " = load " + lt + ", ptr " + pb + ", align 1" + _bool_rng(&g, ft))
+        _line(&g, vb + " = load " + lt + ", ptr " + pb + ", align 1" + _bool_rng(&g, ft) + _tbaa(&g, ft))
         c := _eq_i1(&g, ft, va, vb)
         if len(acc) == 0:
             acc = c
@@ -3920,7 +3920,7 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
             _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
             lt := _lty(&g, ft)
             fv := _newtmp(&g)
-            _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft))
+            _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft) + _tbaa(&g, ft))
             li := _field_llidx(&g, si, k)
             nx := _newtmp(&g)
             _line(&g, nx + " = insertvalue " + st + " " + cur + ", " + lt + " " + fv +
@@ -7566,7 +7566,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 _line(&g, off + " = mul i64 " + ln + ", " + str(_sizeof(&g, ft)))
                 p := _newtmp(&g)
                 _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
-                _line(&g, "store " + _lty(&g, ft) + " " + fv + ", ptr " + p + ", align 1")
+                _line(&g, "store " + _lty(&g, ft) + " " + fv + ", ptr " + p + ", align 1" + _tbaa(&g, ft))
             ln2 := _newtmp(&g)
             _line(&g, ln2 + " = add i64 " + ln + ", 1")
             _line(&g, "store i64 " + ln2 + ", ptr " + lenp + ", align 8")
@@ -7681,7 +7681,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
                 lt := _lty(&g, ft)
                 fv := _newtmp(&g)
-                _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft))
+                _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft) + _tbaa(&g, ft))
                 li := _field_llidx(&g, si, k)
                 nx := _newtmp(&g)
                 _line(&g, nx + " = insertvalue " + est + " " + cur + ", " + lt + " " + fv +
@@ -9490,7 +9490,7 @@ fn _stmt0(g: inout G, n: tir.Node):
                     _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, ft)))
                     p := _newtmp(&g)
                     _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
-                    _line(&g, "store " + _lty(&g, ft) + " " + cv + ", ptr " + p + ", align 1")
+                    _line(&g, "store " + _lty(&g, ft) + " " + cv + ", ptr " + p + ", align 1" + _tbaa(&g, ft))
                 return
         ivs := []string
         _place_indices(&g, n.kids[0], &ivs)
