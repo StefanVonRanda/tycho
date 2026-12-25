@@ -334,8 +334,8 @@ void ty_ll_reg_pop(void) {
     ty_reg_tn--;
 }
 
-void ty_ll_esc_begin(void) { ty_esc_on = 1; }
-void ty_ll_esc_end(void) { ty_esc_on = 0; }
+void ty_ll_esc_begin(void) { ty_esc_on++; }
+void ty_ll_esc_end(void) { if (ty_esc_on > 0) ty_esc_on--; }
 
 void *ty_ll_alloc(long long n) {
     if (n < 1) n = 1;

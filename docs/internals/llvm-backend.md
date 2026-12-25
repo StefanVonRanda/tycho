@@ -617,6 +617,17 @@ it; only non-place operands (calls, constructions) use a stack copy. String and
 bytes concatenation chains (`a + b + c + ...`) flatten up to six evaluated
 operands into one `@ty_ll_str_concat3..6` call instead of allocating each
 intermediate string; overflow chains fold pairwise through `@ty_ll_str_concat`.
+Within `lhs = rhs` where `lhs` is a local, the one value-consuming use of that
+local in `rhs` (`S(out, ...)`, `[out, ...]`, `out = C(out)`) is moved instead
+of deep-cloned, because the assignment overwrites the binding; a second use
+still clones. A `return` context similarly moves each distinct function-local
+slot embedded in a tuple/array/struct/enum/slice return value (checked against
+the callee's parameter/capture boundary) so returning `(out, i)` moves the
+array rather than copying every element. Read-only match payload bindings that
+only flow into scalar expressions or borrowed call arguments remain borrowed
+from the subject (`_ret_mentions` distinguishes a returned value from a local
+read inside a returned expression); mutating, address-taking, capturing or
+returning the binding itself still forces a copy.
 A read-only string/bytes local whose only assignment shape is `s = s + piece`
 (with no other aliasing uses) is compiled as a geometric in-place accumulator
 through `@ty_ll_str_append`/`@ty_ll_str_append_char` and a per-local
@@ -678,7 +689,10 @@ structs/tuples/enums/Option/Result, maps, vectors; no pointers, SoA,
 functions, channels or tasks): the send deep-copies the payload into a durable
 per-thread escape arena (`ty_ll_esc_begin`/`end`, generated `@esc_<n>` helpers
 and `ty_ll_str_clone`) before the iteration reset, so receiver-visible data
-never points into reclaimed scratch storage.
+never points into reclaimed scratch storage. The escape mode is a nest depth
+counter, so a promoted outer write whose expression calls another function
+that itself promotes a write keeps the durable arena active for the outer
+scope after the inner `ty_ll_esc_end`.
 
 A loop is eligible only when its condition, body and post satisfy all of:
 
@@ -703,12 +717,17 @@ A loop is eligible only when its condition, body and post satisfy all of:
 - every `SET`, `MAPDEL`, `push`, `pop` and `reserve` whose place is rooted in a
   local declared outside the loop targets a local whose type carries no heap
   storage, or a scalar field/element of an outer heap-bearing value (a scalar
-  store allocates nothing and cannot leak scratch storage; heap-typed fields,
-  map inserts and outer pushes/pops/reserves still disable the reset). A write
-  through a heap-bearing outer variable, heap field, map slot, slice or
-  container disables the reset for that loop, so a loop value can never be
-  stored into an outer place, container, map, SoA, heap struct field, closure
-  capture or channel;
+  store allocates nothing and cannot leak scratch storage). Heap-typed outer
+  stores, map inserts and outer `push`es are allowed when every stored type
+  (including map key/value types and push element types, but never SoA) is
+  escape-supported: codegen evaluates them in scratch, then promotes the value
+  (and any key) with `ty_ll_esc_begin`/`end` plus `@esc_<n>`/`ty_ll_str_clone`
+  into the durable per-thread escape arena, and runs array push/map slot
+  allocation under the same escape scope, so nothing reachable from an outer
+  place points into reclaimed scratch storage. Outer string accumulator
+  appends evaluate each piece in scratch and escape only the
+  `ty_ll_str_append` buffer growth. `pop`, `reserve`, `MAPDEL`, SoA pushes and
+  writes through deletes, closure captures or channels still disable the reset;
 - the loop may actually allocate (string concatenation/slice, array/map/SoA
   construction, heap enum/Option/Result cells, closure environments, heap
   clones); scalar-only hot loops pay no reset call at all.

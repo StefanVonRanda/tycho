@@ -509,6 +509,91 @@ fn main():
     println(out)
 TY
 
+mk own_match_borrow_ret <<'TY'
+enum E:
+    Leaf(int)
+    Node(E, [E])
+fn depth(e: E) -> int:
+    match e:
+        Node(_, kids):
+            return 1 + depth(kids[0])
+        Leaf(_):
+            return 0
+fn getkids(e: E) -> [E]:
+    match e:
+        Node(_, kids):
+            return kids
+        Leaf(_):
+            return []E
+fn main():
+    e := Node(Leaf(1), [Node(Leaf(2), [Leaf(3)])])
+    println(str(depth(e)))
+    ks := getkids(e)
+    ks[0] = Leaf(99)
+    println(str(depth(e)) + " " + str(len(ks)))
+    match e:
+        Node(_, kids):
+            println(str(len(kids)))
+        Leaf(_):
+            println("leaf")
+TY
+
+mk own_set_move <<'TY'
+struct S:
+    a: int
+    xs: [S]
+fn f(out: inout S, n: int):
+    for i := 0; i < n; i += 1:
+        out = S(out.a + 1, [out])
+fn twice():
+    x := S(1, []S)
+    y := S(x.a, [x, x])
+    x = S(9, [x, x])
+    println(str(y.a) + " " + str(len(y.xs)) + " " + str(x.a) + " " + str(len(x.xs)) + " " + str(x.xs[1].a))
+fn main():
+    s := S(0, []S)
+    f(&s, 3)
+    println(str(s.a) + " " + str(len(s.xs)) + " " + str(s.xs[0].a))
+    twice()
+TY
+
+mk own_outer_promo <<'TY'
+struct Box:
+    name: string
+    tags: [string]
+fn main():
+    xs := []string
+    for i := 0; i < 5; i += 1:
+        s := "v" + str(i)
+        push(xs, s)
+    println(xs[0] + " " + xs[4])
+    m: [string: int] = []
+    out := ""
+    for i := 0; i < 4; i += 1:
+        k := "k" + str(i)
+        m[k] = i * 2
+        out = out + k + ","
+    println(out + " " + str(m["k3"]))
+    b := Box("init", []string)
+    for i := 0; i < 4; i += 1:
+        b.name = "n" + str(i)
+        push(b.tags, b.name)
+        if i == 2:
+            continue
+    println(b.name + " " + b.tags[0] + " " + b.tags[3])
+    rows: [[int]] = []
+    for i := 0; i < 3; i += 1:
+        for j := 0; j < 2; j += 1:
+            row := [i, j, i * 10 + j]
+            push(rows, row)
+    println(str(rows[1][2]) + " " + str(rows[2][1]) + " " + str(len(rows)))
+    cm: [[int]: string] = []
+    for i := 0; i < 3; i += 1:
+        key := [i, i + 1]
+        cm[key] = "v" + str(i)
+    println(cm[[2, 3]] + " " + cm[[0, 1]])
+TY
+
 mk own_slice_view <<'TY'
 fn first(xs: [int]) -> int:
     return xs[0]
@@ -572,7 +657,7 @@ fn main():
     println(str(b.n) + " " + b.tag + " " + str(b.xs[0]) + " " + str(total))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct"
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct"
 bad=0
 pass=0
 for f in $CASES; do
@@ -666,6 +751,15 @@ if "$TY" --emit-llvm "$T/own_acc_alias.ty" >"$T/own_acc_alias.ll" 2>"$T/own_acc_
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: accumulator snapshot clone/append IR missing" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_outer_promo.ty" >"$T/own_outer_promo.ll" 2>"$T/own_outer_promo.ll.err" &&
+        grep -q 'call void @ty_ll_reg_reset()' "$T/own_outer_promo.ll" &&
+        grep -q 'call void @ty_ll_esc_begin()' "$T/own_outer_promo.ll" &&
+        grep -q 'call ptr @ty_ll_str_clone(ptr' "$T/own_outer_promo.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: outer-write promotion escape/scratch IR missing" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_pure_call.ty" >"$T/own_pure_call.ll" 2>"$T/own_pure_call.ll.err" &&
