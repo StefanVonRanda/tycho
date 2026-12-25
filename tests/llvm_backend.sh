@@ -2409,6 +2409,213 @@ fn main():
         show(x)
 TY
 
+mk closure_capture_recursive <<'TY'
+struct Node:
+    v: int
+    kids: [Node]
+
+enum Tree:
+    Leaf
+    Branch(Tree, int, Tree)
+
+enum List:
+    Nil
+    Cons(int, List)
+
+fn sum(t: Tree) -> int:
+    match t:
+        Leaf: return 0
+        Branch(l, v, r): return sum(l) + v + sum(r)
+
+fn main():
+    n := Node(1, [])
+    push(n.kids, Node(2, []))
+    f := fn() -> int: n.v + len(n.kids) + n.kids[0].v
+    n.v = 99
+    push(n.kids, Node(3, []))
+    n.kids[0].v = 88
+    println("struct " + str(f()))
+    t := Branch(Branch(Leaf, 1, Leaf), 2, Branch(Leaf, 3, Leaf))
+    tf := fn() -> string: str(t)
+    ms := fn() -> int: sum(t)
+    bag := ["t": t]
+    mt := fn() -> int: sum(bag["t"])
+    t = Leaf
+    bag["t"] = Branch(Leaf, 7, Leaf)
+    println("enum " + tf() + " " + str(ms()) + " " + str(mt()))
+    ls := Cons(1, Cons(2, Nil))
+    lf := fn() -> string: str(ls)
+    ls = Nil
+    println("list " + lf())
+    nt := (n, [n])
+    ntf := fn() -> string: str(nt)
+    n.v = 100
+    n.kids[0].v = 200
+    println("tuple " + ntf())
+    g := fn() -> int: len(n.kids)
+    outer := fn() -> int: g() + n.v
+    n.v = 55
+    push(n.kids, Node(9, []))
+    println("nested " + str(outer()) + " " + str(g()))
+TY
+
+mk str_aggregate_ptr <<'TY'
+struct WithPtr:
+    p: ptr
+    n: int
+
+enum Box:
+    Empty
+    Has(ptr)
+
+enum Tree:
+    Leaf
+    Branch(Tree, int, Tree)
+
+fn main():
+    p := WithPtr(to_ptr(0), 3)
+    println(str(p))
+    println(str((to_ptr(0), 7)))
+    t := Branch(Leaf, 1, Branch(Leaf, 2, Leaf))
+    mt := ["t": t]
+    mp := ["p": to_ptr(0)]
+    println(str(mt))
+    println(str(mp))
+    println(str([mp, mp]))
+    b: Box = Has(to_ptr(0))
+    println(str(b))
+    println(str([to_ptr(0)]))
+    vs := [to_ptr(0), to_ptr(1)]
+    println(str(vs))
+TY
+
+mk vectors_divmod <<'TY'
+fn main():
+    a: vector[2]int = [10, 20]
+    b: vector[2]int = [3, 4]
+    q := a / b
+    r := a % b
+    ar := [10, 20]
+    br := [3, 4]
+    qr := ar / br
+    rr := ar % br
+    m: vector[4]int = [7, -9, 11, -13]
+    n: vector[4]int = [-2, 4, -3, 5]
+    q2 := m / n
+    r2 := m % n
+    bq := a / 2
+    br2 := a % 3
+    println(str(q) + " " + str(r) + " " + str(qr) + " " + str(rr) + " " +
+        str(q2) + " " + str(r2) + " " + str(bq) + " " + str(br2))
+TY
+
+mk traps_vec_div <<'TY'
+fn main():
+    a: vector[2]int = [10, 20]
+    b: vector[2]int = [4, 0]
+    println(str((a / b) + a))
+TY
+
+mk traps_vec_mod <<'TY'
+fn main():
+    a: vector[2]int = [10, 20]
+    b: vector[2]int = [4, 0]
+    x := (a % b) + a
+    println(str(x))
+TY
+
+mk traps_vec_div_overflow <<'TY'
+fn main():
+    imin := (0 - 9223372036854775807) - 1
+    a: vector[2]int = [10, imin]
+    b: vector[2]int = [4, -1]
+    x := a / b
+    println(str(x))
+TY
+
+mk traps_aw_div <<'TY'
+fn main():
+    a := [10, 20]
+    b := [4, 0]
+    x := (a / b) + a
+    println(str(x))
+TY
+
+mk generic_builtin_breadth <<'TY'
+struct Pair($T, $U):
+    first: T
+    second: U
+
+fn mymin(a: $T, b: $T) -> $T where comparable(T):
+    if a < b:
+        return a
+    return b
+
+fn mymax(a: $T, b: $T) -> $T where comparable(T):
+    if a > b:
+        return a
+    return b
+
+fn myabs(x: int) -> int:
+    if x < 0:
+        return 0 - x
+    return x
+
+fn firstn(xs: [$T], n: int) -> [$T]:
+    out := []
+    i := 0
+    for i < n and i < len(xs):
+        push(out, xs[i])
+        i = i + 1
+    return out
+
+fn msize(m: [$K: $V]) -> int:
+    return len(m)
+
+fn lookup(m: [$K: $V], k: $K, d: $V) -> $V:
+    return m.get(k, d)
+
+fn pair_first(p: Pair($T, $U)) -> $T:
+    return p.first
+
+fn opt_or(o: Option(int), d: int) -> int:
+    match o:
+        Some(v): return v
+        None: return d
+
+fn res_val(r: Result(int, string), d: int) -> int:
+    match r:
+        Ok(v): return v
+        Err(e): return d + len(e)
+
+fn main():
+    println(str(mymin(3, 7)) + " " + str(mymax(3, 7)) + " " +
+        str(myabs(-9)) + " " + str(mymin(2.5, 1.5)) + " " + mymax("pear", "fig"))
+    println(str(pow(2.0, 10.0)) + " " + str(floor(0.0 - 2.1)) + " " +
+        str(fabs(0.0 - 3.5)) + " " + str(sqrt(16.0)))
+    xs := [1, 2, 3, 4]
+    ys := firstn(xs, 2)
+    ss := firstn(["ab", "cd", "ef"], 3)
+    m := ["a": 4, "b": 5]
+    mi := [10: "x", 20: "y"]
+    p := Pair(7, "x")
+    q := Pair([1, 2], true)
+    println(str(len(ys)) + ":" + str(ys[0]) + str(ys[1]) + " " + ss[0] + ss[2])
+    println(str(msize(m)) + " " + str(lookup(m, "a", -1)) + " " +
+        str(lookup(m, "z", -1)) + " " + str(msize(mi)) + " " + lookup(mi, 20, "?"))
+    println(str(pair_first(p)) + " " + str(pair_first(q)[1]) + " " + str(p) + " " + str(q))
+    println(str(opt_or(Some(4), -1)) + " " + str(opt_or(None, -2)))
+    println(str(res_val(Ok(8), 0)) + " " + str(res_val(Err("bb"), 3)))
+    b := to_bytes("hello")
+    println(str(len(b)) + " " + to_str(b[1:4]) + " " + str(b[0] == 104) + " " +
+        str(to_bytes("abc") == to_bytes("abd")))
+    sp := "alpha,beta,,gamma"
+    parts := split(sp, ",")
+    println(str(len(parts)) + " " + parts[0] + " " + parts[3] + " " +
+        str(find(sp, "beta")) + " " + substr(sp, 6, 10) + " " +
+        chr(65) + str(to_char(66)) + str(char_at("xyz", 1)))
+TY
+
 # Concurrency cases complete quickly and deterministically; bound each run
 # with a wall-clock timeout where the host has one so a scheduler bug cannot
 # hang the suite (conc_stream's cap-1 channel and select retry would block).
@@ -2419,7 +2626,7 @@ elif command -v gtimeout >/dev/null 2>&1; then
     RUN="gtimeout 30"
 fi
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks; do
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_chan conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -3000,6 +3207,59 @@ else
     pass=$((pass + 1))
 fi
 
+# Corelib math/fmath/result/string helpers over scalar and generic
+# instances, with a real package declaration and imports.
+mkdir -p "$T/corelib_builtin_breadth"
+cat > "$T/corelib_builtin_breadth/main.ty" <<'TY'
+package main
+import "core:math"
+import "core:fmath"
+import "core:result"
+import "core:strings"
+
+fn main():
+    println(str(math.min(3, 7)) + " " + str(math.max(3, 7)) + " " +
+        str(math.clamp(9, 1, 5)) + " " + str(math.abs(-9)))
+    println(str(math.min(2.5, 1.5)) + " " + math.max("pear", "fig") + " " +
+        math.clamp("m", "a", "z") + " " + str(math.gcd(1071, 462)) + " " +
+        str(math.ipow(2, 8)) + " " + str(math.sign(0.0 - 2.5)))
+    println(str(fmath.round(2.6)) + " " + str(fmath.round(0.0 - 2.6)) + " " +
+        str(fmath.trunc(2.9)) + " " + str(fmath.lerp(2.0, 4.0, 0.25)) + " " +
+        str(fmath.ceil_f32(to_f32(1.25))) + " " + str(fmath.sqrt_f32(to_f32(9.0))))
+    r1: Result(int, string) = Ok(5)
+    r2: Result(int, string) = Err("bad")
+    println(str(result.unwrap_or(r1, -1)) + " " + str(result.unwrap_or(r2, -1)) + " " +
+        str(result.is_ok(r1)) + " " + str(result.is_err(r2)) + " " +
+        str(result.err_or(r2, "fallback")) + " " + str(result.map_err(r2, 42)))
+    o1: Option(int) = Some(7)
+    o2: Option(int) = None
+    println(str(result.some_or(o1, -1)) + " " + str(result.some_or(o2, -1)) + " " +
+        str(result.is_some(o1)) + " " + str(result.is_some(o2)))
+    s := "  hello world  "
+    println(strings.trim(s) + "|" + str(len(strings.trim(s))))
+TY
+if ! "$TY" "$T/corelib_builtin_breadth/main.ty" -o "$T/cb_c" >"$T/cb_c.build" 2>&1; then
+    echo "FAIL llvm-backend corelib_builtin_breadth: C build failed" >&2
+    cat "$T/cb_c.build" >&2
+    bad=1
+elif ! "$TY" --backend=llvm "$T/corelib_builtin_breadth/main.ty" -o "$T/cb_ll" >"$T/cb_ll.build" 2>&1; then
+    echo "FAIL llvm-backend corelib_builtin_breadth: LLVM build failed" >&2
+    cat "$T/cb_ll.build" >&2
+    bad=1
+else
+    "$T/cb_c" >"$T/cb_c.out" 2>"$T/cb_c.err"; rc_c=$?
+    "$T/cb_ll" >"$T/cb_ll.out" 2>"$T/cb_ll.err"; rc_ll=$?
+    if [ "$rc_c" != "$rc_ll" ] || ! cmp -s "$T/cb_c.out" "$T/cb_ll.out" ||
+            ! cmp -s "$T/cb_c.err" "$T/cb_ll.err"; then
+        echo "FAIL llvm-backend corelib_builtin_breadth: C vs LLVM mismatch" >&2
+        diff -u "$T/cb_c.out" "$T/cb_ll.out" | head -20 >&2
+        diff -u "$T/cb_c.err" "$T/cb_ll.err" | head -20 >&2
+        bad=1
+    else
+        pass=$((pass + 1))
+    fi
+fi
+
 diff_pass=$pass
 
 if "$TY" --emit-llvm "$T/soa_nested.ty" >"$T/soa.ll" 2>/dev/null &&
@@ -3110,28 +3370,6 @@ fi
 
 # Unsupported constructs must fail closed with a diagnostic naming the subset,
 # and the default C backend must still build and run the same program.
-mk unsupported_map_ptr_str <<'TY'
-fn main():
-    println(str(["k": to_ptr(0)]))
-TY
-if "$TY" --emit-llvm "$T/unsupported_map_ptr_str.ty" >"$T/u.out" 2>"$T/u.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted str() of a ptr-valued map" >&2
-    bad=1
-elif ! grep -q "str() of type" "$T/u.err" ||
-        ! grep -q "not in the LLVM backend subset" "$T/u.err"; then
-    echo "FAIL llvm-backend: unsupported map-value str diagnostic did not name the subset" >&2
-    cat "$T/u.err" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
-if ! "$TY" "$T/unsupported_map_ptr_str.ty" -o "$T/um_c" >"$T/um_c.build" 2>&1 ||
-        [ "$("$T/um_c")" != "[k: <ptr>]" ]; then
-    echo "FAIL llvm-backend: C fallback for an unsupported map-value str did not run" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
 
 # Callback and handle externs remain outside the TIR-lowered FFI surface: the
 # LLVM path refuses them before codegen, and the default C backend still builds
@@ -3183,60 +3421,30 @@ else
     pass=$((pass + 1))
 fi
 
-# An enum whose payload str() is outside the subset still fails closed, and
-# C still builds and prints the same program.
-mk unsupported_enum_str <<'TY'
-enum Box:
-    Empty
-    Has(ptr)
-
+# A direct `Option(string)` extern return without `err=null` remains outside
+# the TIR-lowered FFI surface: the LLVM path refuses it and C still builds and
+# runs the same program.
+cat > "$T/unsupported_ffi_optstr.ty" <<'TY'
+extern fn ffi_get(key: int) -> Option(string)
 fn main():
-    b: Box = Has(to_ptr(0))
-    println(str(b))
+    match ffi_get(1):
+        Some(s): println("some=" + s)
+        None: println("none")
 TY
-if "$TY" --emit-llvm "$T/unsupported_enum_str.ty" >"$T/ue.out" 2>"$T/ue.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted enum str() over an unsupported ptr payload" >&2
+cat > "$T/unsupported_ffi_optstr_shim.c" <<'C'
+const char *ffi_get(long long key) { return key ? "yes" : 0; }
+C
+if "$TY" --emit-llvm "$T/unsupported_ffi_optstr.ty" >"$T/uos.out" 2>"$T/uos.err"; then
+    echo "FAIL llvm-backend: --emit-llvm accepted a direct Option(string) extern return" >&2
     bad=1
-elif ! grep -q "not in the LLVM backend subset" "$T/ue.err"; then
-    echo "FAIL llvm-backend: enum refusal diagnostic did not name the subset" >&2
-    cat "$T/ue.err" >&2
+elif ! grep -q "not in the script subset" "$T/uos.err" ||
+        ! grep -q "Option(string)" "$T/uos.err"; then
+    echo "FAIL llvm-backend: direct Option(string) extern refusal diagnostic missing" >&2
+    cat "$T/uos.err" >&2
     bad=1
-else
-    pass=$((pass + 1))
-fi
-if ! "$TY" "$T/unsupported_enum_str.ty" -o "$T/ue_c" >"$T/ue_c.build" 2>&1 ||
-        [ "$("$T/ue_c")" != "Has(<ptr>)" ]; then
-    echo "FAIL llvm-backend: C fallback for enum str() did not run" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
-
-mk unsupported_closure_cap <<'TY'
-struct Node:
-    v: int
-    kids: [Node]
-
-fn main():
-    n := Node(1, [])
-    push(n.kids, Node(2, []))
-    f := fn() -> int: n.v + len(n.kids)
-    println(str(f()))
-TY
-if "$TY" --emit-llvm "$T/unsupported_closure_cap.ty" >"$T/uc.out" 2>"$T/uc.err"; then
-    echo "FAIL llvm-backend: --emit-llvm accepted an uncopyable closure capture" >&2
-    bad=1
-elif ! grep -q "closure capture of type" "$T/uc.err" ||
-        ! grep -q "not in the LLVM backend subset" "$T/uc.err"; then
-    echo "FAIL llvm-backend: closure capture refusal diagnostic missing" >&2
-    cat "$T/uc.err" >&2
-    bad=1
-else
-    pass=$((pass + 1))
-fi
-if ! "$TY" "$T/unsupported_closure_cap.ty" -o "$T/uc_c" >"$T/uc_c.build" 2>&1 ||
-        [ "$("$T/uc_c")" != "2" ]; then
-    echo "FAIL llvm-backend: C fallback for closure capture did not run" >&2
+elif ! "$TY" "$T/unsupported_ffi_optstr.ty" --shim "$T/unsupported_ffi_optstr_shim.c" -o "$T/uos_c" >"$T/uos_c.build" 2>&1 ||
+        [ "$("$T/uos_c")" != "some=yes" ]; then
+    echo "FAIL llvm-backend: C fallback for a direct Option(string) extern did not run" >&2
     bad=1
 else
     pass=$((pass + 1))

@@ -3,7 +3,9 @@
 `compiler/llvm` is the first slice of blood-roadmap Phase 3: an alternate
 backend that consumes the typed IR (`compiler/tir`) and its layout metadata and
 emits strict textual LLVM IR. The C backend stays the default, the oracle and
-the fallback; `--emit-c` and default builds are unchanged.
+the fallback; `--emit-c` and default builds keep their behaviour (the C
+emitter's element-wise expressions are emitted on one physical line so their
+source-line traps agree with the TIR line; see Traps below).
 
 ## CLI
 
@@ -86,16 +88,22 @@ an element) and `[u8]` (raw bytes), and the deterministic `hash` builtin
 (scalars, strings/bytes, fieldless enums, structs, tuples, arrays, vectors and
 recursive field folds), plus concurrency builtins `channel(T, cap)`,
 `send(ch, v)`, `recv(ch)` (yielding `Option(T)`), `close(ch)`, `ncpu()`, and
-`wait(t)`. Unsupported shapes still fail closed clearly (for example `str()`
-of a `ptr` enum payload or ptr-valued map, closure captures of recursive
-aggregates, callback/handle externs).
+`wait(t)`. Unsupported shapes still fail closed clearly (for example callback
+and handle externs, direct `Option(string)` extern returns without `err=null`,
+and map keys outside the checker's hashable surface; channel/task/handle
+closure captures are refused by the checker before lowering).
 Statements: blocks, `let`/assignment, expression statements, `if`/`elif`/`else`,
 `for cond`, three-clause `for`, `for x in` over arrays, fixed/bounded arrays,
 vectors, strings and bytes (all lowered as TIR `LOOP`), `break`, `continue`,
 `return`, `select` (recv arms, `default:` and `closed:`) and `parallel for`
 over a range, array, string/bytes or channel (see the concurrency rules below).
 Generic function, struct and enum instances whose field/payload types
-are in the subset pass through because the checker monomorphises them.
+are in the subset pass through because the checker monomorphises them; the
+`generic_builtin_breadth` and `corelib_builtin_breadth` differential cases
+exercise instances over arrays, maps and structs plus `core:math`/`fmath`/
+`result`/`strings` helpers. Lane-wise `math.min`/`max`/`clamp` at a vector is
+still outside the TIR generic surface and fails closed there (C synthesises
+those bodies in its emitter).
 
 ## ABI, layout and runtime
 
@@ -315,10 +323,11 @@ are in the subset pass through because the checker monomorphises them.
   this runtime), pointers and function values copy by value; arrays, fixed
   arrays, bounded arrays, structs, tuples, heap enums and newtypes over them
   are cloned recursively (fresh buffers and cells, so later mutation of the
-  original is invisible to the closure). A capture whose type is a recursive
-  aggregate (a struct/enum that reaches itself through a field, payload or
-  array) still fails closed with `llvm: closure capture of type ... is not in
-  the LLVM backend subset`; C remains the fallback. Environments are malloc'ed
+  original is invisible to the closure), including recursive aggregate types
+  (structs/enums reaching themselves through fields, payloads, arrays or maps):
+  clone-helper registration is one-per-type and the emitted helper recurses
+  over the finite value, matching C's deep-copy semantics. Environments are
+  malloc'ed
   and never freed like other prototype storage, so an escaping closure is safe
   without arena re-homing. A source-level null function value comes from a
   map miss / zero function value (`m["missing"]` of a `fn`-valued map): the
@@ -382,9 +391,12 @@ are in the subset pass through because the checker monomorphises them.
   match the C runtime byte-for-byte. Vector lane bounds traps (`@ty_ll_vec_oob`)
   print the same `tycho: index ... out of bounds (len N)` text with no source
   line, matching the C runtime's `TYCHO_EXIT()` path. Vector integer `/` and
-  `%` lane traps use the TIR node line; the C emitter reports the generated
-  continuation line, so that diagnostic's `at file:line` can differ when such an
-  expression is not a standalone statement.
+  `%` lane traps use the TIR node line; the C emitter emits the element-wise
+  expression on one physical line under its statement `#line`, so both backends
+  report the same `at file:line` on x86-64 and arm64, including when the
+  expression is nested inside another expression (checked by the
+  `traps_vec_div`, `traps_vec_mod`, `traps_vec_div_overflow` and `traps_aw_div`
+  differential cases).
 
 ## Metadata and attributes
 
@@ -480,9 +492,8 @@ Still open: synthetic-helper debug scopes/lines and debug variable value ranges
 or lexical block scopes (`dbg.value` updates after every store, parameter
 declaration lines because TIR lacks them); per-function target attributes/
 multiversioning and non-clang target queries; IR-level profile metadata;
-integer value ranges and user-pointer alias/nonnull facts; TBAA for aggregate
-enum payload/SoA/map storage; and exact vector integer-division trap line
-parity.
+integer value ranges and user-pointer alias/nonnull facts; and TBAA for
+aggregate enum payload/SoA/map storage.
 
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments
@@ -602,7 +613,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (87 differential cases: basics, control flow,
+exit status byte-for-byte (96 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -620,8 +631,10 @@ case, and a package-prefixed enum `str()` case, plus deep value-semantics cases 
 `match` payload mutation on arrays for user enums/Option/Result, copy
 independence for arrays/fixed/bounded arrays/nested arrays/structs/tuples and
 closures over those captures, assignment versus `inout`, swaps, returns and
-nested slices, plus nineteen trap cases including full bounded push, slice
-bounds and vector lane bounds; and four SoA suites (basic construction/push/
+nested slices, plus trap cases including full bounded push, slice
+bounds, vector lane bounds and the three vector `/`/`%` source-line trap cases
+(`traps_vec_div`, `traps_vec_mod`, `traps_vec_div_overflow`) and the array
+element-wise `traps_aw_div`; and four SoA suites (basic construction/push/
 len/projection/scatter/gather/pop/equality/for-in, heap-field scatter/copy
 semantics, nested struct fields/generic element/`inout`/closure-capture copies,
 slices with omitted/full/empty bounds) plus five SoA trap cases (index
@@ -657,7 +670,19 @@ parity), `place_order` (place index captured before the RHS while the container
 address and map slot are formed after, covering array grow and map rehash),
 `builtins_ext` (`pow`/`floor`/`fabs`/`sqrt`, `substr`/`split`/`find`,
 `reserve`, generic struct `str()` collision naming `Box__int_2`, `args`,
-`getenv`, `clock`, untaken `die`/`exit`), plus twelve concurrency cases: `conc_chan` (bounded FIFO, close/drain/None,
+`getenv`, `clock`, untaken `die`/`exit`), `closure_capture_recursive`
+(deep-cloned captures of recursive struct/enum/list values, mutation
+independence for the original struct/tree/list/tuple/map, nested captures and
+a captured map of recursive enums), `str_aggregate_ptr` (aggregate `str()` over
+`ptr` struct fields, tuple elements, map values, enum payloads, arrays and
+vectors plus recursive-enum maps), `vectors_divmod` (signed vector and
+array element-wise `/` and `%` over valid lanes and scalar broadcast),
+`generic_builtin_breadth` (generic array/map/struct functions, scalar
+`mymin`/`mymax`/`myabs`, Option/Result matches, `pow`/`floor`/`fabs`/`sqrt`,
+bytes comparison and string/chr/char_at builtins), and
+`corelib_builtin_breadth` (a package importing `core:math` min/max/clamp/abs/
+gcd/ipow/sign, `core:fmath` round/trunc/lerp/ceil_f32/sqrt_f32, `core:result`
+helpers and `core:strings.trim`), plus twelve concurrency cases: `conc_chan` (bounded FIFO, close/drain/None,
 string and array payload deep copies), `conc_stream` (spawned producer/consumer
 over a cap-3 string channel and a cap-1 int channel), `conc_spawn` (spawn/wait
 results and argument snapshots, anonymous wait, heap Box result copy, out-of-
@@ -669,10 +694,9 @@ capture/closure reductions, declared and computed widths, nested parallel),
 reductions), and six trap cases (`conc_chan_zero`,
 `conc_chan_send_closed`, `conc_chan_close_twice`, `conc_double_wait`,
 `conc_parfor_bad_width`, `conc_parfor_bad_width65`). It then checks
-fail-closed diagnostics and the
-C fallback for a ptr-valued map's `str()`, enum-`str()` over a `ptr` payload,
-a callback extern, a handle extern and a recursive-aggregate closure capture,
-plus a `TYCHO_MAX_TASKS=1` deferred-join
+fail-closed diagnostics and the C fallback for a callback extern, a handle
+extern and a direct `Option(string)` extern return without `err=null`, plus a
+`TYCHO_MAX_TASKS=1` deferred-join
 trapping case and concurrency IR contract checks (`ty_ll_chan_*`, `ty_ll_task_*`,
 `@ty_spawn_` thunks, select pause and width check/NCPU calls),
 `--emit-llvm`/`-o`, invalid `--backend`, `--emit-c`/`--emit-llvm` exclusion,
@@ -861,7 +885,7 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 87 differential
+recursive entry alignment, target attribute probing). All 96 differential
 cases stay byte-identical on Linux and macOS. The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
@@ -874,8 +898,10 @@ bounded-RSS contract.
 The remaining FFI shapes outside the TIR-lowered surface (callbacks, typed
 handles and direct `Option(string)` extern returns without `err=null` — a
 callback trampoline or handle-ownership lowering boundary would be a separate
-phase), closure captures of recursive aggregate types, and generic breadth
-beyond the exercised instances remain outside the subset. `reserve` lowers as
+phase), and generic breadth beyond the exercised instances (for example
+lane-wise `math.min`/`max`/`clamp` at a vector still lowers as an ordinary
+generic call in TIR and fails closed there, while C synthesises its body)
+remain outside the subset. `reserve` lowers as
 an evaluated capacity-hint no-op; the runtime owns no capacity introspection.
 Concurrency supports bounded channels, spawn/wait, `select` and a deterministic
 single-worker `parallel for` (the concurrency differential cases match C
@@ -886,17 +912,16 @@ can therefore round differently than C's multi-chunk schedule), the channel-form
 `parallel(n) for x in ch` width range check (TIR lowers that form's width as a
 plain expression before the sequential drain loop), and finer select
 fairness/blocking (the C retry ladder is mirrored).
-Also open: Urani differential runs (the macOS arm64 run now passes the 87
+Also open: Urani differential runs (the macOS arm64 run now passes the 96
 differential cases and curated corpus), the rest of arena/ownership parity
 (loop scratch reset exists for provably non-escaping loops; still open are
 function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
 owning parent arena instead of never-freed bump, per-task thread arena
 teardown, and freeing closure environments outside reset loops), source loop
-attributes (`unroll(N)`/`unroll(never)` are not carried by TIR), aggregate `str()` of types outside the subset (for
-example a `ptr` enum payload or ptr-valued map fails closed), exact vector
-integer-division trap line parity noted above, debug scopes/lines for
-synthesised helpers and `dbg.value` lifecycle/parameter lines, per-function
-target features/multiversioning, IR-level PGO metadata, differential runs over
-the whole corpus/fuzz/Urani, bootstrapping the compiler with this backend, and
-only then switching the default and retiring the C emitter.
+attributes (`unroll(N)`/`unroll(never)` are not carried by TIR), debug
+scopes/lines for synthesised helpers and `dbg.value` lifecycle/parameter
+lines, per-function target features/multiversioning, IR-level PGO metadata,
+differential runs over the whole corpus/fuzz/Urani, bootstrapping the compiler
+with this backend, and only then switching the default and retiring the C
+emitter.

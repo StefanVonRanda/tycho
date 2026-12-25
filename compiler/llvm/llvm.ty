@@ -2337,11 +2337,8 @@ fn _arr_bin(g: inout G, n: tir.Node) -> string:
         rlen = al1
     if is0 and is1:
         fp := _fileptr(&g)
-        # The C emitter's multi-line element-wise expression puts the
-        # tycho_ew_len call on the next physical line after the #line, so its
-        # __LINE__ reports source+1; match that oracle exactly.
         _line(&g, "call void @ty_ll_aw_len(i64 " + al0 + ", i64 " + al1 +
-            ", ptr " + fp + ", i64 " + str(n.line + 1) + ")")
+            ", ptr " + fp + ", i64 " + str(n.line) + ")")
     ap := _newtmp(&g)
     _alloca(&g, ap + " = alloca %tycho_arr, align 8")
     _line(&g, "call void @ty_ll_arr_new(ptr " + ap + ", i64 " + rlen + ", i64 " +
@@ -4109,47 +4106,19 @@ fn _clone_val(g: inout G, ty: string, v: string) -> string:
         return r
     return v
 
-fn _rec_ty(g: inout G, t0: string, path: string) -> bool:
+fn _cap_rec(g: inout G, t0: string, d: int, path: string) -> bool:
+    if d > 64:
+        return false
     t := _base_ty(&g, t0, 0)
     key := "\u{1}" + t + "\u{1}"
     if _contains(path, key):
         return true
     p2 := path + key
     h := _head(t)
-    if h == "arr" or h == "fix" or h == "bnd":
-        et := _arr_elt(t)
-        if len(et) > 0:
-            return _rec_ty(&g, et, p2)
-        return false
-    if h == "tup" or h == "opt" or h == "res" or h == "fun" or h == "map":
-        for a in _targs(t):
-            if _rec_ty(&g, a, p2):
-                return true
-        return false
-    if len(t) > 0 and t[0] == 64:
-        nm := t[1:]
-        if nm in g.sidx:
-            for f in g.m.structs[g.sidx[nm]].fields:
-                if _rec_ty(&g, f.ty, p2):
-                    return true
-            return false
-        if nm in g.eidx:
-            for v in g.m.enums[g.eidx[nm]].variants:
-                for p in v.payload:
-                    if p != "void" and _rec_ty(&g, p, p2):
-                        return true
-            return false
-    return false
-
-fn _cap_rec(g: inout G, t0: string, d: int) -> bool:
-    if d > 64:
-        return false
-    t := _base_ty(&g, t0, 0)
-    h := _head(t)
     if h == "map":
         aa := _targs(t)
         for a in aa:
-            if not _cap_rec(&g, a, d + 1):
+            if not _cap_rec(&g, a, d + 1, p2):
                 return false
         return true
     if h == "chan" or h == "task":
@@ -4158,34 +4127,30 @@ fn _cap_rec(g: inout G, t0: string, d: int) -> bool:
         et := _arr_elt(t)
         if len(et) == 0:
             return false
-        return _cap_rec(&g, et, d + 1)
+        return _cap_rec(&g, et, d + 1, p2)
     if h == "tup" or h == "opt" or h == "res" or h == "fun":
         for a in _targs(t):
-            if not _cap_rec(&g, a, d + 1):
+            if not _cap_rec(&g, a, d + 1, p2):
                 return false
         return true
     if len(t) > 0 and t[0] == 64:
         nm := t[1:]
         if nm in g.sidx:
             for f in g.m.structs[g.sidx[nm]].fields:
-                if not _cap_rec(&g, f.ty, d + 1):
+                if not _cap_rec(&g, f.ty, d + 1, p2):
                     return false
             return true
         if nm in g.eidx:
             for v in g.m.enums[g.eidx[nm]].variants:
                 for p in v.payload:
-                    if p != "void" and not _cap_rec(&g, p, d + 1):
+                    if p != "void" and not _cap_rec(&g, p, d + 1, p2):
                         return false
             return true
     return true
 
 fn _cap_ok(g: inout G, t: string) -> bool:
     bt := _base_ty(&g, t, 0)
-    if not _cap_rec(&g, bt, 0):
-        return false
-    if _rec_ty(&g, bt, "\u{1}"):
-        return false
-    return true
+    return _cap_rec(&g, bt, 0, "\u{1}")
 
 fn _map_enum_fieldless(g: inout G, k0: string) -> bool:
     k := _base_ty(&g, k0, 0)
@@ -5475,6 +5440,8 @@ fn _to_str(g: inout G, v: string, ty: string, line: int) -> string:
             _line(&g, z + " = sext " + fl + " " + v + " to i64")
             _line(&g, t + " = call ptr @ty_ll_int_to_str(i64 " + z + ")")
         return t
+    if bt == "ptr":
+        return _str_const(&g, "<ptr>")
     h := _head(bt)
     if h == "arr" or h == "fix" or h == "bnd":
         return _arr_to_str(&g, v, bt, line)

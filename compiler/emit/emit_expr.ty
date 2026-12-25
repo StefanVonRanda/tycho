@@ -1896,7 +1896,7 @@ fn _binop(cs: inout C, lnum: int, op: string, ea: ast.Expr, eb: ast.Expr) -> (st
             if op == "/" and (vet == "float" or vet == "f32"):
                 raw = true
             whd := "({ " + lct + wa + " = (" + a + "); " + rct + wb + " = (" + b + "); " +
-                vct + wr + " = " + wsrc + ";\n"
+                vct + wr + " = " + wsrc + "; "
             if raw:
                 wl := wa
                 wrr := wb
@@ -1904,8 +1904,8 @@ fn _binop(cs: inout C, lnum: int, op: string, ea: ast.Expr, eb: ast.Expr) -> (st
                     wl = wa + ".v"
                 if _is_vec(bt):
                     wrr = wb + ".v"
-                return (whd + "   " + wr + ".v = " + wl + " " + op + " " + wrr +
-                    ";\n   " + wr + "; })", vt)
+                return (whd + wr + ".v = " + wl + " " + op + " " + wrr +
+                    "; " + wr + "; })", vt)
             wl2 := wa
             wr2 := wb
             if _is_vec(at):
@@ -1931,9 +1931,9 @@ fn _binop(cs: inout C, lnum: int, op: string, ea: ast.Expr, eb: ast.Expr) -> (st
                     lane = "(" + _cty(&cs, vet) + ")(" + lane + ")"
             elif _is_sized(vet):
                 lane = "(" + _cty(&cs, vet) + ")" + lane
-            return (whd + "   for (tycho_int " + wi + " = 0; " + wi + " < " +
+            return (whd + "for (tycho_int " + wi + " = 0; " + wi + " < " +
                 str(_vn(&cs, vt)) + "; " + wi + "++) " + wr + ".v[" + wi + "] = " +
-                lane + ";\n   " + wr + "; })", vt)
+                lane + "; " + wr + "; })", vt)
         ewa := _is_arr(at)
         ewb := _is_arr(bt)
         if ewa or ewb:
@@ -1957,18 +1957,18 @@ fn _binop(cs: inout C, lnum: int, op: string, ea: ast.Expr, eb: ast.Expr) -> (st
             lhs := ""
             rhs := ""
             if ewa and ewb:
-                hd = ct + " " + va + " = (" + a + "); " + ct + " " + vb + " = (" + b + ");\n" +
-                    "   if (" + va + ".len != " + vb + ".len) tycho_ew_len(" + va + ".len, " + vb + ".len);\n"
+                hd = ct + " " + va + " = (" + a + "); " + ct + " " + vb + " = (" + b + "); " +
+                    "if (" + va + ".len != " + vb + ".len) tycho_ew_len(" + va + ".len, " + vb + ".len); "
                 ln = va + ".len"
                 lhs = va + ".data[" + vi + "]"
                 rhs = vb + ".data[" + vi + "]"
             elif ewa:
-                hd = ct + " " + va + " = (" + a + "); " + ce + " " + vb + " = (" + b + ");\n"
+                hd = ct + " " + va + " = (" + a + "); " + ce + " " + vb + " = (" + b + "); "
                 ln = va + ".len"
                 lhs = va + ".data[" + vi + "]"
                 rhs = vb
             else:
-                hd = ce + " " + va + " = (" + a + "); " + ct + " " + vb + " = (" + b + ");\n"
+                hd = ce + " " + va + " = (" + a + "); " + ct + " " + vb + " = (" + b + "); "
                 ln = vb + ".len"
                 lhs = va
                 rhs = vb + ".data[" + vi + "]"
@@ -1980,12 +1980,12 @@ fn _binop(cs: inout C, lnum: int, op: string, ea: ast.Expr, eb: ast.Expr) -> (st
                 _pnote(&cs, lnum, dcat, "kept", "runtime-helper", "elementwise helper")
                 _pnote(&cs, lnum, "nonzero", "kept", "runtime-helper", "elementwise helper checks zero")
             return ("({ " + hd +
-                "   " + ct + " " + vr + "; " + vr + ".len = " + ln + "; " + vr + ".cap = " + ln + ";\n" +
-                "   " + vr + ".data = " + vr + ".len ? (" + ce + " *)arena_alloc(" + cs.arena +
-                ", (size_t)" + vr + ".len * sizeof(" + ce + " )) : 0;\n" +
-                "   for (tycho_int " + vi + " = 0; " + vi + " < " + vr + ".len; " + vi + "++) " +
-                vr + ".data[" + vi + "] = " + _ew_lane(&cs, et, op, lhs, rhs) + ";\n" +
-                "   " + vr + "; })", rt2)
+                ct + " " + vr + "; " + vr + ".len = " + ln + "; " + vr + ".cap = " + ln + "; " +
+                vr + ".data = " + vr + ".len ? (" + ce + " *)arena_alloc(" + cs.arena +
+                ", (size_t)" + vr + ".len * sizeof(" + ce + " )) : 0; " +
+                "for (tycho_int " + vi + " = 0; " + vi + " < " + vr + ".len; " + vi + "++) " +
+                vr + ".data[" + vi + "] = " + _ew_lane(&cs, et, op, lhs, rhs) + "; " +
+                vr + "; })", rt2)
     if op == "+" and (at == "string" or at == "bytes"):
         if bt == "char":
             return ("tycho_str_concat_char(" + cs.arena + ", " + a + ", " + b + ")", at)
