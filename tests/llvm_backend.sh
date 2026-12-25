@@ -5,6 +5,10 @@
 # stdout, stderr and exit status. Fixtures are generated under the temp dir so
 # the compiler corpora and their pinned counts do not move.
 set -u
+# Hard memory cap for LLVM backend compiles/tests (Linux ulimit -v in KiB).
+if [ "$(uname -s)" = Linux ] && [ -z "${TYCHO_LLVM_UNCAPPED:-}" ]; then
+    ulimit -v "${TYCHO_LLVM_MEM_KB:-4194304}" 2>/dev/null || true
+fi
 cd "$(dirname "$0")/.." || exit 2
 ROOT=$PWD
 T="${TMPDIR:-/tmp}/tycho-llvm-test.$$"

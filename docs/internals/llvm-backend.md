@@ -974,8 +974,11 @@ use the same buffered join. The old quadratic string growth reached ~106 GB RSS
 on large modules and triggered global OOM (including the Urani engine
 `--emit-llvm` attempt); after the fix, Urani engine `--emit-llvm` under a 2 GB
 `ulimit -v` cap completes with `maxrss=938348` KiB, and the 103-case
-`tests/llvm_backend.sh` suite peaks at `maxrss=152468` KiB. Large LLVM backend
-compiles should still be run under an explicit memory cap.
+`tests/llvm_backend.sh` suite peaks at `maxrss=152468` KiB. The LLVM test
+scripts self-cap Linux virtual memory (`TYCHO_LLVM_MEM_KB`, default 4 GiB,
+`TYCHO_LLVM_UNCAPPED=1` to override), and `tools/llvm-guard.sh --mem-mb N
+--timeout S -- command` applies the cap + timeout to ad-hoc/engine LLVM
+compiles.
 
 ## Remaining Phase 3 work
 

@@ -31,6 +31,10 @@
 # Env: TYCHOC (default ./tychoc), LLVM_CORPUS_CC (default clang),
 #      LLVM_CORPUS_RUN_TIMEOUT (default 10 seconds).
 set -u
+# Hard memory cap for LLVM backend compiles/tests (Linux ulimit -v in KiB).
+if [ "$(uname -s)" = Linux ] && [ -z "${TYCHO_LLVM_UNCAPPED:-}" ]; then
+    ulimit -v "${TYCHO_LLVM_MEM_KB:-4194304}" 2>/dev/null || true
+fi
 MODE=curated
 case "${1:-}" in
     '') ;;

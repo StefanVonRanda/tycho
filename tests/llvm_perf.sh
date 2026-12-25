@@ -5,6 +5,10 @@
 # (stdout, stderr, exit status) is required before any timing. Not part of
 # `make test`: compile + 8 ABBA reps takes ~25-35 s.
 set -u
+# Hard memory cap for LLVM backend compiles/tests (Linux ulimit -v in KiB).
+if [ "$(uname -s)" = Linux ] && [ -z "${TYCHO_LLVM_UNCAPPED:-}" ]; then
+    ulimit -v "${TYCHO_LLVM_MEM_KB:-4194304}" 2>/dev/null || true
+fi
 cd "$(dirname "$0")/.." || exit 2
 TY="${TYCHOC:-./tychoc}"
 [ -x "$TY" ] || { echo "llvm-perf: no $TY -- run make tychoc" >&2; exit 1; }

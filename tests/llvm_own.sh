@@ -5,6 +5,10 @@
 # struct fields, nested loops, spawn and channel loops). Differential: C vs
 # LLVM IR stdout, stderr and exit status must be byte-identical.
 set -u
+# Hard memory cap for LLVM backend compiles/tests (Linux ulimit -v in KiB).
+if [ "$(uname -s)" = Linux ] && [ -z "${TYCHO_LLVM_UNCAPPED:-}" ]; then
+    ulimit -v "${TYCHO_LLVM_MEM_KB:-4194304}" 2>/dev/null || true
+fi
 cd "$(dirname "$0")/.." || exit 2
 TY="${TYCHOC:-./tychoc}"
 [ -x "$TY" ] || { echo "llvm-own: no $TY -- run make tychoc" >&2; exit 1; }
