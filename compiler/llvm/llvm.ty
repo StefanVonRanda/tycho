@@ -1249,9 +1249,9 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_reg_reset()\n" +
         "declare void @ty_ll_reg_pop()\n" +
         "declare void @ty_ll_esc_begin()\n" +
-        "declare void @ty_ll_str_scope_begin()\n" +
-        "declare void @ty_ll_str_scope_end()\n" +
-        "declare void @ty_ll_str_scope_pin(ptr)\n" +
+        "declare void @ty_ll_scope_begin()\n" +
+        "declare void @ty_ll_scope_end()\n" +
+        "declare void @ty_ll_scope_pin(ptr)\n" +
         "declare void @ty_ll_esc_end()\n" +
         "declare noalias nonnull ptr @ty_ll_str_clone(ptr)\n" +
         "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n" +
@@ -2170,7 +2170,7 @@ fn _self_calls(n: tir.Node, nm: string) -> bool:
             return true
     return false
 
-fn _pin_has_str(g: inout G, t0: string, depth: int) -> bool:
+fn _pin_needed(g: inout G, t0: string, depth: int) -> bool:
     if depth > 16:
         return true
     t := _base_ty(&g, t0, 0)
@@ -2180,13 +2180,10 @@ fn _pin_has_str(g: inout G, t0: string, depth: int) -> bool:
         return false
     h := _head(t)
     if h == "arr" or h == "fix" or h == "bnd":
-        et := _arr_elt(t)
-        if len(et) == 0:
-            return true
-        return _pin_has_str(&g, et, depth + 1)
+        return true
     if h == "tup":
         for a in _targs(t):
-            if _pin_has_str(&g, a, depth + 1):
+            if _pin_needed(&g, a, depth + 1):
                 return true
         return false
     if len(t) > 0 and t[0] == 64:
@@ -2194,7 +2191,7 @@ fn _pin_has_str(g: inout G, t0: string, depth: int) -> bool:
         if nm in g.sidx:
             st := g.m.structs[g.sidx[nm]]
             for f in st.fields:
-                if _pin_has_str(&g, f.ty, depth + 1):
+                if _pin_needed(&g, f.ty, depth + 1):
                     return true
             return false
     return true
@@ -2305,19 +2302,20 @@ fn _pin_emit(g: inout G, ty: string, v: string, depth: int):
     if depth > 24:
         return
     t := _base_ty(&g, ty, 0)
-    if not _pin_has_str(&g, t, 0):
+    if not _pin_needed(&g, t, 0):
         return
     if t == "string" or t == "bytes":
-        _line(&g, "call void @ty_ll_str_scope_pin(ptr " + v + ")")
+        _line(&g, "call void @ty_ll_scope_pin(ptr " + v + ")")
         return
     h := _head(t)
     if h == "arr" or h == "fix" or h == "bnd":
         et := _arr_elt(t)
-        if len(et) == 0:
-            return
-        elt := _lty(&g, et)
         data := _newtmp(&g)
         _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
+        _line(&g, "call void @ty_ll_scope_pin(ptr " + data + ")")
+        if len(et) == 0 or not _pin_needed(&g, et, 0):
+            return
+        elt := _lty(&g, et)
         ln := _newtmp(&g)
         _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
         ip := _newtmp(&g)
@@ -2412,7 +2410,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     use_sstr := _str_scope_ok(&g, fi)
     g.strscope = use_sstr
     if use_sstr:
-        _line(&g, "call void @ty_ll_str_scope_begin()")
+        _line(&g, "call void @ty_ll_scope_begin()")
     fscope := g.dbgscope
     for i := 0; i < len(f.locals); i += 1:
         l := f.locals[i]
@@ -2486,7 +2484,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
         _stmt(&g, f.body)
     if not g.term:
         if use_sstr:
-            _line(&g, "call void @ty_ll_str_scope_end()")
+            _line(&g, "call void @ty_ll_scope_end()")
         if f.ret == "void":
             _term(&g, "ret void")
         else:
@@ -10224,7 +10222,7 @@ fn _stmt0(g: inout G, n: tir.Node):
                 _expr(&g, n.kids[0])
             _handle_cleanup(&g, 0)
             if g.strscope:
-                _line(&g, "call void @ty_ll_str_scope_end()")
+                _line(&g, "call void @ty_ll_scope_end()")
             _term(&g, "ret void")
             return
         oldret := g.retmove
@@ -10256,7 +10254,7 @@ fn _stmt0(g: inout G, n: tir.Node):
         for j := 0; j < pops; j += 1:
             _line(&g, "call void @ty_ll_reg_pop()")
         if g.strscope:
-            _line(&g, "call void @ty_ll_str_scope_end()")
+            _line(&g, "call void @ty_ll_scope_end()")
         _term(&g, "ret " + lt + " " + v)
         return
     if op == tir.SELECT:

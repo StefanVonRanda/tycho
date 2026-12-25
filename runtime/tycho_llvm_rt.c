@@ -357,14 +357,154 @@ void *ty_ll_alloc(long long n) {
  * regions keep bump storage so reset reclaims it; untagged/interior view
  * pointers (magic mismatch) always take the fresh-copy path. */
 #define TY_LARGE_MIN ((size_t)1u << 20)
-#define TY_BUF_HDR ((size_t)16)
 #define TY_BUF_MAGIC_M 0x54594255464d4147ULL
 #define TY_BUF_MAGIC_B 0x545942554642554dULL
+
+/* Function-scoped lifetime for large strings/bytes and owner buffers.
+ * Functions the backend proves can safely carry a scope push one; large
+ * allocations (>= TY_LARGE_MIN) made outside scratch/escape arenas while a
+ * scope is active live in malloc blocks registered in that scope. Before a
+ * scope ends the backend pins every value reachable from the return; pinned
+ * records move to the parent scope (or are kept alive at the root) and
+ * unpinned blocks are freed. Untracked allocations keep the bump lifetime. */
+typedef struct TyOwnRec {
+    struct TyOwnRec *next;
+    void *data;
+    void *base;
+    void **ownslot;
+    long long bytes;
+    int escaped;
+} TyOwnRec;
+typedef struct {
+    TyOwnRec *head;
+} TyOwnScope;
+#define TY_SCOPE_MAX 256
+static TyOwnScope ty_sc_g[TY_SCOPE_MAX];
+static int ty_sc_gn = 0;
+static int ty_sc_gover = 0;
+static __thread TyOwnScope ty_sc_t[TY_SCOPE_MAX];
+static __thread int ty_sc_tn = 0;
+static __thread int ty_sc_tover = 0;
+
+static int ty_scope_active(void) {
+    if (ty_bump_is_mt()) return ty_sc_tover == 0 && ty_sc_tn > 0;
+    return ty_sc_gover == 0 && ty_sc_gn > 0;
+}
+
+static TyOwnRec *ty_scope_track(void *data, void *base, void **ownslot,
+                                long long bytes) {
+    TyOwnRec *r = (TyOwnRec *)malloc(sizeof(TyOwnRec));
+    if (!r) ty_ll_oom();
+    r->data = data;
+    r->base = base;
+    r->ownslot = ownslot;
+    r->bytes = bytes;
+    r->escaped = 0;
+    if (ty_bump_is_mt()) {
+        if (ty_sc_tover > 0 || ty_sc_tn <= 0) { free(r); return NULL; }
+        r->next = ty_sc_t[ty_sc_tn - 1].head;
+        ty_sc_t[ty_sc_tn - 1].head = r;
+    } else {
+        if (ty_sc_gover > 0 || ty_sc_gn <= 0) { free(r); return NULL; }
+        r->next = ty_sc_g[ty_sc_gn - 1].head;
+        ty_sc_g[ty_sc_gn - 1].head = r;
+    }
+    return r;
+}
+
+void ty_ll_scope_begin(void) {
+    if (ty_bump_is_mt()) {
+        if (ty_sc_tover > 0) { ty_sc_tover++; return; }
+        if (ty_sc_tn >= TY_SCOPE_MAX) { ty_sc_tover = 1; return; }
+        ty_sc_t[ty_sc_tn].head = NULL;
+        ty_sc_tn++;
+        return;
+    }
+    if (ty_sc_gover > 0) { ty_sc_gover++; return; }
+    if (ty_sc_gn >= TY_SCOPE_MAX) { ty_sc_gover = 1; return; }
+    ty_sc_g[ty_sc_gn].head = NULL;
+    ty_sc_gn++;
+}
+
+void ty_ll_scope_end(void) {
+    if (ty_bump_is_mt()) {
+        if (ty_sc_tover > 0) { ty_sc_tover--; return; }
+        if (ty_sc_tn <= 0) return;
+        TyOwnScope *sc = &ty_sc_t[ty_sc_tn - 1];
+        TyOwnRec *e = sc->head;
+        sc->head = NULL;
+        ty_sc_tn--;
+        while (e) {
+            TyOwnRec *nx = e->next;
+            if (e->escaped) {
+                e->escaped = 0;
+                if (ty_sc_tn > 0) {
+                    e->next = ty_sc_t[ty_sc_tn - 1].head;
+                    ty_sc_t[ty_sc_tn - 1].head = e;
+                } else {
+                    if (e->ownslot) *e->ownslot = NULL;
+                    free(e);
+                }
+            } else {
+                free(e->base);
+                free(e);
+            }
+            e = nx;
+        }
+        return;
+    }
+    if (ty_sc_gover > 0) { ty_sc_gover--; return; }
+    if (ty_sc_gn <= 0) return;
+    TyOwnScope *sc = &ty_sc_g[ty_sc_gn - 1];
+    TyOwnRec *e = sc->head;
+    sc->head = NULL;
+    ty_sc_gn--;
+    while (e) {
+        TyOwnRec *nx = e->next;
+        if (e->escaped) {
+            e->escaped = 0;
+            if (ty_sc_gn > 0) {
+                e->next = ty_sc_g[ty_sc_gn - 1].head;
+                ty_sc_g[ty_sc_gn - 1].head = e;
+            } else {
+                if (e->ownslot) *e->ownslot = NULL;
+                free(e);
+            }
+        } else {
+            free(e->base);
+            free(e);
+        }
+        e = nx;
+    }
+}
+
+void ty_ll_scope_pin(const void *p) {
+    if (!p) return;
+    TyOwnRec *e = NULL;
+    if (ty_bump_is_mt()) {
+        if (ty_sc_tover > 0 || ty_sc_tn <= 0) return;
+        e = ty_sc_t[ty_sc_tn - 1].head;
+    } else {
+        if (ty_sc_gover > 0 || ty_sc_gn <= 0) return;
+        e = ty_sc_g[ty_sc_gn - 1].head;
+    }
+    uintptr_t pv = (uintptr_t)p;
+    while (e) {
+        uintptr_t d = (uintptr_t)e->data;
+        if (pv >= d && pv < d + (uintptr_t)e->bytes) {
+            e->escaped = 1;
+            return;
+        }
+        e = e->next;
+    }
+}
 
 typedef struct {
     uint64_t magic;
     uint64_t bytes;
+    void *own;
 } TyBufHdr;
+#define TY_BUF_HDR ((size_t)sizeof(TyBufHdr))
 
 static int ty_in_scratch(void) {
     if (ty_esc_on) return 0;
@@ -384,11 +524,17 @@ static void *ty_buf_alloc(size_t bytes, int zero) {
         if (!h) ty_ll_oom();
         h->magic = TY_BUF_MAGIC_M;
         h->bytes = (uint64_t)bytes;
+        h->own = NULL;
         base = (void *)h;
+        if (!ty_esc_on && ty_scope_active()) {
+            void *d = (char *)base + TY_BUF_HDR;
+            h->own = ty_scope_track(d, base, &h->own, (long long)bytes);
+        }
     } else {
         TyBufHdr *h = (TyBufHdr *)ty_bump(TY_BUF_HDR + bytes);
         h->magic = TY_BUF_MAGIC_B;
         h->bytes = (uint64_t)bytes;
+        h->own = NULL;
         base = (void *)h;
     }
     void *d = (char *)base + TY_BUF_HDR;
@@ -401,10 +547,18 @@ static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
     if (old && oldbytes >= TY_LARGE_MIN) {
         TyBufHdr *h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
         if (h->magic == TY_BUF_MAGIC_M) {
+            TyOwnRec *r = (TyOwnRec *)h->own;
             TyBufHdr *nh = (TyBufHdr *)realloc(h, TY_BUF_HDR + newbytes);
             if (!nh) ty_ll_oom();
             nh->magic = TY_BUF_MAGIC_M;
             nh->bytes = (uint64_t)newbytes;
+            nh->own = r;
+            if (r) {
+                r->data = (char *)nh + TY_BUF_HDR;
+                r->base = nh;
+                r->ownslot = &nh->own;
+                r->bytes = (long long)newbytes;
+            }
             return (char *)nh + TY_BUF_HDR;
         }
     }
@@ -413,146 +567,19 @@ static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
     return nd;
 }
 
-/* Function-scoped lifetime for large strings/bytes. Functions that the
- * backend proves can safely carry string scopes push a scope; large strings
- * (>= TY_LARGE_MIN) allocated while a scope is active and outside scratch or
- * escape arenas live in malloc blocks registered in that scope. Before a
- * scope ends the backend pins strings reachable from the return value; pinned
- * records move to the parent scope and unpinned buffers are freed. Anything
- * untracked keeps the original bump lifetime. */
-#define TY_STR_SCOPE_MAX 256
-typedef struct TyStrRec {
-    struct TyStrRec *next;
-    char *data;
-    int escaped;
-} TyStrRec;
-typedef struct {
-    TyStrRec *head;
-} TyStrScope;
-static TyStrScope ty_ss_g[TY_STR_SCOPE_MAX];
-static int ty_ss_gn = 0;
-static int ty_ss_gover = 0;
-static __thread TyStrScope ty_ss_t[TY_STR_SCOPE_MAX];
-static __thread int ty_ss_tn = 0;
-static __thread int ty_ss_tover = 0;
-
-static int ty_str_scope_active(void) {
-    if (ty_bump_is_mt()) return ty_ss_tover == 0 && ty_ss_tn > 0;
-    return ty_ss_gover == 0 && ty_ss_gn > 0;
-}
-
-static void ty_str_scope_track(char *data) {
-    TyStrRec *r = (TyStrRec *)malloc(sizeof(TyStrRec));
-    if (!r) ty_ll_oom();
-    r->data = data;
-    r->escaped = 0;
-    if (ty_bump_is_mt()) {
-        if (ty_ss_tover > 0 || ty_ss_tn <= 0) { free(r); return; }
-        r->next = ty_ss_t[ty_ss_tn - 1].head;
-        ty_ss_t[ty_ss_tn - 1].head = r;
-    } else {
-        if (ty_ss_gover > 0 || ty_ss_gn <= 0) { free(r); return; }
-        r->next = ty_ss_g[ty_ss_gn - 1].head;
-        ty_ss_g[ty_ss_gn - 1].head = r;
-    }
-}
-
-void ty_ll_str_scope_begin(void) {
-    if (ty_bump_is_mt()) {
-        if (ty_ss_tover > 0) { ty_ss_tover++; return; }
-        if (ty_ss_tn >= TY_STR_SCOPE_MAX) { ty_ss_tover = 1; return; }
-        ty_ss_t[ty_ss_tn].head = NULL;
-        ty_ss_tn++;
-        return;
-    }
-    if (ty_ss_gover > 0) { ty_ss_gover++; return; }
-    if (ty_ss_gn >= TY_STR_SCOPE_MAX) { ty_ss_gover = 1; return; }
-    ty_ss_g[ty_ss_gn].head = NULL;
-    ty_ss_gn++;
-}
-
-void ty_ll_str_scope_end(void) {
-    if (ty_bump_is_mt()) {
-        if (ty_ss_tover > 0) { ty_ss_tover--; return; }
-        if (ty_ss_tn <= 0) return;
-        TyStrScope *sc = &ty_ss_t[ty_ss_tn - 1];
-        TyStrRec *e = sc->head;
-        sc->head = NULL;
-        ty_ss_tn--;
-        while (e) {
-            TyStrRec *nx = e->next;
-            if (e->escaped) {
-                e->escaped = 0;
-                if (ty_ss_tn > 0) {
-                    e->next = ty_ss_t[ty_ss_tn - 1].head;
-                    ty_ss_t[ty_ss_tn - 1].head = e;
-                } else {
-                    free(e);
-                }
-            } else {
-                free((char *)e->data - 8);
-                free(e);
-            }
-            e = nx;
-        }
-        return;
-    }
-    if (ty_ss_gover > 0) { ty_ss_gover--; return; }
-    if (ty_ss_gn <= 0) return;
-    TyStrScope *sc = &ty_ss_g[ty_ss_gn - 1];
-    TyStrRec *e = sc->head;
-    sc->head = NULL;
-    ty_ss_gn--;
-    while (e) {
-        TyStrRec *nx = e->next;
-        if (e->escaped) {
-            e->escaped = 0;
-            if (ty_ss_gn > 0) {
-                e->next = ty_ss_g[ty_ss_gn - 1].head;
-                ty_ss_g[ty_ss_gn - 1].head = e;
-            } else {
-                free(e);
-            }
-        } else {
-            free((char *)e->data - 8);
-            free(e);
-        }
-        e = nx;
-    }
-}
-
-void ty_ll_str_scope_pin(const char *p) {
-    if (!p) return;
-    TyStrRec *e = NULL;
-    if (ty_bump_is_mt()) {
-        if (ty_ss_tover > 0 || ty_ss_tn <= 0) return;
-        e = ty_ss_t[ty_ss_tn - 1].head;
-    } else {
-        if (ty_ss_gover > 0 || ty_ss_gn <= 0) return;
-        e = ty_ss_g[ty_ss_gn - 1].head;
-    }
-    while (e) {
-        if (e->data == p) {
-            e->escaped = 1;
-            return;
-        }
-        e = e->next;
-    }
-}
-
 static char *ty_ll_str_alloc(long long n) {
     if (n < 0) {
         fprintf(stderr, "tycho: string length %lld out of range\n", n);
         exit(1);
     }
     if ((size_t)n + 1u >= TY_LARGE_MIN && !ty_esc_on &&
-            ty_str_scope_active()) {
+            ty_scope_active()) {
         char *base = (char *)malloc((size_t)n + 9u);
         if (!base) ty_ll_oom();
         *(long long *)base = n;
         char *data = base + 8;
         data[n] = '\0';
-        ty_str_scope_track(data);
+        ty_scope_track(data, base, NULL, n + 1);
         return data;
     }
     char *base = (char *)ty_bump((size_t)(8 + n + 1));

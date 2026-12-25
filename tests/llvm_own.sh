@@ -693,7 +693,7 @@ TY
 mk own_str_scope <<'TY'
 struct Big:
     s: string
-    xs: [string]
+    xs: [int]
 
 fn mkbig(n: int) -> string:
     s := "z"
@@ -704,13 +704,61 @@ fn mkbig(n: int) -> string:
 
 fn pack(n: int) -> Big:
     big := mkbig(n)
-    xs := []string
-    push(xs, big)
+    xs := []int
+    reserve(xs, 140000)
+    for i := 0; i < 150000; i += 1:
+        push(xs, i)
+    xs[149999] = 9
     return Big(big, xs)
 
 fn main():
     b := pack(20)
-    println(str(len(b.s)) + " " + str(len(b.xs[0])) + " " + b.s[0:2])
+    println(str(len(b.s)) + " " + str(len(b.xs)) + " " + str(b.xs[0]) + " " +
+            str(b.xs[149999]) + " " + b.s[0:2])
+TY
+
+mk own_scope_view <<'TY'
+fn tail(xs: [int]) -> [int]:
+    return xs[10:len(xs)]
+
+fn make(n: int) -> [int]:
+    xs := []int
+    reserve(xs, n)
+    for i := 0; i < n; i += 1:
+        push(xs, i)
+    return tail(xs)
+
+fn main():
+    ys := make(140000)
+    println(str(len(ys)) + " " + str(ys[0]) + " " + str(ys[len(ys) - 1]))
+TY
+
+mk own_scope_escape <<'TY'
+fn mk(n: int) -> [int]:
+    xs := []int
+    reserve(xs, n)
+    for i := 0; i < n; i += 1:
+        push(xs, i)
+    return xs
+
+fn main():
+    ys := mk(140000)
+    push(ys, 140000)
+    push(ys, 140001)
+    println(str(len(ys)) + " " + str(ys[0]) + " " + str(ys[140001]))
+TY
+
+mk own_scope_nested <<'TY'
+fn pair(n: int) -> [[int]]:
+    xs := []int
+    reserve(xs, n)
+    for i := 0; i < n; i += 1:
+        push(xs, i + 1)
+    return [xs, xs]
+
+fn main():
+    ps := pair(140000)
+    println(str(len(ps)) + " " + str(len(ps[0])) + " " + str(ps[0][139999]) + " " + str(ps[1][0]))
 TY
 
 mk own_scope_chan <<'TY'
@@ -726,7 +774,7 @@ fn main():
     println(str(with_chan()))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan"
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_scope_view own_scope_escape own_scope_nested"
 bad=0
 pass=0
 for f in $CASES; do
@@ -848,19 +896,35 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_str_scope.ty" >"$T/own_str_scope.ll" 2>"$T/own_str_scope.ll.err" &&
-        grep -q 'call void @ty_ll_str_scope_begin()' "$T/own_str_scope.ll" &&
-        grep -q 'call void @ty_ll_str_scope_pin(ptr' "$T/own_str_scope.ll" &&
-        grep -q 'call void @ty_ll_str_scope_end()' "$T/own_str_scope.ll"; then
+        grep -q 'call void @ty_ll_scope_begin()' "$T/own_str_scope.ll" &&
+        grep -q 'call void @ty_ll_scope_pin(ptr' "$T/own_str_scope.ll" &&
+        grep -q 'call void @ty_ll_scope_end()' "$T/own_str_scope.ll"; then
     pass=$((pass + 1))
 else
-    echo "FAIL llvm-own: string-scope lifetime IR missing begin/pin/end" >&2
+    echo "FAIL llvm-own: scope lifetime IR missing begin/pin/end" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_scope_chan.ty" >"$T/own_scope_chan.ll" 2>"$T/own_scope_chan.ll.err" &&
-        ! grep -q 'call void @ty_ll_str_scope_begin()' "$T/own_scope_chan.ll"; then
+        ! grep -q 'call void @ty_ll_scope_begin()' "$T/own_scope_chan.ll"; then
     pass=$((pass + 1))
 else
-    echo "FAIL llvm-own: channel function unexpectedly got a string scope" >&2
+    echo "FAIL llvm-own: channel function unexpectedly got a scope" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_scope_view.ty" >"$T/own_scope_view.ll" 2>"$T/own_scope_view.ll.err" &&
+        grep -q 'call void @ty_ll_scope_pin(ptr' "$T/own_scope_view.ll" &&
+        grep -q '@ty_ll_arr_view' "$T/own_scope_view.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: array view return scope pin IR missing" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_scope_nested.ty" >"$T/own_scope_nested.ll" 2>"$T/own_scope_nested.ll.err" &&
+        grep -q 'call void @ty_ll_scope_pin(ptr' "$T/own_scope_nested.ll" &&
+        grep -q 'call void @ty_ll_scope_begin()' "$T/own_scope_nested.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: nested array scope pin IR missing" >&2
     bad=1
 fi
 [ "$bad" -eq 0 ] || exit 1

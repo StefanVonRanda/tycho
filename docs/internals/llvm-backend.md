@@ -678,7 +678,9 @@ first task spawn the allocator state and pool are plain globals, so the common
 one-thread path has no TLS lookup; the first spawn flips a release flag and
 every thread (including the spawner) uses its own `__thread` state and pool
 thereafter, preserving lock-free concurrent allocation. Thread pools retain at
-most the blocks they have used for the process lifetime.
+most the blocks they have used for the process lifetime. The block reservation
+floor is 1 MiB (rounded to the 2 MiB hugepage alignment on Linux), so transient
+worker blocks no longer reserve 10 MiB each.
 
 ### Loop scratch regions
 
@@ -764,28 +766,54 @@ the runtime's region stack is per-thread and ignores stale regions if a spawn
 changes allocation mode inside one (leaking that loop at worst, never freeing
 a live value).
 
+### Function scopes
+
+Eligible functions push a scope at entry (`@ty_ll_scope_begin`), pin the return
+value (`@ty_ll_scope_pin`) and end the scope on every return
+(`@ty_ll_scope_end`). A function is eligible when it is not `main`, has no
+closure captures or `by_ref` (`inout`) parameters, has no `ADDR` of a
+parameter, has no `SPAWN`/`PARFOR`/`SELECT`/`CLOSURE`/`CALLVAL` or channel/task
+builtins directly or transitively through calls, and its return type is
+recursively pin-supported (strings/bytes, arrays/fixed/bounded arrays, tuples
+and structs built from those; maps, SoA, pointers, closures, channels, tasks,
+Option/Result and pointer-cell enums reject the scope).
+
+While a scope is active outside scratch/escape regions, large (>= 1 MiB)
+string/bytes allocations and `ty_buf_alloc` owner buffers (arrays, fixed and
+bounded arrays, map key/value storage) are malloc-backed and registered in the
+innermost scope. Pinning walks strings/bytes directly and array buffers by
+`data` pointer (range-matched so an interior slice view pins its owner),
+recursing through array elements and struct/tuple fields. At scope end pinned
+records move to the parent scope and unpinned records free their malloc block;
+a record escaping to the root (no enclosing scope) keeps its allocation alive
+and clears the owner header back-pointer so later growth cannot touch the
+freed record. Owner buffers grown with `ty_buf_grow` update the record's
+`data`/`base`/`ownslot`/`bytes` after `realloc`, so the pinned range follows a
+moved buffer. Allocations outside a scope, inside scratch/escape regions, or
+from ineligible functions keep the original bump/recycled-buffer lifetime.
+
 ### What still uses durable never-freed storage
 
-Allocations outside eligible loops remain on the never-freed bump path:
-function-scope temporaries; values in loops that fail the escape gate
-(escaping pushes/slices/maps/fields/closures, returns, calls/externs,
-channels/tasks, spawn/parallel); arrays, SoA buffers and maps grown in place
-(their old buffers are not recycled or CoW-shared yet); map side-index arrays
-are `malloc`/`calloc` per map and freed only with the process; closure
-environments and all strings allocated outside a reset loop; worker task
+Allocations outside eligible loops and function scopes remain on the
+never-freed path: small strings/bytes and small array/map buffers below 1 MiB;
+values in loops that fail the escape gate (escaping pushes/slices/maps/fields/
+closures, returns, calls/externs, channels/tasks, spawn/parallel); closure
+environments, SoA buffers and map descriptors/side-index arrays (still
+bump/`malloc`/`calloc` per map, freed only with the process); worker task
 threads keep their final active blocks in TLS until process exit because
 returned/channel-sent values may point into them; their free-list pool is
 flushed back to the OS when the worker trampoline exits (`ty_ll_pool_flush`,
 matching the C runtime's `tycho_pool_flush`). Move-on-last-use / sink moves,
-buffer recycling on
-container growth (`arena_recycle` parity) and per-arena CoW remain open;
-copying every value is observably identical to C's sound elisions.
+per-arena CoW and small-allocation function/block arenas remain open; copying
+every value is observably identical to C's sound elisions.
 
 Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
 `strings` 1.99 MiB (C) vs 4.13 MiB (LLVM), down from 308.9 MiB before the
 loop region (previously ~302 MiB in the table below); `arrays_vectors`
 9.62 vs 12.32 MiB; `map_string` 1.91 vs 3.82 MiB; the other workloads sit at
-~1.9 MiB C vs ~3.8-4.1 MiB LLVM (the 8 MiB mmap block floor). On macOS
+~1.9 MiB C vs ~3.8-4.1 MiB LLVM (the block reservation floor, now 1 MiB). The
+Zorah crop5 LLVM engine parity lane passes the 8 GiB guard at 9.32 s and
+6.09 GB peak RSS with the pinned hashes. On macOS
 arm64 (`time -l`), `strings` measured 1.87 MiB C vs 1.76 MiB LLVM, and the
 `tests/llvm_mem.sh` bound holds. `tests/llvm_own.sh`
 and `tests/llvm_mem.sh` lock the differential behavior and the bounded-RSS
@@ -1154,7 +1182,9 @@ link blockers were fixed on the way: TIR lowering now recognizes an extern call
 by its resolved symbol (`sg.name in cs.extfn`) so package functions like
 `fmath.sin`/`detmath.sin` are not misclassified when another package declares
 `extern "m" fn sin`, and the LLVM runtime provides a weak `tycho_arena_owners`
-stub for `prof_shim.c`. Full engine test/cook/Zorah differential remains open.
+stub for `prof_shim.c`. The engine differential lane (`tests/engine_llvm_diff.sh`,
+11 checks) and the Zorah crop5 LLVM parity lane pass on Linux; the full engine
+test/cook differential across every Urani test and cook remains open.
 
 The LLVM test scripts re-exec under `tools/llvm-guard.sh` (`TYCHO_LLVM_GUARDED`
 prevents recursion; `TYCHO_LLVM_MEM_MB`, default 4096; `TYCHO_LLVM_TIMEOUT`,
