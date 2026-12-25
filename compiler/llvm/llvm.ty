@@ -9308,7 +9308,7 @@ fn _fn_scratch_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
     if depth > 200:
         return false
     op := n.op
-    if op == tir.EXTERN or op == tir.CALLVAL or op == tir.SPAWN or
+    if op == tir.CALLVAL or op == tir.SPAWN or
             op == tir.PARFOR or op == tir.SELECT or op == tir.ADDR:
         return false
     if op == tir.CALL:
@@ -9436,7 +9436,7 @@ fn _worker_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -
     if depth > 200:
         return false
     op := n.op
-    if op == tir.EXTERN or op == tir.CALLVAL or op == tir.SPAWN or
+    if op == tir.CALLVAL or op == tir.SPAWN or
             op == tir.PARFOR or op == tir.SELECT or op == tir.ADDR or op == tir.RETURN:
         return false
     if op == tir.CALL:
@@ -9546,7 +9546,7 @@ fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> 
     if depth > 200:
         return false
     op := n.op
-    if op == tir.EXTERN or op == tir.CALLVAL or op == tir.SPAWN or
+    if op == tir.CALLVAL or op == tir.SPAWN or
             op == tir.PARFOR or op == tir.SELECT or op == tir.ADDR:
         return false
     if op == tir.RETURN:
@@ -9621,6 +9621,8 @@ fn _loop_alloc_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
             return true
         if _fn_alloc_ok(&g, g.fmap[n.s], &visiting, false, depth + 1):
             return true
+    if op == tir.EXTERN:
+        return true
     if op == tir.BIN:
         if n.s == "+" and (_base_ty(&g, n.ty, 0) == "string" or _base_ty(&g, n.ty, 0) == "bytes"):
             return true

@@ -509,6 +509,20 @@ fn main():
     println(out)
 TY
 
+mk own_large_growth <<'TY'
+fn main():
+    xs := []int
+    for i := 0; i < 200000; i += 1:
+        push(xs, (i * 3) % 1000)
+    m: [int: int] = []
+    for i := 0; i < 100000; i += 1:
+        m[i] = i * i
+    s := ""
+    for i := 0; i < 3000; i += 1:
+        s = s + "ab"
+    println(str(len(xs)) + " " + str(xs[199999]) + " " + str(m[99999]) + " " + str(len(s)))
+TY
+
 mk own_ro_inout_borrow <<'TY'
 struct Box:
     xs: [int]
@@ -676,7 +690,7 @@ fn main():
     println(str(b.n) + " " + b.tag + " " + str(b.xs[0]) + " " + str(total))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct"
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct"
 bad=0
 pass=0
 for f in $CASES; do

@@ -665,7 +665,15 @@ changes observable behavior.
 
 The allocator keeps the single-thread fast path: all storage bumps through
 zero-page blocks (`mmap` + `MADV_HUGEPAGE` on Linux, `malloc` elsewhere) with
-a 32-byte header; blocks are recycled through a per-thread pool. Before the
+a 32-byte header; blocks are recycled through a per-thread pool. Large
+owner buffers (arrays and map key/value storage >= 1 MiB) allocated outside
+scratch/escape regions carry a 16-byte hidden header (`TyBufHdr`) and are
+malloc-backed, so geometric growth `realloc`s in place and releases the dead
+generation instead of abandoning every doubling in bump blocks; small buffers
+and scratch-region buffers stay pure bump, and interior/slice views (missing
+magic) always take the fresh-copy path. The runtime constructor sets glibc
+`M_ARENA_MAX` to 2 to stop per-thread malloc arenas from reserving gigabytes
+of unused virtual address space alongside the bump blocks. Before the
 first task spawn the allocator state and pool are plain globals, so the common
 one-thread path has no TLS lookup; the first spawn flips a release flag and
 every thread (including the spawner) uses its own `__thread` state and pool
@@ -707,13 +715,16 @@ scope after the inner `ty_ll_esc_end`.
 
 A loop is eligible only when its condition, body and post satisfy all of:
 
-- no `EXTERN`, `CALLVAL`, `SPAWN`, `PARFOR`, `SELECT` or `ADDR` node, and no
+- no `CALLVAL`, `SPAWN`, `PARFOR`, `SELECT` or `ADDR` node, and no
   channel/task builtins (`channel`, `send`, `recv`, `try_recv`, `close`,
-  `wait`); a `CALL` is allowed only when its callee (transitively) has the same
-  restriction and no closure captures, so pure helpers can allocate inside the
-  reset scope without leaking across iterations (only callees that may allocate
-  trigger a reset region); a scalar/void `RETURN` is allowed and emits the
-  active region pops before returning (heap returns stay rejected). Because the
+  `wait`); a synchronous `EXTERN` call is allowed (its converted return value
+  is allocated in the caller's current region and C must not retain borrowed
+  pointers past the call), and a Tycho `CALL` is allowed only when its callee
+  (transitively) has the same restriction and no closure captures, so helpers
+  can allocate inside the reset scope without leaking across iterations (only
+  callees that may allocate trigger a reset region); a scalar/void `RETURN` is
+  allowed and emits the active region pops before returning (heap returns stay
+  rejected). Because the
   backend represents fixed and bounded arrays as `%tycho_arr` handles with
   bump-allocated storage (`_lty`/`_expr_array`), they count as heap-bearing
   even when their elements are scalars, and so do structs/tuples with a

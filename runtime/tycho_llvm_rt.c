@@ -29,6 +29,13 @@
 #include <dirent.h>
 #if defined(__linux__)
 #include <sys/mman.h>
+#include <malloc.h>
+#endif
+
+#if defined(__linux__) && defined(M_ARENA_MAX)
+__attribute__((constructor)) static void ty_ll_rt_init(void) {
+    mallopt(M_ARENA_MAX, 2);
+}
 #endif
 
 typedef struct {
@@ -342,6 +349,68 @@ void *ty_ll_alloc(long long n) {
     void *p = ty_bump((size_t)n);
     memset(p, 0, (size_t)n);
     return p;
+}
+
+/* Large owner buffers (>= 1 MiB) outside scratch regions are malloc-backed
+ * with a small hidden header so geometric growth can realloc and release the
+ * dead prefix instead of abandoning every generation in bump blocks. Scratch
+ * regions keep bump storage so reset reclaims it; untagged/interior view
+ * pointers (magic mismatch) always take the fresh-copy path. */
+#define TY_LARGE_MIN ((size_t)1u << 20)
+#define TY_BUF_HDR ((size_t)16)
+#define TY_BUF_MAGIC_M 0x54594255464d4147ULL
+#define TY_BUF_MAGIC_B 0x545942554642554dULL
+
+typedef struct {
+    uint64_t magic;
+    uint64_t bytes;
+} TyBufHdr;
+
+static int ty_in_scratch(void) {
+    if (ty_esc_on) return 0;
+    if (ty_bump_is_mt()) return ty_reg_tn > 0;
+    return ty_reg_gn > 0;
+}
+
+static void *ty_buf_alloc(size_t bytes, int zero) {
+    if (bytes < TY_LARGE_MIN) {
+        void *p = ty_bump(bytes);
+        if (zero && p) memset(p, 0, bytes);
+        return p;
+    }
+    void *base = NULL;
+    if (!ty_in_scratch()) {
+        TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + bytes);
+        if (!h) ty_ll_oom();
+        h->magic = TY_BUF_MAGIC_M;
+        h->bytes = (uint64_t)bytes;
+        base = (void *)h;
+    } else {
+        TyBufHdr *h = (TyBufHdr *)ty_bump(TY_BUF_HDR + bytes);
+        h->magic = TY_BUF_MAGIC_B;
+        h->bytes = (uint64_t)bytes;
+        base = (void *)h;
+    }
+    void *d = (char *)base + TY_BUF_HDR;
+    if (zero) memset(d, 0, bytes);
+    return d;
+}
+
+static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
+                         size_t copylen) {
+    if (old && oldbytes >= TY_LARGE_MIN) {
+        TyBufHdr *h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
+        if (h->magic == TY_BUF_MAGIC_M) {
+            TyBufHdr *nh = (TyBufHdr *)realloc(h, TY_BUF_HDR + newbytes);
+            if (!nh) ty_ll_oom();
+            nh->magic = TY_BUF_MAGIC_M;
+            nh->bytes = (uint64_t)newbytes;
+            return (char *)nh + TY_BUF_HDR;
+        }
+    }
+    void *nd = ty_buf_alloc(newbytes, 0);
+    if (old && copylen > 0) memcpy(nd, old, copylen);
+    return nd;
 }
 
 static char *ty_ll_str_alloc(long long n) {
@@ -678,9 +747,10 @@ void ty_ll_arr_int_append_bytes(TyArr *a, const char *b) {
             if (nc > 1152921504606846976LL) { nc = need; break; }
             nc *= 2;
         }
-        long long *nd = (long long *)ty_bump((size_t)nc * sizeof(long long));
-        if (a->len > 0 && a->data)
-            memcpy(nd, a->data, (size_t)a->len * sizeof(long long));
+        long long *nd = (long long *)ty_buf_grow(a->data,
+            (size_t)a->cap * sizeof(long long),
+            (size_t)nc * sizeof(long long),
+            (size_t)a->len * sizeof(long long));
         a->data = nd;
         a->cap = nc;
     }
@@ -701,9 +771,8 @@ void ty_ll_arr_u8_append_bytes(TyArr *a, const char *b) {
     if (need > a->cap) {
         long long nc = a->cap * 2;
         if (nc < need) nc = need;
-        char *nd = (char *)ty_bump((size_t)nc);
-        if (a->len > 0 && a->data)
-            memcpy(nd, a->data, (size_t)a->len);
+        char *nd = (char *)ty_buf_grow(a->data, (size_t)a->cap,
+            (size_t)nc, (size_t)a->len);
         a->data = nd;
         a->cap = nc;
     }
@@ -1092,7 +1161,7 @@ void ty_ll_arr_new(TyArr *out, long long cap, long long esz) {
     if (esz < 1) esz = 1;
     out->len = 0;
     out->cap = cap;
-    out->data = cap > 0 ? ty_bump((size_t)cap * (size_t)esz) : NULL;
+    out->data = cap > 0 ? ty_buf_alloc((size_t)cap * (size_t)esz, 1) : NULL;
 }
 
 void ty_ll_arr_reserve_add(void *p, long long esz, long long extra) {
@@ -1114,9 +1183,8 @@ void ty_ll_arr_reserve_add(void *p, long long esz, long long extra) {
         fprintf(stderr, "tycho: array length overflow\n");
         exit(1);
     }
-    void *nd = ty_bump((size_t)nc * (size_t)esz);
-    if (a->len > 0 && a->data)
-        memcpy(nd, a->data, (size_t)a->len * (size_t)esz);
+    void *nd = ty_buf_grow(a->data, (size_t)a->cap * (size_t)esz,
+        (size_t)nc * (size_t)esz, (size_t)a->len * (size_t)esz);
     a->data = nd;
     a->cap = nc;
 }
@@ -1125,9 +1193,8 @@ void ty_ll_arr_push(TyArr *a, const void *elem, long long esz) {
     if (esz < 1) esz = 1;
     if (a->len >= a->cap) {
         long long nc = a->cap ? a->cap * 2 : 4;
-        void *nd = ty_bump((size_t)nc * (size_t)esz);
-        if (a->len > 0 && a->data)
-            memcpy(nd, a->data, (size_t)a->len * (size_t)esz);
+        void *nd = ty_buf_grow(a->data, (size_t)a->cap * (size_t)esz,
+            (size_t)nc * (size_t)esz, (size_t)a->len * (size_t)esz);
         a->data = nd;
         a->cap = nc;
     }
@@ -1161,7 +1228,7 @@ void ty_ll_arr_slice(TyArr *out, const TyArr *src, long long has_start,
     if (esz < 1) esz = 1;
     out->len = n;
     out->cap = n;
-    out->data = n > 0 ? ty_bump((size_t)n * (size_t)esz) : NULL;
+    out->data = n > 0 ? ty_buf_alloc((size_t)n * (size_t)esz, 0) : NULL;
     if (n > 0 && src->data)
         memcpy(out->data, (const char *)src->data + lo * esz, (size_t)n * (size_t)esz);
 }
@@ -1201,7 +1268,7 @@ void ty_ll_arr_clone(TyArr *out, const TyArr *src, long long esz) {
     long long n = src->len > 0 ? src->len : 0;
     out->len = n;
     out->cap = n;
-    out->data = n > 0 ? ty_bump((size_t)n * (size_t)esz) : NULL;
+    out->data = n > 0 ? ty_buf_alloc((size_t)n * (size_t)esz, 0) : NULL;
     if (n > 0 && src->data)
         memcpy(out->data, src->data, (size_t)n * (size_t)esz);
 }
@@ -1454,8 +1521,8 @@ void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
     TyMapData *m = (TyMapData *)ty_bump(sizeof(TyMapData));
     memset(m, 0, sizeof(TyMapData));
     if (cap > 0) {
-        m->keys = ty_bump((size_t)cap * (size_t)ksz);
-        m->vals = ty_bump((size_t)cap * (size_t)vsz);
+        m->keys = ty_buf_alloc((size_t)cap * (size_t)ksz, 1);
+        m->vals = ty_buf_alloc((size_t)cap * (size_t)vsz, 1);
         m->cap = cap;
     }
     return m;
@@ -1474,12 +1541,10 @@ void ty_ll_map_set_len(void *p, long long n) {
 
 static void ty_ll_map_grow(TyMapData *m, long long ksz, long long vsz) {
     long long nc = m->cap ? m->cap * 2 : 4;
-    void *nk = ty_bump((size_t)nc * (size_t)ksz);
-    void *nv = ty_bump((size_t)nc * (size_t)vsz);
-    if (m->len > 0) {
-        memcpy(nk, m->keys, (size_t)m->len * (size_t)ksz);
-        memcpy(nv, m->vals, (size_t)m->len * (size_t)vsz);
-    }
+    void *nk = ty_buf_grow(m->keys, (size_t)m->cap * (size_t)ksz,
+        (size_t)nc * (size_t)ksz, (size_t)m->len * (size_t)ksz);
+    void *nv = ty_buf_grow(m->vals, (size_t)m->cap * (size_t)vsz,
+        (size_t)nc * (size_t)vsz, (size_t)m->len * (size_t)vsz);
     m->keys = nk;
     m->vals = nv;
     m->cap = nc;
