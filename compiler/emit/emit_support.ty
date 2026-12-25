@@ -1114,7 +1114,7 @@ fn _enum_support(cs: inout C) -> (string, string, string):
                 if len(cs.eds[i].vpay[t].ptypes) == 0:
                     if not nel:
                         defs = defs + "static E_" + n + " _sing_" + n + "_" + str(t) +
-                            " = { " + str(t) + " };\n"
+                            " = { " + str(t) + ", {} };\n"
                 else:
                     allbare = false
             if allbare and len(cs.eds[i].vnames) > 0:
