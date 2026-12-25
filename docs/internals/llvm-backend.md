@@ -652,6 +652,13 @@ body reset; `break` emits its pop before its exit branch. `return`, calls and
 the other effects listed below are rejected, so no return path can bypass an
 active region.
 
+Parallel-for worker iterations (range and channel forms, plus the sequential
+fallback) use the same conservative check on their body: when the body
+allocates and satisfies the rules below with no `break`/`continue`/`return`,
+the worker pushes one region before its loop, resets at each iteration body
+and pops at loop exit, reclaiming per-iteration temporaries instead of
+retaining them until the worker thread exits.
+
 A loop is eligible only when its condition, body and post satisfy all of:
 
 - no `EXTERN`, `CALLVAL`, `SPAWN`, `PARFOR`, `SELECT` or `ADDR` node, and no

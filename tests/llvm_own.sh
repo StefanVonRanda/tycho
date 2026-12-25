@@ -313,6 +313,15 @@ fn main():
     println(str(total))
 TY
 
+mk own_parfor_scratch <<'TY'
+fn main():
+    total := 0
+    parallel(4) for i in 0..<200:
+        s := "w" + str(i)
+        total += len(s)
+    println(str(total))
+TY
+
 mk own_return_move <<'TY'
 fn build(n: int) -> [[int]]:
     out := [][int]
@@ -511,7 +520,7 @@ fn main():
     println(str(b.n) + " " + b.tag + " " + str(b.xs[0]) + " " + str(total))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call"
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch"
 bad=0
 pass=0
 for f in $CASES; do
@@ -564,6 +573,16 @@ if "$TY" --emit-llvm "$T/own_fixed_array_call.ty" >"$T/own_fixed_array_call.ll" 
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: fixed-array-returning call wrapped in scratch region" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_parfor_scratch.ty" >"$T/own_parfor_scratch.ll" 2>"$T/own_parfor_scratch.ll.err" &&
+        grep -q 'define internal ptr @ty_parfor_' "$T/own_parfor_scratch.ll" &&
+        grep -q 'call void @ty_ll_reg_push()' "$T/own_parfor_scratch.ll" &&
+        grep -q 'call void @ty_ll_reg_reset()' "$T/own_parfor_scratch.ll" &&
+        grep -q 'call void @ty_ll_reg_pop()' "$T/own_parfor_scratch.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: non-escaping parallel-for worker lacks loop scratch region" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_pure_call.ty" >"$T/own_pure_call.ll" 2>"$T/own_pure_call.ll.err" &&

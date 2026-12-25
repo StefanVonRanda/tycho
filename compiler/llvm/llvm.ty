@@ -4506,6 +4506,9 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     lbody := _newlbl(&g)
     lpost := _newlbl(&g)
     lexit := _newlbl(&g)
+    use_reg := _parfor_worker_scratch(&g, body)
+    if use_reg:
+        _line(&g, "call void @ty_ll_reg_push()")
     if chan_slot >= 0:
         _term(&g, "br label %" + lcond)
         _start(&g, lcond)
@@ -4522,12 +4525,16 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         push(g.brk, lexit)
         push(g.cont, lcond)
         _start(&g, lbody)
+        if use_reg:
+            _line(&g, "call void @ty_ll_reg_reset()")
         _stmt(&g, body)
         if not g.term:
             _term(&g, "br label %" + lcond)
         pop(g.brk)
         pop(g.cont)
         _start(&g, lexit)
+        if use_reg:
+            _line(&g, "call void @ty_ll_reg_pop()")
     else:
         _line(&g, "store i64 " + lov + ", ptr " + ivaddr + ", align 8")
         _term(&g, "br label %" + lcond)
@@ -4540,6 +4547,8 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         push(g.brk, lexit)
         push(g.cont, lpost)
         _start(&g, lbody)
+        if use_reg:
+            _line(&g, "call void @ty_ll_reg_reset()")
         _stmt(&g, body)
         if not g.term:
             _term(&g, "br label %" + lpost)
@@ -4553,6 +4562,8 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         pop(g.brk)
         pop(g.cont)
         _start(&g, lexit)
+        if use_reg:
+            _line(&g, "call void @ty_ll_reg_pop()")
     if len(reds) > 0:
         rsize := 0
         for j := 0; j < len(reds); j += 1:
@@ -4808,6 +4819,9 @@ fn _parfor_seq(g: inout G, lo: string, hi: string, ivn: tir.Node, body: tir.Node
     lbody := _newlbl(&g)
     lpost := _newlbl(&g)
     lexit := _newlbl(&g)
+    use_reg := _parfor_worker_scratch(&g, body)
+    if use_reg:
+        _line(&g, "call void @ty_ll_reg_push()")
     _term(&g, "br label %" + lcond)
     _start(&g, lcond)
     cur := _newtmp(&g)
@@ -4818,6 +4832,8 @@ fn _parfor_seq(g: inout G, lo: string, hi: string, ivn: tir.Node, body: tir.Node
     push(g.brk, lexit)
     push(g.cont, lpost)
     _start(&g, lbody)
+    if use_reg:
+        _line(&g, "call void @ty_ll_reg_reset()")
     addr := _local_addr(&g, ivn.i)
     _line(&g, "store i64 " + cur + ", ptr " + addr + ", align " +
         str(_local_align(&g, ivn.i)))
@@ -4834,6 +4850,8 @@ fn _parfor_seq(g: inout G, lo: string, hi: string, ivn: tir.Node, body: tir.Node
     pop(g.brk)
     pop(g.cont)
     _start(&g, lexit)
+    if use_reg:
+        _line(&g, "call void @ty_ll_reg_pop()")
 
 fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
     f := g.m.funcs[g.cfi]
@@ -4843,6 +4861,9 @@ fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
     lcond := _newlbl(&g)
     lbody := _newlbl(&g)
     lexit := _newlbl(&g)
+    use_reg := _parfor_worker_scratch(&g, body)
+    if use_reg:
+        _line(&g, "call void @ty_ll_reg_push()")
     _term(&g, "br label %" + lcond)
     _start(&g, lcond)
     rv := _newtmp(&g)
@@ -4854,12 +4875,16 @@ fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
     push(g.brk, lexit)
     push(g.cont, lcond)
     _start(&g, lbody)
+    if use_reg:
+        _line(&g, "call void @ty_ll_reg_reset()")
     _stmt(&g, body)
     if not g.term:
         _term(&g, "br label %" + lcond)
     pop(g.brk)
     pop(g.cont)
     _start(&g, lexit)
+    if use_reg:
+        _line(&g, "call void @ty_ll_reg_pop()")
 
 fn _parfor_stmt(g: inout G, n: tir.Node):
     if len(n.kids) < 3:
@@ -9105,6 +9130,26 @@ fn _loop_alloc_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
         if _loop_alloc_node(&g, n.kids[i], &visiting, depth + 1):
             return true
     return false
+
+fn _parfor_has_ctrl(n: tir.Node, depth: int) -> bool:
+    if depth > 200:
+        return true
+    if n.op == tir.BREAK or n.op == tir.CONTINUE or n.op == tir.RETURN:
+        return true
+    for k in n.kids:
+        if _parfor_has_ctrl(k, depth + 1):
+            return true
+    return false
+
+fn _parfor_worker_scratch(g: inout G, body: tir.Node) -> bool:
+    if _parfor_has_ctrl(body, 0):
+        return false
+    locals := []int: bool
+    _collect_loop_lets(body, &locals)
+    if not _loop_safe_node(&g, body, locals, 0):
+        return false
+    vis := []int: bool
+    return _loop_alloc_node(&g, body, &vis, 0)
 
 fn _loop_scratch(g: inout G, n: tir.Node) -> bool:
     if n.op != tir.LOOP or len(n.kids) < 3:
