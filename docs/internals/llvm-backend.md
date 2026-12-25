@@ -304,6 +304,14 @@ and pass the receiver's address implicitly.
   bytes/arrays; non-packed or heap-containing aggregates fail closed. The
   same layout rules cover nested packed structs, `vector[N]T` lanes, and
   `[N]T` fields (including `size_of$`/`offset_of$` from the TIR layout).
+  The internal `%S_` representation size (`_struct_ll_size`, e.g. a packed
+  struct's inline fixed arrays become `%tycho_arr` handles) is kept separate
+  from the packed wire size `s.size`: array packing/unpacking uses the internal
+  stride for the in-memory `%S_` buffer and the packed stride for the byte
+  stream, and array/clone/push/map allocations use the internal size. Mixing
+  the two corrupted arrays of packed structs with fixed-array fields (clone
+  buffer overflow, then garbage lengths); `packed_fixed_arrays` locks the
+  round trip.
 - `push(xs, to_bytes(...))` on `[int]` widens each byte to one element and on
   `[u8]` appends raw bytes via `@ty_ll_arr_int_append_bytes` /
   `@ty_ll_arr_u8_append_bytes`: one geometric growth over the full byte run,
@@ -655,7 +663,7 @@ result (limit C + 64 MiB; the old path leaked ~300 MiB).
 `tests/llvm_backend.sh` (wired into `make test`) generates its fixtures in a
 temp directory so the compiler corpora and pinned counts stay fixed. It builds
 each supported program through both backends and compares stdout, stderr and
-exit status byte-for-byte (105 differential cases: basics, control flow,
+exit status byte-for-byte (106 differential cases: basics, control flow,
 recursion, formats, logic, aggregates, scalar/enum/tuple/Option/Result/generic
 enums/tuples, `main() -> Result(void, string)` success and error exit, stderr,
 three closure/function-value suites (named references, indirect/void/string/
@@ -728,7 +736,8 @@ bytes comparison and string/chr/char_at builtins), `unroll_attrs`
 checks for the distinct count/disable loop metadata), `vector_math`
 (`math.min`/`max`/`clamp` over float/int/f32 vectors), `ufcs_inout`
 (`core:buffer` methods whose free function takes an `inout` receiver),
-`repeat_arrays` (large repeated scalar constant fixed arrays), `fmath_collision`
+`repeat_arrays` (large repeated scalar constant fixed arrays), `packed_fixed_arrays`
+(arrays of packed structs with fixed-array fields), `fmath_collision`
 (package `core:fmath` sin/cos with an unrelated `extern "m" fn sin` in scope),
 and
 `corelib_builtin_breadth` (a package importing `core:math` min/max/clamp/abs/
@@ -968,11 +977,12 @@ LTO-linked disassembly and both runtimes, and the general fixes applied:
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 105 differential
+recursive entry alignment, target attribute probing). All 106 differential
 cases stay byte-identical on Linux and macOS (Linux verified on the current
-105 cases; the last macOS arm64 recheck was 101/101 before the vector_math,
-ufcs_inout, repeat_arrays and fmath_collision fixtures, with own 16/16, mem
-PASS, perf 9/9 <=1.00x; Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
+106 cases; the last macOS arm64 recheck was 101/101 before the vector_math,
+ufcs_inout, repeat_arrays, fmath_collision and packed_fixed_arrays fixtures,
+with own 17/17, mem PASS, perf 9/9 <=1.00x; Urani 51 standalone + 5 package
+fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
 308.9 MiB to 4.13 MiB on Linux (C 1.99 MiB), while `arrays_vectors` (9.62 vs
 12.32 MiB), `map_string` (1.91 vs 3.82 MiB) and the other rows stay within a

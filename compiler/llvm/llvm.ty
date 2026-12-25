@@ -464,6 +464,36 @@ fn _up8(x: int) -> int:
         return 0
     return ((x + 7) / 8) * 8
 
+fn _struct_ll_size(g: inout G, si: int) -> int:
+    s := g.m.structs[si]
+    if len(s.fields) == 0:
+        return 1
+    cur := 0
+    pos := 0
+    for k := 0; k < len(s.fields); k += 1:
+        f := s.fields[k]
+        gap := f.offset - pos
+        if gap > 0:
+            cur += gap
+            pos = f.offset
+        ft := _ty_ll(&g, f.ty)
+        if len(ft) > 0:
+            sz := _sizeof(&g, f.ty)
+            cur += sz
+            pos = f.offset + sz
+        else:
+            nxt := s.size
+            if k + 1 < len(s.fields):
+                nxt = s.fields[k + 1].offset
+            span := nxt - f.offset
+            if span < 1:
+                span = 1
+            cur += span
+            pos = f.offset + span
+    if pos < s.size:
+        cur += s.size - pos
+    return cur
+
 fn _sizeof(g: inout G, t0: string) -> int:
     t := _base_ty(&g, t0, 0)
     if t == "int" or t == "char" or t == "float" or t == "string" or t == "bytes" or t == "ptr":
@@ -504,7 +534,7 @@ fn _sizeof(g: inout G, t0: string) -> int:
     if len(t) > 0 and t[0] == 64:
         nm := t[1:]
         if nm in g.sidx:
-            return g.m.structs[g.sidx[nm]].size
+            return _struct_ll_size(&g, g.sidx[nm])
         if nm in g.eidx:
             return _enum_size(&g, t)
         return 8
@@ -6535,6 +6565,7 @@ fn _pack_elem_size(g: inout G, et0: string) -> int:
 
 fn _pack_array_val(g: inout G, et: string, av: string) -> string:
     esz := _pack_elem_size(&g, et)
+    isz := _sizeof(&g, et)
     data := _newtmp(&g)
     _line(&g, data + " = extractvalue %tycho_arr " + av + ", 0")
     ln := _newtmp(&g)
@@ -6557,13 +6588,15 @@ fn _pack_array_val(g: inout G, et: string, av: string) -> string:
     _line(&g, cmp + " = icmp slt i64 " + iv + ", " + ln)
     _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
     _start(&g, lbody)
-    off := _newtmp(&g)
-    _line(&g, off + " = mul i64 " + iv + ", " + str(esz))
+    soff := _newtmp(&g)
+    _line(&g, soff + " = mul i64 " + iv + ", " + str(isz))
     sp := _newtmp(&g)
-    _line(&g, sp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + off)
+    _line(&g, sp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + soff)
     elt := _lty(&g, et)
     ev := _newtmp(&g)
     _line(&g, ev + " = load " + elt + ", ptr " + sp + ", align 1" + _bool_rng(&g, et))
+    off := _newtmp(&g)
+    _line(&g, off + " = mul i64 " + iv + ", " + str(esz))
     dst := _newtmp(&g)
     _line(&g, dst + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
     _emit_pack(&g, et, ev, dst)
@@ -6576,6 +6609,7 @@ fn _pack_array_val(g: inout G, et: string, av: string) -> string:
 
 fn _unpack_array_val(g: inout G, et: string, b: string, bty: string) -> string:
     esz := _pack_elem_size(&g, et)
+    isz := _sizeof(&g, et)
     nm := "[" + _pk_elem_name(&g, et) + "]"
     tn := _str_const(&g, nm)
     _line(&g, "call void @ty_ll_unpack_arr_expect(ptr " + b + ", i64 " + str(esz) +
@@ -6585,7 +6619,7 @@ fn _unpack_array_val(g: inout G, et: string, b: string, bty: string) -> string:
     n := _newtmp(&g)
     _line(&g, n + " = udiv i64 " + blen + ", " + str(esz))
     total := _newtmp(&g)
-    _line(&g, total + " = mul i64 " + n + ", " + str(esz))
+    _line(&g, total + " = mul i64 " + n + ", " + str(isz))
     data := _newtmp(&g)
     _line(&g, data + " = call ptr @ty_ll_alloc(i64 " + total + ")")
     ip := _newtmp(&g)
@@ -6607,8 +6641,10 @@ fn _unpack_array_val(g: inout G, et: string, b: string, bty: string) -> string:
     sp := _newtmp(&g)
     _line(&g, sp + " = getelementptr inbounds i8, ptr " + b + ", i64 " + off)
     ev := _emit_unpack(&g, et, sp)
+    doff := _newtmp(&g)
+    _line(&g, doff + " = mul i64 " + iv + ", " + str(isz))
     dp := _newtmp(&g)
-    _line(&g, dp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + off)
+    _line(&g, dp + " = getelementptr inbounds i8, ptr " + data + ", i64 " + doff)
     elt := _lty(&g, et)
     _line(&g, "store " + elt + " " + ev + ", ptr " + dp + ", align 1")
     inc := _newtmp(&g)
@@ -7381,6 +7417,9 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         return t
     if _has_prefix(nm, "size_of$"):
         typ := nm[8:]
+        bt := _base_ty(&g, typ, 0)
+        if len(bt) > 0 and bt[0] == 64 and _nm(bt) in g.sidx:
+            return str(g.m.structs[g.sidx[_nm(bt)]].size)
         return str(_sizeof(&g, typ))
     if _has_prefix(nm, "offset_of$"):
         rest := nm[10:]
