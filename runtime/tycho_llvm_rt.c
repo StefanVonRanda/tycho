@@ -71,6 +71,14 @@ static __thread char *ty_bump_cur;
 static __thread char *ty_bump_end;
 static __thread TyBlk *ty_blk_t;
 static __thread TyBlk *ty_pool_t;
+/* Escape allocations: values promoted out of a worker scratch region (e.g.
+ * channel payloads) live in durable per-thread blocks that are never reset or
+ * returned to the pool. ty_ll_esc_begin/end redirect ty_bump while generated
+ * escape helpers deep-copy a value. */
+static __thread int ty_esc_on;
+static __thread char *ty_esc_cur;
+static __thread char *ty_esc_end;
+static __thread TyBlk *ty_esc_blk;
 
 typedef struct TyReg {
     char *cur;
@@ -222,6 +230,20 @@ static __attribute__((noinline)) void *ty_bump_refill(size_t a) {
 static inline void *ty_bump(size_t n) {
     size_t a = (n + 15u) & ~(size_t)15u;
     if (a < n) ty_ll_oom();
+    if (ty_esc_on) {
+        if (ty_esc_blk && (size_t)(ty_esc_end - ty_esc_cur) >= a) {
+            void *p = ty_esc_cur;
+            ty_esc_cur += a;
+            return p;
+        }
+        TyBlk *b = ty_bump_block_new(a);
+        ty_esc_blk = b;
+        ty_esc_cur = (char *)(b + 1);
+        ty_esc_end = ty_esc_cur + b->cap;
+        void *p = ty_esc_cur;
+        ty_esc_cur += a;
+        return p;
+    }
     if (!atomic_load_explicit(&ty_bump_mt, memory_order_acquire)) {
         if (ty_blk_g && (size_t)(ty_bump_gend - ty_bump_gcur) >= a) {
             void *p = ty_bump_gcur;
@@ -312,6 +334,9 @@ void ty_ll_reg_pop(void) {
     ty_reg_tn--;
 }
 
+void ty_ll_esc_begin(void) { ty_esc_on = 1; }
+void ty_ll_esc_end(void) { ty_esc_on = 0; }
+
 void *ty_ll_alloc(long long n) {
     if (n < 1) n = 1;
     void *p = ty_bump((size_t)n);
@@ -368,6 +393,11 @@ long long ty_ll_str_len(const char *s) {
     if (!s) return 0;
     long long n = ((const long long *)s)[-1];
     return n < 0 ? ~n : n;
+}
+
+char *ty_ll_str_clone(const char *s) {
+    long long n = ty_ll_str_len(s);
+    return ty_ll_str_new(s, n);
 }
 
 /* FFI `inout bytes`: a literal has a negative (~n) length header and lives in

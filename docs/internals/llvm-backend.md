@@ -653,11 +653,19 @@ the other effects listed below are rejected, so no return path can bypass an
 active region.
 
 Parallel-for worker iterations (range and channel forms, plus the sequential
-fallback) use the same conservative check on their body: when the body
-allocates and satisfies the rules below with no `break`/`continue`/`return`,
-the worker pushes one region before its loop, resets at each iteration body
-and pops at loop exit, reclaiming per-iteration temporaries instead of
-retaining them until the worker thread exits.
+fallback) use a conservative body check: when the body allocates and has no
+`break`/`continue`/`return` and no `EXTERN`/`CALLVAL`/`SPAWN`/`PARFOR`/
+`SELECT`/`ADDR`, outer heap writes or map inserts, the worker pushes one
+region before its loop, resets at each iteration body and pops at loop exit,
+reclaiming per-iteration temporaries instead of retaining them until the
+worker thread exits. Calls are allowed unless the callee transitively sends
+directly outside a parallel-for. A `send` inside such a worker must have an
+escape-supported payload type (scalars, strings/bytes, arrays/fixed/bounded
+arrays, structs/tuples/enums/Option/Result, maps, vectors; no pointers, SoA,
+functions, channels or tasks): the send deep-copies the payload into a
+durable per-thread escape arena (`ty_ll_esc_begin`/`ty_ll_esc_end`, generated
+`@esc_<n>` helpers and `ty_ll_str_clone`) before the iteration reset, so
+receiver-visible data never points into reclaimed scratch storage.
 
 A loop is eligible only when its condition, body and post satisfy all of:
 
