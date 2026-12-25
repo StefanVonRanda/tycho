@@ -98,7 +98,6 @@ struct G:
     escidx: [string: int]
     esctypes: [string]
     escdone: [string: int]
-    sends_esc: int
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -119,7 +118,7 @@ fn _newg(m: tir.Module) -> G:
         []int, []string, []int, []int, 0, -1, 0, []bool, 0, []int: int, []int: bool,
         []int: bool, []string: string, []string: int, []int: int, []string: int, false,
         []string: string, []string: int, []string: string, []string: int, 0, 0,
-        false, false, []string: int, []string, []string: int, 0)
+        false, false, []string: int, []string, []string: int)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -7279,7 +7278,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         ch := _expr(&g, n.kids[0])
         v := _expr(&g, n.kids[1])
         cv := v
-        if _esc_supported(&g, et, 0):
+        if g.scratch_worker and _esc_supported(&g, et, 0):
             _line(&g, "call void @ty_ll_esc_begin()")
             cv = _esc_val(&g, et, v)
             _line(&g, "call void @ty_ll_esc_end()")
@@ -9141,44 +9140,17 @@ fn _fn_bare_send(g: inout G, fi: int, depth: int) -> bool:
         return true
     return _node_bare_send(&g, g.m.funcs[fi].body, depth)
 
-fn _node_sends_esc_ok(g: inout G, n: tir.Node, depth: int) -> bool:
-    if depth > 200:
-        return false
-    if n.op == tir.BUILTIN and n.s == "send" and len(n.kids) >= 2:
-        et := _chan_elt(&g, n.kids[0].ty)
-        if len(et) == 0 or not _esc_supported(&g, et, 0):
-            return false
-    for k in n.kids:
-        if not _node_sends_esc_ok(&g, k, depth + 1):
-            return false
-    return true
-
-fn _sends_all_esc(g: inout G) -> bool:
-    if g.sends_esc == 1:
-        return true
-    if g.sends_esc == 2:
-        return false
-    for fi := 0; fi < len(g.m.funcs); fi += 1:
-        if not _node_sends_esc_ok(&g, g.m.funcs[fi].body, 0):
-            g.sends_esc = 2
-            return false
-    g.sends_esc = 1
-    return true
-
 fn _worker_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> bool:
     if depth > 200:
         return false
     op := n.op
-    if op == tir.EXTERN or op == tir.SPAWN or
+    if op == tir.EXTERN or op == tir.CALLVAL or op == tir.SPAWN or
             op == tir.PARFOR or op == tir.SELECT or op == tir.ADDR or op == tir.RETURN:
         return false
     if op == tir.CALL:
         if not (n.s in g.fmap):
             return false
         if _fn_bare_send(&g, g.fmap[n.s], 0):
-            return false
-    if op == tir.CALLVAL:
-        if not _sends_all_esc(&g):
             return false
     if op == tir.SET and len(n.kids) >= 1:
         r := _place_root(n.kids[0])
