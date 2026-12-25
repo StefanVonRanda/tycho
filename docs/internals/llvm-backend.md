@@ -636,11 +636,16 @@ A loop is eligible only when its condition, body and post satisfy all of:
   restriction and no closure captures, so pure helpers can allocate inside the
   reset scope without leaking across iterations (only callees that may allocate
   trigger a reset region); a scalar/void `RETURN` is allowed and emits the
-  active region pops before returning (heap returns stay rejected). Calls to a
-  scratch-safe function returning a non-heap value with no `inout` parameters
-  also push/pop a call-scope region around the call itself, reclaiming the
-  callee's internal temporaries even inside loops that cannot use a loop
-  region;
+  active region pops before returning (heap returns stay rejected). Because the
+  backend represents fixed and bounded arrays as `%tycho_arr` handles with
+  bump-allocated storage (`_lty`/`_expr_array`), they count as heap-bearing
+  even when their elements are scalars, and so do structs/tuples with a
+  fixed/bounded-array field (`_owns_heap`); a function returning one is never
+  treated as scratch-safe, and a loop write of one to an outer place disables
+  the reset. Calls to a scratch-safe function returning a non-heap value with
+  no `inout` parameters also push/pop a call-scope region around the call
+  itself, reclaiming the callee's internal temporaries even inside loops that
+  cannot use a loop region;
 - every `SET`, `MAPDEL`, `push`, `pop` and `reserve` whose place is rooted in a
   local declared outside the loop targets a local whose type carries no heap
   storage (scalars, vectors, scalar-only inline aggregates/structs/tuples). A

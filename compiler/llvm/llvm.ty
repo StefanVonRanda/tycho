@@ -8756,10 +8756,7 @@ fn _owns_heap(g: inout G, t0: string, d: int) -> bool:
     if h == "arr" or h == "soa" or h == "map":
         return true
     if h == "fix" or h == "bnd":
-        et := _arr_elt(t)
-        if len(et) == 0:
-            return true
-        return _owns_heap(&g, et, d + 1)
+        return true
     if h == "vec":
         return false
     if h == "chan" or h == "task" or h == "fun":

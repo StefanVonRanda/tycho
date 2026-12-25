@@ -461,7 +461,31 @@ fn main():
     println(str(first(c[1:3])))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_slice_view"
+mk own_fixed_array_call <<'TY'
+struct Col:
+    v: [3]f32
+struct Mat:
+    c: [4]f32
+    on: bool
+fn mk_mat() -> Mat:
+    return Mat([to_f32(0.2), to_f32(0.3), to_f32(0.4), to_f32(1.0)], false)
+fn mk_pt(x: f32) -> [3]f32:
+    return [x, x + 1.0, x + 2.0]
+fn main():
+    ms := []Mat
+    for i := 0; i < 4; i += 1:
+        push(ms, mk_mat())
+    ps := []Col
+    for i := 0; i < 4; i += 1:
+        p := mk_pt(to_f32(i))
+        push(ps, Col(p))
+    junk := []string
+    for i := 0; i < 64; i += 1:
+        push(junk, "clobber-" + str(i))
+    println(str(ms[0].c[0]) + " " + str(ms[0].on) + " " + str(ps[2].v[1]))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_slice_view own_fixed_array_call"
 bad=0
 pass=0
 for f in $CASES; do
@@ -507,6 +531,13 @@ if "$TY" --emit-llvm "$T/own_escape_string.ty" >"$T/own_escape_string.ll" 2>"$T/
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: escaping loop IR unexpectedly uses a scratch region" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_fixed_array_call.ty" >"$T/own_fixed_array_call.ll" 2>"$T/own_fixed_array_call.ll.err" &&
+        ! grep -q 'call void @ty_ll_reg_' "$T/own_fixed_array_call.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: fixed-array-returning call wrapped in scratch region" >&2
     bad=1
 fi
 [ "$bad" -eq 0 ] || exit 1
