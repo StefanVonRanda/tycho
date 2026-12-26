@@ -1013,6 +1013,12 @@ value via `_destroy_val` before storing (self-mentioning RHS keeps the prior
 path). New `llvm-mem` localset fixture (loop `f = mk(i)` 600k times) holds
 3.7 MiB vs ~104.4 MiB before; C also leaks overwritten locals (86 MiB), so
 the fixture uses an absolute 64 MiB limit; `own_local_closure_overwrite`
+checks finalizer/release IR plus parity. `FIELD`/`TUPIDX` assignment
+likewise destroys a needed previous field/fun value via `_destroy_val`
+before storing when the RHS is fresh or a last-use fresh local. New
+`llvm-mem` fieldset fixture (loop `h.f = mkf(i)` 600k times) holds 3.7 MiB
+vs ~104.2 MiB before; C also leaks overwritten field closures (84 MiB), so
+the fixture uses an absolute 64 MiB limit; `own_field_closure_overwrite`
 checks finalizer/release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper

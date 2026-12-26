@@ -2382,5 +2382,55 @@ if [ "$LLS_KB" -gt "$LSLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM localset peak RSS ${LLS_KB} KiB exceeds limit ${LSLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Struct/tuple field closure overwrite: FIELD/TUPIDX assignment with a fresh
+# (or last-use fresh-local) RHS whose value type needs destruction destroys
+# the previous field/fun value via _destroy_val before the store. Loop
+# h.f = mkf(i) 600k times: ~3.7 MiB vs ~104.2 MiB before. C also leaks
+# overwritten field closures (84 MiB), so use an absolute 64 MiB limit.
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mkf(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    h := Holder(mkf(0), 0)\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        h.f = mkf(i)\n'
+    printf '        total += h.f(1) + h.f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/fieldset.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/fieldset.ty" -o "$T/fsc" >"$T/fsc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/fieldset.ty" -o "$T/fsll" >"$T/fsll.build" 2>&1; then
+    echo "FAIL llvm-mem: fieldset fixture build failed" >&2
+    cat "$T/fsc.build" "$T/fsll.build" >&2
+    exit 1
+fi
+CFS_KB=$(rss_kb "$T/fsc" fsc)
+LFS_KB=$(rss_kb "$T/fsll" fsll)
+if ! cmp -s "$T/fsc.out" "$T/fsll.out"; then
+    echo "FAIL llvm-mem: fieldset output parity mismatch" >&2
+    exit 1
+fi
+FSLIMIT_KB=65536
+echo "llvm-mem: fieldset peak RSS C ${CFS_KB} KiB vs LLVM ${LFS_KB} KiB (absolute limit ${FSLIMIT_KB} KiB)"
+if [ "$LFS_KB" -gt "$FSLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM fieldset peak RSS ${LFS_KB} KiB exceeds limit ${FSLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
