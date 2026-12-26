@@ -874,7 +874,19 @@ elements (closure values retain refcounted envs; array destroy loops
 elements via `_destroy_val` releasing envs/finalizers, then releases the
 data buffer). New `llvm-mem` arrenv fixture (20k loops x 100 closure
 elements) holds 3.7 MiB vs ~189.1 MiB before (C 1.9 MiB, limit 65.9 MiB);
-`own_array_closure_env` checks env/buffer release IR plus parity. Closure envs
+`own_array_closure_env` checks env/buffer release IR plus parity. Local
+struct/tuple holders whose fields (recursively) are only `fun`/scalar/
+string/ptr and contain at least one `fun`, with LET RHS `NEW`/`TUPLE`/`CALL`
+and uses restricted to field/tuple reads (plus direct field calls), are
+included in `_owned_let_eligible` (`_holder_ok`/`_holder_has_fun`/
+`_holder_let_uses_ok`/`_holder_let_destroy_ok`); prologue zero-initializes
+struct/tuple locals needing destruction and `_holder_destroy_slot_addr`
+loads the aggregate, runs `_destroy_val` (releasing closure envs/finalizers
+in fields), and zeroes the slot. New `llvm-mem` holder fixture (factory
+returning `Holder(f: fn, tag)` with a complex 16-capture lambda called
+twice, 600k iterations) holds 3.7 MiB vs ~104.8 MiB before (C 2.2 MiB,
+limit 66.2 MiB); `own_holder_closure_env` checks finalizer/release IR plus
+parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

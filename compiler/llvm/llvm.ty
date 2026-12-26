@@ -2709,6 +2709,81 @@ fn _clos_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
         return false
     return _clos_let_uses_ok(&g, fi, f.body, slot, 0)
 
+fn _holder_ok(g: inout G, ty0: string, depth: int) -> bool:
+    if depth > 16:
+        return false
+    t := _base_ty(&g, ty0, 0)
+    h := _head(t)
+    if h == "fun":
+        return true
+    if h == "tup":
+        for a in _targs(t):
+            if not _holder_ok(&g, a, depth + 1):
+                return false
+        return true
+    if len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
+        for f in g.m.structs[g.sidx[t[1:]]].fields:
+            if not _holder_ok(&g, f.ty, depth + 1):
+                return false
+        return true
+    if _destroy_needed(&g, t, depth + 1):
+        return false
+    return true
+
+fn _holder_has_fun(g: inout G, ty0: string, depth: int) -> bool:
+    if depth > 16:
+        return false
+    t := _base_ty(&g, ty0, 0)
+    h := _head(t)
+    if h == "fun":
+        return true
+    if h == "tup":
+        for a in _targs(t):
+            if _holder_has_fun(&g, a, depth + 1):
+                return true
+        return false
+    if len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
+        for f in g.m.structs[g.sidx[t[1:]]].fields:
+            if _holder_has_fun(&g, f.ty, depth + 1):
+                return true
+    return false
+
+fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> bool:
+    if depth > 300:
+        return false
+    op := n.op
+    if op == tir.LOCAL and n.i == slot:
+        return false
+    if op == tir.FIELD or op == tir.TUPIDX:
+        if len(n.kids) > 0 and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+            for i := 1; i < len(n.kids); i += 1:
+                if not _holder_let_uses_ok(&g, fi, n.kids[i], slot, depth + 1):
+                    return false
+            return true
+        for c in n.kids:
+            if not _holder_let_uses_ok(&g, fi, c, slot, depth + 1):
+                return false
+        return true
+    if op == tir.CALL or op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR or
+            op == tir.CLOSURE:
+        return not _map_slot_mentioned(n, slot, 0)
+    if op == tir.ADDR:
+        return not _map_slot_mentioned(n, slot, 0)
+    for c in n.kids:
+        if not _holder_let_uses_ok(&g, fi, c, slot, depth + 1):
+            return false
+    return true
+
+fn _holder_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    f := g.m.funcs[fi]
+    if slot < f.nparams or slot < f.ncaps:
+        return false
+    if slot in g.reg_locals:
+        return false
+    return _holder_let_uses_ok(&g, fi, f.body, slot, 0)
+
 fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
     if k.op != tir.LET or len(k.kids) == 0:
         return false
@@ -2730,6 +2805,15 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
             return _clos_let_destroy_ok(&g, fi, k.i)
         if k.kids[0].op == tir.LOCAL or k.kids[0].op == tir.CALL:
             return _clos_let_destroy_ok(&g, fi, k.i)
+    if h == "tup" or (len(_base_ty(&g, k.kids[0].ty, 0)) > 0 and
+            _base_ty(&g, k.kids[0].ty, 0)[0] == 64 and
+            _base_ty(&g, k.kids[0].ty, 0)[1:] in g.sidx):
+        bt := _base_ty(&g, k.kids[0].ty, 0)
+        if not _holder_ok(&g, bt, 0) or not _holder_has_fun(&g, bt, 0):
+            return false
+        if k.kids[0].op != tir.NEW and k.kids[0].op != tir.TUPLE and k.kids[0].op != tir.CALL:
+            return false
+        return _holder_let_destroy_ok(&g, fi, k.i)
     return false
 
 fn _map_destroy_slot_addr(g: inout G, slot: int):
@@ -2771,17 +2855,31 @@ fn _clos_destroy_slot_addr(g: inout G, slot: int):
     _line(&g, "call void @ty_ll_env_release(ptr " + ep + ")")
     _line(&g, "store %tycho_fn zeroinitializer, ptr " + addr + ", align 8")
 
+fn _holder_destroy_slot_addr(g: inout G, slot: int):
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return
+    f := g.m.funcs[g.cfi]
+    lt := _lty(&g, f.locals[slot].ty)
+    addr := _local_addr(&g, slot)
+    v := _newtmp(&g)
+    _line(&g, v + " = load " + lt + ", ptr " + addr + ", align 8")
+    _destroy_val(&g, f.locals[slot].ty, v, 0)
+    _line(&g, "store " + lt + " zeroinitializer, ptr " + addr + ", align 8")
+
 fn _owned_destroy_slot(g: inout G, slot: int):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return
     f := g.m.funcs[g.cfi]
-    h := _head(_base_ty(&g, f.locals[slot].ty, 0))
+    bt := _base_ty(&g, f.locals[slot].ty, 0)
+    h := _head(bt)
     if h == "map":
         _map_destroy_slot_addr(&g, slot)
     elif h == "arr":
         _arr_destroy_slot_addr(&g, slot)
     elif h == "fun":
         _clos_destroy_slot_addr(&g, slot)
+    elif h == "tup" or (len(bt) > 0 and bt[0] == 64 and bt[1:] in g.sidx):
+        _holder_destroy_slot_addr(&g, slot)
 
 fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
@@ -3242,9 +3340,11 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             lt := _lty(&g, l.ty)
             an := "%slot" + str(i)
             _alloca(&g, an + " = alloca " + lt + ", align 8")
-            if i >= f.nparams and (_head(_base_ty(&g, l.ty, 0)) == "map" or
-                    _head(_base_ty(&g, l.ty, 0)) == "arr" or
-                    _head(_base_ty(&g, l.ty, 0)) == "fun"):
+            bt0 := _base_ty(&g, l.ty, 0)
+            if i >= f.nparams and (_head(bt0) == "map" or _head(bt0) == "arr" or
+                    _head(bt0) == "fun" or _head(bt0) == "tup" or
+                    (len(bt0) > 0 and bt0[0] == 64 and bt0[1:] in g.sidx and
+                        _destroy_needed(&g, bt0, 0))):
                 _line(&g, "store " + lt + " zeroinitializer, ptr " + an + ", align 8")
             av := ""
             if i < f.nparams:

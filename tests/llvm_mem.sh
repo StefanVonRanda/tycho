@@ -1529,5 +1529,55 @@ if [ "$LAE_KB" -gt "$AELIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM arrenv peak RSS ${LAE_KB} KiB exceeds limit ${AELIMIT_KB} KiB" >&2
     exit 1
 fi
+# Struct locals holding closure fields: struct/tuple locals whose nested
+# fields are only fun/scalar/string/ptr and whose LET RHS is NEW/TUPLE/CALL
+# are zeroed and destroyed via _destroy_val, releasing closure envs.
+# Factory returns Holder(f: fn, tag) with complex 16-capture lambda called
+# twice per iteration, 600k iterations: ~3.7 MiB vs ~104.8 MiB before (C 2.2
+# MiB, limit 66.2 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        h := mk(i)\n        total += h.f(1) + h.f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/holder.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/holder.ty" -o "$T/hdc" >"$T/hdc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/holder.ty" -o "$T/hdll" >"$T/hdll.build" 2>&1; then
+    echo "FAIL llvm-mem: holder fixture build failed" >&2
+    cat "$T/hdc.build" "$T/hdll.build" >&2
+    exit 1
+fi
+CHD_KB=$(rss_kb "$T/hdc" hdc)
+LHD_KB=$(rss_kb "$T/hdll" hdll)
+if ! cmp -s "$T/hdc.out" "$T/hdll.out"; then
+    echo "FAIL llvm-mem: holder output parity mismatch" >&2
+    exit 1
+fi
+HDLIMIT_KB=$((CHD_KB + 65536))
+echo "llvm-mem: holder peak RSS C ${CHD_KB} KiB vs LLVM ${LHD_KB} KiB (limit ${HDLIMIT_KB} KiB)"
+if [ "$LHD_KB" -gt "$HDLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM holder peak RSS ${LHD_KB} KiB exceeds limit ${HDLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
