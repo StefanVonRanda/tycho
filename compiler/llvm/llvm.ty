@@ -2440,16 +2440,39 @@ fn _fn_region_ok(g: inout G, fi: int, sstr: bool) -> bool:
         return false
     return _region_node(&g, fi, f.body, 0)
 
+fn _closure_val_ok(g: inout G, fi: int, ck: tir.Node) -> bool:
+    if ck.op == tir.CLOSURE:
+        return ck.s in g.fmap
+    if ck.op == tir.LOCAL:
+        if fi < 0 or fi >= len(g.m.funcs):
+            return false
+        if ck.i < g.m.funcs[fi].nparams or ck.i < g.m.funcs[fi].ncaps:
+            return false
+        fnd := [0]
+        if not _slot_closure_ok(&g, fi, g.m.funcs[fi].body, ck.i, 0, &fnd) or
+                fnd[0] == 0:
+            return false
+        return true
+    return false
+
 fn _block_scratch_node(g: inout G, fi: int, n: tir.Node, locals: [int: bool],
         vis: inout [int: bool], depth: int) -> bool:
     if depth > 200:
         return false
     op := n.op
-    if op == tir.CALLVAL or op == tir.SPAWN or op == tir.PARFOR or
+    if op == tir.SPAWN or op == tir.PARFOR or
             op == tir.SELECT or op == tir.EXTERN or op == tir.ADDR or
             op == tir.RETURN or op == tir.BREAK or op == tir.CONTINUE or
             op == tir.LOOP:
         return false
+    if op == tir.CALLVAL:
+        if len(n.kids) < 1 or not _closure_val_ok(&g, fi, n.kids[0]):
+            return false
+    if op == tir.CLOSURE:
+        if not (n.s in g.fmap):
+            return false
+        if not _region_lambda_ok(&g, g.fmap[n.s], depth + 1):
+            return false
     if op == tir.CALL:
         if not (n.s in g.fmap):
             return false
@@ -10093,9 +10116,17 @@ fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> 
     if depth > 200:
         return false
     op := n.op
-    if op == tir.CALLVAL or op == tir.SPAWN or
+    if op == tir.SPAWN or
             op == tir.PARFOR or op == tir.SELECT or op == tir.ADDR:
         return false
+    if op == tir.CALLVAL:
+        if len(n.kids) < 1 or not _closure_val_ok(&g, g.cfi, n.kids[0]):
+            return false
+    if op == tir.CLOSURE:
+        if not (n.s in g.fmap):
+            return false
+        if not _region_lambda_ok(&g, g.fmap[n.s], depth + 1):
+            return false
     if op == tir.RETURN:
         if len(n.kids) > 0 and _owns_heap(&g, n.kids[0].ty, 0):
             return false

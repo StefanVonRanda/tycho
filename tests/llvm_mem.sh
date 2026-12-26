@@ -353,4 +353,36 @@ if [ "$LB_KB" -gt "$BLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM block peak RSS ${LB_KB} KiB exceeds limit ${BLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Closures in loop scratch: local closures called inside a loop let the loop
+# reset reclaim their environments, captures and temporaries (old path leaked
+# ~165 MiB across the loop).
+cat > "$T/wdir/closure_loop.ty" <<'TY'
+fn main():
+    total := 0
+    for i in 0..<800000:
+        s := "c" + str(i)
+        xs := [i, i + 1, i + 2, i + 3, i + 4, i + 5, i + 6, i + 7]
+        f := fn(x: int) -> int: x + i + len(s) + xs[0] + xs[7]
+        g := f
+        total += f(1) + g(2)
+    println(str(total % 1000003))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/closure_loop.ty" -o "$T/clc" >"$T/clc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closure_loop.ty" -o "$T/clll" >"$T/clll.build" 2>&1; then
+    echo "FAIL llvm-mem: closure-loop fixture build failed" >&2
+    cat "$T/clc.build" "$T/clll.build" >&2
+    exit 1
+fi
+CCL2_KB=$(rss_kb "$T/clc" clc)
+LCL_KB=$(rss_kb "$T/clll" clll)
+if ! cmp -s "$T/clc.out" "$T/clll.out"; then
+    echo "FAIL llvm-mem: closure-loop output parity mismatch" >&2
+    exit 1
+fi
+CLLIMIT_KB=$((CCL2_KB + 65536))
+echo "llvm-mem: closure-loop peak RSS C ${CCL2_KB} KiB vs LLVM ${LCL_KB} KiB (limit ${CLLIMIT_KB} KiB)"
+if [ "$LCL_KB" -gt "$CLLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM closure-loop peak RSS ${LCL_KB} KiB exceeds limit ${CLLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

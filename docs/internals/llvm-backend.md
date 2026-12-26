@@ -735,9 +735,12 @@ scope after the inner `ty_ll_esc_end`.
 
 A loop is eligible only when its condition, body and post satisfy all of:
 
-- no `CALLVAL`, `SPAWN`, `PARFOR`, `SELECT` or `ADDR` node, and no
-  channel/task builtins (`channel`, `send`, `recv`, `try_recv`, `close`,
-  `wait`); a synchronous `EXTERN` call is allowed (its converted return value
+- no `SPAWN`, `PARFOR`, `SELECT` or `ADDR` node, and no channel/task
+  builtins (`channel`, `send`, `recv`, `try_recv`, `close`, `wait`);
+  `CLOSURE` bodies must pass `_region_lambda_ok` and `CALLVAL` must target a
+  direct closure or a closure-only local slot (`_closure_val_ok`, the same
+  scan used for closure fnreg); a synchronous `EXTERN` call is allowed (its
+  converted return value
   is allocated in the caller's current region and C must not retain borrowed
   pointers past the call), and a Tycho `CALL` is allowed only when its callee
   (transitively) has the same restriction and no closure captures, so helpers
@@ -773,7 +776,9 @@ A loop is eligible only when its condition, body and post satisfy all of:
   accumulator
   appends evaluate each piece in scratch and escape only the
   `ty_ll_str_append` buffer growth. `pop`, `reserve`, `MAPDEL`, SoA pushes and
-  writes through deletes, closure captures or channels still disable the reset;
+  writes through deletes or channels still disable the reset; local
+  non-escaping closures and their calls are allowed under the closure-safe
+  scan and their environments are reclaimed with the reset;
 - the loop may actually allocate (string concatenation/slice, array/map/SoA
   construction, heap enum/Option/Result cells, closure environments, heap
   clones); scalar-only hot loops pay no reset call at all.
@@ -835,7 +840,9 @@ captures are called, each `CALLVAL` targets a direct `CLOSURE` or a local slot
 whose every assignment is a closure or another such local, called functions
 are `_fn_tame` and contain no `EXTERN`, and every lambda body passes the same
 scan (nested closures allowed). Such a function's closure environments,
-captured clones and escaped loop blocks are all reclaimed by its fnreg.
+captured clones and escaped loop blocks are all reclaimed by its fnreg; the
+same closure-safe check lets loop and block scratch regions reclaim local
+closure environments and their calls inside loops/blocks.
 Escape blocks allocated by
 promoted outer writes inside the function are chained from `ty_esc_blk`
 (`next`) and the fnreg frame saves the escape block/cursor; `ty_ll_fnreg_pop`
@@ -855,9 +862,10 @@ from inside a scratch loop keep the runtime region stack balanced.
 A nested `BLOCK` statement inside a function gets an additional bump region
 (`@ty_ll_reg_push`/`@ty_ll_reg_pop`, skipped when already inside a loop scratch
 region) when it actually allocates and its body is provably self-contained:
-no `CALLVAL`/`CLOSURE`/`SPAWN`/`PARFOR`/`SELECT`/`EXTERN`/`ADDR`/`RETURN`/
-`BREAK`/`CONTINUE`/`LOOP`, no channel/task builtins, calls only to
-`_fn_scratch_ok` user functions, `MAPDEL` only on block-local maps, and no
+no `SPAWN`/`PARFOR`/`SELECT`/`EXTERN`/`ADDR`/`RETURN`/`BREAK`/`CONTINUE`/
+`LOOP`, no channel/task builtins, `CLOSURE`/`CALLVAL` only under the same
+closure-safe scan, calls only to `_fn_scratch_ok` user functions with no
+`EXTERN`, `MAPDEL` only on block-local maps, and no
 `SET`/`push`/`pop`/`reserve` whose root is an outer place that owns heap
 storage (scalar outer places stay writable). Locals declared anywhere in the
 block are considered block-local; nested blocks are analyzed with their own
