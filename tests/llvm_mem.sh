@@ -1358,5 +1358,45 @@ if [ "$LCSC_KB" -gt "$CLSCLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM closcopy peak RSS ${LCSC_KB} KiB exceeds limit ${CLSCLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Escaping closure envs in map values: closure values carry refcounted env
+# blocks; map destroy recursively releases fun values via @ty_ll_env_release.
+# 20k loops x 100 closures stored in a map then map destroyed each loop:
+# ~5.8 MiB vs ~131.0 MiB before (C 1.9 MiB, limit 65.9 MiB).
+cat > "$T/wdir/envmap.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<20000:
+        z = bump(&z)
+        m := []int: fn(int) -> int
+        for j in 0..<100:
+            z = bump(&z)
+            a := r + j
+            f := fn(x: int) -> int: x + r + a
+            m[j] = f
+        total += len(m)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/envmap.ty" -o "$T/emc2" >"$T/emc2.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/envmap.ty" -o "$T/emll2" >"$T/emll2.build" 2>&1; then
+    echo "FAIL llvm-mem: envmap fixture build failed" >&2
+    cat "$T/emc2.build" "$T/emll2.build" >&2
+    exit 1
+fi
+CEM2_KB=$(rss_kb "$T/emc2" emc2)
+LEM2_KB=$(rss_kb "$T/emll2" emll2)
+if ! cmp -s "$T/emc2.out" "$T/emll2.out"; then
+    echo "FAIL llvm-mem: envmap output parity mismatch" >&2
+    exit 1
+fi
+EM2LIMIT_KB=$((CEM2_KB + 65536))
+echo "llvm-mem: envmap peak RSS C ${CEM2_KB} KiB vs LLVM ${LEM2_KB} KiB (limit ${EM2LIMIT_KB} KiB)"
+if [ "$LEM2_KB" -gt "$EM2LIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM envmap peak RSS ${LEM2_KB} KiB exceeds limit ${EM2LIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

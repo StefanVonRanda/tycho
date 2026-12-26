@@ -801,9 +801,50 @@ void *ty_ll_alloc_env(long long n) {
     h->magic = TY_BUF_MAGIC_M;
     h->bytes = (uint64_t)n;
     h->own = NULL;
+    h->pad = 1;
     void *d = (char *)h + TY_BUF_HDR;
     memset(d, 0, (size_t)n);
     return d;
+}
+
+/* Closure environment reference counting: env blocks allocated by
+ * ty_ll_alloc_env (MAGIC_M) store refs in TyBufHdr.pad. Scratch/raw bump
+ * env blocks have no M header and retain/release are no-ops (region owns). */
+void ty_ll_env_retain(void *p) {
+    if (!p) return;
+    TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
+    if (h->magic == TY_BUF_MAGIC_M) h->pad++;
+}
+
+int ty_ll_env_dec(void *p) {
+    if (!p) return 0;
+    TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
+    if (h->magic != TY_BUF_MAGIC_M) return 0;
+    if (h->pad > 1) {
+        h->pad--;
+        return 0;
+    }
+    return 1;
+}
+
+void ty_ll_env_free(void *p) {
+    if (!p) return;
+    TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
+    if (h->magic != TY_BUF_MAGIC_M) return;
+    h->magic = 0;
+    free(h);
+}
+
+void ty_ll_env_release(void *p) {
+    if (!p) return;
+    TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
+    if (h->magic != TY_BUF_MAGIC_M) return;
+    if (h->pad > 1) {
+        h->pad--;
+        return;
+    }
+    h->magic = 0;
+    free(h);
 }
 
 /* Release a malloc-header array/vector data buffer created by ty_buf_alloc.

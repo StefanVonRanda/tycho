@@ -1198,6 +1198,10 @@ fn _runtime_decls() -> string:
         "declare noalias ptr @ty_ll_buf_grow(ptr, i64, i64, i64)\n" +
         "declare noalias ptr @ty_ll_buf_slice(ptr, i64, i64, i64)\n" +
         "declare void @ty_ll_buf_release(ptr)\n" +
+        "declare void @ty_ll_env_retain(ptr)\n" +
+        "declare i32 @ty_ll_env_dec(ptr)\n" +
+        "declare void @ty_ll_env_free(ptr)\n" +
+        "declare void @ty_ll_env_release(ptr)\n" +
         "declare void @ty_ll_soa_slice_bounds(i64, i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_soa_pop_empty()\n" +
         "declare void @ty_ll_fn_null_die() noreturn\n" +
@@ -2439,7 +2443,7 @@ fn _sink_arg_fresh(n: tir.Node) -> bool:
     op := n.op
     return op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or
         op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
-        op == tir.CALL or op == tir.MAPGET
+        op == tir.CALL or op == tir.MAPGET or op == tir.CLOSURE or op == tir.CLOSURE
 
 fn _sink_ref_scan(g: inout G, n: tir.Node, slot: int, refs: inout [int],
         let_path: inout [string], ref_path: inout [string],
@@ -2716,11 +2720,23 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         if len(et) > 0 and _destroy_needed(&g, et, 0):
             return false
         return _arr_let_destroy_ok(&g, fi, k.i)
-    if h == "fun" and k.kids[0].op == tir.CLOSURE and k.kids[0].s in g.fmap:
-        lf := g.m.funcs[g.fmap[k.kids[0].s]]
-        if lf.ncaps <= 0:
-            return false
-        return _clos_let_destroy_ok(&g, fi, k.i)
+    if h == "fun":
+        if k.kids[0].op == tir.CLOSURE and k.kids[0].s in g.fmap:
+            lf := g.m.funcs[g.fmap[k.kids[0].s]]
+            if lf.ncaps <= 0:
+                return false
+            return _clos_let_destroy_ok(&g, fi, k.i)
+        if k.kids[0].op == tir.LOCAL:
+            src := k.kids[0].i
+            if src < 0 or src >= len(g.m.funcs[fi].locals):
+                return false
+            if _head(_base_ty(&g, g.m.funcs[fi].locals[src].ty, 0)) != "fun":
+                return false
+            lfis := []int
+            _clos_find_lambda(&g, fi, g.m.funcs[fi].body, k.i, &lfis, 0)
+            if len(lfis) == 0 or lfis[0] < 0 or g.m.funcs[lfis[0]].ncaps <= 0:
+                return false
+            return _clos_let_destroy_ok(&g, fi, k.i)
     return false
 
 fn _map_destroy_slot_addr(g: inout G, slot: int):
@@ -2749,18 +2765,21 @@ fn _arr_destroy_slot_addr(g: inout G, slot: int):
     _destroy_val(&g, f.locals[slot].ty, v, 0)
     _line(&g, "store %tycho_arr zeroinitializer, ptr " + addr + ", align 8")
 
-fn _clos_find_lambda(g: inout G, n: tir.Node, slot: int, out: inout [int], depth: int):
+fn _clos_find_lambda(g: inout G, fi: int, n: tir.Node, slot: int, out: inout [int], depth: int):
     if depth > 300:
         return
-    if n.op == tir.LET and n.i == slot and len(n.kids) > 0 and
-            n.kids[0].op == tir.CLOSURE and n.kids[0].s in g.fmap:
-        if len(out) == 0:
-            push(out, g.fmap[n.kids[0].s])
-        else:
-            out[0] = -1
-        return
+    if n.op == tir.LET and n.i == slot and len(n.kids) > 0:
+        if n.kids[0].op == tir.CLOSURE and n.kids[0].s in g.fmap:
+            if len(out) == 0:
+                push(out, g.fmap[n.kids[0].s])
+            else:
+                out[0] = -1
+            return
+        if n.kids[0].op == tir.LOCAL and fi >= 0 and fi < len(g.m.funcs):
+            _clos_find_lambda(&g, fi, g.m.funcs[fi].body, n.kids[0].i, &out, depth + 1)
+            return
     for c in n.kids:
-        _clos_find_lambda(&g, c, slot, &out, depth + 1)
+        _clos_find_lambda(&g, fi, c, slot, &out, depth + 1)
 
 fn _clos_destroy_slot_addr(g: inout G, slot: int):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
@@ -2773,18 +2792,20 @@ fn _clos_destroy_slot_addr(g: inout G, slot: int):
     _line(&g, ev + " = extractvalue %tycho_fn " + cv + ", 1")
     ep := _newtmp(&g)
     _line(&g, ep + " = inttoptr i64 " + ev + " to ptr")
+    dec := _newtmp(&g)
+    _line(&g, dec + " = call i32 @ty_ll_env_dec(ptr " + ep + ")")
+    lastv := _newtmp(&g)
+    _line(&g, lastv + " = icmp ne i32 " + dec + ", 0")
+    ldestroy := _newlbl(&g)
+    ldone := _newlbl(&g)
+    _term(&g, "br i1 " + lastv + ", label %" + ldestroy + ", label %" + ldone)
+    _start(&g, ldestroy)
     lfis := []int
-    _clos_find_lambda(&g, f.body, slot, &lfis, 0)
+    _clos_find_lambda(&g, g.cfi, f.body, slot, &lfis, 0)
     if len(lfis) > 0 and lfis[0] >= 0 and lfis[0] < len(g.m.funcs) and
             g.m.funcs[lfis[0]].ncaps > 0:
         lfi := lfis[0]
         lf := g.m.funcs[lfi]
-        isn := _newtmp(&g)
-        _line(&g, isn + " = icmp eq ptr " + ep + ", null")
-        ldone := _newlbl(&g)
-        lload := _newlbl(&g)
-        _term(&g, "br i1 " + isn + ", label %" + ldone + ", label %" + lload)
-        _start(&g, lload)
         for i := 0; i < lf.ncaps and i < len(lf.locals); i += 1:
             l := lf.locals[i]
             lt := _lty(&g, l.ty)
@@ -2794,9 +2815,9 @@ fn _clos_destroy_slot_addr(g: inout G, slot: int):
             cpv := _newtmp(&g)
             _line(&g, cpv + " = load " + lt + ", ptr " + gp + ", align 1")
             _destroy_val(&g, l.ty, cpv, 0)
-        _term(&g, "br label %" + ldone)
-        _start(&g, ldone)
-    _line(&g, "call void @ty_ll_buf_release(ptr " + ep + ")")
+    _line(&g, "call void @ty_ll_env_free(ptr " + ep + ")")
+    _term(&g, "br label %" + ldone)
+    _start(&g, ldone)
     _line(&g, "store %tycho_fn zeroinitializer, ptr " + addr + ", align 8")
 
 fn _owned_destroy_slot(g: inout G, slot: int):
@@ -6288,7 +6309,7 @@ fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
     op := n.op
     return op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or
         op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
-        op == tir.CALL or op == tir.MAPGET
+        op == tir.CALL or op == tir.MAPGET or op == tir.CLOSURE
 
 fn _fresh_or_moved(g: inout G, n: tir.Node) -> bool:
     if _fresh_expr(&g, n):
@@ -6501,6 +6522,8 @@ fn _borrow_safe(g: inout G, n: tir.Node) -> bool:
         r = _place_root(rhs.kids[0])
     if r < 0 or r == n.i:
         return false
+    if _head(_base_ty(&g, rhs.ty, 0)) == "fun":
+        return false
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return false
     if -1 in g.blocked or -1 in g.escaped:
@@ -6696,6 +6719,13 @@ fn _clone_val(g: inout G, ty: string, v: string) -> string:
             r := _newtmp(&g)
             _line(&g, r + " = call ptr @ty_ll_str_clone(ptr " + v + ")")
             return r
+        return v
+    if _head(t) == "fun":
+        ev := _newtmp(&g)
+        _line(&g, ev + " = extractvalue %tycho_fn " + v + ", 1")
+        ep := _newtmp(&g)
+        _line(&g, ep + " = inttoptr i64 " + ev + " to ptr")
+        _line(&g, "call void @ty_ll_env_retain(ptr " + ep + ")")
         return v
     if not _needs_clone(&g, t):
         return v
@@ -7231,6 +7261,8 @@ fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
         return true
     if h == "arr":
         return true
+    if h == "fun":
+        return true
     if h == "tup":
         for a in _targs(t):
             if _destroy_needed(&g, a, depth + 1):
@@ -7355,6 +7387,13 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
             p := _newtmp(&g)
             _line(&g, p + " = extractvalue %tycho_map " + v + ", 0")
             _line(&g, "call void @map_" + str(mi) + "_destroy(ptr " + p + ")")
+        return
+    if h == "fun":
+        ev := _newtmp(&g)
+        _line(&g, ev + " = extractvalue %tycho_fn " + v + ", 1")
+        ep := _newtmp(&g)
+        _line(&g, ep + " = inttoptr i64 " + ev + " to ptr")
+        _line(&g, "call void @ty_ll_env_release(ptr " + ep + ")")
         return
     if h == "arr":
         et := _arr_elt(t)

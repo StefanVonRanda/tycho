@@ -850,7 +850,17 @@ another slot when the copy's uses are likewise only `CALLVAL` callee
 the env, covering `g := f` copies without double free. New `llvm-mem`
 closcopy fixture (600k loops with a 16-capture complex lambda and `g := f`
 copies) holds 3.7 MiB vs ~104.7 MiB before (C 1.9 MiB, limit 65.9 MiB);
-`own_closure_copy_env` checks release calls in IR plus parity. Closure cleanup now handles composite captures too: `_clos_find_lambda`
+`own_closure_copy_env` checks release calls in IR plus parity. Closure
+environments are refcounted (`TyBufHdr.pad` for root M-header env blocks):
+`ty_ll_env_retain`/`dec`/`free`/`release`; `_clone_val` on `fun` retains
+the env and `_borrow_safe` returns false for `fun` so LET copies retain;
+local cleanup calls `env_dec` and only on last ref destroys captures and
+frees; `_destroy_val` on `fun` calls `ty_ll_env_release` so containers
+(maps/arrays/structs/tuples) holding closure values release envs on
+destroy; `_destroy_needed` treats `fun` as needing destruction. New
+`llvm-mem` envmap fixture (20k loops x 100 closures stored in a map and
+map destroyed each loop) holds 5.8 MiB vs ~131.0 MiB before (C 1.9 MiB,
+limit 65.9 MiB); `own_closure_map_env` checks env release in IR plus parity. Closure cleanup now handles composite captures too: `_clos_find_lambda`
 finds the unique `CLOSURE` LET for the slot, `_clos_destroy_slot_addr`
 destroys each env capture field via `_destroy_val` before releasing the
 env (array/map/struct captures released or ref-dropped; scalars/strings
