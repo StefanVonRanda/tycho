@@ -1786,5 +1786,54 @@ if [ "$LAH_KB" -gt "$AHLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM arrholder peak RSS ${LAH_KB} KiB exceeds limit ${AHLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Temporary closures from fresh callval callees: when a callval callee is a
+# fresh expression (CALL/CLOSURE/MAPGET, _fresh_expr), the evaluated fn value
+# owns an env ref; ty_ll_env_release runs after the indirect call, running
+# the env finalizer/freeing the temp. Fixture calls mk(i)(1)+mk(i)(2)
+# directly on factory results, 600k iterations: ~3.7 MiB vs ~205.0 MiB before
+# (C 2.0 MiB, limit 66.0 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        total += mk(i)(1) + mk(i)(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/calltmp.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/calltmp.ty" -o "$T/ctc" >"$T/ctc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/calltmp.ty" -o "$T/ctll" >"$T/ctll.build" 2>&1; then
+    echo "FAIL llvm-mem: calltmp fixture build failed" >&2
+    cat "$T/ctc.build" "$T/ctll.build" >&2
+    exit 1
+fi
+CCT_KB=$(rss_kb "$T/ctc" ctc)
+LCT_KB=$(rss_kb "$T/ctll" ctll)
+if ! cmp -s "$T/ctc.out" "$T/ctll.out"; then
+    echo "FAIL llvm-mem: calltmp output parity mismatch" >&2
+    exit 1
+fi
+CTLIMIT_KB=$((CCT_KB + 65536))
+echo "llvm-mem: calltmp peak RSS C ${CCT_KB} KiB vs LLVM ${LCT_KB} KiB (limit ${CTLIMIT_KB} KiB)"
+if [ "$LCT_KB" -gt "$CTLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM calltmp peak RSS ${LCT_KB} KiB exceeds limit ${CTLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

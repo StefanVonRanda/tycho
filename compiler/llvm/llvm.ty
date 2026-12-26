@@ -8225,6 +8225,7 @@ fn _callval(g: inout G, n: tir.Node) -> string:
             g.file + ":" + str(n.line) + ")")
         return ""
     fv := _expr(&g, callee)
+    fresh := _fresh_expr(&g, callee)
     callp := _newtmp(&g)
     _line(&g, callp + " = extractvalue %tycho_fn " + fv + ", 0")
     c0 := _newtmp(&g)
@@ -8248,10 +8249,14 @@ fn _callval(g: inout G, n: tir.Node) -> string:
     rt0 := a[0]
     if rt0 == "void":
         _line(&g, "call void " + callp + "(" + args + ")")
+        if fresh:
+            _line(&g, "call void @ty_ll_env_release(ptr " + env + ")")
         return ""
     rt := _lty(&g, rt0)
     r := _newtmp(&g)
     _line(&g, r + " = call " + rt + " " + callp + "(" + args + ")")
+    if fresh:
+        _line(&g, "call void @ty_ll_env_release(ptr " + env + ")")
     return r
 
 fn _emit_fnref(g: inout G, fi: int) -> string:

@@ -923,7 +923,14 @@ New `llvm-mem` arrholder fixture (loop building `arr := [Holder] +
 push(mk(i))` with a complex 16-capture lambda, reading `arr[0].f` twice,
 600k iterations) holds 3.7 MiB vs ~205.0 MiB before (C 1.9 MiB, limit
 65.9 MiB); `own_array_holder_closure_env` checks finalizer/destroy/release/
-buffer-release IR plus parity. Closure envs
+buffer-release IR plus parity. Indirect calls whose callee expression is
+fresh (`_fresh_expr`: CALL/CLOSURE/MAPGET etc) own the evaluated closure
+env ref; `_callval` emits `ty_ll_env_release` after the indirect call (for
+void and value returns), so temporary closures like `mk(i)(1)` run the env
+finalizer/free instead of leaking. New `llvm-mem` calltmp fixture (direct
+`mk(i)(1)+mk(i)(2)` calls, complex 16-capture lambda, 600k iterations)
+holds 3.7 MiB vs ~205.0 MiB before (C 2.0 MiB, limit 66.0 MiB);
+`own_callval_temp_closure_env` checks finalizer/release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
