@@ -1037,7 +1037,15 @@ slot. New `llvm-mem` retloop
 fixture (`work()` creates `f := mk(n+i)` in a loop and returns inside it,
 called 600k times) holds 3.7 MiB vs ~103.8 MiB before (C 2.0 MiB, limit
 66.0 MiB); `own_loop_local_return_cleanup` checks finalizer/release IR plus
-parity. Closure envs
+parity. `_callval` also handles a `FIELD` callee over a fresh
+struct/tuple-typed base expression (`_fresh_expr`: CALL/NEW/TUPLE/...):
+it evaluates the base once, extracts the field fun, runs the indirect call,
+then destroys the temporary base via `_destroy_val` after the call,
+releasing holder closure envs. New `llvm-mem` tmpfield fixture (loop
+`mk(i).f(1)+mk(i).f(2)`, complex 16-capture lambda, 600k iterations) holds
+3.7 MiB vs ~205.1 MiB before (C 2.0 MiB, limit 66.0 MiB);
+`own_temp_holder_field_call` checks destroy/env-release IR plus parity.
+Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

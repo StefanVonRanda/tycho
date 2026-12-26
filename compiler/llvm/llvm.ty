@@ -8281,7 +8281,26 @@ fn _callval(g: inout G, n: tir.Node) -> string:
         _err(&g, "llvm: call of a non-function value of type '" + callee.ty + "' (" +
             g.file + ":" + str(n.line) + ")")
         return ""
-    fv := _expr(&g, callee)
+    temp_own := false
+    temp_ty := ""
+    temp_v := ""
+    fv := ""
+    if callee.op == tir.FIELD and len(callee.kids) >= 1 and
+            _fresh_expr(&g, callee.kids[0]) and
+            _destroy_needed(&g, callee.kids[0].ty, 0):
+        bt := _base_ty(&g, callee.kids[0].ty, 0)
+        nm := _nm(bt)
+        if nm in g.sidx:
+            si := g.sidx[nm]
+            sv := _expr(&g, callee.kids[0])
+            li := _field_llidx(&g, si, callee.i)
+            fv = _newtmp(&g)
+            _line(&g, fv + " = extractvalue %S_" + str(si) + " " + sv + ", " + str(li))
+            temp_own = true
+            temp_ty = callee.kids[0].ty
+            temp_v = sv
+    if not temp_own:
+        fv = _expr(&g, callee)
     fresh := _fresh_expr(&g, callee)
     callp := _newtmp(&g)
     _line(&g, callp + " = extractvalue %tycho_fn " + fv + ", 0")
@@ -8308,12 +8327,16 @@ fn _callval(g: inout G, n: tir.Node) -> string:
         _line(&g, "call void " + callp + "(" + args + ")")
         if fresh:
             _line(&g, "call void @ty_ll_env_release(ptr " + env + ")")
+        if temp_own:
+            _destroy_val(&g, temp_ty, temp_v, 0)
         return ""
     rt := _lty(&g, rt0)
     r := _newtmp(&g)
     _line(&g, r + " = call " + rt + " " + callp + "(" + args + ")")
     if fresh:
         _line(&g, "call void @ty_ll_env_release(ptr " + env + ")")
+    if temp_own:
+        _destroy_val(&g, temp_ty, temp_v, 0)
     return r
 
 fn _emit_fnref(g: inout G, fi: int) -> string:

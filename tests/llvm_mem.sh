@@ -2533,5 +2533,55 @@ if [ "$LRL_KB" -gt "$RLLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM retloop peak RSS ${LRL_KB} KiB exceeds limit ${RLLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Temporary closure-holder field calls: _callval evaluates a fresh FIELD base
+# (CALL/NEW/TUPLE/...) once, extracts the field fun, invokes it, then destroys
+# the temporary base via _destroy_val (releasing the holder's closure env)
+# after the call, instead of leaking the temporary holder. Loop
+# mk(i).f(1)+mk(i).f(2) 600k times: ~3.7 MiB vs ~205.1 MiB before (C 2.0
+# MiB, limit 66.0 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        total += mk(i).f(1) + mk(i).f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/tmpfield.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/tmpfield.ty" -o "$T/tfc" >"$T/tfc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tmpfield.ty" -o "$T/tfll" >"$T/tfll.build" 2>&1; then
+    echo "FAIL llvm-mem: tmpfield fixture build failed" >&2
+    cat "$T/tfc.build" "$T/tfll.build" >&2
+    exit 1
+fi
+CTF_KB=$(rss_kb "$T/tfc" tfc)
+LTF_KB=$(rss_kb "$T/tfll" tfll)
+if ! cmp -s "$T/tfc.out" "$T/tfll.out"; then
+    echo "FAIL llvm-mem: tmpfield output parity mismatch" >&2
+    exit 1
+fi
+TFLIMIT_KB=$((CTF_KB + 65536))
+echo "llvm-mem: tmpfield peak RSS C ${CTF_KB} KiB vs LLVM ${LTF_KB} KiB (limit ${TFLIMIT_KB} KiB)"
+if [ "$LTF_KB" -gt "$TFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM tmpfield peak RSS ${LTF_KB} KiB exceeds limit ${TFLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
