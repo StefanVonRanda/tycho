@@ -827,8 +827,16 @@ reclaims every small bump allocation made during the call (including arrays
 returned from helper calls such as a local `make(...)` whose result is
 consumed before the scalar return) and returns the blocks to the per-thread
 pool, while large malloc-backed scope records are still freed by the scope;
-`main`, heap-returning, `by_ref`-parameter, closure, channel/task/spawn and
-non-tame functions keep the previous lifetime. Escape blocks allocated by
+`main`, heap-returning, `by_ref`-parameter, and functions that use externs,
+channels/tasks, spawn/parallel/select or unsafe closures keep the previous
+lifetime. A separate closure-aware scan admits scalar-returning functions whose
+only closures are local non-escaping lambdas: no `fun`-typed parameters or
+captures are called, each `CALLVAL` targets a direct `CLOSURE` or a local slot
+whose every assignment is a closure or another such local, called functions
+are `_fn_tame` and contain no `EXTERN`, and every lambda body passes the same
+scan (nested closures allowed). Such a function's closure environments,
+captured clones and escaped loop blocks are all reclaimed by its fnreg.
+Escape blocks allocated by
 promoted outer writes inside the function are chained from `ty_esc_blk`
 (`next`) and the fnreg frame saves the escape block/cursor; `ty_ll_fnreg_pop`
 returns escape blocks created since entry to the pool and restores the saved
@@ -1306,10 +1314,10 @@ scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions; still open are block scratch arenas, move-on-last-use/sink
 moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
-functions, closure environment freeing outside reset loops, map destructor and
-side-index lifetimes for maps outliving scratch regions or growing past 1 MiB
-tables, and small-allocation arenas in heap-returning functions), per-function
-target
+functions, closure environment freeing in heap-returning/ineligible functions and for
+escaping closures, map destructor and side-index lifetimes for maps outliving
+scratch regions or growing past 1 MiB tables, and small-allocation arenas in
+heap-returning functions), per-function target
 multiversioning, IR-level PGO metadata, aggregate TBAA/user-pointer alias
 facts, a Wasm target after native parity, and a long bake before switching
 the default away from C and retiring the C emitter.

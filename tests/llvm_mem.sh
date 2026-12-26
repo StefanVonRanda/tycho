@@ -284,4 +284,38 @@ if [ "$LE_KB" -gt "$ELIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM esc-map peak RSS ${LE_KB} KiB exceeds limit ${ELIMIT_KB} KiB" >&2
     exit 1
 fi
+# Closure environments in function regions: local non-escaping closures in a
+# scalar-returning function are reclaimed at function exit (old path leaked
+# ~98 MiB across the loop).
+cat > "$T/wdir/closures.ty" <<'TY'
+fn work(n: int) -> int:
+    f := fn(x: int) -> int: x + n
+    g := f
+    s := "cap-" + str(n)
+    h := fn(x: int) -> int: (x * 2) + len(s)
+    return f(3) + g(4) + h(5)
+fn main():
+    total := 0
+    for r in 0..<1200000:
+        total += work(r)
+    println(str(total % 1000003))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/closures.ty" -o "$T/cc" >"$T/cc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closures.ty" -o "$T/cll" >"$T/cll.build" 2>&1; then
+    echo "FAIL llvm-mem: closure fixture build failed" >&2
+    cat "$T/cc.build" "$T/cll.build" >&2
+    exit 1
+fi
+CCL_KB=$(rss_kb "$T/cc" cc)
+LC_KB=$(rss_kb "$T/cll" cll)
+if ! cmp -s "$T/cc.out" "$T/cll.out"; then
+    echo "FAIL llvm-mem: closure output parity mismatch" >&2
+    exit 1
+fi
+CLIMIT_KB=$((CCL_KB + 65536))
+echo "llvm-mem: closure peak RSS C ${CCL_KB} KiB vs LLVM ${LC_KB} KiB (limit ${CLIMIT_KB} KiB)"
+if [ "$LC_KB" -gt "$CLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM closure peak RSS ${LC_KB} KiB exceeds limit ${CLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

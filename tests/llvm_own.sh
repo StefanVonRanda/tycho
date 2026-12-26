@@ -879,7 +879,24 @@ fn main():
     println(str(work(3)))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup"
+mk own_closure_fnreg <<'TY'
+fn work(n: int) -> int:
+    f := fn(x: int) -> int: x + n
+    g := f
+    s := "cap-" + str(n)
+    h := fn(x: int) -> int: (x * 2) + len(s)
+    return f(3) + g(4) + h(5)
+
+fn make_adder(n: int) -> fn(int) -> int:
+    return fn(x: int) -> int: x + n
+
+fn main():
+    println(str(work(7)))
+    add := make_adder(10)
+    println(str(add(5)))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg"
 bad=0
 pass=0
 for f in $CASES; do
@@ -981,6 +998,16 @@ if "$TY" --emit-llvm "$T/own_fn_region.ty" >"$T/own_fn_region.ll" 2>"$T/own_fn_r
 else
     echo "FAIL llvm-own: scalar-returning allocating fn lacks single function region" >&2
     cat "$T/own_fn_region.ll.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_closure_fnreg.ty" >"$T/own_closure_fnreg.ll" 2>"$T/own_closure_fnreg.ll.err" &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_push()' "$T/own_closure_fnreg.ll")" = "1" ] &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_pop()' "$T/own_closure_fnreg.ll")" = "1" ] &&
+        grep -q 'define .*@fn_1' "$T/own_closure_fnreg.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: closure local fn missing function region" >&2
+    cat "$T/own_closure_fnreg.ll.err" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_task_reclaim.ty" >"$T/own_task_reclaim.ll" 2>"$T/own_task_reclaim.ll.err" &&
