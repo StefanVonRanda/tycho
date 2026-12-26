@@ -952,7 +952,33 @@ fn main():
     println(str(total) + " " + str(len(b)) + " " + b[0:10])
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg"
+mk own_heap_closure_fnreg <<'TY'
+fn make(n: int) -> string:
+    f := fn(x: int) -> int: x + n
+    s := "c" + str(n) + ":" + str(f(1))
+    return s
+
+fn make_map(n: int) -> [int: int]:
+    f := fn(x: int) -> int: x + n
+    m := [f(0): f(1), f(2): f(3)]
+    return m
+
+fn make_smap(n: int) -> [string: int]:
+    f := fn(x: int) -> int: x + n
+    m := ["k" + str(n): f(2)]
+    return m
+
+fn main():
+    total := 0
+    for i in 0..<200:
+        s := make(i)
+        m := make_map(i)
+        sm := make_smap(i)
+        total += len(s) + m.get(i + 3, 0) + sm.get("k" + str(i), 0)
+    println(str(total))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg"
 bad=0
 pass=0
 for f in $CASES; do
@@ -1054,6 +1080,17 @@ if "$TY" --emit-llvm "$T/own_fn_region.ty" >"$T/own_fn_region.ll" 2>"$T/own_fn_r
 else
     echo "FAIL llvm-own: scalar-returning allocating fn lacks single function region" >&2
     cat "$T/own_fn_region.ll.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_heap_closure_fnreg.ty" >"$T/own_heap_closure_fnreg.ll" 2>"$T/own_heap_closure_fnreg.ll.err" &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_push()' "$T/own_heap_closure_fnreg.ll")" = "3" ] &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_pop_keep()' "$T/own_heap_closure_fnreg.ll")" = "3" ] &&
+        ! grep -q 'call void @ty_ll_fnreg_pop()' "$T/own_heap_closure_fnreg.ll" &&
+        grep -q 'define %tycho_map @esc_0' "$T/own_heap_closure_fnreg.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: closure heap-return copy-out IR missing" >&2
+    cat "$T/own_heap_closure_fnreg.ll.err" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_heap_fnreg.ty" >"$T/own_heap_fnreg.ll" 2>"$T/own_heap_fnreg.ll.err" &&

@@ -2424,6 +2424,36 @@ fn _region_node(g: inout G, fi: int, n: tir.Node, depth: int) -> bool:
             return false
     return true
 
+fn _node_has_closure(g: inout G, n: tir.Node, depth: int) -> bool:
+    if depth > 200:
+        return false
+    if n.op == tir.CLOSURE or n.op == tir.CALLVAL:
+        return true
+    for k in n.kids:
+        if _node_has_closure(&g, k, depth + 1):
+            return true
+    return false
+
+fn _fn_heapreg_ok(g: inout G, fi: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    f := g.m.funcs[fi]
+    if f.name == "main" or f.ncaps >= 0:
+        return false
+    if not _owns_heap(&g, f.ret, 0):
+        return false
+    if not _esc_supported(&g, f.ret, 0):
+        return false
+    for pi := 0; pi < f.nparams; pi += 1:
+        if f.locals[pi].by_ref:
+            return false
+    if not _node_has_closure(&g, f.body, 0):
+        return false
+    av := []int: bool
+    if not _fn_alloc_ok(&g, fi, &av, true, 0):
+        return false
+    return _region_node(&g, fi, f.body, 0)
+
 fn _fn_region_ok(g: inout G, fi: int, sstr: bool) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
@@ -2630,7 +2660,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.strscope = use_sstr
     use_freg := _fn_region_ok(&g, fi, use_sstr)
     use_heapreg := false
-    if not use_freg and use_sstr and _owns_heap(&g, f.ret, 0):
+    if not use_freg and _owns_heap(&g, f.ret, 0) and
+            (use_sstr or _fn_heapreg_ok(&g, fi)):
         use_freg = true
         use_heapreg = true
     g.fnreg = use_freg
@@ -10634,13 +10665,12 @@ fn _stmt0(g: inout G, n: tir.Node):
                 move = true
         if not move:
             v = _clone_val(&g, g.ret, v)
-        if g.strscope:
-            if g.fnreg_heap:
-                _line(&g, "call void @ty_ll_esc_begin()")
-                v = _esc_val(&g, g.ret, v)
-                _line(&g, "call void @ty_ll_esc_end()")
-            else:
-                _pin_emit(&g, g.ret, v, 0)
+        if g.fnreg_heap:
+            _line(&g, "call void @ty_ll_esc_begin()")
+            v = _esc_val(&g, g.ret, v)
+            _line(&g, "call void @ty_ll_esc_end()")
+        elif g.strscope:
+            _pin_emit(&g, g.ret, v, 0)
         lt := _lty(&g, g.ret)
         _handle_cleanup(&g, 0)
         pops := 0

@@ -425,4 +425,44 @@ if [ "$LH_KB" -gt "$HLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM heap peak RSS ${LH_KB} KiB exceeds limit ${HLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Closure-bearing heap-returning function region: local closure + array/string
+# temps + returned string are reclaimed by fnreg plus escape copy-out (old path
+# leaked ~88 MiB here).
+cat > "$T/wdir/heap_closure.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn make(n: int) -> string:
+    f := fn(x: int) -> int: x + n
+    xs := [n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7]
+    return "c" + str(f(1)) + ":" + str(xs[0] + xs[7])
+fn main():
+    sink := 0
+    total := 0
+    for r in 0..<600000:
+        s := make(r)
+        k := 0
+        k = bump(&k)
+        sink += k
+        total += len(s)
+    println(str(total % 1000003) + " " + str(sink))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/heap_closure.ty" -o "$T/hcc" >"$T/hcc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/heap_closure.ty" -o "$T/hcll" >"$T/hcll.build" 2>&1; then
+    echo "FAIL llvm-mem: heap-closure fixture build failed" >&2
+    cat "$T/hcc.build" "$T/hcll.build" >&2
+    exit 1
+fi
+CHC_KB=$(rss_kb "$T/hcc" hcc)
+LHC_KB=$(rss_kb "$T/hcll" hcll)
+if ! cmp -s "$T/hcc.out" "$T/hcll.out"; then
+    echo "FAIL llvm-mem: heap-closure output parity mismatch" >&2
+    exit 1
+fi
+HCLIMIT_KB=$((CHC_KB + 65536))
+echo "llvm-mem: heap-closure peak RSS C ${CHC_KB} KiB vs LLVM ${LHC_KB} KiB (limit ${HCLIMIT_KB} KiB)"
+if [ "$LHC_KB" -gt "$HCLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM heap-closure peak RSS ${LHC_KB} KiB exceeds limit ${HCLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

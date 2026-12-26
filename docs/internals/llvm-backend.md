@@ -873,7 +873,13 @@ kept as a runtime helper but heap-returning scopes now use copy-out (all
 pin-supported heap returns take this path, scalar returns use normal fnreg).
 Implicit zero-value fallthrough uses `pop_keep` without a copy. The extra copy
 is proportional to the returned value; the old original is freed by scope/region
-end.
+end. Functions that use safe local closures and return heap values rejected by
+`_str_scope_ok` (for example maps, Option/Result or pointer-cell enums, or
+string/array returns with a `CLOSURE`/`CALLVAL` body) also enter this path via
+`_fn_heapreg_ok`: the return must be `_esc_supported`, the function must contain
+a closure node, have no `by_ref` parameters, allocate, and pass the
+closure-safe `_region_node` scan; they get `fnreg_push`/`pop_keep` copy-out
+without a malloc scope (large malloc buffers keep the old untracked behavior).
 
 ### Block scratch regions
 
@@ -1355,10 +1361,11 @@ scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions and self-contained nested blocks; still open are
 move-on-last-use/sink moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
-functions, closure environment freeing in heap-returning/ineligible functions and for
-escaping closures, map destructor and side-index lifetimes for maps outliving
-scratch regions or growing past 1 MiB tables, and small-allocation regions for
-heap-returning functions outside the scope-eligible class), per-function target
+functions, closure environment freeing in ineligible functions and for escaping
+closures, map destructor and side-index lifetimes for maps outliving scratch
+regions or growing past 1 MiB tables, and small-allocation regions for
+heap-returning functions outside the scope-eligible and closure-safe classes),
+per-function target
 multiversioning, IR-level PGO metadata, aggregate TBAA/user-pointer alias
 facts, a Wasm target after native parity, and a long bake before switching
 the default away from C and retiring the C emitter.
