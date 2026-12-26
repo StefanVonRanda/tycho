@@ -2507,6 +2507,36 @@ fn _sink_can_move(g: inout G, fi: int, pi: int) -> bool:
         _sink_scan_node(&g, g.m.funcs[i].body, f.name, pi, i, &state, 0)
     return state[1] == 0 and state[0] > 0
 
+fn _fn_has_fnval(g: inout G, n: tir.Node, name: string, depth: int) -> bool:
+    if depth > 300:
+        return true
+    if n.op == tir.FNVAL and n.s == name:
+        return true
+    for k in n.kids:
+        if _fn_has_fnval(&g, k, name, depth + 1):
+            return true
+    return false
+
+fn _inout_noalias_ok(g: inout G, fi: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    f := g.m.funcs[fi]
+    for pi := 0; pi < f.nparams; pi += 1:
+        t := _base_ty(&g, f.locals[pi].ty, 0)
+        if t == "ptr" or _is_handle_ty(&g, t):
+            return false
+        h := _head(t)
+        if h == "chan" or h == "task":
+            return false
+        if not f.locals[pi].by_ref and _owns_heap(&g, t, 0):
+            return false
+        if not f.locals[pi].by_ref and _owns_heap(&g, t, 0):
+            return false
+    for i := 0; i < len(g.m.funcs); i += 1:
+        if _fn_has_fnval(&g, g.m.funcs[i].body, f.name, 0):
+            return false
+    return true
+
 fn _node_has_closure(g: inout G, n: tir.Node, depth: int) -> bool:
     if depth > 200:
         return false
@@ -2842,6 +2872,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             lt := _lty(&g, f.ret)
             _term(&g, "ret " + lt + " zeroinitializer")
     params := ""
+    in_nla := _inout_noalias_ok(&g, fi)
     if f.ncaps >= 0:
         params = "ptr %env"
     for i := first_arg; i < f.nparams; i += 1:
@@ -2858,6 +2889,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             params = params + ", "
         if l.by_ref:
             at := "nonnull"
+            if in_nla:
+                at = "noalias " + at
             if not (fi in g.fnmut):
                 at = at + " readonly"
             params = params + pt + " " + at + " %arg" + str(i)

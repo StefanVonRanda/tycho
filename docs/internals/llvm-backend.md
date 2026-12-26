@@ -546,10 +546,13 @@ Emitted by this backend from TIR/layout information:
   `ty_ll_map_new` (the runtime aborts on OOM and always returns fresh non-null
   storage). `ty_ll_buf_copy/grow/slice` can return NULL for empty input, so
   they keep `noalias` without `nonnull`; user `by_ref` (`inout`) pointer
-  parameters get `nonnull`, plus `readonly` when the module read-only inout
-  fixed point proves the function never mutates through any inout parameter;
-  plain `ptr` parameters keep no alias/nonnull claims (they may alias or be
-  null);
+  parameters get `nonnull`, `noalias` when `_inout_noalias_ok` holds (no raw
+  `ptr`/handle/channel/task or heap-owning by-value parameter, and the
+  function is never referenced by `FNVAL`; the checker enforces disjoint
+  mutable roots at every direct call),
+  plus `readonly` when the module read-only inout fixed point proves the
+  function never mutates through any inout parameter; plain `ptr` parameters
+  keep no alias/nonnull claims (they may alias or be null);
 - conservative TBAA: a `!{!"Tycho TBAA"}` root with one child node per scalar
   access type (`int`, `char`, `bool`, `float`, `f32`, sized ints; all pointer
   spellings share one `ptr` node), attached only to scalar local/parameter/
@@ -581,10 +584,10 @@ clang's instrumentation/use passes consume the flags. LTO stays the probed
 manifest do not apply to the LLVM build. Refusals for missing directories/paths,
 combined generate+use, and cc-rejected profile paths are tested.
 
-Still open: target multiversioning; IR-level profile metadata; integer value
-ranges and user-pointer `noalias` facts (by-ref `nonnull`/readonly params
-landed); TBAA for aggregate enum payload/SoA/map storage (scalar enum payload
-tags landed).
+Still open: target multiversioning; IR-level profile metadata; non-enum
+integer value ranges and further user-pointer alias facts (by-ref
+`noalias`/`nonnull`/`readonly` params landed); TBAA for aggregate enum
+payload/SoA/map storage (scalar enum payload tags landed).
 
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments
@@ -1379,6 +1382,6 @@ closures, map destructor/side-index lifetimes for root-context maps outliving
 regions, and small-allocation regions for
 heap-returning functions outside the scope-eligible and closure-safe classes),
 per-function target
-multiversioning, IR-level PGO metadata, aggregate TBAA/user-pointer alias
+multiversioning, IR-level PGO metadata, aggregate TBAA/further pointer alias
 facts, a Wasm target after native parity, and a long bake before switching
 the default away from C and retiring the C emitter.

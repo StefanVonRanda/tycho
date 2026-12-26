@@ -4210,8 +4210,9 @@ else
         pass=$((pass + 1))
     fi
 fi
-# User pointer facts: by-ref inout parameters are nonnull; the module
-# read-only inout fixed point marks never-mutated inout params readonly.
+# User pointer facts: by-ref inout parameters are nonnull and noalias
+# (disjoint checker roots, scalar-only signature); the module read-only inout
+# fixed point marks never-mutated inout params readonly.
 cat > "$T/userptr.ty" <<'TY'
 fn peek(n: inout int) -> int:
     return n + 1
@@ -4225,8 +4226,8 @@ fn main():
     println(str(peek(&x)) + " " + str(bump(&x)))
 TY
 if "$TY" --emit-llvm "$T/userptr.ty" >"$T/userptr.ll" 2>"$T/userptr.ll.err" &&
-        grep -qF 'ptr nonnull readonly %arg0' "$T/userptr.ll" &&
-        grep -qF 'ptr nonnull %arg0' "$T/userptr.ll"; then
+        grep -qF 'ptr noalias nonnull readonly %arg0' "$T/userptr.ll" &&
+        grep -qF 'ptr noalias nonnull %arg0' "$T/userptr.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-backend: user pointer nonnull/readonly attributes missing" >&2
