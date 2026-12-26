@@ -6908,6 +6908,12 @@ fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
             for f in s.fields:
                 if _destroy_needed(&g, f.ty, depth + 1):
                     return true
+    if _is_enum_t(&g, t):
+        vn := _enum_vnames(&g, t)
+        for vi := 0; vi < len(vn); vi += 1:
+            for py in _enum_pays(&g, t, vi):
+                if _destroy_needed(&g, py, depth + 1):
+                    return true
     return false
 
 fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
@@ -6948,6 +6954,54 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
                     _line(&g, fv + " = extractvalue %S_" + str(si) + " " + v + ", " + str(li))
                     _destroy_val(&g, ft, fv, depth + 1)
             return
+    if _is_enum_t(&g, t):
+        if _enum_inline(&g, t):
+            return
+        vn := _enum_vnames(&g, t)
+        any := false
+        for vi := 0; vi < len(vn); vi += 1:
+            for py in _enum_pays(&g, t, vi):
+                if _destroy_needed(&g, py, 0):
+                    any = true
+        if not any:
+            return
+        isnul := _newtmp(&g)
+        _line(&g, isnul + " = icmp eq ptr " + v + ", null")
+        lnul := _newlbl(&g)
+        lgo := _newlbl(&g)
+        ldone := _newlbl(&g)
+        _term(&g, "br i1 " + isnul + ", label %" + lnul + ", label %" + lgo)
+        _start(&g, lnul)
+        _term(&g, "br label %" + ldone)
+        _start(&g, lgo)
+        tag := _newtmp(&g)
+        _line(&g, tag + " = load i32, ptr " + v + ", align 4" + _tbaa(&g, "i32"))
+        for vi := 0; vi < len(vn); vi += 1:
+            pays := _enum_pays(&g, t, vi)
+            anyv := false
+            for py in pays:
+                if _destroy_needed(&g, py, 0):
+                    anyv = true
+            if anyv:
+                cmp := _newtmp(&g)
+                _line(&g, cmp + " = icmp eq i32 " + tag + ", " + str(vi))
+                lvi := _newlbl(&g)
+                lnext := _newlbl(&g)
+                _term(&g, "br i1 " + cmp + ", label %" + lvi + ", label %" + lnext)
+                _start(&g, lvi)
+                for k := 0; k < len(pays); k += 1:
+                    if _destroy_needed(&g, pays[k], 0):
+                        fp := _variant_field_ptr(&g, t, v, vi, k)
+                        plt := _lty(&g, pays[k])
+                        pv := _newtmp(&g)
+                        _line(&g, pv + " = load " + plt + ", ptr " + fp + ", align 1" +
+                            _tbaa(&g, pays[k]))
+                        _destroy_val(&g, pays[k], pv, depth + 1)
+                _term(&g, "br label %" + lnext)
+                _start(&g, lnext)
+        _term(&g, "br label %" + ldone)
+        _start(&g, ldone)
+        return
 
 fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _map_beg(&g, "map_" + str(mi) + "_destroy", mi)

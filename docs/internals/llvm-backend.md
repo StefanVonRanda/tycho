@@ -760,11 +760,18 @@ calls and that a returned map local is not destroyed. Recursive map value
 destruction goes beyond direct map values: `_destroy_needed`/`_destroy_val`
 walk struct and tuple values and recursively destroy map fields through
 `extractvalue` before the outer buffers are freed (strings/arrays/Option/
-Result/enum payloads remain untouched). New `llvm-mem` structmap fixture
+Option/Result/enum payloads were initially untouched). Non-inline enum
+cells (`Option`/`Result`/named enums with map-containing payloads) are now
+tag-checked and each map-containing payload recursively destroyed after load
+from the variant field pointer, with a null-cell guard. New `llvm-mem` structmap fixture
 (40 outer maps holding `Box(m: [int:int], tag)` values with 10 inner
 8k-entry maps each) holds 6.9 MiB vs ~104 MiB before (C 5.7 MiB, limit
 70.7 MiB); `own_struct_map_destroy` checks the struct-field extract and
-nested destroy call in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+nested destroy call in IR plus parity. New `llvm-mem` enummap fixture (40
+outer maps holding `Option([int:int])` values with 10 inner 8k-entry maps
+each) holds 6.7 MiB vs ~103.7 MiB before (C 6.0 MiB, limit 69.6 MiB);
+`own_enum_map_destroy` checks the tag compare and nested destroy call in IR
+plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

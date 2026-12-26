@@ -872,4 +872,47 @@ if [ "$LSM_KB" -gt "$SMLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM structmap peak RSS ${LSM_KB} KiB exceeds limit ${SMLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Enum payload map-value destruction: non-inline Option/Result/enum cells are
+# tag-checked and map-containing payloads recursively destroyed. 40 outer
+# map<int, Option([int:int])> loops x 10 inner 8k-entry maps: ~6.7 MiB vs
+# ~103.7 MiB before (C 6.0 MiB, limit 69.6 MiB).
+cat > "$T/wdir/enummap.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<40:
+        z = bump(&z)
+        m := []int: Option([int: int])
+        for j in 0..<10:
+            z = bump(&z)
+            inner := []int: int
+            for i in 0..<8000:
+                z = bump(&z)
+                inner[i] = i
+            total += len(inner)
+            m[j] = Some(inner)
+        total += len(m)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/enummap.ty" -o "$T/emc" >"$T/emc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/enummap.ty" -o "$T/emll" >"$T/emll.build" 2>&1; then
+    echo "FAIL llvm-mem: enummap fixture build failed" >&2
+    cat "$T/emc.build" "$T/emll.build" >&2
+    exit 1
+fi
+CEM_KB=$(rss_kb "$T/emc" emc)
+LEM_KB=$(rss_kb "$T/emll" emll)
+if ! cmp -s "$T/emc.out" "$T/emll.out"; then
+    echo "FAIL llvm-mem: enummap output parity mismatch" >&2
+    exit 1
+fi
+EMLIMIT_KB=$((CEM_KB + 65536))
+echo "llvm-mem: enummap peak RSS C ${CEM_KB} KiB vs LLVM ${LEM_KB} KiB (limit ${EMLIMIT_KB} KiB)"
+if [ "$LEM_KB" -gt "$EMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM enummap peak RSS ${LEM_KB} KiB exceeds limit ${EMLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
