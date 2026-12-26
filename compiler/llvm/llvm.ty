@@ -2960,7 +2960,7 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         if not _holder_ok(&g, bt, 0, "") or not _holder_has_fun(&g, bt, 0, ""):
             return false
         if k.kids[0].op != tir.NEW and k.kids[0].op != tir.TUPLE and
-                k.kids[0].op != tir.CALL and
+                k.kids[0].op != tir.CALL and k.kids[0].op != tir.MAPGET and
                 not (k.kids[0].op == tir.BUILTIN and k.kids[0].s == "pop"):
             return false
         return _holder_let_destroy_ok(&g, fi, k.i)
@@ -6566,7 +6566,7 @@ fn _needs_clone(g: inout G, t0: string) -> bool:
         return true
     if h == "tup":
         for a in _targs(t):
-            if _needs_clone(&g, a):
+            if _needs_clone(&g, a) or _head(_base_ty(&g, a, 0)) == "fun":
                 return true
         return false
     if len(t) > 0 and t[0] == 64:
@@ -6574,7 +6574,7 @@ fn _needs_clone(g: inout G, t0: string) -> bool:
         if nm in g.sidx:
             s := g.m.structs[g.sidx[nm]]
             for f in s.fields:
-                if _needs_clone(&g, f.ty):
+                if _needs_clone(&g, f.ty) or _head(_base_ty(&g, f.ty, 0)) == "fun":
                     return true
             return false
         if nm in g.eidx:
@@ -6815,12 +6815,18 @@ fn _blocked_scan(g: inout G, n: tir.Node, depth: int):
 # common `for x in xs` binding and hidden loop snapshot: both are read-only and
 # their source array/param is immutable, so cloning every element/subtree is
 # unobservable waste.
+fn _fun_env_ty(g: inout G, ty0: string) -> bool:
+    t := _base_ty(&g, ty0, 0)
+    if _head(t) == "fun":
+        return true
+    return _holder_ok(&g, t, 0, "") and _holder_has_fun(&g, t, 0, "")
+
 fn _arr_fun_elt(g: inout G, ty0: string) -> bool:
     t := _base_ty(&g, ty0, 0)
     h := _head(t)
     if h == "arr" or h == "fix" or h == "bnd":
         et := _arr_elt(t)
-        if len(et) > 0 and _head(_base_ty(&g, et, 0)) == "fun":
+        if len(et) > 0 and _fun_env_ty(&g, et):
             return true
     return false
 
@@ -6836,7 +6842,7 @@ fn _borrow_safe(g: inout G, n: tir.Node) -> bool:
         r = _place_root(rhs.kids[0])
     if r < 0 or r == n.i:
         return false
-    if _head(_base_ty(&g, rhs.ty, 0)) == "fun" or _arr_fun_elt(&g, rhs.ty):
+    if _fun_env_ty(&g, rhs.ty) or _arr_fun_elt(&g, rhs.ty):
         return false
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return false
@@ -8321,7 +8327,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         args := _targs(t)
         cur := "%arg0"
         for k := 0; k < len(args); k += 1:
-            if not _needs_clone(&g, args[k]):
+            if not _needs_clone(&g, args[k]) and _head(_base_ty(&g, args[k], 0)) != "fun":
                 continue
             li := _tuple_field_llidx(&g, t, k)
             fv := _newtmp(&g)
@@ -8340,7 +8346,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         cur := "%arg0"
         for k := 0; k < len(s.fields); k += 1:
             ft := s.fields[k].ty
-            if not _needs_clone(&g, ft):
+            if not _needs_clone(&g, ft) and _head(_base_ty(&g, ft, 0)) != "fun":
                 continue
             li := _field_llidx(&g, si, k)
             fv := _newtmp(&g)

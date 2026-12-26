@@ -3034,4 +3034,101 @@ if [ "$LMGD_KB" -gt "$MGDLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Closure-holder clone retains env refs and map.get default destroys the
+# fresh Holder default after cloning; holder LET from MAPGET is cleanup-eligible.
+# Loop h := m.get(0, mk(i)); h.f(1)+(2), 600k iterations: ~3.7 MiB vs ~107.2 MiB
+# before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    m := []int: Holder\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        h := m.get(0, mk(i))\n        total += h.f(1) + h.f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/holddef.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/holddef.ty" -o "$T/hdc" >"$T/hdc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/holddef.ty" -o "$T/hdll" >"$T/hdll.build" 2>&1; then
+    echo "FAIL llvm-mem: holddef fixture build failed" >&2
+    cat "$T/hdc.build" "$T/hdll.build" >&2
+    exit 1
+fi
+CHD_KB=$(rss_kb "$T/hdc" hdc)
+LHD_KB=$(rss_kb "$T/hdll" hdll)
+if ! cmp -s "$T/hdc.out" "$T/hdll.out"; then
+    echo "FAIL llvm-mem: holddef output parity mismatch" >&2
+    exit 1
+fi
+HDLIMIT_KB=$((CHD_KB + 65536))
+echo "llvm-mem: holddef peak RSS C ${CHD_KB} KiB vs LLVM ${LHD_KB} KiB (limit ${HDLIMIT_KB} KiB)"
+if [ "$LHD_KB" -gt "$HDLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM holddef peak RSS ${LHD_KB} KiB exceeds limit ${HDLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Array-of-holder copies deep-clone/retain closure envs and both arrays are
+# destroyed at loop exit. Loop arr: [Holder] = []; push(arr, mk(i)); cp := arr;
+# cp[0].f(1)+arr[0].f(1), 600k iterations: ~3.8 MiB vs ~255.8 MiB before (C
+# 1.9 MiB, limit C+64 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn main():\n    total := 0\n    for i in 0..<600000:\n'
+    printf '        arr: [Holder] = []\n        push(arr, mk(i))\n        cp := arr\n'
+    printf '        total += cp[0].f(1) + arr[0].f(1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/holdarrcopy.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/holdarrcopy.ty" -o "$T/hacc" >"$T/hacc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/holdarrcopy.ty" -o "$T/hacll" >"$T/hacll.build" 2>&1; then
+    echo "FAIL llvm-mem: holdarrcopy fixture build failed" >&2
+    cat "$T/hacc.build" "$T/hacll.build" >&2
+    exit 1
+fi
+CHAC_KB=$(rss_kb "$T/hacc" hacc)
+LHAC_KB=$(rss_kb "$T/hacll" hacll)
+if ! cmp -s "$T/hacc.out" "$T/hacll.out"; then
+    echo "FAIL llvm-mem: holdarrcopy output parity mismatch" >&2
+    exit 1
+fi
+HACLIMIT_KB=$((CHAC_KB + 65536))
+echo "llvm-mem: holdarrcopy peak RSS C ${CHAC_KB} KiB vs LLVM ${LHAC_KB} KiB (limit ${HACLIMIT_KB} KiB)"
+if [ "$LHAC_KB" -gt "$HACLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM holdarrcopy peak RSS ${LHAC_KB} KiB exceeds limit ${HACLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

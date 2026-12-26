@@ -1112,7 +1112,22 @@ and v is `fun` or `_needs_clone`, destroys the default value after cloning
 so the returned value owns its own ref. New `llvm-mem` mapgetdef fixture
 (empty map loop `m.get(0, mk(i))(1)+(2)`, 600k iterations) holds 4.1 MiB
 vs ~201.9 MiB before (C 1.9 MiB, limit 65.9 MiB); `own_map_get_default_closure`
-checks finalizer/retain/release IR plus parity. Closure envs
+checks finalizer/retain/release IR plus parity. `_needs_clone` now treats
+`fun` fields in structs/tuples as clone-bearing so holder values (`Holder`
+structs containing closure fields) use generated clone helpers that clone
+the fun field via `_clone_val` and retain its env; `_expr MAPGET` therefore
+clones a fresh holder default and destroys the default, and holder LETs from
+MAPGET are cleanup-eligible. New `llvm-mem` holddef fixture (loop
+`h := m.get(0, mk(i))`, 16-capture holder closure, 600k iterations) holds
+**3.7 MiB** vs **~107.2 MiB** before (C 2.0 MiB, limit 66.0 MiB);
+`own_map_get_default_holder` checks clone/destroy/finalizer/release IR plus
+parity. `_fun_env_ty`/`_arr_fun_elt` and `_borrow_safe` treat arrays of
+closure holders like arrays of closures so copies deep-clone/retain envs and
+eligible array locals are destroyed; new `llvm-mem` holdarrcopy fixture
+(loop `arr: [Holder] = []; push(arr, mk(i)); cp := arr`, 600k iterations)
+holds **3.8 MiB** vs **~255.8 MiB** before (C 1.9 MiB, limit 66.0 MiB);
+`own_array_copy_holder_closure_env` checks destroy/retain/release IR plus
+parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
