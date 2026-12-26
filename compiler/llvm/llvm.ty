@@ -8317,7 +8317,24 @@ fn _callval(g: inout G, n: tir.Node) -> string:
             _fresh_expr(&g, callee.kids[0]):
         abt := _base_ty(&g, callee.kids[0].ty, 0)
         ah := _head(abt)
-        if ah == "arr" or ah == "fix" or ah == "bnd":
+        if ah == "map":
+            mi := _map_reg(&g, abt)
+            if mi >= 0:
+                k := g.mapk[mi]
+                v := g.mapv[mi]
+                kll := _map_key_ll(&g, k)
+                vll := _lty(&g, v)
+                mv := _expr(&g, callee.kids[0])
+                kv := _expr(&g, callee.kids[1])
+                kk := _map_key_in(&g, k, kv)
+                zv := _zero_ll(&g, v)
+                fv = _newtmp(&g)
+                _line(&g, fv + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
+                    mv + ", " + kll + " " + kk + ", " + vll + " " + zv + ")")
+                temp_own = true
+                temp_ty = callee.kids[0].ty
+                temp_v = mv
+        elif ah == "arr" or ah == "fix" or ah == "bnd":
             av := _expr(&g, callee.kids[0])
             data := _newtmp(&g)
             _line(&g, data + " = extractvalue %tycho_arr " + av + ", 0")

@@ -2784,5 +2784,54 @@ if [ "$LPH_KB" -gt "$PHLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM poph peak RSS ${LPH_KB} KiB exceeds limit ${PHLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Temporary closure-map indexed calls: _callval evaluates a fresh map base
+# expression once, fetches the fun value via map_<n>_get, invokes it, then
+# destroys the temporary map via _destroy_val (map destroy releases value
+# closure envs/finalizers and frees descriptor/buffers) after the call. Loop
+# [0: mk(i)][0](1)+[0: mk(i)][0](2), 600k iterations: ~3.7 MiB vs ~732.7 MiB
+# before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        total += [0: mk(i)][0](1) + [0: mk(i)][0](2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/tmpmap.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/tmpmap.ty" -o "$T/tmc" >"$T/tmc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tmpmap.ty" -o "$T/tmll" >"$T/tmll.build" 2>&1; then
+    echo "FAIL llvm-mem: tmpmap fixture build failed" >&2
+    cat "$T/tmc.build" "$T/tmll.build" >&2
+    exit 1
+fi
+CTM_KB=$(rss_kb "$T/tmc" tmc)
+LTM_KB=$(rss_kb "$T/tmll" tmll)
+if ! cmp -s "$T/tmc.out" "$T/tmll.out"; then
+    echo "FAIL llvm-mem: tmpmap output parity mismatch" >&2
+    exit 1
+fi
+TMLIMIT_KB=$((CTM_KB + 65536))
+echo "llvm-mem: tmpmap peak RSS C ${CTM_KB} KiB vs LLVM ${LTM_KB} KiB (limit ${TMLIMIT_KB} KiB)"
+if [ "$LTM_KB" -gt "$TMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM tmpmap peak RSS ${LTM_KB} KiB exceeds limit ${TMLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

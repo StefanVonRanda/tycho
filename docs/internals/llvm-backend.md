@@ -1071,7 +1071,14 @@ enum/opt/res LETs with BUILTIN pop RHS are also cleanup-eligible, so
 `llvm-mem` poph fixture (loop `a := [Holder]; push(a, mk(i)); h := pop(a)`,
 600k iterations) holds 1.6 MiB vs ~104.2 MiB before (C 2.0 MiB, limit
 66.0 MiB); `own_pop_holder_local` checks destroy/env-release IR plus parity.
-Closure envs
+`_callval` also handles a fresh `INDEX` base of map type: it evaluates the
+base map once, fetches the value fun via `map_<n>_get`, invokes it, then
+destroys the temporary map via `_destroy_val` (map destroy releases value
+closure envs/finalizers and frees descriptor/buffers) after the call. New
+`llvm-mem` tmpmap fixture (loop `[0: mk(i)][0](1)+[0: mk(i)][0](2)`,
+complex 16-capture lambda, 600k iterations) holds 3.7 MiB vs ~732.7 MiB
+before (C 1.9 MiB, limit 65.9 MiB); `own_temp_map_index_call` checks
+finalizer/release/map-destroy IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
