@@ -993,7 +993,14 @@ uses are allowed, so locals bound from holder fields release their env at
 loop/function cleanup. New `llvm-mem` fieldfun fixture (loop with
 `h := mk(i); f := h.f; f(1)+f(2)`, complex 16-capture lambda, 600k
 iterations) holds 3.7 MiB vs ~102.1 MiB before (C 1.9 MiB, limit 65.9
-MiB); `own_fun_field_local` checks finalizer/retain/release IR plus parity. Closure envs
+MiB); `own_fun_field_local` checks finalizer/retain/release IR plus parity. Fun
+LETs whose RHS is `MAPGET` are cleanup-eligible too: `MAPGET` is fresh
+(`_fresh_expr`) and `_expr` already returns a cloned fun value owning its env
+ref, so loop/function cleanup releases it. New `llvm-mem` mapgetfun fixture
+(loop overwriting `m[0] := mk(i)`, `f := m.get(0, d)`, `f(1)+f(2)`, complex
+16-capture lambda, 600k iterations) holds 3.7 MiB vs ~103.9 MiB before (C
+1.9 MiB, limit 65.9 MiB); `own_fun_mapget_local` checks finalizer/retain/
+release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

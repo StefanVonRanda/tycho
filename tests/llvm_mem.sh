@@ -2232,5 +2232,56 @@ if [ "$LFF_KB" -gt "$FFLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM fieldfun peak RSS ${LFF_KB} KiB exceeds limit ${FFLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Fun locals bound from map.get: fun LETs whose RHS is MAPGET are
+# cleanup-eligible; MAPGET is fresh (_fresh_expr) and _expr already returns a
+# cloned fun value owning its env ref, so loop/function cleanup releases it.
+# Loop overwriting m[0] := mk(i), binding f := m.get(0, d), calling
+# f(1)+f(2), complex 16-capture lambda, 600k iterations: ~3.7 MiB vs ~103.9
+# MiB before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    d := mk(0)\n'
+    printf '    m := []int: fn(int) -> int\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        m[0] = mk(i)\n        f := m.get(0, d)\n'
+    printf '        total += f(1) + f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/mapgetfun.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/mapgetfun.ty" -o "$T/mgc" >"$T/mgc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapgetfun.ty" -o "$T/mgll" >"$T/mgll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapgetfun fixture build failed" >&2
+    cat "$T/mgc.build" "$T/mgll.build" >&2
+    exit 1
+fi
+CMG_KB=$(rss_kb "$T/mgc" mgc)
+LMG_KB=$(rss_kb "$T/mgll" mgll)
+if ! cmp -s "$T/mgc.out" "$T/mgll.out"; then
+    echo "FAIL llvm-mem: mapgetfun output parity mismatch" >&2
+    exit 1
+fi
+MGLIMIT_KB=$((CMG_KB + 65536))
+echo "llvm-mem: mapgetfun peak RSS C ${CMG_KB} KiB vs LLVM ${LMG_KB} KiB (limit ${MGLIMIT_KB} KiB)"
+if [ "$LMG_KB" -gt "$MGLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapgetfun peak RSS ${LMG_KB} KiB exceeds limit ${MGLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
