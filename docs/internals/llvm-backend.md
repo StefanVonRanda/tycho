@@ -589,7 +589,9 @@ tags landed).
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments
 (borrowed read-only parameters; sink parameters deep-copied into the callee
-frame at entry), returns of parameters/captures (returning a function-local
+frame at entry unless every direct call site passes a fresh expression and the
+function is never taken as a value, in which case ownership moves without a
+clone), returns of parameters/captures (returning a function-local
 value or a fresh construction/call result moves it, since the source dies or
 is uniquely owned and bump storage is never reused), array/tuple/struct/enum
 and Option/Result construction, `push`, slice elements and closure captures all
@@ -616,7 +618,10 @@ borrows its frame). Trap and conversion semantics are matched.
 Plain by-value parameters are read-only borrows in Tycho (the checker refuses
 mutating a parameter; a callee that wants to mutate copies it with `y := x`),
 so the emitter stores the incoming argument into the parameter slot without
-cloning; only `sink` parameters clone at entry. This matches the C emitter's
+cloning; `sink` parameters clone at entry only when `_sink_can_move` fails
+(any call site passes a non-fresh argument, the function is referenced by
+`FNVAL`, or there are no direct calls); otherwise the fresh argument is moved
+into the sink slot. This matches the C emitter's
 borrow-on-read elision and removes the quadratic token-array copies that made
 the engine's embedded script compiler exhaust memory under the LLVM backend
 (now `urani script` on the base scripts matches the C engine byte-for-byte).
@@ -942,9 +947,10 @@ matches the map's keys/values lifetime (a lookup-time rehash could allocate in
 a loop/function scratch region that resets before the outer map dies). New
 `own_map_lookup` fixture exercises an 8-entry outer map built in loops, then
 looked up in a scratch loop with large overwrites (the pre-fix lookup rehash
-crashed; now byte-identical to C). Move-on-last-use / sink moves,
-per-arena CoW and small-allocation function/block arenas remain open; copying
-every value is observably identical to C's sound elisions.
+crashed; now byte-identical to C). Fresh-argument sink moves landed; remaining
+move-on-last-use and non-fresh sink moves, per-arena CoW and root map
+destructors remain open; copying every value is observably identical to C's
+sound elisions.
 
 Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
 `strings` 1.99 MiB (C) vs 4.13 MiB (LLVM), down from 308.9 MiB before the
@@ -1363,7 +1369,7 @@ compiler bootstraps through this backend with a byte-identical stage-2/stage-3
 fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
 scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions and self-contained nested blocks; still open are
-move-on-last-use/sink moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
+move-on-last-use and non-fresh sink moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
 functions, closure environment freeing in ineligible functions and for escaping
 closures, map destructor/side-index lifetimes for root-context maps outliving

@@ -121,6 +121,7 @@ struct G:
     tameok: [int: int]
     fnreg: bool
     fnreg_heap: bool
+    sinkmove: [int: bool]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -145,7 +146,7 @@ fn _newg(m: tir.Module) -> G:
         -1, false, false, []int: bool, []int: bool, []string: [string], []string: [string],
         []int: bool, []string: int, []string: int, []string: int, []string: int,
         []string: int, []string: int, []string: bool, []string: string, false, []int: int,
-        false, false)
+        false, false, []int: bool)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -2424,6 +2425,42 @@ fn _region_node(g: inout G, fi: int, n: tir.Node, depth: int) -> bool:
             return false
     return true
 
+fn _sink_arg_fresh(n: tir.Node) -> bool:
+    op := n.op
+    return op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or
+        op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
+        op == tir.CALL or op == tir.MAPGET
+
+fn _sink_scan_node(g: inout G, n: tir.Node, name: string, pi: int,
+        state: inout [int], depth: int):
+    if depth > 300:
+        state[1] = 1
+        return
+    op := n.op
+    if op == tir.FNVAL and n.s == name:
+        state[1] = 1
+        return
+    if op == tir.CALL and n.s == name:
+        if pi >= len(n.kids) or not _sink_arg_fresh(n.kids[pi]):
+            state[1] = 1
+        else:
+            state[0] = state[0] + 1
+    for k in n.kids:
+        _sink_scan_node(&g, k, name, pi, &state, depth + 1)
+
+fn _sink_can_move(g: inout G, fi: int, pi: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    f := g.m.funcs[fi]
+    if f.name == "main" or f.ncaps >= 0 or pi >= f.nparams:
+        return false
+    if not f.locals[pi].sink:
+        return false
+    state := [0, 0]
+    for i := 0; i < len(g.m.funcs); i += 1:
+        _sink_scan_node(&g, g.m.funcs[i].body, f.name, pi, &state, 0)
+    return state[1] == 0 and state[0] > 0
+
 fn _node_has_closure(g: inout G, n: tir.Node, depth: int) -> bool:
     if depth > 200:
         return false
@@ -2629,6 +2666,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.line = f.line
     g.cfi = fi
     g.lreg = []bool
+    g.sinkmove = []int: bool
+    for pi := 0; pi < f.nparams; pi += 1:
+        if f.locals[pi].sink and _sink_can_move(&g, fi, pi):
+            g.sinkmove[pi] = true
     g.dbgscope = _dbg_fn(&g, fi, f.name, f.file, f.line)
     g.dbgblk = []string: int
     g.dbgslotscope = []int: int
@@ -2721,7 +2762,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
                 # A plain by-value parameter is a read-only borrow (the checker
                 # forbids mutating it); only a sink parameter owns its argument.
                 av = "%arg" + str(i)
-                if l.sink:
+                if l.sink and not (i in g.sinkmove):
                     av = _clone_val(&g, l.ty, av)
                 _line(&g, "store " + lt + " " + av + ", ptr " + an + ", align 8" + _tbaa(&g, l.ty))
             push(g.addrs, an)

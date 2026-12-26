@@ -978,7 +978,17 @@ fn main():
     println(str(total))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg"
+mk own_sink_move <<'TY'
+fn consume(xs: sink [int]) -> int:
+    push(xs, 9)
+    return len(xs) * 100 + xs[0] * 10 + xs[len(xs) - 1]
+
+fn main():
+    println(str(consume([1, 2, 3])))
+    println(str(consume([4, 5])))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move"
 bad=0
 pass=0
 for f in $CASES; do
@@ -1080,6 +1090,15 @@ if "$TY" --emit-llvm "$T/own_fn_region.ty" >"$T/own_fn_region.ll" 2>"$T/own_fn_r
 else
     echo "FAIL llvm-own: scalar-returning allocating fn lacks single function region" >&2
     cat "$T/own_fn_region.ll.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_sink_move.ty" >"$T/own_sink_move.ll" 2>"$T/own_sink_move.ll.err" &&
+        ! grep -q '@clone_' "$T/own_sink_move.ll" &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_push()' "$T/own_sink_move.ll")" = "1" ]; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: fresh sink argument still cloned" >&2
+    cat "$T/own_sink_move.ll.err" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_heap_closure_fnreg.ty" >"$T/own_heap_closure_fnreg.ll" 2>"$T/own_heap_closure_fnreg.ll.err" &&
