@@ -2334,5 +2334,53 @@ if [ "$LAO_KB" -gt "$AOLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM arrover peak RSS ${LAO_KB} KiB exceeds limit ${AOLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Local variable closure overwrite: assigning a fresh fun/holder RHS into a
+# LOCAL slot destroys the previous local value via _destroy_val before the
+# store (non-aliasing; self-mention and borrowed RHS keep prior path). Loop
+# assigning f = mk(i) 600k times: ~3.7 MiB vs ~104.4 MiB before. C also
+# leaks overwritten local closures (86 MiB), so use an absolute 64 MiB limit.
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    f := mk(0)\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        f = mk(i)\n        total += f(1) + f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/localset.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/localset.ty" -o "$T/lsc" >"$T/lsc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/localset.ty" -o "$T/lsll" >"$T/lsll.build" 2>&1; then
+    echo "FAIL llvm-mem: localset fixture build failed" >&2
+    cat "$T/lsc.build" "$T/lsll.build" >&2
+    exit 1
+fi
+CLS_KB=$(rss_kb "$T/lsc" lsc)
+LLS_KB=$(rss_kb "$T/lsll" lsll)
+if ! cmp -s "$T/lsc.out" "$T/lsll.out"; then
+    echo "FAIL llvm-mem: localset output parity mismatch" >&2
+    exit 1
+fi
+LSLIMIT_KB=65536
+echo "llvm-mem: localset peak RSS C ${CLS_KB} KiB vs LLVM ${LLS_KB} KiB (absolute limit ${LSLIMIT_KB} KiB)"
+if [ "$LLS_KB" -gt "$LSLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM localset peak RSS ${LLS_KB} KiB exceeds limit ${LSLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

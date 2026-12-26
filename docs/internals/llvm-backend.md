@@ -1006,7 +1006,14 @@ last-use fresh local) also destroys the previous element via `_destroy_val`
 before the store, matching map overwrite. New `llvm-mem` arrover fixture
 (loop overwriting `a[0] := mk(i)` on a seeded `[Holder]` array, 600k
 iterations) holds 4.1 MiB vs ~104.3 MiB before (C 2.2 MiB, limit 66.2 MiB);
-`own_array_holder_overwrite` checks destroy/env-release IR plus parity. Closure envs
+`own_array_holder_overwrite` checks destroy/env-release IR plus parity.
+Local variable assignment (`LOCAL` lhs) with a fresh or last-use fresh-local
+RHS whose value type needs destruction likewise destroys the previous local
+value via `_destroy_val` before storing (self-mentioning RHS keeps the prior
+path). New `llvm-mem` localset fixture (loop `f = mk(i)` 600k times) holds
+3.7 MiB vs ~104.4 MiB before; C also leaks overwritten locals (86 MiB), so
+the fixture uses an absolute 64 MiB limit; `own_local_closure_overwrite`
+checks finalizer/release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
