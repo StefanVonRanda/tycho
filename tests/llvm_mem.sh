@@ -1631,5 +1631,56 @@ if [ "$LEN_KB" -gt "$ENLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM enumenv peak RSS ${LEN_KB} KiB exceeds limit ${ENLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Nested-block locals: _collect_fn_map_exits now recurses through function
+# body blocks (skipping loops, which collect their own locals), so an
+# eligible closure/holder LET declared inside an if/match/nested block is
+# destroyed at return/function exits too. Fixture declares f := mk(n) inside
+# an if block in work(n) and returns f(1)+f(2), called 600k times: ~3.6 MiB
+# vs ~104.4 MiB before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn work(n: int) -> int:\n    if n >= 0:\n'
+    printf '        f := mk(n)\n        return f(1) + f(2)\n    return 0\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        total += work(i)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/blkenv.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/blkenv.ty" -o "$T/blkc" >"$T/blkc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/blkenv.ty" -o "$T/blkll" >"$T/blkll.build" 2>&1; then
+    echo "FAIL llvm-mem: blkenv fixture build failed" >&2
+    cat "$T/blkc.build" "$T/blkll.build" >&2
+    exit 1
+fi
+CBK_KB=$(rss_kb "$T/blkc" blkc)
+LBK_KB=$(rss_kb "$T/blkll" blkll)
+if ! cmp -s "$T/blkc.out" "$T/blkll.out"; then
+    echo "FAIL llvm-mem: blkenv output parity mismatch" >&2
+    exit 1
+fi
+BKLIMIT_KB=$((CBK_KB + 65536))
+echo "llvm-mem: blkenv peak RSS C ${CBK_KB} KiB vs LLVM ${LBK_KB} KiB (limit ${BKLIMIT_KB} KiB)"
+if [ "$LBK_KB" -gt "$BKLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM blkenv peak RSS ${LBK_KB} KiB exceeds limit ${BKLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

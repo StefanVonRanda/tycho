@@ -897,7 +897,14 @@ enum helper releasing payload envs/finalizers. New `llvm-mem` enumenv
 fixture (Option(fn) factory, complex 16-capture lambda matched and called
 twice, 600k iterations) holds 21.8 MiB vs ~121.9 MiB before (C 1.9 MiB,
 limit 65.9 MiB); `own_option_closure_env` checks finalizer/destroy/release
-IR plus parity. Closure envs
+IR plus parity. Function-exit cleanup (`_collect_fn_map_exits`) now
+recurses through nested function-body blocks via `_collect_fn_map_exits_rec`
+(skipping loops, which collect their own locals), so eligible closure/holder/
+enum LETs declared inside `if`/match/nested blocks are destroyed at every
+return and function exit as well. New `llvm-mem` blkenv fixture (closure
+factory called inside an `if` block in `work(n)`, called 600k times) holds
+3.6 MiB vs ~104.4 MiB before (C 1.9 MiB, limit 65.9 MiB);
+`own_block_closure_env` checks finalizer/release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

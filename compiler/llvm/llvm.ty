@@ -2941,6 +2941,17 @@ fn _collect_loop_map_lets(g: inout G, n: tir.Node, out: inout [int], depth: int)
     for k in n.kids:
         _collect_loop_map_lets(&g, k, &out, depth + 1)
 
+fn _collect_fn_map_exits_rec(g: inout G, fi: int, n: tir.Node,
+        out: inout [int], depth: int):
+    if depth > 300:
+        return
+    if n.op == tir.LOOP:
+        return
+    if _owned_let_eligible(&g, fi, n):
+        push(out, n.i)
+    for k in n.kids:
+        _collect_fn_map_exits_rec(&g, fi, k, &out, depth + 1)
+
 fn _collect_fn_map_exits(g: inout G, fi: int, out: inout [int]):
     if fi < 0 or fi >= len(g.m.funcs):
         return
@@ -2948,8 +2959,7 @@ fn _collect_fn_map_exits(g: inout G, fi: int, out: inout [int]):
     if f.body.op != tir.BLOCK:
         return
     for k in f.body.kids:
-        if _owned_let_eligible(&g, fi, k):
-            push(out, k.i)
+        _collect_fn_map_exits_rec(&g, fi, k, &out, 0)
 
 fn _emit_fn_map_cleanup(g: inout G, fi: int):
     slots := []int
