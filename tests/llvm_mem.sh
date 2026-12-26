@@ -915,4 +915,48 @@ if [ "$LEM_KB" -gt "$EMLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM enummap peak RSS ${LEM_KB} KiB exceeds limit ${EMLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Array map-value destruction: array values are walked recursively (element
+# maps destroyed) and their malloc-header data buffer released via
+# ty_ll_buf_release. 40 outer map<int, [[int:int]]> loops with 10 inner
+# 8k-entry map elements each: ~6.6 MiB vs ~104 MiB before (C 6.0 MiB, limit
+# 69.6 MiB).
+cat > "$T/wdir/arraymap.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<40:
+        z = bump(&z)
+        m := []int: [[int: int]]
+        for j in 0..<10:
+            z = bump(&z)
+            inner := []int: int
+            for i in 0..<8000:
+                z = bump(&z)
+                inner[i] = i
+            total += len(inner)
+            m[j] = [inner]
+        total += len(m)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/arraymap.ty" -o "$T/amc" >"$T/amc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arraymap.ty" -o "$T/amll" >"$T/amll.build" 2>&1; then
+    echo "FAIL llvm-mem: arraymap fixture build failed" >&2
+    cat "$T/amc.build" "$T/amll.build" >&2
+    exit 1
+fi
+CAM_KB=$(rss_kb "$T/amc" amc)
+LAM_KB=$(rss_kb "$T/amll" amll)
+if ! cmp -s "$T/amc.out" "$T/amll.out"; then
+    echo "FAIL llvm-mem: arraymap output parity mismatch" >&2
+    exit 1
+fi
+AMLIMIT_KB=$((CAM_KB + 65536))
+echo "llvm-mem: arraymap peak RSS C ${CAM_KB} KiB vs LLVM ${LAM_KB} KiB (limit ${AMLIMIT_KB} KiB)"
+if [ "$LAM_KB" -gt "$AMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arraymap peak RSS ${LAM_KB} KiB exceeds limit ${AMLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

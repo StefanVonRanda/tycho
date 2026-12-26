@@ -785,6 +785,24 @@ static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
     return nd;
 }
 
+/* Release a malloc-header array/vector data buffer created by ty_buf_alloc.
+ * Raw bump/escape/cell buffers have no M header and stay arena-owned; if the
+ * buffer is tracked by a function scope, detach the scope record so the
+ * scope cannot free it a second time (scope_end tolerates NULL base). */
+void ty_ll_buf_release(void *data) {
+    if (!data) return;
+    TyBufHdr *h = (TyBufHdr *)((char *)data - TY_BUF_HDR);
+    if (h->magic != TY_BUF_MAGIC_M) return;
+    if (h->own) {
+        TyOwnRec *r = (TyOwnRec *)h->own;
+        r->base = NULL;
+        r->data = NULL;
+        r->ownslot = NULL;
+    }
+    h->magic = 0;
+    free(h);
+}
+
 static char *ty_ll_str_alloc(long long n) {
     if (n < 0) {
         fprintf(stderr, "tycho: string length %lld out of range\n", n);

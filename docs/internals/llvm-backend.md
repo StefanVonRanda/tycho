@@ -771,7 +771,17 @@ nested destroy call in IR plus parity. New `llvm-mem` enummap fixture (40
 outer maps holding `Option([int:int])` values with 10 inner 8k-entry maps
 each) holds 6.7 MiB vs ~103.7 MiB before (C 6.0 MiB, limit 69.6 MiB);
 `own_enum_map_destroy` checks the tag compare and nested destroy call in IR
-plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+plus parity. Array map values (`arr` slices) with direct map elements are walked to
+destroy those map entries, and every array map value then passes its data
+pointer to the new runtime `ty_ll_buf_release`, which frees malloc-header
+(`TY_BUF_MAGIC_M`) buffers, detaches any function-scope ownership record,
+and leaves bump/escape/cell-arena buffers untouched. Non-map array elements
+are released without deeper element destruction (avoids recursive-struct
+code explosion). New `llvm-mem` arraymap fixture (40
+outer `map<int, [[int:int]]>` loops with 10 inner 8k-entry map elements)
+holds 6.6 MiB vs ~104 MiB before (C 6.0 MiB, limit 69.6 MiB);
+`own_array_map_destroy` checks array extraction, nested destroy and buffer
+release in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

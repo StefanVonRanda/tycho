@@ -1193,6 +1193,7 @@ fn _runtime_decls() -> string:
         "declare noalias ptr @ty_ll_buf_copy(ptr, i64)\n" +
         "declare noalias ptr @ty_ll_buf_grow(ptr, i64, i64, i64)\n" +
         "declare noalias ptr @ty_ll_buf_slice(ptr, i64, i64, i64)\n" +
+        "declare void @ty_ll_buf_release(ptr)\n" +
         "declare void @ty_ll_soa_slice_bounds(i64, i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_soa_pop_empty()\n" +
         "declare void @ty_ll_fn_null_die() noreturn\n" +
@@ -6896,6 +6897,8 @@ fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
     h := _head(t)
     if h == "map":
         return true
+    if h == "arr":
+        return true
     if h == "tup":
         for a in _targs(t):
             if _destroy_needed(&g, a, depth + 1):
@@ -6927,6 +6930,40 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
             p := _newtmp(&g)
             _line(&g, p + " = extractvalue %tycho_map " + v + ", 0")
             _line(&g, "call void @map_" + str(mi) + "_destroy(ptr " + p + ")")
+        return
+    if h == "arr":
+        et := _arr_elt(t)
+        data := _newtmp(&g)
+        _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
+        if len(et) > 0 and _head(_base_ty(&g, et, 0)) == "map":
+            elt := _lty(&g, et)
+            ln := _newtmp(&g)
+            _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
+            ip := _newtmp(&g)
+            _alloca(&g, ip + " = alloca i64, align 8")
+            _line(&g, "store i64 0, ptr " + ip + ", align 8")
+            lcond := _newlbl(&g)
+            _term(&g, "br label %" + lcond)
+            _start(&g, lcond)
+            i := _newtmp(&g)
+            _line(&g, i + " = load i64, ptr " + ip + ", align 8")
+            cmp := _newtmp(&g)
+            _line(&g, cmp + " = icmp slt i64 " + i + ", " + ln)
+            lbody := _newlbl(&g)
+            ldone := _newlbl(&g)
+            _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
+            _start(&g, lbody)
+            ep := _newtmp(&g)
+            _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + data + ", i64 " + i)
+            ev := _newtmp(&g)
+            _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1" + _tbaa(&g, et))
+            _destroy_val(&g, et, ev, depth + 1)
+            i2 := _newtmp(&g)
+            _line(&g, i2 + " = add i64 " + i + ", 1")
+            _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
+            _term(&g, "br label %" + lcond)
+            _start(&g, ldone)
+        _line(&g, "call void @ty_ll_buf_release(ptr " + data + ")")
         return
     if h == "tup":
         ti := _tup_idx(&g, t)
