@@ -853,7 +853,11 @@ no-op), and `_arr_let_uses_ok` allows a local captured directly by
 owned and loop-cleanable). New `llvm-mem` closcomp fixture (100 loops
 capturing a 60k-int array) holds 3.8 MiB vs ~95.2 MiB before (C 3.5 MiB,
 limit 65.9 MiB); `own_closure_comp_capture` checks Env capture GEP and
-release calls in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+release calls in IR plus parity. Pure runtime helpers (`str_len`, `str_eq`,
+`str_cmp`, `hash_str_det`, `get_le`, `map_len`, `map_shared`, `map_find_i/s`,
+`map_hfind`) now declare `nounwind readonly` so LLVM knows they neither
+unwind nor write memory; `own_runtime_attrs` checks those declarations in
+IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

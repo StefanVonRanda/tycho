@@ -1136,7 +1136,7 @@ fn _emit_structs(g: inout G) -> string:
 fn _runtime_decls() -> string:
     return "declare noalias nonnull ptr @ty_ll_alloc(i64)\n" +
         "declare noalias nonnull ptr @ty_ll_alloc_env(i64)\n" +
-        "declare i64 @ty_ll_str_len(ptr)\n" +
+        "declare i64 @ty_ll_str_len(ptr) nounwind readonly\n" +
         "declare noalias nonnull ptr @ty_ll_str_concat(ptr, ptr)\n" +
         "declare void @ty_ll_str_append(ptr, ptr, ptr)\n" +
         "declare void @ty_ll_str_append_char(ptr, ptr, i64)\n" +
@@ -1151,21 +1151,21 @@ fn _runtime_decls() -> string:
         "declare ptr @ty_ll_bytes_mutable(ptr)\n" +
         "declare noalias nonnull ptr @ty_ll_bytes_new(i64)\n" +
         "declare void @ty_ll_put_le(ptr, i64, i64)\n" +
-        "declare i64 @ty_ll_get_le(ptr, i64)\n" +
+        "declare i64 @ty_ll_get_le(ptr, i64) nounwind readonly\n" +
         "declare void @ty_ll_unpack_expect(ptr, i64, ptr)\n" +
         "declare void @ty_ll_unpack_arr_expect(ptr, i64, ptr)\n" +
         "declare void @ty_ll_arr_int_append_bytes(ptr, ptr)\n" +
         "declare void @ty_ll_arr_u8_append_bytes(ptr, ptr)\n" +
         "declare i64 @ty_ll_hash_i64_det(i64)\n" +
-        "declare i64 @ty_ll_hash_str_det(ptr)\n" +
+        "declare i64 @ty_ll_hash_str_det(ptr) nounwind readonly\n" +
         "declare i64 @ty_ll_hash_f64_det(double)\n" +
         "declare void @ty_ll_bytes_commit(ptr, ptr, ptr, i64)\n" +
         "declare ptr @ty_ll_bytes_from_c(ptr, i64)\n" +
         "declare ptr @ty_ll_arr_take(ptr, ptr, i64)\n" +
         "declare void @ty_ll_arr_slice(ptr, ptr, i64, i64, i64, i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_view(ptr, ptr, i64, i64, i64, i64, i64, ptr, i64)\n" +
-        "declare i32 @ty_ll_str_eq(ptr, ptr)\n" +
-        "declare i32 @ty_ll_str_cmp(ptr, ptr)\n" +
+        "declare i32 @ty_ll_str_eq(ptr, ptr) nounwind readonly\n" +
+        "declare i32 @ty_ll_str_cmp(ptr, ptr) nounwind readonly\n" +
         "declare void @ty_ll_str_oob(i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_oob(i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_die(ptr, ptr, i64)\n" +
@@ -1222,23 +1222,23 @@ fn _runtime_decls() -> string:
         "declare i64 @ty_ll_now()\n" +
         "declare void @ty_ll_exit(i64)\n" +
         "declare noalias nonnull ptr @ty_ll_map_new(i64, i64, i64)\n" +
-        "declare i64 @ty_ll_map_len(ptr)\n" +
+        "declare i64 @ty_ll_map_len(ptr) nounwind readonly\n" +
         "declare void @ty_ll_map_set_len(ptr, i64)\n" +
         "declare void @ty_ll_map_destroy(ptr)\n" +
         "declare void @ty_ll_map_retain(ptr)\n" +
-        "declare i32 @ty_ll_map_shared(ptr)\n" +
+        "declare i32 @ty_ll_map_shared(ptr) nounwind readonly\n" +
         "declare void @ty_ll_map_drop(ptr)\n" +
         "declare i32 @ty_ll_map_begin_destroy(ptr)\n" +
         "declare void @ty_ll_map_ensure(ptr, i64, i64)\n" +
         "declare ptr @ty_ll_map_keyptr(ptr, i64, i64)\n" +
         "declare ptr @ty_ll_map_valptr(ptr, i64, i64)\n" +
         "declare void @ty_ll_map_del_at(ptr, i64, i64, i64)\n" +
-        "declare i64 @ty_ll_map_find_i(ptr, i64)\n" +
-        "declare i64 @ty_ll_map_find_s(ptr, ptr)\n" +
+        "declare i64 @ty_ll_map_find_i(ptr, i64) nounwind readonly\n" +
+        "declare i64 @ty_ll_map_find_s(ptr, ptr) nounwind readonly\n" +
         "declare ptr @ty_ll_map_slot_i(ptr, i64, i64, i64, ptr)\n" +
         "declare ptr @ty_ll_map_slot_s(ptr, ptr, i64, i64, ptr)\n" +
         "declare void @ty_ll_map_hadd(ptr, i64, i64)\n" +
-        "declare i64 @ty_ll_map_hfind(ptr, i64, i64)\n" +
+        "declare i64 @ty_ll_map_hfind(ptr, i64, i64) nounwind readonly\n" +
         "declare void @ty_ll_map_del_i(ptr, i64, i64, i64)\n" +
         "declare void @ty_ll_map_del_s(ptr, i64, i64, i64)\n" +
         "declare ptr @ty_ll_chan_new(i64, i64)\n" +
