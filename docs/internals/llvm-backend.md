@@ -978,7 +978,15 @@ releases the buffer. New `llvm-mem` fieldarr fixture (factory returns
 `Holder([complex 16-capture closure], n)` read via `h.a[0]`, 600k
 iterations) holds 3.6 MiB vs ~104.8 MiB before (C 1.9 MiB, limit 65.9 MiB);
 `own_struct_array_field_closure_env` checks finalizer/destroy/env-release/
-buffer-release IR plus parity. Closure envs
+buffer-release IR plus parity. Struct/tuple holder field types also include
+`map` (`_holder_ok`/`_holder_has_fun` recurse through map key/value arg
+types): local holders with map-of-closure fields are cleanup-eligible, and
+`_destroy_val` destroys the map field (map destroy releases fun value envs/
+finalizers and frees descriptor/buffers). New `llvm-mem` fieldmap fixture
+(factory returns `Holder([0: complex 16-capture closure], n)` read via
+`h.m[0]`, 600k iterations) holds 3.6 MiB vs ~369.5 MiB before (C 2.2 MiB,
+limit 66.2 MiB); `own_struct_map_field_closure_env` checks finalizer/
+destroy/map-destroy/env-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
