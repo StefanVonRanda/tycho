@@ -1745,6 +1745,41 @@ fn _tbaa(g: inout G, ty: string) -> string:
         return ""
     return ", !tbaa !" + str(_tbaa_id(&g, t))
 
+fn _tbaa_field(g: inout G, n: tir.Node) -> string:
+    if n.op != tir.FIELD or len(n.kids) < 1:
+        return ""
+    bt := _base_ty(&g, n.kids[0].ty, 0)
+    nm := _nm(bt)
+    if not (nm in g.sidx):
+        return ""
+    si := g.sidx[nm]
+    s := g.m.structs[si]
+    if n.i < 0 or n.i >= len(s.fields):
+        return ""
+    ft := s.fields[n.i].ty
+    if len(_tbaa(&g, ft)) == 0:
+        return ""
+    key := "S:" + bt
+    if not (key in g.tbaaidx):
+        if g.tbaa_root <= 0:
+            g.tbaa_root = _mnode(&g, "!{!\"Tycho TBAA\"}")
+        body := "!{!\"S:" + _mstr(bt) + "\""
+        for f in s.fields:
+            if len(_tbaa(&g, f.ty)) > 0:
+                body = body + ", !" + str(_tbaa_id(&g, f.ty)) + ", i64 " + str(f.offset)
+        body = body + "}"
+        g.tbaaidx[key] = _mnode(&g, body)
+    pkey := "P:" + bt + ":" + str(n.i)
+    if not (pkey in g.tbaaidx):
+        g.tbaaidx[pkey] = _mnode(&g, "!{!" + str(g.tbaaidx[key]) + ", !" +
+            str(_tbaa_id(&g, ft)) + ", i64 " + str(s.fields[n.i].offset) + "}")
+    return ", !tbaa !" + str(g.tbaaidx[pkey])
+
+fn _tbaa_lhs(g: inout G, n: tir.Node, ty: string) -> string:
+    if n.op == tir.FIELD:
+        return _tbaa_field(&g, n)
+    return _tbaa(&g, ty)
+
 fn _enum_rng(g: inout G, t0: string, width: int) -> string:
     n := len(_enum_vnames(&g, t0))
     if n <= 0:
@@ -11874,7 +11909,7 @@ fn _stmt0(g: inout G, n: tir.Node):
                 _line(&g, ov + " = load " + lt + ", ptr " + p + ", align 1" + _tbaa(&g, ty))
                 _destroy_val(&g, ty, ov, 0)
         _line(&g, "store " + lt + " " + v + ", ptr " + p + ", align " +
-            str(_place_align(&g, n.kids[0])) + _tbaa(&g, ty))
+            str(_place_align(&g, n.kids[0])) + _tbaa_lhs(&g, n.kids[0], ty))
         if promo:
             g.promo = oldpromo
             g.esc_mode = oldesc
