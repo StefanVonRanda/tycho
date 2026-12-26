@@ -11047,7 +11047,11 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         raw := _newtmp(&g)
         _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
             mv + ", " + kll + " " + kk + ", " + vll + " " + dv + ")")
-        return _clone_val(&g, v, raw)
+        rv := _clone_val(&g, v, raw)
+        if _fresh_expr(&g, n.kids[2]) and _destroy_needed(&g, v, 0) and
+                (_head(_base_ty(&g, v, 0)) == "fun" or _needs_clone(&g, v)):
+            _destroy_val(&g, v, dv, 0)
+        return rv
     if op == tir.INDEX:
         return _expr_index(&g, n)
     if op == tir.ARRAY:

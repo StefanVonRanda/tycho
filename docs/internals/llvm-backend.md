@@ -1098,7 +1098,12 @@ localset2 fixture (loop `m[0] := mk(i); f = m[0]`, 600k iterations) holds
 4.1 MiB vs ~104.1 MiB before; C also leaks overwritten locals (165 MiB), so
 the fixture uses an absolute 64 MiB limit;
 `own_set_cloned_closure_local` checks retain/release IR plus parity.
-Closure envs
+`_expr` MAPGET clones the result and, when the default expression is fresh
+and v is `fun` or `_needs_clone`, destroys the default value after cloning
+so the returned value owns its own ref. New `llvm-mem` mapgetdef fixture
+(empty map loop `m.get(0, mk(i))(1)+(2)`, 600k iterations) holds 4.1 MiB
+vs ~201.9 MiB before (C 1.9 MiB, limit 65.9 MiB); `own_map_get_default_closure`
+checks finalizer/retain/release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

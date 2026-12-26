@@ -2985,5 +2985,53 @@ if [ "$LLS2_KB" -gt "$LS2LIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM localset2 peak RSS ${LLS2_KB} KiB exceeds limit ${LS2LIMIT_KB} KiB" >&2
     exit 1
 fi
+# Fresh default expression in map.get: _expr MAPGET clones the result and,
+# when the default expression is fresh and v is fun or needs_clone, destroys
+# the default value after cloning (so the returned value owns its own ref).
+# Loop on empty map m.get(0, mk(i))(1)+(2), 600k iterations: ~4.1 MiB vs
+# ~201.9 MiB before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    m := []int: fn(int) -> int\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        total += m.get(0, mk(i))(1) + m.get(0, mk(i))(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/mapgetdef.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/mapgetdef.ty" -o "$T/mgdc" >"$T/mgdc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapgetdef.ty" -o "$T/mgdll" >"$T/mgdll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapgetdef fixture build failed" >&2
+    cat "$T/mgdc.build" "$T/mgdll.build" >&2
+    exit 1
+fi
+CMGD_KB=$(rss_kb "$T/mgdc" mgdc)
+LMGD_KB=$(rss_kb "$T/mgdll" mgdll)
+if ! cmp -s "$T/mgdc.out" "$T/mgdll.out"; then
+    echo "FAIL llvm-mem: mapgetdef output parity mismatch" >&2
+    exit 1
+fi
+MGDLIMIT_KB=$((CMGD_KB + 65536))
+echo "llvm-mem: mapgetdef peak RSS C ${CMGD_KB} KiB vs LLVM ${LMGD_KB} KiB (limit ${MGDLIMIT_KB} KiB)"
+if [ "$LMGD_KB" -gt "$MGDLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapgetdef peak RSS ${LMGD_KB} KiB exceeds limit ${MGDLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
