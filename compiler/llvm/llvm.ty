@@ -3065,6 +3065,52 @@ fn _fn_has_fnval(g: inout G, n: tir.Node, name: string, depth: int) -> bool:
             return true
     return false
 
+fn _ret_arg_safe(g: inout G, t0: string) -> bool:
+    t := _base_ty(&g, t0, 0)
+    if len(t) == 0 or t == "void" or t == "string" or t == "bytes" or t == "ptr":
+        return true
+    if _is_int(t) or t == "bool" or t == "char" or t == "float" or t == "f32":
+        return true
+    return false
+
+fn _param_holder_read_ok(g: inout G, n: tir.Node, slot: int, depth: int) -> bool:
+    if depth > 300:
+        return false
+    op := n.op
+    if op == tir.LOCAL and n.i == slot:
+        return false
+    if op == tir.FIELD or op == tir.TUPIDX or op == tir.TAG or op == tir.PAYLOAD:
+        if len(n.kids) > 0 and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+            for i := 1; i < len(n.kids); i += 1:
+                if not _param_holder_read_ok(&g, n.kids[i], slot, depth + 1):
+                    return false
+            return true
+        for c in n.kids:
+            if not _param_holder_read_ok(&g, c, slot, depth + 1):
+                return false
+        return true
+    if op == tir.CALLVAL and len(n.kids) > 0 and
+            (n.kids[0].op == tir.FIELD or n.kids[0].op == tir.TUPIDX) and
+            len(n.kids[0].kids) > 0 and n.kids[0].kids[0].op == tir.LOCAL and
+            n.kids[0].kids[0].i == slot:
+        for i := 1; i < len(n.kids); i += 1:
+            if not _param_holder_read_ok(&g, n.kids[i], slot, depth + 1):
+                return false
+        return true
+    if op == tir.CALL or op == tir.EXTERN or op == tir.CLOSURE or op == tir.CALLVAL or
+            op == tir.SPAWN or op == tir.PARFOR:
+        return not _map_slot_mentioned(n, slot, 0)
+    if op == tir.SET:
+        if _map_slot_mentioned(n, slot, 0):
+            return false
+        return true
+    if op == tir.ADDR:
+        return not _map_slot_mentioned(n, slot, 0)
+    for c in n.kids:
+        if not _param_holder_read_ok(&g, c, slot, depth + 1):
+            return false
+    return true
+
 fn _param_ro_read_ok(g: inout G, n: tir.Node, slot: int, depth: int) -> bool:
     if depth > 300:
         return false
@@ -5332,6 +5378,8 @@ fn _call(g: inout G, n: tir.Node) -> string:
             " arguments, expected " + str(f.nparams) + " (" +
             g.file + ":" + str(n.line) + ")")
     args := ""
+    t_tys := []string
+    t_vals := []string
     cnt := len(n.kids)
     if cnt > f.nparams:
         cnt = f.nparams
@@ -5354,6 +5402,13 @@ fn _call(g: inout G, n: tir.Node) -> string:
             else:
                 v = _expr(&g, n.kids[i])
             args = args + _lty(&g, l.ty) + " " + v
+            if not l.sink and _fresh_expr(&g, n.kids[i]) and
+                    _holder_ok(&g, l.ty, 0, "") and
+                    _holder_has_fun(&g, l.ty, 0, "") and
+                    _ret_arg_safe(&g, f.ret) and
+                    _param_holder_read_ok(&g, f.body, i, 0):
+                push(t_tys, l.ty)
+                push(t_vals, v)
     rt := "void"
     if f.ret != "void":
         rt = _lty(&g, f.ret)
@@ -5364,11 +5419,15 @@ fn _call(g: inout G, n: tir.Node) -> string:
         _line(&g, "call void @fn_" + str(fi) + "(" + args + ")")
         if scratch:
             _line(&g, "call void @ty_ll_reg_pop()")
+        for k := 0; k < len(t_vals); k += 1:
+            _destroy_val(&g, t_tys[k], t_vals[k], 0)
         return ""
     t := _newtmp(&g)
     _line(&g, t + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
     if scratch:
         _line(&g, "call void @ty_ll_reg_pop()")
+    for k := 0; k < len(t_vals); k += 1:
+        _destroy_val(&g, t_tys[k], t_vals[k], 0)
     return t
 
 fn _handle_kind(g: inout G, t0: string) -> string:

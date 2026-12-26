@@ -1078,7 +1078,14 @@ closure envs/finalizers and frees descriptor/buffers) after the call. New
 `llvm-mem` tmpmap fixture (loop `[0: mk(i)][0](1)+[0: mk(i)][0](2)`,
 complex 16-capture lambda, 600k iterations) holds 3.7 MiB vs ~732.7 MiB
 before (C 1.9 MiB, limit 65.9 MiB); `own_temp_map_index_call` checks
-finalizer/release/map-destroy IR plus parity. Closure envs
+finalizer/release/map-destroy IR plus parity. `_call` destroys a fresh
+destroy-needed argument after the call when the parameter is non-sink
+(borrowed), the return type is not destroy-needed, and the callee only
+reads fields of the parameter (`_param_holder_read_ok`). New `llvm-mem`
+tmpcall2 fixture (loop `use(mk(i))` with a complex 16-capture closure,
+600k iterations) holds 3.7 MiB vs ~104.4 MiB before (C 2.0 MiB, limit
+66.0 MiB); `own_temp_holder_arg` checks destroy/env-release IR plus parity.
+Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
