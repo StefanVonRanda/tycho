@@ -1045,7 +1045,14 @@ releasing holder closure envs. New `llvm-mem` tmpfield fixture (loop
 `mk(i).f(1)+mk(i).f(2)`, complex 16-capture lambda, 600k iterations) holds
 3.7 MiB vs ~205.1 MiB before (C 2.0 MiB, limit 66.0 MiB);
 `own_temp_holder_field_call` checks destroy/env-release IR plus parity.
-Closure envs
+`_callval` likewise handles a fresh `INDEX` base of `arr`/`fix`/`bnd`
+type: it evaluates the base array once, bounds-checks/loads the element
+fun, invokes it, then destroys the temporary array via `_destroy_val`
+(releasing element closure envs and the buffer) after the call. New
+`llvm-mem` tmparr fixture (loop `[mk(i)][0](1)+[mk(i)][0](2)`, complex
+16-capture lambda, 600k iterations) holds 3.7 MiB vs ~204.9 MiB before (C
+2.0 MiB, limit 66.0 MiB); `own_temp_array_index_call` checks finalizer/
+release/buffer-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

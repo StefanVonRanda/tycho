@@ -2583,5 +2583,54 @@ if [ "$LTF_KB" -gt "$TFLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM tmpfield peak RSS ${LTF_KB} KiB exceeds limit ${TFLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Temporary closure-array indexed calls: _callval evaluates a fresh
+# arr/fix/bnd base expression once, bounds-checks/loads the element fun,
+# invokes it, then destroys the temporary array via _destroy_val (releasing
+# element closure envs and the buffer) after the call. Loop
+# [mk(i)][0](1)+[mk(i)][0](2), 600k iterations: ~3.7 MiB vs ~204.9 MiB
+# before (C 2.0 MiB, limit 66.0 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        total += [mk(i)][0](1) + [mk(i)][0](2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/tmparr.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/tmparr.ty" -o "$T/tac" >"$T/tac.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tmparr.ty" -o "$T/tall" >"$T/tall.build" 2>&1; then
+    echo "FAIL llvm-mem: tmparr fixture build failed" >&2
+    cat "$T/tac.build" "$T/tall.build" >&2
+    exit 1
+fi
+CTA_KB=$(rss_kb "$T/tac" tac)
+LTA_KB=$(rss_kb "$T/tall" tall)
+if ! cmp -s "$T/tac.out" "$T/tall.out"; then
+    echo "FAIL llvm-mem: tmparr output parity mismatch" >&2
+    exit 1
+fi
+TALIMIT_KB=$((CTA_KB + 65536))
+echo "llvm-mem: tmparr peak RSS C ${CTA_KB} KiB vs LLVM ${LTA_KB} KiB (limit ${TALIMIT_KB} KiB)"
+if [ "$LTA_KB" -gt "$TALIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM tmparr peak RSS ${LTA_KB} KiB exceeds limit ${TALIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

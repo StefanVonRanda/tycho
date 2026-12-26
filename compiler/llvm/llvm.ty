@@ -8299,6 +8299,30 @@ fn _callval(g: inout G, n: tir.Node) -> string:
             temp_own = true
             temp_ty = callee.kids[0].ty
             temp_v = sv
+    if not temp_own and callee.op == tir.INDEX and len(callee.kids) >= 2 and
+            _fresh_expr(&g, callee.kids[0]):
+        abt := _base_ty(&g, callee.kids[0].ty, 0)
+        ah := _head(abt)
+        if ah == "arr" or ah == "fix" or ah == "bnd":
+            av := _expr(&g, callee.kids[0])
+            data := _newtmp(&g)
+            _line(&g, data + " = extractvalue %tycho_arr " + av + ", 0")
+            ln := _newtmp(&g)
+            _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
+            iv := _expr(&g, callee.kids[1])
+            fp := _fileptr(&g)
+            _line(&g, "call void @ty_ll_arr_oob(i64 " + iv + ", i64 " + ln +
+                ", ptr " + fp + ", i64 " + str(callee.line) + ")")
+            et := _arr_elt(abt)
+            elt := _lty(&g, et)
+            ep := _newtmp(&g)
+            _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + data +
+                ", i64 " + iv)
+            fv = _newtmp(&g)
+            _line(&g, fv + " = load " + elt + ", ptr " + ep + ", align 1")
+            temp_own = true
+            temp_ty = callee.kids[0].ty
+            temp_v = av
     if not temp_own:
         fv = _expr(&g, callee)
     fresh := _fresh_expr(&g, callee)
