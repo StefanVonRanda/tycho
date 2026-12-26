@@ -1019,7 +1019,15 @@ before storing when the RHS is fresh or a last-use fresh local. New
 `llvm-mem` fieldset fixture (loop `h.f = mkf(i)` 600k times) holds 3.7 MiB
 vs ~104.2 MiB before; C also leaks overwritten field closures (84 MiB), so
 the fixture uses an absolute 64 MiB limit; `own_field_closure_overwrite`
-checks finalizer/release IR plus parity. Closure envs
+checks finalizer/release IR plus parity. `fix`/`bnd` fixed/bounded array
+locals use the `%tycho_arr` layout: `_destroy_needed`/`_destroy_val` treat
+them like `arr`, `_owned_let_eligible` accepts `fix`/`bnd` LET arrays, and
+`_owned_destroy_slot` dispatches them to `_arr_destroy_slot_addr`, so fixed
+arrays of closures destroy element envs/finalizers then release the buffer.
+New `llvm-mem` fixfun fixture (loop `a: [1]fn = [mk(i)]` read via `a[0]`,
+complex 16-capture lambda, 600k iterations) holds 4.0 MiB vs ~104.2 MiB
+before (C 1.9 MiB, limit 65.9 MiB); `own_fixed_array_closure_env` checks
+finalizer/release/buffer-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

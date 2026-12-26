@@ -2851,10 +2851,17 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
     h := _head(_base_ty(&g, k.kids[0].ty, 0))
     if h == "map":
         return _map_let_destroy_ok(&g, fi, k.i)
-    if h == "arr" and (k.kids[0].op == tir.ARRAY or k.kids[0].op == tir.CALL or
-            (k.kids[0].op == tir.LOCAL and _arr_fun_elt(&g, k.kids[0].ty))):
+    if (h == "arr" or h == "fix" or h == "bnd") and
+            (k.kids[0].op == tir.ARRAY or k.kids[0].op == tir.CALL or
+                (k.kids[0].op == tir.LOCAL and _arr_fun_elt(&g, k.kids[0].ty))):
         at := _base_ty(&g, k.kids[0].ty, 0)
         et := _arr_elt(at)
+        if h == "fix" or h == "bnd":
+            if len(et) == 0:
+                return false
+            if _head(_base_ty(&g, et, 0)) != "fun" and
+                    not (_holder_ok(&g, et, 0, "") and _holder_has_fun(&g, et, 0, "")):
+                return false
         if len(et) > 0 and _destroy_needed(&g, et, 0) and
                 _head(_base_ty(&g, et, 0)) != "fun" and
                 not (_holder_ok(&g, et, 0, "") and _holder_has_fun(&g, et, 0, "")):
@@ -2947,7 +2954,7 @@ fn _owned_destroy_slot(g: inout G, slot: int):
     h := _head(bt)
     if h == "map":
         _map_destroy_slot_addr(&g, slot)
-    elif h == "arr":
+    elif h == "arr" or h == "fix" or h == "bnd":
         _arr_destroy_slot_addr(&g, slot)
     elif h == "fun":
         _clos_destroy_slot_addr(&g, slot)
@@ -7564,7 +7571,7 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
         _line(&g, ep + " = inttoptr i64 " + ev + " to ptr")
         _line(&g, "call void @ty_ll_env_release(ptr " + ep + ")")
         return
-    if h == "arr":
+    if h == "arr" or h == "fix" or h == "bnd":
         et := _arr_elt(t)
         data := _newtmp(&g)
         _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
