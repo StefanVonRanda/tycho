@@ -2883,7 +2883,8 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         bt := _base_ty(&g, k.kids[0].ty, 0)
         if not _holder_ok(&g, bt, 0, "") or not _holder_has_fun(&g, bt, 0, ""):
             return false
-        if k.kids[0].op != tir.VARIANT and k.kids[0].op != tir.CALL:
+        if k.kids[0].op != tir.VARIANT and k.kids[0].op != tir.CALL and
+                not (k.kids[0].op == tir.BUILTIN and k.kids[0].s == "pop"):
             return false
         return _holder_let_destroy_ok(&g, fi, k.i)
     if h == "tup" or (len(_base_ty(&g, k.kids[0].ty, 0)) > 0 and
@@ -2892,7 +2893,9 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         bt := _base_ty(&g, k.kids[0].ty, 0)
         if not _holder_ok(&g, bt, 0, "") or not _holder_has_fun(&g, bt, 0, ""):
             return false
-        if k.kids[0].op != tir.NEW and k.kids[0].op != tir.TUPLE and k.kids[0].op != tir.CALL:
+        if k.kids[0].op != tir.NEW and k.kids[0].op != tir.TUPLE and
+                k.kids[0].op != tir.CALL and
+                not (k.kids[0].op == tir.BUILTIN and k.kids[0].s == "pop"):
             return false
         return _holder_let_destroy_ok(&g, fi, k.i)
     return false

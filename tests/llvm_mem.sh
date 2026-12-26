@@ -2732,5 +2732,57 @@ if [ "$LPF_KB" -gt "$PFLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM popfun peak RSS ${LPF_KB} KiB exceeds limit ${PFLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Pop closure-holder local: builtin pop is fresh, and struct/tuple holder and
+# enum/opt/res LETs with BUILTIN pop RHS are cleanup-eligible, so
+# h := pop(a) owns the removed Holder's closure env and releases it via
+# destroy_<n> at loop/function cleanup. Loop a := [Holder]; push(a, mk(i));
+# h := pop(a), 600k iterations: ~1.6 MiB vs ~104.2 MiB before (C 2.0 MiB,
+# limit 66.0 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        a: [Holder] = []\n        push(a, mk(i))\n'
+    printf '        h := pop(a)\n'
+    printf '        total += h.f(1) + h.f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/poph.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/poph.ty" -o "$T/phc" >"$T/phc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/poph.ty" -o "$T/phll" >"$T/phll.build" 2>&1; then
+    echo "FAIL llvm-mem: poph fixture build failed" >&2
+    cat "$T/phc.build" "$T/phll.build" >&2
+    exit 1
+fi
+CPH_KB=$(rss_kb "$T/phc" phc)
+LPH_KB=$(rss_kb "$T/phll" phll)
+if ! cmp -s "$T/phc.out" "$T/phll.out"; then
+    echo "FAIL llvm-mem: poph output parity mismatch" >&2
+    exit 1
+fi
+PHLIMIT_KB=$((CPH_KB + 65536))
+echo "llvm-mem: poph peak RSS C ${CPH_KB} KiB vs LLVM ${LPH_KB} KiB (limit ${PHLIMIT_KB} KiB)"
+if [ "$LPH_KB" -gt "$PHLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM poph peak RSS ${LPH_KB} KiB exceeds limit ${PHLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
