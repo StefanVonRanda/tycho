@@ -98,6 +98,10 @@ typedef struct TyReg {
     TyBlk *blk;
     TyBlk *extra;
     int tls;                    /* 0 global stack entry, 1 TLS entry, 2 noop */
+    int fnreg;
+    char *esc_cur;
+    char *esc_end;
+    TyBlk *esc_blk;
 } TyReg;
 #define TY_MAX_REG 256
 static TyReg ty_regs_g[TY_MAX_REG];
@@ -350,7 +354,8 @@ static inline void *ty_bump(size_t n) {
             ty_esc_cur += a;
             return p;
         }
-        TyBlk *b = ty_bump_block_new(a);
+        TyBlk *b = ty_bump_block_get(a);
+        b->next = ty_esc_blk;
         ty_esc_blk = b;
         ty_esc_cur = (char *)(b + 1);
         ty_esc_end = ty_esc_cur + b->cap;
@@ -379,7 +384,7 @@ static inline void *ty_bump(size_t n) {
  * resets once more and drops the frame. A region whose allocation mode changed
  * (a spawn happened inside it) is abandoned without rewinding, which leaks at
  * most that loop's blocks and can never point a live value at freed storage. */
-void ty_ll_reg_push(void) {
+static void ty_reg_push_impl(int fnreg) {
     if (!ty_bump_is_mt()) {
         if (ty_reg_gn >= TY_MAX_REG) { ty_reg_govf++; return; }
         TyReg *r = &ty_regs_g[ty_reg_gn++];
@@ -388,6 +393,12 @@ void ty_ll_reg_push(void) {
         r->blk = ty_blk_g;
         r->extra = NULL;
         r->tls = 0;
+        r->fnreg = fnreg;
+        if (fnreg) {
+            r->esc_cur = ty_esc_cur;
+            r->esc_end = ty_esc_end;
+            r->esc_blk = ty_esc_blk;
+        }
         return;
     }
     if (ty_reg_tn >= TY_MAX_REG) { ty_reg_tovf++; return; }
@@ -397,6 +408,28 @@ void ty_ll_reg_push(void) {
     r->blk = ty_blk_t;
     r->extra = NULL;
     r->tls = 1;
+    r->fnreg = fnreg;
+    if (fnreg) {
+        r->esc_cur = ty_esc_cur;
+        r->esc_end = ty_esc_end;
+        r->esc_blk = ty_esc_blk;
+    }
+}
+
+void ty_ll_reg_push(void) { ty_reg_push_impl(0); }
+void ty_ll_fnreg_push(void) { ty_reg_push_impl(1); }
+
+static void ty_reg_esc_release(TyReg *r) {
+    TyBlk *b = ty_esc_blk;
+    while (b && b != r->esc_blk) {
+        TyBlk *nx = b->next;
+        b->next = NULL;
+        ty_bump_block_put(b);
+        b = nx;
+    }
+    ty_esc_blk = r->esc_blk;
+    ty_esc_cur = r->esc_cur;
+    ty_esc_end = r->esc_end;
 }
 
 static void ty_reg_release(TyReg *r, int is_tls) {
@@ -431,22 +464,31 @@ void ty_ll_reg_reset(void) {
     if (r->tls == 1) ty_reg_release(r, 1);
 }
 
-void ty_ll_reg_pop(void) {
+static void ty_reg_pop_impl(int fnreg) {
     int is_tls = ty_bump_is_mt();
     if (!is_tls) {
         if (ty_reg_govf > 0) { ty_reg_govf--; return; }
         if (ty_reg_gn <= 0) return;
         TyReg *r = &ty_regs_g[ty_reg_gn - 1];
-        if (r->tls == 0) ty_reg_release(r, 0);
+        if (r->tls == 0) {
+            if (fnreg && r->fnreg) ty_reg_esc_release(r);
+            ty_reg_release(r, 0);
+        }
         ty_reg_gn--;
         return;
     }
     if (ty_reg_tovf > 0) { ty_reg_tovf--; return; }
     if (ty_reg_tn <= 0) return;
     TyReg *r = &ty_regs_t[ty_reg_tn - 1];
-    if (r->tls == 1) ty_reg_release(r, 1);
+    if (r->tls == 1) {
+        if (fnreg && r->fnreg) ty_reg_esc_release(r);
+        ty_reg_release(r, 1);
+    }
     ty_reg_tn--;
 }
+
+void ty_ll_reg_pop(void) { ty_reg_pop_impl(0); }
+void ty_ll_fnreg_pop(void) { ty_reg_pop_impl(1); }
 
 void ty_ll_esc_begin(void) { ty_esc_on++; }
 void ty_ll_esc_end(void) { if (ty_esc_on > 0) ty_esc_on--; }

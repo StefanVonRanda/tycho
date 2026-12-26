@@ -1259,6 +1259,8 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_reg_push()\n" +
         "declare void @ty_ll_reg_reset()\n" +
         "declare void @ty_ll_reg_pop()\n" +
+        "declare void @ty_ll_fnreg_push()\n" +
+        "declare void @ty_ll_fnreg_pop()\n" +
         "declare void @ty_ll_esc_begin()\n" +
         "declare void @ty_ll_scope_begin()\n" +
         "declare void @ty_ll_scope_end()\n" +
@@ -2426,7 +2428,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     use_freg := use_sstr and not _owns_heap(&g, f.ret, 0)
     g.fnreg = use_freg
     if use_freg:
-        _line(&g, "call void @ty_ll_reg_push()")
+        _line(&g, "call void @ty_ll_fnreg_push()")
     if use_sstr:
         _line(&g, "call void @ty_ll_scope_begin()")
     fscope := g.dbgscope
@@ -2504,7 +2506,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
         if use_sstr:
             _line(&g, "call void @ty_ll_scope_end()")
         if use_freg:
-            _line(&g, "call void @ty_ll_reg_pop()")
+            _line(&g, "call void @ty_ll_fnreg_pop()")
         if f.ret == "void":
             _term(&g, "ret void")
         else:
@@ -10387,7 +10389,7 @@ fn _stmt0(g: inout G, n: tir.Node):
             if g.strscope:
                 _line(&g, "call void @ty_ll_scope_end()")
             if g.fnreg:
-                _line(&g, "call void @ty_ll_reg_pop()")
+                _line(&g, "call void @ty_ll_fnreg_pop()")
             _term(&g, "ret void")
             return
         oldret := g.retmove
@@ -10421,7 +10423,7 @@ fn _stmt0(g: inout G, n: tir.Node):
         if g.strscope:
             _line(&g, "call void @ty_ll_scope_end()")
         if g.fnreg:
-            _line(&g, "call void @ty_ll_reg_pop()")
+            _line(&g, "call void @ty_ll_fnreg_pop()")
         _term(&g, "ret " + lt + " " + v)
         return
     if op == tir.SELECT:

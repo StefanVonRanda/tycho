@@ -820,18 +820,25 @@ from ineligible functions keep the original bump/recycled-buffer lifetime.
 
 A scope-eligible function whose return type owns no heap storage (`_owns_heap`
 is false: scalar, void, scalar-only struct/tuple/newtype/inline scalar enum) is
-also wrapped in a bump region: `@ty_ll_reg_push` on entry and
-`@ty_ll_reg_pop` on every return (including implicit void/value fallthrough),
+also wrapped in a bump region: `@ty_ll_fnreg_push` on entry and
+`@ty_ll_fnreg_pop` on every return (including implicit void/value fallthrough),
 after any active loop regions and the function scope are ended. The region
 reclaims every small bump allocation made during the call (including arrays
 returned from helper calls such as a local `make(...)` whose result is
 consumed before the scalar return) and returns the blocks to the per-thread
 pool, while large malloc-backed scope records are still freed by the scope;
 `main`, heap-returning, `by_ref`-parameter, closure, channel/task/spawn and
-non-tame functions keep the previous lifetime. The function region only resets
-to its entry mark, so caller allocations and values passed by value/inout
-(made before entry) stay live; deep recursion beyond `TY_MAX_REG` falls back to
-the overflow counter exactly like nested loop regions. Void `return` paths now
+non-tame functions keep the previous lifetime. Escape blocks allocated by
+promoted outer writes inside the function are chained from `ty_esc_blk`
+(`next`) and the fnreg frame saves the escape block/cursor; `ty_ll_fnreg_pop`
+returns escape blocks created since entry to the pool and restores the saved
+cursor, so promoted outer maps/strings local to a scalar-returning function
+are reclaimed even though loop resets must preserve them (escape blocks from
+main or heap-returning/ineligible functions stay in the permanent arena). The
+function region only resets to its entry mark, so caller allocations and
+values passed by value/inout (made before entry) stay live; deep recursion
+beyond `TY_MAX_REG` falls back to the overflow counter exactly like nested loop
+regions. Void `return` paths now
 pop any active loop regions before ending the scope/function region so returns
 from inside a scratch loop keep the runtime region stack balanced.
 
@@ -1291,10 +1298,11 @@ fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
 scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions; still open are block scratch arenas, move-on-last-use/sink
 moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
-allocation into an owning parent arena instead of never-freed bump, closure
-environment freeing outside reset loops, map destructor and side-index
-lifetimes for maps outliving scratch regions or growing past 1 MiB tables, and
-small-allocation arenas in heap-returning functions), per-function target
+allocation into an owning parent arena for heap-returning or ineligible
+functions, closure environment freeing outside reset loops, map destructor and
+side-index lifetimes for maps outliving scratch regions or growing past 1 MiB
+tables, and small-allocation arenas in heap-returning functions), per-function
+target
 multiversioning, IR-level PGO metadata, aggregate TBAA/user-pointer alias
 facts, a Wasm target after native parity, and a long bake before switching
 the default away from C and retiring the C emitter.

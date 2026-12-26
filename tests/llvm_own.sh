@@ -954,8 +954,9 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_fn_region.ty" >"$T/own_fn_region.ll" 2>"$T/own_fn_region.ll.err" &&
-        [ "$(grep -c 'call void @ty_ll_reg_push()' "$T/own_fn_region.ll")" = "1" ] &&
-        [ "$(grep -c 'call void @ty_ll_reg_pop()' "$T/own_fn_region.ll")" = "1" ] &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_push()' "$T/own_fn_region.ll")" = "1" ] &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_pop()' "$T/own_fn_region.ll")" = "1" ] &&
+        ! grep -q 'call void @ty_ll_reg_push()' "$T/own_fn_region.ll" &&
         [ "$(grep -c 'call void @ty_ll_scope_begin()' "$T/own_fn_region.ll")" = "1" ] &&
         ! grep -q 'call void @ty_ll_reg_reset()' "$T/own_fn_region.ll"; then
     pass=$((pass + 1))

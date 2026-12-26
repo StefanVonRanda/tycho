@@ -242,4 +242,46 @@ if [ "$LM_KB" -gt "$MLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM map peak RSS ${LM_KB} KiB exceeds limit ${MLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Function-region escape reclamation: promoted outer map writes inside a
+# scalar-returning function allocate in escape blocks; fnreg pop returns those
+# blocks to the pool so repeated calls stay bounded (old path leaked ~139 MiB).
+cat > "$T/wdir/esc_maps.ty" <<'TY'
+fn work(k: int) -> int:
+    m := []int: int
+    for i in 0..<1500:
+        m[i] = i * 3 + k
+    acc := 0
+    for i in 0..<1500:
+        acc += m.get(i, 0)
+    sm := []string: int
+    for i in 0..<300:
+        sm["k" + str(i)] = i + k
+    sacc := 0
+    for i in 0..<300:
+        sacc += sm.get("k" + str(i), 0)
+    return (acc + sacc) % 1000003
+fn main():
+    total := 0
+    for r in 0..<3000:
+        total += work(r)
+    println(str(total))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/esc_maps.ty" -o "$T/ec" >"$T/ec.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/esc_maps.ty" -o "$T/ell" >"$T/ell.build" 2>&1; then
+    echo "FAIL llvm-mem: esc-map fixture build failed" >&2
+    cat "$T/ec.build" "$T/ell.build" >&2
+    exit 1
+fi
+CE_KB=$(rss_kb "$T/ec" ec)
+LE_KB=$(rss_kb "$T/ell" ell)
+if ! cmp -s "$T/ec.out" "$T/ell.out"; then
+    echo "FAIL llvm-mem: esc-map output parity mismatch" >&2
+    exit 1
+fi
+ELIMIT_KB=$((CE_KB + 65536))
+echo "llvm-mem: esc-map peak RSS C ${CE_KB} KiB vs LLVM ${LE_KB} KiB (limit ${ELIMIT_KB} KiB)"
+if [ "$LE_KB" -gt "$ELIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM esc-map peak RSS ${LE_KB} KiB exceeds limit ${ELIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
