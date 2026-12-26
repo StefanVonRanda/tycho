@@ -1745,18 +1745,15 @@ fn _tbaa(g: inout G, ty: string) -> string:
         return ""
     return ", !tbaa !" + str(_tbaa_id(&g, t))
 
-fn _tbaa_field(g: inout G, n: tir.Node) -> string:
-    if n.op != tir.FIELD or len(n.kids) < 1:
-        return ""
-    bt := _base_ty(&g, n.kids[0].ty, 0)
+fn _tbaa_spath(g: inout G, bt0: string, i: int, ft: string) -> string:
+    bt := _base_ty(&g, bt0, 0)
     nm := _nm(bt)
     if not (nm in g.sidx):
         return ""
     si := g.sidx[nm]
     s := g.m.structs[si]
-    if n.i < 0 or n.i >= len(s.fields):
+    if i < 0 or i >= len(s.fields):
         return ""
-    ft := s.fields[n.i].ty
     if len(_tbaa(&g, ft)) == 0:
         return ""
     key := "S:" + bt
@@ -1769,11 +1766,24 @@ fn _tbaa_field(g: inout G, n: tir.Node) -> string:
                 body = body + ", !" + str(_tbaa_id(&g, f.ty)) + ", i64 " + str(f.offset)
         body = body + "}"
         g.tbaaidx[key] = _mnode(&g, body)
-    pkey := "P:" + bt + ":" + str(n.i)
+    pkey := "P:" + bt + ":" + str(i)
     if not (pkey in g.tbaaidx):
         g.tbaaidx[pkey] = _mnode(&g, "!{!" + str(g.tbaaidx[key]) + ", !" +
-            str(_tbaa_id(&g, ft)) + ", i64 " + str(s.fields[n.i].offset) + "}")
+            str(_tbaa_id(&g, ft)) + ", i64 " + str(s.fields[i].offset) + "}")
     return ", !tbaa !" + str(g.tbaaidx[pkey])
+
+fn _tbaa_field(g: inout G, n: tir.Node) -> string:
+    if n.op != tir.FIELD or len(n.kids) < 1:
+        return ""
+    bt := _base_ty(&g, n.kids[0].ty, 0)
+    nm := _nm(bt)
+    if not (nm in g.sidx):
+        return ""
+    si := g.sidx[nm]
+    s := g.m.structs[si]
+    if n.i < 0 or n.i >= len(s.fields):
+        return ""
+    return _tbaa_spath(&g, bt, n.i, s.fields[n.i].ty)
 
 fn _tbaa_tup(g: inout G, n: tir.Node) -> string:
     if n.op != tir.TUPIDX or len(n.kids) < 1:
@@ -2962,7 +2972,7 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         rk := k.kids[0].op
         if rk != tir.NEW and rk != tir.TUPLE and rk != tir.CALL and
                 rk != tir.MAPGET and rk != tir.INDEX and rk != tir.FIELD and
-                rk != tir.TUPIDX and rk != tir.LOCAL and
+                rk != tir.TUPIDX and rk != tir.LOCAL and rk != tir.PAYLOAD and
                 not (rk == tir.BUILTIN and k.kids[0].s == "pop"):
             return false
         return _holder_let_destroy_ok(&g, fi, k.i)
@@ -4428,10 +4438,13 @@ fn _eq_soa_i1(g: inout G, t0: string, a: string, b: string) -> string:
         pb := _newtmp(&g)
         _line(&g, pb + " = getelementptr inbounds i8, ptr " + p1 + ", i64 " + off)
         lt := _lty(&g, ft)
+        et := _targs(t)[0]
         va := _newtmp(&g)
-        _line(&g, va + " = load " + lt + ", ptr " + pa + ", align 1" + _bool_rng(&g, ft) + _tbaa(&g, ft))
+        _line(&g, va + " = load " + lt + ", ptr " + pa + ", align 1" + _bool_rng(&g, ft) +
+            _tbaa_spath(&g, et, k, ft))
         vb := _newtmp(&g)
-        _line(&g, vb + " = load " + lt + ", ptr " + pb + ", align 1" + _bool_rng(&g, ft) + _tbaa(&g, ft))
+        _line(&g, vb + " = load " + lt + ", ptr " + pb + ", align 1" + _bool_rng(&g, ft) +
+            _tbaa_spath(&g, et, k, ft))
         c := _eq_i1(&g, ft, va, vb)
         if len(acc) == 0:
             acc = c
@@ -5369,6 +5382,7 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         s := g.m.structs[si]
         nf := len(s.fields)
         st := "%S_" + str(si)
+        sety := _targs(bt)[0]
         desc := _base_addr(&g, n.kids[0])
         iv := _expr(&g, n.kids[1])
         lenp := _newtmp(&g)
@@ -5391,7 +5405,8 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
             _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
             lt := _lty(&g, ft)
             fv := _newtmp(&g)
-            _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft) + _tbaa(&g, ft))
+            _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft) +
+                _tbaa_spath(&g, sety, k, ft))
             li := _field_llidx(&g, si, k)
             nx := _newtmp(&g)
             _line(&g, nx + " = insertvalue " + st + " " + cur + ", " + lt + " " + fv +
@@ -9495,6 +9510,7 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
         s := g.m.structs[si]
         nf := len(s.fields)
         est := "%S_" + str(si)
+        sety := _targs(bt)[0]
         ap := _addr(&g, target)
         v := _expr(&g, n.kids[1])
         lenp := _newtmp(&g)
@@ -9546,7 +9562,8 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, off + " = mul i64 " + ln + ", " + str(_sizeof(&g, ft)))
             p := _newtmp(&g)
             _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
-            _line(&g, "store " + _lty(&g, ft) + " " + fv + ", ptr " + p + ", align 1" + _tbaa(&g, ft))
+            _line(&g, "store " + _lty(&g, ft) + " " + fv + ", ptr " + p + ", align 1" +
+                _tbaa_spath(&g, sety, k, ft))
         ln2 := _newtmp(&g)
         _line(&g, ln2 + " = add i64 " + ln + ", 1")
         _line(&g, "store i64 " + ln2 + ", ptr " + lenp + ", align 8")
@@ -9953,6 +9970,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             s := g.m.structs[si]
             nf := len(s.fields)
             est := "%S_" + str(si)
+            sety := _targs(bt)[0]
             ap := _addr(&g, target)
             lenp := _newtmp(&g)
             _line(&g, lenp + " = getelementptr inbounds i8, ptr " + ap +
@@ -9985,7 +10003,8 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
                 lt := _lty(&g, ft)
                 fv := _newtmp(&g)
-                _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft) + _tbaa(&g, ft))
+                _line(&g, fv + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, ft) +
+                    _tbaa_spath(&g, sety, k, ft))
                 li := _field_llidx(&g, si, k)
                 nx := _newtmp(&g)
                 _line(&g, nx + " = insertvalue " + est + " " + cur + ", " + lt + " " + fv +
@@ -11877,6 +11896,7 @@ fn _stmt0(g: inout G, n: tir.Node):
                 s := g.m.structs[si]
                 nf := len(s.fields)
                 est := "%S_" + str(si)
+                sety := _targs(_base_ty(&g, n.kids[0].kids[0].ty, 0))[0]
                 desc := _addr(&g, n.kids[0].kids[0])
                 iv := _expr(&g, n.kids[0].kids[1])
                 v := _expr(&g, n.kids[1])
@@ -11901,7 +11921,8 @@ fn _stmt0(g: inout G, n: tir.Node):
                     _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, ft)))
                     p := _newtmp(&g)
                     _line(&g, p + " = getelementptr inbounds i8, ptr " + buf + ", i64 " + off)
-                    _line(&g, "store " + _lty(&g, ft) + " " + cv + ", ptr " + p + ", align 1" + _tbaa(&g, ft))
+                    _line(&g, "store " + _lty(&g, ft) + " " + cv + ", ptr " + p + ", align 1" +
+                        _tbaa_spath(&g, sety, k, ft))
                 return
         promo := _promoted_place(&g, n.kids[0])
         oldesc := g.esc_mode

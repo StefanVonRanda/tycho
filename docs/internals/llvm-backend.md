@@ -573,7 +573,10 @@ Emitted by this backend from TIR/layout information:
   untagged so they remain may-alias. Tuple field loads/stores use matching
   tuple-path tags (`_tbaa_tup`): a `"T:<ty>"` tuple node lists scalar member
   type nodes at their offsets and each `.n` access attaches
-  `!{!tuple_node, !member_type_node, i64 offset}`.
+  `!{!tuple_node, !member_type_node, i64 offset}`. SoA field-buffer scalar
+  loads/stores (push/pop/index/equality/scatter) use the same struct-path
+  access tags via `_tbaa_spath`, so `s[i].a` and SoA gathers share the
+  `"S:<ty>"` field offsets.
 
 `likely(cond)`/`unlikely(cond)` attach cached `!prof !{!"branch_weights", i32
 2000, i32 1}` / `!{!"branch_weights", i32 1, i32 2000}` metadata to the
@@ -594,9 +597,9 @@ combined generate+use, and cc-rejected profile paths are tested.
 
 Still open: target multiversioning; IR-level profile metadata; non-enum
 integer value ranges and further user-pointer alias facts (by-ref
-`noalias`/`nonnull`/`readonly` params landed); further TBAA for enum
-payload/SoA/map storage and aggregate copies (struct- and tuple-field path tags
-landed).
+`noalias`/`nonnull`/`readonly` params landed); further TBAA for aggregate enum
+payload/map storage and aggregate copies (struct-, tuple- and SoA-field path
+tags landed).
 
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments
@@ -1132,7 +1135,13 @@ without a clone (like fun values), so field calls borrow the map's env while
 the map is alive; holder LETs from INDEX/FIELD/TUPIDX/LOCAL are cleanup-eligible
 since `_borrow_safe` rejects holder copies, and the map index binding clones
 once. New `own_map_holder_index_local` checks clone/destroy/retain/release IR
-plus parity. Closure envs
+plus parity. Holder LETs from enum `PAYLOAD` are also cleanup-eligible so
+match-lowered payload bindings own and release clone env refs; new `llvm-mem`
+enumhold fixture (loop enum `Box.H(Holder)` match binding, 16-capture holder
+closure, 600k iterations) holds **30.1 MiB** vs **~132.7 MiB** before (enum
+cells remain bump-allocated; C 1.9 MiB, limit C+64 MiB);
+`own_enum_payload_holder_local` checks clone/destroy/finalizer/release IR plus
+parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
