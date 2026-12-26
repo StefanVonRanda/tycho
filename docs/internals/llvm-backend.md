@@ -842,8 +842,9 @@ function regions remain on the never-freed path: small strings/bytes and small
 array/map buffers below 1 MiB in heap-returning or ineligible functions;
 values in loops that fail the escape gate (escaping pushes/slices/maps/fields/
 closures, returns, calls/externs, channels/tasks, spawn/parallel); closure
-environments, SoA buffers and map descriptors/side-index arrays (still
-bump/`malloc`/`calloc` per map, freed only with the process). Spawn tasks whose callee is tame
+environments, SoA buffers and map descriptors (still bump per map, freed only
+with the process; small side-index tables now use the bump/region path, while
+tables over 1 MiB keep the calloc/free-on-rehash path). Spawn tasks whose callee is tame
 (no externs, channels, closures, spawns or parallel loops), takes scalar
 arguments and returns a scalar or void cannot publish pointers into their
 thread arena; they are launched via `ty_ll_task_start_reclaim` (`scrub=2`),
@@ -863,7 +864,12 @@ arena (including string/bytes durable copies) and are launched via
 `ty_ll_task_start_worker` (`scrub=1`). Channel messages with
 escape-supported element types copy into the receiving cell's recycled payload
 arena instead of a worker escape block, and the arena is freed with the
-channel; receiver copies still live in the receiver's arena/scope. Move-on-last-use / sink moves,
+channel; receiver copies still live in the receiver's arena/scope. Small map
+side-index tables (`idx`, string `sidx`, composite `hbucket`, up to 1 MiB) are
+zeroed bump allocations (`ty_map_idx_alloc`), so they are reclaimed with their
+loop/function/call region or channel cell arena and reused by the block pool;
+`ty_map_idx_free` only frees the heap path when the old capacity exceeds
+1 MiB. Move-on-last-use / sink moves,
 per-arena CoW and small-allocation function/block arenas remain open; copying
 every value is observably identical to C's sound elisions.
 
@@ -1286,7 +1292,8 @@ scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions; still open are block scratch arenas, move-on-last-use/sink
 moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
 allocation into an owning parent arena instead of never-freed bump, closure
-environment freeing outside reset loops, map side-index lifetimes and
+environment freeing outside reset loops, map destructor and side-index
+lifetimes for maps outliving scratch regions or growing past 1 MiB tables, and
 small-allocation arenas in heap-returning functions), per-function target
 multiversioning, IR-level PGO metadata, aggregate TBAA/user-pointer alias
 facts, a Wasm target after native parity, and a long bake before switching

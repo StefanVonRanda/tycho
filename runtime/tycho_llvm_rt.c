@@ -1795,6 +1795,28 @@ typedef struct {
     long long hbcap;
 } TyMapData;
 
+/* Side indexes up to 1 MiB live in the bump allocator: they are reclaimed
+ * with their loop/function/call region (or channel cell arena) instead of
+ * leaking a per-map calloc; larger tables keep the heap path and are freed on
+ * rehash. */
+static void *ty_map_idx_alloc(long long n) {
+    if (n < 1 || (uint64_t)n > (uint64_t)(SIZE_MAX / sizeof(long long))) ty_ll_oom();
+    size_t bytes = (size_t)n * sizeof(long long);
+    if (bytes <= ((size_t)1u << 20)) {
+        void *p = ty_bump(bytes);
+        memset(p, 0, bytes);
+        return p;
+    }
+    void *p = calloc((size_t)n, sizeof(long long));
+    if (!p) ty_ll_oom();
+    return p;
+}
+
+static void ty_map_idx_free(void *p, long long n) {
+    if (!p || n < 1) return;
+    if ((uint64_t)n * sizeof(long long) > (uint64_t)((size_t)1u << 20)) free(p);
+}
+
 void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
     if (cap < 0) cap = 0;
     if (ksz < 1) ksz = 1;
@@ -1870,9 +1892,8 @@ void ty_ll_map_hadd(void *p, long long idx, long long hash) {
     if (!m->hbucket || m->hbcap < (m->len + 1) * 2 + 2) {
         long long nc = 16;
         while (nc < (m->len + 1) * 2 + 2) nc *= 2;
-        long long *nb = (long long *)calloc((size_t)nc, sizeof(long long));
-        if (!nb) ty_ll_oom();
-        free(m->hbucket);
+        long long *nb = (long long *)ty_map_idx_alloc(nc);
+        ty_map_idx_free(m->hbucket, m->hbcap);
         m->hbucket = nb;
         m->hbcap = nc;
         for (long long j = 0; j < m->len; j++) {
@@ -1927,8 +1948,7 @@ static void ty_ll_map_irehash(TyMapData *m, long long want) {
     long long nc = 16;
     long long need = want * 2;
     while (nc < need) nc *= 2;
-    long long *ni = (long long *)calloc((size_t)nc, sizeof(long long));
-    if (!ni) ty_ll_oom();
+    long long *ni = (long long *)ty_map_idx_alloc(nc);
     long long *ok = (long long *)m->keys;
     for (long long i = 0; i < m->len; i++) {
         long long mask = nc - 1;
@@ -1936,7 +1956,7 @@ static void ty_ll_map_irehash(TyMapData *m, long long want) {
         while (ni[h] != 0) h = (h + 1) & mask;
         ni[h] = i + 1;
     }
-    free(m->idx);
+    ty_map_idx_free(m->idx, m->icap);
     m->idx = ni;
     m->icap = nc;
     m->itomb = 0;
@@ -2055,8 +2075,7 @@ static void ty_ll_map_srehash(TyMapData *m, long long want) {
     long long nc = 16;
     long long need = want * 2;
     while (nc < need) nc *= 2;
-    long long *ni = (long long *)calloc((size_t)nc, sizeof(long long));
-    if (!ni) ty_ll_oom();
+    long long *ni = (long long *)ty_map_idx_alloc(nc);
     const char **ok = (const char **)m->keys;
     for (long long i = 0; i < m->len; i++) {
         long long mask = nc - 1;
@@ -2064,7 +2083,7 @@ static void ty_ll_map_srehash(TyMapData *m, long long want) {
         while (ni[h] != 0) h = (h + 1) & mask;
         ni[h] = i + 1;
     }
-    free(m->sidx);
+    ty_map_idx_free(m->sidx, m->sicap);
     m->sidx = ni;
     m->sicap = nc;
     m->sitomb = 0;

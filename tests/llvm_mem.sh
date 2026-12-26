@@ -211,4 +211,35 @@ if [ "$LF_KB" -gt "$FLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM fn-region peak RSS ${LF_KB} KiB exceeds limit ${FLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Map side-index regions: small int/string map side-index tables live in the
+# bump allocator, so map literals built inside a loop reclaim their tables with
+# the loop/call region instead of leaking per-map calloc tables (old path RSS
+# ~126 MiB for this fixture).
+cat > "$T/wdir/maps.ty" <<'TY'
+fn main():
+    total := 0
+    for r in 0..<80000:
+        m := [0: r + 0, 1: r + 1, 2: r + 2, 3: r + 3, 4: r + 4, 5: r + 5, 6: r + 6, 7: r + 7, 8: r + 8, 9: r + 9, 10: r + 10, 11: r + 11, 12: r + 12, 13: r + 13, 14: r + 14, 15: r + 15, 16: r + 16, 17: r + 17, 18: r + 18, 19: r + 19, 20: r + 20, 21: r + 21, 22: r + 22, 23: r + 23, 24: r + 24, 25: r + 25, 26: r + 26, 27: r + 27, 28: r + 28, 29: r + 29, 30: r + 30, 31: r + 31, 32: r + 32, 33: r + 33, 34: r + 34, 35: r + 35, 36: r + 36, 37: r + 37, 38: r + 38, 39: r + 39, 40: r + 40, 41: r + 41, 42: r + 42, 43: r + 43, 44: r + 44, 45: r + 45, 46: r + 46, 47: r + 47]
+        sm := ["k0": r + 0, "k1": r + 1, "k2": r + 2, "k3": r + 3, "k4": r + 4, "k5": r + 5, "k6": r + 6, "k7": r + 7, "k8": r + 8, "k9": r + 9, "k10": r + 10, "k11": r + 11, "k12": r + 12, "k13": r + 13, "k14": r + 14, "k15": r + 15, "k16": r + 16, "k17": r + 17, "k18": r + 18, "k19": r + 19, "k20": r + 20, "k21": r + 21, "k22": r + 22, "k23": r + 23]
+        total += m.get(0, 0) + m.get(47, 0) + sm.get("k0", 0) + sm.get("k23", 0)
+    println(str(total % 1000003))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/maps.ty" -o "$T/mc" >"$T/mc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maps.ty" -o "$T/mll" >"$T/mll.build" 2>&1; then
+    echo "FAIL llvm-mem: map fixture build failed" >&2
+    cat "$T/mc.build" "$T/mll.build" >&2
+    exit 1
+fi
+CM_KB=$(rss_kb "$T/mc" mc)
+LM_KB=$(rss_kb "$T/mll" mll)
+if ! cmp -s "$T/mc.out" "$T/mll.out"; then
+    echo "FAIL llvm-mem: map output parity mismatch" >&2
+    exit 1
+fi
+MLIMIT_KB=$((CM_KB + 65536))
+echo "llvm-mem: map peak RSS C ${CM_KB} KiB vs LLVM ${LM_KB} KiB (limit ${MLIMIT_KB} KiB)"
+if [ "$LM_KB" -gt "$MLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM map peak RSS ${LM_KB} KiB exceeds limit ${MLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
