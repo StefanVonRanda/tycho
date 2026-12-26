@@ -844,7 +844,13 @@ exit/early returns. New `llvm-mem` closenv fixture (3M loop iterations
 creating a 4-capture closure with loop scratch disabled by inout bump)
 holds 4.0 MiB vs ~94.1 MiB before (C 1.9 MiB, limit 66.0 MiB);
 `own_closure_env` checks env allocation and release calls in IR plus
-parity. Closure cleanup now handles composite captures too: `_clos_find_lambda`
+parity. `_clos_let_uses_ok` also accepts a closure local copied via LET to
+another slot when the copy's uses are likewise only `CALLVAL` callee
+(recursive slot check); only the creator CLOSURE slot owns and releases
+the env, covering `g := f` copies without double free. New `llvm-mem`
+closcopy fixture (600k loops with a 16-capture complex lambda and `g := f`
+copies) holds 3.7 MiB vs ~104.7 MiB before (C 1.9 MiB, limit 65.9 MiB);
+`own_closure_copy_env` checks release calls in IR plus parity. Closure cleanup now handles composite captures too: `_clos_find_lambda`
 finds the unique `CLOSURE` LET for the slot, `_clos_destroy_slot_addr`
 destroys each env capture field via `_destroy_val` before releasing the
 env (array/map/struct captures released or ref-dropped; scalars/strings

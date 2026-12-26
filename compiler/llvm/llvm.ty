@@ -2672,6 +2672,13 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
         return true
     if op == tir.CLOSURE:
         return not _map_slot_mentioned(n, slot, 0)
+    if op == tir.LET and n.i != slot and len(n.kids) > 0 and
+            n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+        if depth > 20 or fi < 0 or fi >= len(g.m.funcs):
+            return false
+        if not _clos_let_uses_ok(&g, fi, g.m.funcs[fi].body, n.i, depth + 1):
+            return false
+        return true
     if op == tir.CALL or op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR:
         return not _map_slot_mentioned(n, slot, 0)
     if op == tir.SET:

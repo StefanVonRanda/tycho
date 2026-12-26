@@ -1310,5 +1310,53 @@ if [ "$LCC_KB" -gt "$CCCLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM closcomp peak RSS ${LCC_KB} KiB exceeds limit ${CCCLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Copied closure environments: _clos_let_uses_ok allows a closure local
+# copied via LET to another slot, provided the copy's uses are also only
+# CALLVAL callee; only the creator slot owns/releases the env. A complex
+# 16-capture lambda prevents LLVM from scalarizing the env allocation away.
+# 600k loop iterations with f := closure; g := f; calls: ~3.7 MiB vs ~104.7
+# MiB before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    j=0
+    while [ "$j" -lt 16 ]; do
+        printf '        c%s := i + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '        f := fn(x: int) -> int: x'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 16 ]; do
+            d=$(( (j + k) % 16 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n        g := f\n'
+    printf '        total += f(1) + g(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/closcopy.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/closcopy.ty" -o "$T/clsc" >"$T/clsc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closcopy.ty" -o "$T/clsll" >"$T/clsll.build" 2>&1; then
+    echo "FAIL llvm-mem: closcopy fixture build failed" >&2
+    cat "$T/clsc.build" "$T/clsll.build" >&2
+    exit 1
+fi
+CCSC_KB=$(rss_kb "$T/clsc" clsc)
+LCSC_KB=$(rss_kb "$T/clsll" clsll)
+if ! cmp -s "$T/clsc.out" "$T/clsll.out"; then
+    echo "FAIL llvm-mem: closcopy output parity mismatch" >&2
+    exit 1
+fi
+CLSCLIMIT_KB=$((CCSC_KB + 65536))
+echo "llvm-mem: closcopy peak RSS C ${CCSC_KB} KiB vs LLVM ${LCSC_KB} KiB (limit ${CLSCLIMIT_KB} KiB)"
+if [ "$LCSC_KB" -gt "$CLSCLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM closcopy peak RSS ${LCSC_KB} KiB exceeds limit ${CLSCLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
