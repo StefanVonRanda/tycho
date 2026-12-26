@@ -2632,5 +2632,55 @@ if [ "$LTA_KB" -gt "$TALIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM tmparr peak RSS ${LTA_KB} KiB exceeds limit ${TALIMIT_KB} KiB" >&2
     exit 1
 fi
+# Map delete destroys removed value: the generated map_<n>_del helper loads
+# and destroys the removed value via _destroy_val before deleting the slot
+# when the value type needs destruction (destroy_<n> releases holder closure
+# envs). Loop m[0] := mk(i), use m[0].f, delete m[0], 600k iterations: ~3.7
+# MiB vs ~104.4 MiB before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    m := []int: Holder\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        m[0] = mk(i)\n        total += m[0].f(1) + m[0].f(2)\n'
+    printf '        delete m[0]\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/mapdel.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/mapdel.ty" -o "$T/mdc2" >"$T/mdc2.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapdel.ty" -o "$T/mdll2" >"$T/mdll2.build" 2>&1; then
+    echo "FAIL llvm-mem: mapdel fixture build failed" >&2
+    cat "$T/mdc2.build" "$T/mdll2.build" >&2
+    exit 1
+fi
+CMD4_KB=$(rss_kb "$T/mdc2" mdc2)
+LMD4_KB=$(rss_kb "$T/mdll2" mdll2)
+if ! cmp -s "$T/mdc2.out" "$T/mdll2.out"; then
+    echo "FAIL llvm-mem: mapdel output parity mismatch" >&2
+    exit 1
+fi
+MD4LIMIT_KB=$((CMD4_KB + 65536))
+echo "llvm-mem: mapdel peak RSS C ${CMD4_KB} KiB vs LLVM ${LMD4_KB} KiB (limit ${MD4LIMIT_KB} KiB)"
+if [ "$LMD4_KB" -gt "$MD4LIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapdel peak RSS ${LMD4_KB} KiB exceeds limit ${MD4LIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

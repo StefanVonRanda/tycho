@@ -1052,7 +1052,14 @@ fun, invokes it, then destroys the temporary array via `_destroy_val`
 `llvm-mem` tmparr fixture (loop `[mk(i)][0](1)+[mk(i)][0](2)`, complex
 16-capture lambda, 600k iterations) holds 3.7 MiB vs ~204.9 MiB before (C
 2.0 MiB, limit 66.0 MiB); `own_temp_array_index_call` checks finalizer/
-release/buffer-release IR plus parity. Closure envs
+release/buffer-release IR plus parity. The generated `map_<n>_del` helper
+loads and destroys the removed value via `_destroy_val` before deleting
+the slot when the value type needs destruction, so `delete m[k]` releases
+holder closure envs/finalizers. New `llvm-mem` mapdel fixture (loop
+`m[0] := mk(i)`, use `m[0].f`, `delete m[0]`, 600k iterations) holds 3.7
+MiB vs ~104.4 MiB before (C 1.9 MiB, limit 65.9 MiB);
+`own_map_delete_holder_value` checks destroy/env-release IR plus parity.
+Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

@@ -7364,6 +7364,14 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     ldone := _newlbl(&g)
     _term(&g, "br i1 " + yes + ", label %" + lgo + ", label %" + ldone)
     _start(&g, lgo)
+    if _destroy_needed(&g, v, 0):
+        vll := _lty(&g, v)
+        vp := _newtmp(&g)
+        _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr " + d + ", i64 " + idx +
+            ", i64 " + str(vsz) + ")")
+        vv := _newtmp(&g)
+        _line(&g, vv + " = load " + vll + ", ptr " + vp + ", align 1" + _tbaa(&g, v))
+        _destroy_val(&g, v, vv, 0)
     dfn := "@ty_ll_map_del_at"
     if _map_key_kind(&g, k) == "int":
         dfn = "@ty_ll_map_del_i"
