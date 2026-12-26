@@ -1059,7 +1059,13 @@ holder closure envs/finalizers. New `llvm-mem` mapdel fixture (loop
 `m[0] := mk(i)`, use `m[0].f`, `delete m[0]`, 600k iterations) holds 3.7
 MiB vs ~104.4 MiB before (C 1.9 MiB, limit 65.9 MiB);
 `own_map_delete_holder_value` checks destroy/env-release IR plus parity.
-Closure envs
+Builtin `pop` transfers removed-element ownership: it is fresh in
+`_fresh_expr`, and fun LETs with `BUILTIN pop` RHS are cleanup-eligible, so
+`f := pop(a)` skips the clone and owns the removed closure env, releasing
+it at loop/function cleanup. New `llvm-mem` popfun fixture (loop
+`a := []; push(a, mk(i)); f := pop(a)`, 600k iterations) holds 3.7 MiB vs
+~104.2 MiB before (C 1.9 MiB, limit 65.9 MiB); `own_pop_closure_local`
+checks finalizer/release/buffer-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

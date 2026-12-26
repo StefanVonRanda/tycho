@@ -2682,5 +2682,55 @@ if [ "$LMD4_KB" -gt "$MD4LIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM mapdel peak RSS ${LMD4_KB} KiB exceeds limit ${MD4LIMIT_KB} KiB" >&2
     exit 1
 fi
+# Pop transfers element ownership: builtin pop is fresh (_fresh_expr), so a
+# LET binding f := pop(a) skips clone and owns the removed closure env; fun
+# LETs with BUILTIN pop RHS are cleanup-eligible and release it at loop/
+# function cleanup. Loop with a := [fn]; push(a, mk(i)); f := pop(a), 600k
+# iterations: ~3.7 MiB vs ~104.2 MiB before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        a: [fn(int) -> int] = []\n        push(a, mk(i))\n'
+    printf '        f := pop(a)\n'
+    printf '        total += f(1) + f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/popfun.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/popfun.ty" -o "$T/pfc" >"$T/pfc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/popfun.ty" -o "$T/pfll" >"$T/pfll.build" 2>&1; then
+    echo "FAIL llvm-mem: popfun fixture build failed" >&2
+    cat "$T/pfc.build" "$T/pfll.build" >&2
+    exit 1
+fi
+CPF_KB=$(rss_kb "$T/pfc" pfc)
+LPF_KB=$(rss_kb "$T/pfll" pfll)
+if ! cmp -s "$T/pfc.out" "$T/pfll.out"; then
+    echo "FAIL llvm-mem: popfun output parity mismatch" >&2
+    exit 1
+fi
+PFLIMIT_KB=$((CPF_KB + 65536))
+echo "llvm-mem: popfun peak RSS C ${CPF_KB} KiB vs LLVM ${LPF_KB} KiB (limit ${PFLIMIT_KB} KiB)"
+if [ "$LPF_KB" -gt "$PFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM popfun peak RSS ${LPF_KB} KiB exceeds limit ${PFLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
