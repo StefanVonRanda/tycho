@@ -619,9 +619,12 @@ Plain by-value parameters are read-only borrows in Tycho (the checker refuses
 mutating a parameter; a callee that wants to mutate copies it with `y := x`),
 so the emitter stores the incoming argument into the parameter slot without
 cloning; `sink` parameters clone at entry only when `_sink_can_move` fails
-(any call site passes a non-fresh argument, the function is referenced by
-`FNVAL`, or there are no direct calls); otherwise the fresh argument is moved
-into the sink slot. This matches the C emitter's
+(any call site passes an argument that is neither fresh nor a single-use
+loop-free local, the function is referenced by `FNVAL`, or there are no direct
+calls); otherwise a fresh expression or a loop-free single-use local (one
+`LET`, one `LOCAL` mention which is the sink argument, no address taken, no
+`SET`) is moved into the sink slot. The checker already enforces that a sink
+argument is the variable's only mention. This matches the C emitter's
 borrow-on-read elision and removes the quadratic token-array copies that made
 the engine's embedded script compiler exhaust memory under the LLVM backend
 (now `urani script` on the base scripts matches the C engine byte-for-byte).
@@ -947,10 +950,10 @@ matches the map's keys/values lifetime (a lookup-time rehash could allocate in
 a loop/function scratch region that resets before the outer map dies). New
 `own_map_lookup` fixture exercises an 8-entry outer map built in loops, then
 looked up in a scratch loop with large overwrites (the pre-fix lookup rehash
-crashed; now byte-identical to C). Fresh-argument sink moves landed; remaining
-move-on-last-use and non-fresh sink moves, per-arena CoW and root map
-destructors remain open; copying every value is observably identical to C's
-sound elisions.
+crashed; now byte-identical to C). Fresh-argument and loop-free last-use local sink moves landed; remaining
+sink moves inside loop callers, general move-on-last-use, per-arena CoW and
+root map destructors remain open; copying every value is observably identical
+to C's sound elisions.
 
 Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
 `strings` 1.99 MiB (C) vs 4.13 MiB (LLVM), down from 308.9 MiB before the
