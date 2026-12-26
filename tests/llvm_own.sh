@@ -1056,7 +1056,37 @@ fn main():
     println(str(work(4)))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move"
+mk own_ctor_move <<'TY'
+struct S:
+    x: [int]
+    y: [int]
+
+enum E:
+    V([int])
+    Z
+
+fn work() -> int:
+    a := [1, 2]
+    b := [3, 4]
+    arr := [a, b]
+    c := [5, 6]
+    d := [7, 8]
+    s := S(c, d)
+    e := [9, 10]
+    f := [11, 12]
+    t := (e, f)
+    g := [13, 14]
+    ev := V(g)
+    extra := match ev:
+        V(xs): len(xs) + xs[1]
+        Z: 0
+    return len(arr[0]) + len(arr[1]) + len(s.x) + len(s.y) + len(t.0) + len(t.1) + extra
+
+fn main():
+    println(str(work()))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move own_ctor_move"
 bad=0
 pass=0
 for f in $CASES; do
@@ -1167,6 +1197,14 @@ if "$TY" --emit-llvm "$T/own_sink_move.ty" >"$T/own_sink_move.ll" 2>"$T/own_sink
 else
     echo "FAIL llvm-own: fresh sink argument still cloned" >&2
     cat "$T/own_sink_move.ll.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_ctor_move.ty" >"$T/own_ctor_move.ll" 2>"$T/own_ctor_move.ll.err" &&
+        ! grep -q '@clone_' "$T/own_ctor_move.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: last-use constructor locals still cloned" >&2
+    cat "$T/own_ctor_move.ll.err" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_loop_move.ty" >"$T/own_loop_move.ll" 2>"$T/own_loop_move.ll.err" &&

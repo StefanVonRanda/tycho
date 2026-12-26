@@ -654,8 +654,9 @@ the callee's parameter/capture boundary) so returning `(out, i)` moves the
 array rather than copying every element. A single-use local (one
 `LET`, one `LOCAL` mention, no `SET`/`ADDR`) whose `LET` and use have the same
 loop nesting path is also moved without cloning when consumed by `push`
-(non-promoted targets) or a `SET` place write, via `_last_use_local`; locals
-declared outside a loop still copy inside it. Read-only match payload bindings that
+(non-promoted targets), a `SET` place write, array/struct/tuple/enum
+constructors or map-literal values, via `_last_use_local`; locals declared
+outside a loop still copy inside it. Read-only match payload bindings that
 only flow into scalar expressions or borrowed call arguments remain borrowed
 from the subject (`_ret_mentions` distinguishes a returned value from a local
 read inside a returned expression); mutating, address-taking, capturing or
@@ -964,10 +965,11 @@ a loop/function scratch region that resets before the outer map dies). New
 `own_map_lookup` fixture exercises an 8-entry outer map built in loops, then
 looked up in a scratch loop with large overwrites (the pre-fix lookup rehash
 crashed; now byte-identical to C). Fresh-argument and loop-free last-use
-local sink moves and loop-local last-use push/SET moves landed (the checker
-rejects named sink variables inside loop callers); remaining general alias/
-field last-use moves, per-arena CoW and root map destructors remain open
-(in-place buffer growth landed); copying
+local sink moves, loop-local last-use push/SET moves and constructor move
+elision landed (the checker rejects named sink variables inside loop callers);
+remaining map-key/closure-capture and alias/field last-use moves, per-arena
+CoW and root map destructors remain open (in-place buffer growth landed);
+copying
 every value is observably identical to C's sound elisions.
 
 Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
@@ -1387,9 +1389,9 @@ compiler bootstraps through this backend with a byte-identical stage-2/stage-3
 fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
 scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions and self-contained nested blocks; still open are
-general alias/field move-on-last-use moves, CoW sharing and map/SoA growth
-recycling (loop-local last-use and in-place array/bytes buffer growth landed),
-escaping-loop
+general map-key/closure/alias last-use moves, CoW sharing and map/SoA growth
+recycling (constructor/loop-local last-use and in-place array/bytes buffer
+growth landed), escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
 functions, closure environment freeing in ineligible functions and for escaping
 closures, map destructor/side-index lifetimes for root-context maps outliving

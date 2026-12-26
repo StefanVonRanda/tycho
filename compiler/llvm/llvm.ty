@@ -4356,7 +4356,8 @@ fn _expr_array(g: inout G, n: tir.Node) -> string:
     if not _repeat_const_array(&g, n, et, elt, data, cnt):
         for i := 0; i < cnt; i += 1:
             v := _expr(&g, n.kids[i])
-            if not _fresh_or_moved(&g, n.kids[i]):
+            if not _fresh_or_moved(&g, n.kids[i]) and
+                    not _last_use_local(&g, n.kids[i]):
                 v = _clone_val(&g, et, v)
             p := _newtmp(&g)
             _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
@@ -4379,7 +4380,8 @@ fn _expr_new(g: inout G, n: tir.Node) -> string:
     for k := 0; k < len(n.kids) and k < len(s.fields); k += 1:
         v := _expr(&g, n.kids[k])
         f := s.fields[k]
-        if not _fresh_or_moved(&g, n.kids[k]):
+        if not _fresh_or_moved(&g, n.kids[k]) and
+                not _last_use_local(&g, n.kids[k]):
             v = _clone_val(&g, f.ty, v)
         ft := _lty(&g, f.ty)
         li := _field_llidx(&g, si, k)
@@ -4402,7 +4404,8 @@ fn _expr_tuple(g: inout G, n: tir.Node) -> string:
     cur := "zeroinitializer"
     for k := 0; k < len(n.kids); k += 1:
         v := _expr(&g, n.kids[k])
-        if not _fresh_or_moved(&g, n.kids[k]):
+        if not _fresh_or_moved(&g, n.kids[k]) and
+                not _last_use_local(&g, n.kids[k]):
             v = _clone_val(&g, n.kids[k].ty, v)
         ft := _lty(&g, n.kids[k].ty)
         li := _tuple_field_llidx(&g, t, k)
@@ -4507,7 +4510,8 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
                 str(_enum_base_off(&g, et)))
             for k := 0; k < len(pays); k += 1:
                 pv := _expr(&g, n.kids[k])
-                if not _fresh_or_moved(&g, n.kids[k]):
+                if not _fresh_or_moved(&g, n.kids[k]) and
+                        not _last_use_local(&g, n.kids[k]):
                     pv = _clone_val(&g, pays[k], pv)
                 plt := _lty(&g, pays[k])
                 fp := _newtmp(&g)
@@ -4533,7 +4537,8 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
         _line(&g, base + " = getelementptr inbounds i8, ptr " + cell + ", i64 " + str(boff))
         for k := 0; k < len(pays); k += 1:
             pv := _expr(&g, n.kids[k])
-            if not _fresh_or_moved(&g, n.kids[k]):
+            if not _fresh_or_moved(&g, n.kids[k]) and
+                    not _last_use_local(&g, n.kids[k]):
                 pv = _clone_val(&g, pays[k], pv)
             plt := _lty(&g, pays[k])
             fp := _newtmp(&g)
@@ -9816,7 +9821,8 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
             kk := _map_key_in(&g, k, kv)
             vv := _expr(&g, n.kids[i + 1])
             cv := vv
-            if not _fresh_or_moved(&g, n.kids[i + 1]):
+            if not _fresh_or_moved(&g, n.kids[i + 1]) and
+                    not _last_use_local(&g, n.kids[i + 1]):
                 cv = _clone_val(&g, v, vv)
             _line(&g, "call void @map_" + str(mi) + "_put(ptr " + slot + ", " +
                 kll + " " + kk + ", " + vll + " " + cv + ")")
