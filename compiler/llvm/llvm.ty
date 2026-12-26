@@ -2832,7 +2832,8 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         at := _base_ty(&g, k.kids[0].ty, 0)
         et := _arr_elt(at)
         if len(et) > 0 and _destroy_needed(&g, et, 0) and
-                _head(_base_ty(&g, et, 0)) != "fun":
+                _head(_base_ty(&g, et, 0)) != "fun" and
+                not (_holder_ok(&g, et, 0, "") and _holder_has_fun(&g, et, 0, "")):
             return false
         return _arr_let_destroy_ok(&g, fi, k.i)
     if h == "fun":

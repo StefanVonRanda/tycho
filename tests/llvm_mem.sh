@@ -1734,5 +1734,57 @@ if [ "$LAC_KB" -gt "$ACLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM arrcopy peak RSS ${LAC_KB} KiB exceeds limit ${ACLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Arrays of closure-holder elements: arr LETs with element types accepted by
+# _holder_ok/_holder_has_fun (struct/tuple/enum holders containing fun) are
+# cleanup-eligible; array destroy runs _destroy_val over elements (releasing
+# closure envs via destroy_<n>) before ty_ll_buf_release. Loop building
+# arr := [Holder] + push(mk(i)) with complex 16-capture lambda, reading
+# arr[0].f twice, 600k iterations: ~3.7 MiB vs ~205.0 MiB before (C 1.9 MiB,
+# limit 65.9 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        arr: [Holder] = []\n        push(arr, mk(i))\n'
+    printf '        total += arr[0].f(1) + arr[0].f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/arrholder.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/arrholder.ty" -o "$T/ahc" >"$T/ahc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrholder.ty" -o "$T/ahll" >"$T/ahll.build" 2>&1; then
+    echo "FAIL llvm-mem: arrholder fixture build failed" >&2
+    cat "$T/ahc.build" "$T/ahll.build" >&2
+    exit 1
+fi
+CAH_KB=$(rss_kb "$T/ahc" ahc)
+LAH_KB=$(rss_kb "$T/ahll" ahll)
+if ! cmp -s "$T/ahc.out" "$T/ahll.out"; then
+    echo "FAIL llvm-mem: arrholder output parity mismatch" >&2
+    exit 1
+fi
+AHLIMIT_KB=$((CAH_KB + 65536))
+echo "llvm-mem: arrholder peak RSS C ${CAH_KB} KiB vs LLVM ${LAH_KB} KiB (limit ${AHLIMIT_KB} KiB)"
+if [ "$LAH_KB" -gt "$AHLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrholder peak RSS ${LAH_KB} KiB exceeds limit ${AHLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

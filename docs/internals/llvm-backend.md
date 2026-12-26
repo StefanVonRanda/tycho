@@ -914,6 +914,15 @@ array element destroy. New `llvm-mem` arrcopy fixture (loop with
 `a := [] + push(mk(i))`, `b := a`, calling both arrays' closure elements,
 600k iterations) holds 3.7 MiB vs ~223.5 MiB before (C 2.0 MiB, limit
 66.0 MiB); `own_array_copy_closure_env` checks finalizer/retain/release/
+buffer-release IR plus parity. Arrays whose element type is a closure
+holder accepted by `_holder_ok`/`_holder_has_fun` (struct/tuple/enum
+containing `fun`) are also cleanup-eligible in `_owned_let_eligible`;
+`_arr_destroy_slot_addr` runs `_destroy_val` over elements (generated
+`destroy_<n>` releases closure envs/finalizers) before `ty_ll_buf_release`.
+New `llvm-mem` arrholder fixture (loop building `arr := [Holder] +
+push(mk(i))` with a complex 16-capture lambda, reading `arr[0].f` twice,
+600k iterations) holds 3.7 MiB vs ~205.0 MiB before (C 1.9 MiB, limit
+65.9 MiB); `own_array_holder_closure_env` checks finalizer/destroy/release/
 buffer-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
