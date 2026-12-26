@@ -886,7 +886,18 @@ in fields), and zeroes the slot. New `llvm-mem` holder fixture (factory
 returning `Holder(f: fn, tag)` with a complex 16-capture lambda called
 twice, 600k iterations) holds 3.7 MiB vs ~104.8 MiB before (C 2.2 MiB,
 limit 66.2 MiB); `own_holder_closure_env` checks finalizer/release IR plus
-parity. Closure envs
+parity. Local `Option`/`Result`/enum closure payloads are cleanup-eligible
+when the LET RHS is `VARIANT`/`CALL` and every payload is
+`fun`/scalar/string/ptr (at least one `fun`); `_holder_ok`/`_holder_has_fun`
+walk enum payloads, `_holder_let_uses_ok` accepts tag/payload reads and
+follows match-lowered local copies, fun LETs with RHS `PAYLOAD` are cleanup-
+eligible (payload bindings retain via `_clone_val`), and prologue zeroes
+shells needing destruction; `_destroy_val` runs the generated `destroy_<n>`
+enum helper releasing payload envs/finalizers. New `llvm-mem` enumenv
+fixture (Option(fn) factory, complex 16-capture lambda matched and called
+twice, 600k iterations) holds 21.8 MiB vs ~121.9 MiB before (C 1.9 MiB,
+limit 65.9 MiB); `own_option_closure_env` checks finalizer/destroy/release
+IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

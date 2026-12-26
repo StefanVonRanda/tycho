@@ -1579,5 +1579,57 @@ if [ "$LHD_KB" -gt "$HDLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM holder peak RSS ${LHD_KB} KiB exceeds limit ${HDLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Local Option/Result/enum closure payloads: enum/opt/res locals whose LET
+# RHS is VARIANT/CALL and whose payloads are only fun/scalar/string/ptr (at
+# least one fun) are cleanup-eligible; uses are restricted to tag/payload
+# reads, and match-lowered copies are followed. Destroying the enum releases
+# the payload closure env. Factory returns Option(fn) with a complex
+# 16-capture lambda matched and called twice, 600k iterations: ~21.8 MiB vs
+# ~121.9 MiB before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'fn mk(n: int) -> Option(fn(int) -> int):\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Some(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ')\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        o := mk(i)\n        match o:\n'
+    printf '            Some(f): total += f(1) + f(2)\n'
+    printf '            None: total += 0\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/enumenv.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/enumenv.ty" -o "$T/enc" >"$T/enc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/enumenv.ty" -o "$T/enll" >"$T/enll.build" 2>&1; then
+    echo "FAIL llvm-mem: enumenv fixture build failed" >&2
+    cat "$T/enc.build" "$T/enll.build" >&2
+    exit 1
+fi
+CEN_KB=$(rss_kb "$T/enc" enc)
+LEN_KB=$(rss_kb "$T/enll" enll)
+if ! cmp -s "$T/enc.out" "$T/enll.out"; then
+    echo "FAIL llvm-mem: enumenv output parity mismatch" >&2
+    exit 1
+fi
+ENLIMIT_KB=$((CEN_KB + 65536))
+echo "llvm-mem: enumenv peak RSS C ${CEN_KB} KiB vs LLVM ${LEN_KB} KiB (limit ${ENLIMIT_KB} KiB)"
+if [ "$LEN_KB" -gt "$ENLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM enumenv peak RSS ${LEN_KB} KiB exceeds limit ${ENLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
