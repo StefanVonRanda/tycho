@@ -1835,5 +1835,43 @@ if [ "$LCT_KB" -gt "$CTLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM calltmp peak RSS ${LCT_KB} KiB exceeds limit ${CTLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Root-context map descriptor lifecycle: ty_ll_map_new allocates TyMapData in
+# a malloc header (TY_BUF_MAGIC_M) in the root context and
+# ty_ll_map_destroy frees it after buffers/side indexes; scratch/region
+# descriptors stay bump-owned. Loop recreating a local map m := []int: int
+# and writing m[0] 600k times: ~3.7 MiB vs ~93.8 MiB before (C 2.0 MiB,
+# limit 66.0 MiB).
+cat > "$T/wdir/mapdesc.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for i in 0..<600000:
+        z = bump(&z)
+        m := []int: int
+        m[0] = i
+        total += len(m)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/mapdesc.ty" -o "$T/mdc" >"$T/mdc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapdesc.ty" -o "$T/mdll" >"$T/mdll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapdesc fixture build failed" >&2
+    cat "$T/mdc.build" "$T/mdll.build" >&2
+    exit 1
+fi
+CMD3_KB=$(rss_kb "$T/mdc" mdc)
+LMD3_KB=$(rss_kb "$T/mdll" mdll)
+if ! cmp -s "$T/mdc.out" "$T/mdll.out"; then
+    echo "FAIL llvm-mem: mapdesc output parity mismatch" >&2
+    exit 1
+fi
+MD3LIMIT_KB=$((CMD3_KB + 65536))
+echo "llvm-mem: mapdesc peak RSS C ${CMD3_KB} KiB vs LLVM ${LMD3_KB} KiB (limit ${MD3LIMIT_KB} KiB)"
+if [ "$LMD3_KB" -gt "$MD3LIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapdesc peak RSS ${LMD3_KB} KiB exceeds limit ${MD3LIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

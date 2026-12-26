@@ -930,7 +930,15 @@ void and value returns), so temporary closures like `mk(i)(1)` run the env
 finalizer/free instead of leaking. New `llvm-mem` calltmp fixture (direct
 `mk(i)(1)+mk(i)(2)` calls, complex 16-capture lambda, 600k iterations)
 holds 3.7 MiB vs ~205.0 MiB before (C 2.0 MiB, limit 66.0 MiB);
-`own_callval_temp_closure_env` checks finalizer/release IR plus parity. Closure envs
+`own_callval_temp_closure_env` checks finalizer/release IR plus parity.
+Root-context map descriptors (`TyMapData`) are now malloc-header owned
+(`TY_BUF_MAGIC_M`) by `ty_ll_map_new` when `ty_buf_root_ctx()` is true and
+freed by `ty_ll_map_destroy` after its key/value buffers and side indexes;
+scratch/region descriptors remain bump-owned and reclaimed with their
+region. New `llvm-mem` mapdesc fixture (loop recreating `m := []int: int`
+and writing `m[0]`, 600k iterations) holds 3.7 MiB vs ~93.8 MiB before (C
+2.0 MiB, limit 66.0 MiB); `own_map_recreate_desc` checks map destroy IR
+plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
