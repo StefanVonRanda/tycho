@@ -1873,5 +1873,56 @@ if [ "$LMD3_KB" -gt "$MD3LIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM mapdesc peak RSS ${LMD3_KB} KiB exceeds limit ${MD3LIMIT_KB} KiB" >&2
     exit 1
 fi
+# Map closure-holder value overwrite: when assigning a fresh RHS into a map
+# index slot (INDEX with map subject) and the value type needs destruction,
+# the existing slot value is loaded and destroyed via _destroy_val before
+# the store (destroy_<n> releases the holder's closure env). Map outside the
+# loop overwritten 600k times with fresh mk(i): ~4.0 MiB vs ~104.4 MiB
+# before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    m := []int: Holder\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        m[0] = mk(i)\n'
+    printf '        total += m[0].f(1) + m[0].f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/mapover.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/mapover.ty" -o "$T/moc" >"$T/moc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapover.ty" -o "$T/moll" >"$T/moll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapover fixture build failed" >&2
+    cat "$T/moc.build" "$T/moll.build" >&2
+    exit 1
+fi
+CMO_KB=$(rss_kb "$T/moc" moc)
+LMO_KB=$(rss_kb "$T/moll" moll)
+if ! cmp -s "$T/moc.out" "$T/moll.out"; then
+    echo "FAIL llvm-mem: mapover output parity mismatch" >&2
+    exit 1
+fi
+MOLIMIT_KB=$((CMO_KB + 65536))
+echo "llvm-mem: mapover peak RSS C ${CMO_KB} KiB vs LLVM ${LMO_KB} KiB (limit ${MOLIMIT_KB} KiB)"
+if [ "$LMO_KB" -gt "$MOLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapover peak RSS ${LMO_KB} KiB exceeds limit ${MOLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

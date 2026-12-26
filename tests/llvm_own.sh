@@ -1553,7 +1553,28 @@ fn main():
     println(str(work()))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move own_ctor_move own_map_destroy own_map_loop_destroy own_nested_map_destroy own_fn_map_exit own_struct_map_destroy own_enum_map_destroy own_array_map_destroy own_array_composite_map_destroy own_recursive_array_map_destroy own_map_len_read own_array_exit_destroy own_map_cow_snapshot own_param_readonly own_closure_env own_closure_comp_capture own_runtime_attrs own_closure_copy_env own_closure_map_env own_closure_env_finalizer own_closure_return_env own_array_closure_env own_holder_closure_env own_option_closure_env own_block_closure_env own_array_copy_closure_env own_array_holder_closure_env own_callval_temp_closure_env own_map_recreate_desc"
+mk own_map_holder_overwrite <<'TY'
+struct Holder:
+    f: fn(int) -> int
+    tag: int
+fn mk(n: int) -> Holder:
+    a := n + 1
+    b := n + 2
+    return Holder(fn(x: int) -> int: x + a + b, n)
+
+fn work() -> int:
+    total := 0
+    m := []int: Holder
+    for i in 0..<3:
+        m[0] = mk(i)
+        total += m[0].f(1)
+    return total
+
+fn main():
+    println(str(work()))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move own_ctor_move own_map_destroy own_map_loop_destroy own_nested_map_destroy own_fn_map_exit own_struct_map_destroy own_enum_map_destroy own_array_map_destroy own_array_composite_map_destroy own_recursive_array_map_destroy own_map_len_read own_array_exit_destroy own_map_cow_snapshot own_param_readonly own_closure_env own_closure_comp_capture own_runtime_attrs own_closure_copy_env own_closure_map_env own_closure_env_finalizer own_closure_return_env own_array_closure_env own_holder_closure_env own_option_closure_env own_block_closure_env own_array_copy_closure_env own_array_holder_closure_env own_callval_temp_closure_env own_map_recreate_desc own_map_holder_overwrite"
 bad=0
 pass=0
 for f in $CASES; do
@@ -1664,6 +1685,15 @@ if "$TY" --emit-llvm "$T/own_sink_move.ty" >"$T/own_sink_move.ll" 2>"$T/own_sink
 else
     echo "FAIL llvm-own: fresh sink argument still cloned" >&2
     cat "$T/own_sink_move.ll.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_map_holder_overwrite.ty" >"$T/own_map_holder_overwrite.ll" 2>"$T/own_map_holder_overwrite.ll.err" &&
+        [ "$(grep -c 'call void @destroy_0' "$T/own_map_holder_overwrite.ll")" -ge "2" ] &&
+        grep -qF 'call void @ty_ll_env_release(ptr' "$T/own_map_holder_overwrite.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: map holder overwrite destroy IR mismatch" >&2
+    cat "$T/own_map_holder_overwrite.ll.err" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_map_recreate_desc.ty" >"$T/own_map_recreate_desc.ll" 2>"$T/own_map_recreate_desc.ll.err" &&

@@ -938,7 +938,14 @@ scratch/region descriptors remain bump-owned and reclaimed with their
 region. New `llvm-mem` mapdesc fixture (loop recreating `m := []int: int`
 and writing `m[0]`, 600k iterations) holds 3.7 MiB vs ~93.8 MiB before (C
 2.0 MiB, limit 66.0 MiB); `own_map_recreate_desc` checks map destroy IR
-plus parity. Closure envs
+plus parity. Map index assignment (`INDEX` with map subject) whose value
+type needs destruction and whose RHS is fresh (`_fresh_expr`) now loads the
+existing slot value and destroys it via `_destroy_val` (`destroy_<n>`
+releases closure-holder envs/finalizers) before storing the new value;
+non-fresh RHS assignments keep the prior conservative path. New `llvm-mem`
+mapover fixture (map outside loop overwritten 600k times with fresh
+`mk(i)`) holds 4.0 MiB vs ~104.4 MiB before (C 1.9 MiB, limit 65.9 MiB);
+`own_map_holder_overwrite` checks destroy/env-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
