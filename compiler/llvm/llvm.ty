@@ -119,6 +119,7 @@ struct G:
     tyllcache: [string: string]
     strscope: bool
     tameok: [int: int]
+    fnreg: bool
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -142,7 +143,8 @@ fn _newg(m: tir.Module) -> G:
         false, false, []string: int, []string, []string: int, false, false, []int: bool,
         -1, false, false, []int: bool, []int: bool, []string: [string], []string: [string],
         []int: bool, []string: int, []string: int, []string: int, []string: int,
-        []string: int, []string: int, []string: bool, []string: string, false, []int: int)
+        []string: int, []string: int, []string: bool, []string: string, false, []int: int,
+        false)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -2421,6 +2423,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.pre = []string
     use_sstr := _str_scope_ok(&g, fi)
     g.strscope = use_sstr
+    use_freg := use_sstr and not _owns_heap(&g, f.ret, 0)
+    g.fnreg = use_freg
+    if use_freg:
+        _line(&g, "call void @ty_ll_reg_push()")
     if use_sstr:
         _line(&g, "call void @ty_ll_scope_begin()")
     fscope := g.dbgscope
@@ -2497,6 +2503,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     if not g.term:
         if use_sstr:
             _line(&g, "call void @ty_ll_scope_end()")
+        if use_freg:
+            _line(&g, "call void @ty_ll_reg_pop()")
         if f.ret == "void":
             _term(&g, "ret void")
         else:
@@ -10370,8 +10378,16 @@ fn _stmt0(g: inout G, n: tir.Node):
             if len(n.kids) > 0:
                 _expr(&g, n.kids[0])
             _handle_cleanup(&g, 0)
+            pops := 0
+            for b in g.lreg:
+                if b:
+                    pops += 1
+            for j := 0; j < pops; j += 1:
+                _line(&g, "call void @ty_ll_reg_pop()")
             if g.strscope:
                 _line(&g, "call void @ty_ll_scope_end()")
+            if g.fnreg:
+                _line(&g, "call void @ty_ll_reg_pop()")
             _term(&g, "ret void")
             return
         oldret := g.retmove
@@ -10404,6 +10420,8 @@ fn _stmt0(g: inout G, n: tir.Node):
             _line(&g, "call void @ty_ll_reg_pop()")
         if g.strscope:
             _line(&g, "call void @ty_ll_scope_end()")
+        if g.fnreg:
+            _line(&g, "call void @ty_ll_reg_pop()")
         _term(&g, "ret " + lt + " " + v)
         return
     if op == tir.SELECT:

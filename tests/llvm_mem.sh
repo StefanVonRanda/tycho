@@ -168,4 +168,47 @@ if [ "$LT_KB" -gt "$TLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM task peak RSS ${LT_KB} KiB exceeds limit ${TLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Function-level scratch region: a scalar-returning allocating function resets
+# its bump region on return, so repeated calls that build small (<1 MiB) arrays
+# do not accumulate bump blocks across the outer loop.
+cat > "$T/wdir/funcs.ty" <<'TY'
+fn add1(v: inout int) -> int:
+    v += 1
+    return v
+fn make(n: int, k: int) -> [int]:
+    xs := []int
+    z := 0
+    for i := 0; i < n; i += 1:
+        z = add1(&z)
+        push(xs, i + k + z)
+    return xs
+fn work(k: int) -> int:
+    xs := make(60000, k)
+    v := 0
+    v = add1(&v)
+    return len(xs) + v + xs[59999] % 3
+fn main():
+    total := 0
+    for r in 0..<240:
+        total += work(r)
+    println(str(total))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/funcs.ty" -o "$T/fc" >"$T/fc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/funcs.ty" -o "$T/fll" >"$T/fll.build" 2>&1; then
+    echo "FAIL llvm-mem: fn-region fixture build failed" >&2
+    cat "$T/fc.build" "$T/fll.build" >&2
+    exit 1
+fi
+CF_KB=$(rss_kb "$T/fc" fc)
+LF_KB=$(rss_kb "$T/fll" fll)
+if ! cmp -s "$T/fc.out" "$T/fll.out"; then
+    echo "FAIL llvm-mem: fn-region output parity mismatch" >&2
+    exit 1
+fi
+FLIMIT_KB=$((CF_KB + 65536))
+echo "llvm-mem: fn-region peak RSS C ${CF_KB} KiB vs LLVM ${LF_KB} KiB (limit ${FLIMIT_KB} KiB)"
+if [ "$LF_KB" -gt "$FLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM fn-region peak RSS ${LF_KB} KiB exceeds limit ${FLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

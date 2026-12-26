@@ -827,7 +827,41 @@ fn main():
     println(str(wait(a) + wait(b)))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim"
+mk own_fn_region <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+
+fn work(n: int) -> int:
+    xs := []int
+    z := 0
+    z = bump(&z)
+    push(xs, n + z)
+    push(xs, n + z + 1)
+    return xs[0] * 10 + xs[1]
+
+fn main():
+    println(str(work(3)))
+TY
+
+mk own_void_loop_return <<'TY'
+fn stop(n: int):
+    for i in 0..<n:
+        xs := []int
+        push(xs, i)
+        if i == 1:
+            return
+
+fn main():
+    stop(5)
+    stop(3)
+    total := 0
+    for i in 0..<1000:
+        total = (total + i * 3) % 1000003
+    println(str(total))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return"
 bad=0
 pass=0
 for f in $CASES; do
@@ -917,6 +951,17 @@ if "$TY" --emit-llvm "$T/own_parfor_scratch.ty" >"$T/own_parfor_scratch.ll" 2>"$
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: non-escaping parallel-for worker lacks loop scratch region" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_fn_region.ty" >"$T/own_fn_region.ll" 2>"$T/own_fn_region.ll.err" &&
+        [ "$(grep -c 'call void @ty_ll_reg_push()' "$T/own_fn_region.ll")" = "1" ] &&
+        [ "$(grep -c 'call void @ty_ll_reg_pop()' "$T/own_fn_region.ll")" = "1" ] &&
+        [ "$(grep -c 'call void @ty_ll_scope_begin()' "$T/own_fn_region.ll")" = "1" ] &&
+        ! grep -q 'call void @ty_ll_reg_reset()' "$T/own_fn_region.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: scalar-returning allocating fn lacks single function region" >&2
+    cat "$T/own_fn_region.ll.err" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_task_reclaim.ty" >"$T/own_task_reclaim.ll" 2>"$T/own_task_reclaim.ll.err" &&

@@ -816,10 +816,30 @@ freed record. Owner buffers grown with `ty_buf_grow` update the record's
 moved buffer. Allocations outside a scope, inside scratch/escape regions, or
 from ineligible functions keep the original bump/recycled-buffer lifetime.
 
+### Function scratch regions
+
+A scope-eligible function whose return type owns no heap storage (`_owns_heap`
+is false: scalar, void, scalar-only struct/tuple/newtype/inline scalar enum) is
+also wrapped in a bump region: `@ty_ll_reg_push` on entry and
+`@ty_ll_reg_pop` on every return (including implicit void/value fallthrough),
+after any active loop regions and the function scope are ended. The region
+reclaims every small bump allocation made during the call (including arrays
+returned from helper calls such as a local `make(...)` whose result is
+consumed before the scalar return) and returns the blocks to the per-thread
+pool, while large malloc-backed scope records are still freed by the scope;
+`main`, heap-returning, `by_ref`-parameter, closure, channel/task/spawn and
+non-tame functions keep the previous lifetime. The function region only resets
+to its entry mark, so caller allocations and values passed by value/inout
+(made before entry) stay live; deep recursion beyond `TY_MAX_REG` falls back to
+the overflow counter exactly like nested loop regions. Void `return` paths now
+pop any active loop regions before ending the scope/function region so returns
+from inside a scratch loop keep the runtime region stack balanced.
+
 ### What still uses durable never-freed storage
 
-Allocations outside eligible loops and function scopes remain on the
-never-freed path: small strings/bytes and small array/map buffers below 1 MiB;
+Allocations outside eligible loops, function scopes and scalar-returning
+function regions remain on the never-freed path: small strings/bytes and small
+array/map buffers below 1 MiB in heap-returning or ineligible functions;
 values in loops that fail the escape gate (escaping pushes/slices/maps/fields/
 closures, returns, calls/externs, channels/tasks, spawn/parallel); closure
 environments, SoA buffers and map descriptors/side-index arrays (still
@@ -1256,15 +1276,18 @@ mutations of captures, non-scalar reductions or returns) deliberately fall
 back to the sequential scheduler (including a sequential channel drain);
 still open are finer select fairness/blocking (the C retry ladder is
 mirrored).
-Also open: the full Urani engine/test/cook/Zorah differential (the Urani lane
-passes 51 standalone + 5 package-import fixtures on Linux and macOS arm64
-including `conc_services`), the rest of arena/ownership parity
-(loop scratch reset exists for provably non-escaping loops; still open are
-function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
-on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
-owning parent arena instead of never-freed bump, and freeing closure
-environments outside reset loops), debug
-target multiversioning, IR-level PGO metadata,
-differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed
-as above), bootstrapping the compiler with this backend, and only then
-switching the default and retiring the C emitter.
+Differential coverage has landed on Linux x86_64 and macOS arm64: flat corpus
+`--all` sweep (351 pass/0 fail plus special-input/hook classifications), fuzz
+20 seeds, Urani 51 standalone + 5 package fixtures and the 11-check engine
+differential, Zorah crop5 cook parity and the full Zorah gate/4K lane; the
+compiler bootstraps through this backend with a byte-identical stage-2/stage-3
+fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
+scratch reset exists for provably non-escaping loops and scalar-returning tame
+function regions; still open are block scratch arenas, move-on-last-use/sink
+moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
+allocation into an owning parent arena instead of never-freed bump, closure
+environment freeing outside reset loops, map side-index lifetimes and
+small-allocation arenas in heap-returning functions), per-function target
+multiversioning, IR-level PGO metadata, aggregate TBAA/user-pointer alias
+facts, a Wasm target after native parity, and a long bake before switching
+the default away from C and retiring the C emitter.
