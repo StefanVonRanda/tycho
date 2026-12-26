@@ -1059,4 +1059,51 @@ if [ "$LRM_KB" -gt "$RMLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM recarraymap peak RSS ${LRM_KB} KiB exceeds limit ${RMLIMIT_KB} KiB" >&2
     exit 1
 fi
+# len() of map-valued mapget/index reads: _map_len_read evaluates the raw
+# map value and reads its length without the deep clone used by value
+# contexts, so temporary map clones are not leaked. 40 outer loops x 10
+# inner 8k-entry maps read via len(m[j]) and len(m.get(...)): ~6.9 MiB vs
+# ~206 MiB before (C 5.9 MiB, limit 71.4 MiB).
+cat > "$T/wdir/maplen.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<40:
+        z = bump(&z)
+        m := []int: [int: int]
+        for j in 0..<10:
+            z = bump(&z)
+            inner := []int: int
+            for i in 0..<8000:
+                z = bump(&z)
+                inner[i] = i
+            total += len(inner)
+            m[j] = inner
+        for j in 0..<10:
+            z = bump(&z)
+            total += len(m[j]) + len(m.get(j, []int: int))
+        total += len(m)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/maplen.ty" -o "$T/mlc" >"$T/mlc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maplen.ty" -o "$T/mlll" >"$T/mlll.build" 2>&1; then
+    echo "FAIL llvm-mem: maplen fixture build failed" >&2
+    cat "$T/mlc.build" "$T/mlll.build" >&2
+    exit 1
+fi
+CMLN_KB=$(rss_kb "$T/mlc" mlc)
+LMLN_KB=$(rss_kb "$T/mlll" mlll)
+if ! cmp -s "$T/mlc.out" "$T/mlll.out"; then
+    echo "FAIL llvm-mem: maplen output parity mismatch" >&2
+    exit 1
+fi
+MLNLIMIT_KB=$((CMLN_KB + 65536))
+echo "llvm-mem: maplen peak RSS C ${CMLN_KB} KiB vs LLVM ${LMLN_KB} KiB (limit ${MLNLIMIT_KB} KiB)"
+if [ "$LMLN_KB" -gt "$MLNLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM maplen peak RSS ${LMLN_KB} KiB exceeds limit ${MLNLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

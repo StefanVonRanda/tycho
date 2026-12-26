@@ -4707,6 +4707,54 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
                 _tbaa(&g, pays[k]))
     return cell
 
+fn _map_len_read(g: inout G, n: tir.Node) -> string:
+    vv := ""
+    if n.op == tir.MAPGET:
+        if len(n.kids) < 3:
+            _err(&g, "llvm: mapget without map/key/default (" + g.file + ":" + str(n.line) + ")")
+            return "0"
+        mt := _base_ty(&g, n.kids[0].ty, 0)
+        mi := _map_reg(&g, mt)
+        if mi < 0:
+            return "0"
+        k := g.mapk[mi]
+        v := g.mapv[mi]
+        kll := _map_key_ll(&g, k)
+        vll := _lty(&g, v)
+        mv := _expr(&g, n.kids[0])
+        kv := _expr(&g, n.kids[1])
+        dv := _expr(&g, n.kids[2])
+        kk := _map_key_in(&g, k, kv)
+        raw := _newtmp(&g)
+        _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
+            mv + ", " + kll + " " + kk + ", " + vll + " " + dv + ")")
+        vv = raw
+    elif n.op == tir.INDEX and len(n.kids) >= 2 and
+            _head(_base_ty(&g, n.kids[0].ty, 0)) == "map":
+        mt := _base_ty(&g, n.kids[0].ty, 0)
+        mi := _map_reg(&g, mt)
+        if mi < 0:
+            return "0"
+        k := g.mapk[mi]
+        v := g.mapv[mi]
+        kll := _map_key_ll(&g, k)
+        vll := _lty(&g, v)
+        mv := _expr(&g, n.kids[0])
+        kv := _expr(&g, n.kids[1])
+        kk := _map_key_in(&g, k, kv)
+        zv := _zero_ll(&g, v)
+        raw := _newtmp(&g)
+        _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
+            mv + ", " + kll + " " + kk + ", " + vll + " " + zv + ")")
+        vv = raw
+    else:
+        vv = _expr(&g, n)
+    d := _newtmp(&g)
+    _line(&g, d + " = extractvalue %tycho_map " + vv + ", 0")
+    t := _newtmp(&g)
+    _line(&g, t + " = call i64 @ty_ll_map_len(ptr " + d + ")")
+    return t
+
 fn _expr_index(g: inout G, n: tir.Node) -> string:
     if len(n.kids) < 2:
         _err(&g, "llvm: index without subject/index (" + g.file + ":" + str(n.line) + ")")
@@ -8987,6 +9035,10 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             mi := _map_reg(&g, bt)
             if mi < 0:
                 return "0"
+            if kid.op == tir.MAPGET or
+                    (kid.op == tir.INDEX and len(kid.kids) >= 2 and
+                        _head(_base_ty(&g, kid.kids[0].ty, 0)) == "map"):
+                return _map_len_read(&g, kid)
             v := _expr(&g, kid)
             d := _newtmp(&g)
             _line(&g, d + " = extractvalue %tycho_map " + v + ", 0")

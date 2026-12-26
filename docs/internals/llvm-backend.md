@@ -793,7 +793,13 @@ destroy and buffer release in IR plus parity. New `llvm-mem` recarraymap
 fixture (40 outer `map<int, Node{m, kids:[Node]}>` loops with parent/child
 8k-entry maps) holds 9.4 MiB vs ~106.8 MiB before (C 9.7 MiB, limit 74.4
 MiB); `own_recursive_array_map_destroy` checks the recursive
-`@destroy_0` call and nested map destroy in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+`@destroy_0` call and nested map destroy in IR plus parity. `len()` on a
+map-valued mapget/map-index reads the raw map value via `_map_len_read`
+instead of materializing a deep clone that would be discarded (and leaked);
+new `llvm-mem` maplen fixture (40 outer loops x 10 inner 8k-entry maps read
+via `len(m[j])` and `len(m.get(...))`) holds 6.9 MiB vs ~206 MiB before (C
+5.9 MiB, limit 71.4 MiB); `own_map_len_read` checks the raw map length
+reads and absence of clone calls in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now
