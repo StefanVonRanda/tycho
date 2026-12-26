@@ -2959,9 +2959,11 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         bt := _base_ty(&g, k.kids[0].ty, 0)
         if not _holder_ok(&g, bt, 0, "") or not _holder_has_fun(&g, bt, 0, ""):
             return false
-        if k.kids[0].op != tir.NEW and k.kids[0].op != tir.TUPLE and
-                k.kids[0].op != tir.CALL and k.kids[0].op != tir.MAPGET and
-                not (k.kids[0].op == tir.BUILTIN and k.kids[0].s == "pop"):
+        rk := k.kids[0].op
+        if rk != tir.NEW and rk != tir.TUPLE and rk != tir.CALL and
+                rk != tir.MAPGET and rk != tir.INDEX and rk != tir.FIELD and
+                rk != tir.TUPIDX and rk != tir.LOCAL and
+                not (rk == tir.BUILTIN and k.kids[0].s == "pop"):
             return false
         return _holder_let_destroy_ok(&g, fi, k.i)
     return false
@@ -5346,7 +5348,7 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         raw := _newtmp(&g)
         _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
             mv + ", " + kll + " " + kk + ", " + vll + " " + zv + ")")
-        if _head(_base_ty(&g, v, 0)) == "fun":
+        if _head(_base_ty(&g, v, 0)) == "fun" or _fun_env_ty(&g, v):
             return raw
         return _clone_val(&g, v, raw)
     if h == "vec":

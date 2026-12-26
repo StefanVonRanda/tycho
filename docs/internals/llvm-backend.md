@@ -1127,7 +1127,12 @@ eligible array locals are destroyed; new `llvm-mem` holdarrcopy fixture
 (loop `arr: [Holder] = []; push(arr, mk(i)); cp := arr`, 600k iterations)
 holds **3.8 MiB** vs **~255.8 MiB** before (C 1.9 MiB, limit 66.0 MiB);
 `own_array_copy_holder_closure_env` checks destroy/retain/release IR plus
-parity. Closure envs
+parity. Map index reads of closure-holder values return the loaded holder
+without a clone (like fun values), so field calls borrow the map's env while
+the map is alive; holder LETs from INDEX/FIELD/TUPIDX/LOCAL are cleanup-eligible
+since `_borrow_safe` rejects holder copies, and the map index binding clones
+once. New `own_map_holder_index_local` checks clone/destroy/retain/release IR
+plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
