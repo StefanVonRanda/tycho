@@ -827,7 +827,13 @@ or releases nested maps accordingly. New `llvm-mem` cowmap fixture (40
 `id(m)` snapshots of a 60k-entry map plus one mutation) holds 8.9 MiB vs
 ~83.8 MiB deep-copy snapshots before (absolute limit 64 MiB; C deep-copies
 at ~64.5 MiB); `own_map_cow_snapshot` checks retain/ensure/detach in IR
-plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+plus parity. Further pointer alias facts: by-value `string`/`bytes`/`ptr`
+parameters get `readonly` when `_param_ro_ok` proves the function only reads
+through them (direct `len`/`str`/print builtins, string index reads and
+BIN operands allowed; SET on the param, ADDR, CALL/EXTERN/CLOSURE/SPAWN/
+PARFOR mentions and value copies rejected). `own_param_readonly` checks
+`ptr readonly` on pure read functions and no `readonly` on a param passed
+to another call, plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

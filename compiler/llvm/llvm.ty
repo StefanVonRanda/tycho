@@ -2787,6 +2787,62 @@ fn _fn_has_fnval(g: inout G, n: tir.Node, name: string, depth: int) -> bool:
             return true
     return false
 
+fn _param_ro_read_ok(g: inout G, n: tir.Node, slot: int, depth: int) -> bool:
+    if depth > 300:
+        return false
+    op := n.op
+    if op == tir.LOCAL and n.i == slot:
+        return false
+    if op == tir.INDEX:
+        if len(n.kids) > 0 and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+            for i := 1; i < len(n.kids); i += 1:
+                if not _param_ro_read_ok(&g, n.kids[i], slot, depth + 1):
+                    return false
+            return true
+        for c in n.kids:
+            if not _param_ro_read_ok(&g, c, slot, depth + 1):
+                return false
+        return true
+    isro := n.s == "len" or n.s == "str" or n.s == "println" or n.s == "print" or n.s == "eprintln" or n.s == "eprint"
+    if op == tir.BUILTIN and len(n.kids) == 1 and isro and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+        return true
+    if op == tir.BIN:
+        for k in n.kids:
+            if k.op == tir.LOCAL and k.i == slot:
+                continue
+            if not _param_ro_read_ok(&g, k, slot, depth + 1):
+                return false
+        return true
+    if op == tir.CALL or op == tir.EXTERN or op == tir.CLOSURE or op == tir.CALLVAL or
+            op == tir.SPAWN or op == tir.PARFOR:
+        return not _map_slot_mentioned(n, slot, 0)
+    if op == tir.SET:
+        if len(n.kids) > 0 and _map_slot_mentioned(n.kids[0], slot, 0):
+            return false
+        if len(n.kids) > 1 and _map_slot_mentioned(n.kids[1], slot, 0):
+            return false
+        return true
+    if op == tir.ADDR:
+        return not _map_slot_mentioned(n, slot, 0)
+    for c in n.kids:
+        if not _param_ro_read_ok(&g, c, slot, depth + 1):
+            return false
+    return true
+
+fn _param_ro_ok(g: inout G, fi: int, slot: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    f := g.m.funcs[fi]
+    if slot < 0 or slot >= f.nparams or slot >= len(f.locals):
+        return false
+    l := f.locals[slot]
+    if l.by_ref:
+        return false
+    b := _base_ty(&g, l.ty, 0)
+    if not (b == "string" or b == "bytes" or b == "ptr"):
+        return false
+    return _param_ro_read_ok(&g, f.body, slot, 0)
+
 fn _inout_noalias_ok(g: inout G, fi: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
@@ -3169,7 +3225,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
                 at = at + " readonly"
             params = params + pt + " " + at + " %arg" + str(i)
         else:
-            params = params + pt + " %arg" + str(i)
+            rd := ""
+            if pt == "ptr" and _param_ro_ok(&g, fi, i):
+                rd = " readonly"
+            params = params + pt + rd + " %arg" + str(i)
     rt := "void"
     if f.ret != "void":
         rt = _lty(&g, f.ret)
