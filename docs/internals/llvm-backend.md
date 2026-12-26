@@ -559,9 +559,10 @@ Emitted by this backend from TIR/layout information:
   key/value loads/stores in `_find`/`_slot`/`_put`/`_get`/`_keys`/equality/
   `str`/clone with the key/value type's tag, and SoA field-buffer scalar
   loads/stores (gather/scatter, push/pop, equality, field stores) carry the
-  field type's tag; aggregate copies, byte/string data, aggregate payload
-  accesses and extern/runtime calls are left untagged so they remain
-  may-alias with everything.
+  field type's tag; scalar enum payload loads/stores carry their payload
+  type's tag (aggregate payloads stay untagged). Aggregate copies, byte/string
+  data, aggregate payload accesses and extern/runtime calls are left untagged
+  so they remain may-alias with everything.
 
 `likely(cond)`/`unlikely(cond)` attach cached `!prof !{!"branch_weights", i32
 2000, i32 1}` / `!{!"branch_weights", i32 1, i32 2000}` metadata to the
@@ -794,10 +795,12 @@ value (`@ty_ll_scope_pin`) and end the scope on every return
 (`@ty_ll_scope_end`). A function is eligible when it is not `main`, has no
 closure captures or `by_ref` (`inout`) parameters, has no `ADDR` of a
 parameter, has no `SPAWN`/`PARFOR`/`SELECT`/`CLOSURE`/`CALLVAL` or channel/task
-builtins directly or transitively through calls, and its return type is
-recursively pin-supported (strings/bytes, arrays/fixed/bounded arrays, tuples
-and structs built from those; maps, SoA, pointers, closures, channels, tasks,
-Option/Result and pointer-cell enums reject the scope).
+builtins directly or transitively through calls, its body (transitively) may
+allocate heap storage (`_fn_alloc_ok`; pure scalar/recursive helpers emit no
+scope calls), and its return type is recursively pin-supported
+(strings/bytes, arrays/fixed/bounded arrays, tuples and structs built from
+those; maps, SoA, pointers, closures, channels, tasks, Option/Result and
+pointer-cell enums reject the scope).
 
 While a scope is active outside scratch/escape regions, large (>= 1 MiB)
 string/bytes allocations and `ty_buf_alloc` owner buffers (arrays, fixed and

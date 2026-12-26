@@ -2302,6 +2302,9 @@ fn _str_scope_ok(g: inout G, fi: int) -> bool:
     vis := []int: bool
     if not _fn_tame(&g, fi, &vis, 0):
         return false
+    av := []int: bool
+    if not _fn_alloc_ok(&g, fi, &av, true, 0):
+        return false
     return _str_scope_node(&g, fi, f.body, 0)
 
 fn _pin_emit(g: inout G, ty: string, v: string, depth: int):
@@ -4088,7 +4091,8 @@ fn _expr_payload(g: inout G, n: tir.Node) -> string:
             curp = sel
     lt := _lty(&g, n.ty)
     r := _newtmp(&g)
-    _line(&g, r + " = load " + lt + ", ptr " + curp + ", align 1" + _bool_rng(&g, n.ty))
+    _line(&g, r + " = load " + lt + ", ptr " + curp + ", align 1" + _bool_rng(&g, n.ty) +
+        _tbaa(&g, n.ty))
     return r
 
 fn _expr_variant(g: inout G, n: tir.Node) -> string:
@@ -4125,7 +4129,8 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
                 fp := _newtmp(&g)
                 _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
                     ", i64 " + str(offs[k]))
-                _line(&g, "store " + plt + " " + pv + ", ptr " + fp + ", align 1")
+                _line(&g, "store " + plt + " " + pv + ", ptr " + fp + ", align 1" +
+                    _tbaa(&g, pays[k]))
         r := _newtmp(&g)
         _line(&g, r + " = load " + lt + ", ptr " + slot + ", align 1")
         return r
@@ -4150,7 +4155,8 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
             fp := _newtmp(&g)
             _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
                 ", i64 " + str(offs[k]))
-            _line(&g, "store " + plt + " " + pv + ", ptr " + fp + ", align 1")
+            _line(&g, "store " + plt + " " + pv + ", ptr " + fp + ", align 1" +
+                _tbaa(&g, pays[k]))
     return cell
 
 fn _expr_index(g: inout G, n: tir.Node) -> string:
