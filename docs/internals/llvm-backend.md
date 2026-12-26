@@ -776,13 +776,12 @@ destroy those map entries, and every array map value then passes its data
 pointer to the new runtime `ty_ll_buf_release`, which frees malloc-header
 (`TY_BUF_MAGIC_M`) buffers, detaches any function-scope ownership record,
 and leaves bump/escape/cell-arena buffers untouched. Array elements of
-non-recursive composite types (structs/tuples/enums with `_destroy_needed`)
-are also walked and recursively destroyed before the buffer release. A type
-containment guard (`_type_contains`/`_type_members_contain`) skips element
-walks when the element type structurally contains itself through inline
-composites (maps are treated as a separate helper boundary), avoiding
-recursive-struct code explosion; recursive element types currently only
-release their array buffer. New `llvm-mem` arraymap fixture (40
+composite types (structs/tuples/enums with `_destroy_needed`) are also
+walked and recursively destroyed before the buffer release. Composite
+destruction is emitted as per-type helper functions (`@destroy_<n>`, chosen
+by `_destroy_reg` and emitted in the module helper fixpoint) so recursive
+element/enum types call back into their helper rather than inlining
+infinitely; maps remain the separate `@map_<n>_destroy` helper boundary. New `llvm-mem` arraymap fixture (40
 outer `map<int, [[int:int]]>` loops with 10 inner 8k-entry map elements)
 holds 6.6 MiB vs ~104 MiB before (C 6.0 MiB, limit 69.6 MiB);
 `own_array_map_destroy` checks array extraction, nested destroy and buffer
@@ -790,7 +789,11 @@ release in IR plus parity. New `llvm-mem` arrmapcomp fixture (40 outer
 `map<int, [Box]>` loops with 10 inner 8k-entry maps inside `Box.m`) holds
 6.7 MiB vs ~103.8 MiB before (C 5.7 MiB, limit 69.7 MiB);
 `own_array_composite_map_destroy` checks the element struct load, nested map
-destroy and buffer release in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+destroy and buffer release in IR plus parity. New `llvm-mem` recarraymap
+fixture (40 outer `map<int, Node{m, kids:[Node]}>` loops with parent/child
+8k-entry maps) holds 9.4 MiB vs ~106.8 MiB before (C 9.7 MiB, limit 74.4
+MiB); `own_recursive_array_map_destroy` checks the recursive
+`@destroy_0` call and nested map destroy in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

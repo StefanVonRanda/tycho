@@ -122,6 +122,9 @@ struct G:
     fnreg: bool
     fnreg_heap: bool
     sinkmove: [int: bool]
+    dstidx: [string: int]
+    dsttypes: [string]
+    dstdone: [string: int]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -146,7 +149,7 @@ fn _newg(m: tir.Module) -> G:
         -1, false, false, []int: bool, []int: bool, []string: [string], []string: [string],
         []int: bool, []string: int, []string: int, []string: int, []string: int,
         []string: int, []string: int, []string: bool, []string: string, false, []int: int,
-        false, false, []int: bool)
+        false, false, []int: bool, []string: int, []string, []string: int)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -6890,44 +6893,6 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     _term(&g, "ret %tycho_arr " + r)
     return _tag_def(&g, "define %tycho_arr " + tname + "(%tycho_map %m) {\n" + _fncode(&g) + "}\n")
 
-fn _type_contains(g: inout G, ty: string, target: string, depth: int) -> bool:
-    if depth > 16:
-        return true
-    t := _base_ty(&g, ty, 0)
-    if t == target:
-        return true
-    return _type_members_contain(&g, t, target, depth)
-
-fn _type_members_contain(g: inout G, t: string, target: string, depth: int) -> bool:
-    if depth > 16:
-        return true
-    h := _head(t)
-    if h == "map":
-        return false
-    if h == "arr":
-        et := _arr_elt(t)
-        if len(et) > 0 and _type_contains(&g, et, target, depth + 1):
-            return true
-        return false
-    if h == "tup":
-        for a in _targs(t):
-            if _type_contains(&g, a, target, depth + 1):
-                return true
-        return false
-    if len(t) > 0 and t[0] == 64:
-        nm := t[1:]
-        if nm in g.sidx:
-            for f in g.m.structs[g.sidx[nm]].fields:
-                if _type_contains(&g, f.ty, target, depth + 1):
-                    return true
-    if _is_enum_t(&g, t):
-        vn := _enum_vnames(&g, t)
-        for vi := 0; vi < len(vn); vi += 1:
-            for py in _enum_pays(&g, t, vi):
-                if _type_contains(&g, py, target, depth + 1):
-                    return true
-    return false
-
 fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
     if depth > 16:
         return false
@@ -6957,54 +6922,25 @@ fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
                     return true
     return false
 
-fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
+fn _destroy_reg(g: inout G, t: string) -> int:
+    if t in g.dstidx:
+        return g.dstidx[t]
+    i := len(g.dsttypes)
+    g.dstidx[t] = i
+    push(g.dsttypes, t)
+    return i
+
+fn _destroy_call(g: inout G, t: string, v: string):
+    i := _destroy_reg(&g, t)
+    if i >= 0:
+        lt := _lty(&g, t)
+        _line(&g, "call void @destroy_" + str(i) + "(" + lt + " " + v + ")")
+
+fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
     if depth > 16:
         return
     t := _base_ty(&g, ty, 0)
     h := _head(t)
-    if h == "map":
-        mi := _map_reg(&g, t)
-        if mi >= 0:
-            p := _newtmp(&g)
-            _line(&g, p + " = extractvalue %tycho_map " + v + ", 0")
-            _line(&g, "call void @map_" + str(mi) + "_destroy(ptr " + p + ")")
-        return
-    if h == "arr":
-        et := _arr_elt(t)
-        data := _newtmp(&g)
-        _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
-        if len(et) > 0 and _destroy_needed(&g, et, 0) and
-                (_head(_base_ty(&g, et, 0)) == "map" or
-                    not _type_members_contain(&g, _base_ty(&g, et, 0), _base_ty(&g, et, 0), 0)):
-            elt := _lty(&g, et)
-            ln := _newtmp(&g)
-            _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
-            ip := _newtmp(&g)
-            _alloca(&g, ip + " = alloca i64, align 8")
-            _line(&g, "store i64 0, ptr " + ip + ", align 8")
-            lcond := _newlbl(&g)
-            _term(&g, "br label %" + lcond)
-            _start(&g, lcond)
-            i := _newtmp(&g)
-            _line(&g, i + " = load i64, ptr " + ip + ", align 8")
-            cmp := _newtmp(&g)
-            _line(&g, cmp + " = icmp slt i64 " + i + ", " + ln)
-            lbody := _newlbl(&g)
-            ldone := _newlbl(&g)
-            _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
-            _start(&g, lbody)
-            ep := _newtmp(&g)
-            _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + data + ", i64 " + i)
-            ev := _newtmp(&g)
-            _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1" + _tbaa(&g, et))
-            _destroy_val(&g, et, ev, depth + 1)
-            i2 := _newtmp(&g)
-            _line(&g, i2 + " = add i64 " + i + ", 1")
-            _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
-            _term(&g, "br label %" + lcond)
-            _start(&g, ldone)
-        _line(&g, "call void @ty_ll_buf_release(ptr " + data + ")")
-        return
     if h == "tup":
         ti := _tup_idx(&g, t)
         if ti < 0:
@@ -7078,7 +7014,64 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
                 _start(&g, lnext)
         _term(&g, "br label %" + ldone)
         _start(&g, ldone)
+
+fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
+    if depth > 32:
         return
+    t := _base_ty(&g, ty, 0)
+    h := _head(t)
+    if h == "map":
+        mi := _map_reg(&g, t)
+        if mi >= 0:
+            p := _newtmp(&g)
+            _line(&g, p + " = extractvalue %tycho_map " + v + ", 0")
+            _line(&g, "call void @map_" + str(mi) + "_destroy(ptr " + p + ")")
+        return
+    if h == "arr":
+        et := _arr_elt(t)
+        data := _newtmp(&g)
+        _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
+        if len(et) > 0 and _destroy_needed(&g, et, 0):
+            elt := _lty(&g, et)
+            ln := _newtmp(&g)
+            _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
+            ip := _newtmp(&g)
+            _alloca(&g, ip + " = alloca i64, align 8")
+            _line(&g, "store i64 0, ptr " + ip + ", align 8")
+            lcond := _newlbl(&g)
+            _term(&g, "br label %" + lcond)
+            _start(&g, lcond)
+            i := _newtmp(&g)
+            _line(&g, i + " = load i64, ptr " + ip + ", align 8")
+            cmp := _newtmp(&g)
+            _line(&g, cmp + " = icmp slt i64 " + i + ", " + ln)
+            lbody := _newlbl(&g)
+            ldone := _newlbl(&g)
+            _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
+            _start(&g, lbody)
+            ep := _newtmp(&g)
+            _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + data + ", i64 " + i)
+            ev := _newtmp(&g)
+            _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1" + _tbaa(&g, et))
+            _destroy_val(&g, et, ev, depth + 1)
+            i2 := _newtmp(&g)
+            _line(&g, i2 + " = add i64 " + i + ", 1")
+            _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
+            _term(&g, "br label %" + lcond)
+            _start(&g, ldone)
+        _line(&g, "call void @ty_ll_buf_release(ptr " + data + ")")
+        return
+    if _destroy_needed(&g, t, 0):
+        _destroy_call(&g, t, v)
+
+fn _emit_destroy_fn(g: inout G, di: int, t: string) -> string:
+    _map_beg(&g, "destroy_" + str(di), -1)
+    g.dbgscope = 0
+    _destroy_body(&g, t, "%arg0", 0)
+    if not g.term:
+        _term(&g, "ret void")
+    return _tag_def(&g, "define void @destroy_" + str(di) + "(" + _lty(&g, t) +
+        " %arg0) {\n" + _fncode(&g) + "}\n")
 
 fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _map_beg(&g, "map_" + str(mi) + "_destroy", mi)
@@ -11388,6 +11381,14 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
                 push(defparts, _emit_map_str(&g, mi, t))
                 changed = true
             mi += 1
+        di := 0
+        for di < len(g.dsttypes):
+            t := g.dsttypes[di]
+            if not (t in g.dstdone):
+                g.dstdone[t] = 1
+                push(defparts, _emit_destroy_fn(&g, di, t))
+                changed = true
+            di += 1
     if len(g.errs) > 0:
         return ("", g.errs)
     xparts := []string

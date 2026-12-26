@@ -1006,4 +1006,57 @@ if [ "$LAC_KB" -gt "$ACLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM arrmapcomp peak RSS ${LAC_KB} KiB exceeds limit ${ACLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Recursive array-element destruction: composite destructors are emitted as
+# per-type helper functions (@destroy_<n>) so recursive element types call
+# back into their helper instead of inlining infinitely. 40 outer
+# map<int, Node{m, kids:[Node]}> loops with parent/child 8k-entry maps:
+# ~9.4 MiB vs ~106.8 MiB before (C 9.7 MiB, limit 74.4 MiB).
+cat > "$T/wdir/recarraymap.ty" <<'TY'
+struct Node:
+    m: [int: int]
+    kids: [Node]
+    tag: int
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<40:
+        z = bump(&z)
+        m := []int: Node
+        for j in 0..<10:
+            z = bump(&z)
+            inner := []int: int
+            for i in 0..<8000:
+                z = bump(&z)
+                inner[i] = i
+            child_inner := []int: int
+            for i in 0..<8000:
+                z = bump(&z)
+                child_inner[i] = i + r
+            child := Node(child_inner, [], j)
+            total += len(inner)
+            m[j] = Node(inner, [child], r)
+        total += len(m)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/recarraymap.ty" -o "$T/rmc" >"$T/rmc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/recarraymap.ty" -o "$T/rmll" >"$T/rmll.build" 2>&1; then
+    echo "FAIL llvm-mem: recarraymap fixture build failed" >&2
+    cat "$T/rmc.build" "$T/rmll.build" >&2
+    exit 1
+fi
+CRM_KB=$(rss_kb "$T/rmc" rmc)
+LRM_KB=$(rss_kb "$T/rmll" rmll)
+if ! cmp -s "$T/rmc.out" "$T/rmll.out"; then
+    echo "FAIL llvm-mem: recarraymap output parity mismatch" >&2
+    exit 1
+fi
+RMLIMIT_KB=$((CRM_KB + 65536))
+echo "llvm-mem: recarraymap peak RSS C ${CRM_KB} KiB vs LLVM ${LRM_KB} KiB (limit ${RMLIMIT_KB} KiB)"
+if [ "$LRM_KB" -gt "$RMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM recarraymap peak RSS ${LRM_KB} KiB exceeds limit ${RMLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
