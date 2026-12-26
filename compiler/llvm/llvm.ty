@@ -6890,6 +6890,44 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     _term(&g, "ret %tycho_arr " + r)
     return _tag_def(&g, "define %tycho_arr " + tname + "(%tycho_map %m) {\n" + _fncode(&g) + "}\n")
 
+fn _type_contains(g: inout G, ty: string, target: string, depth: int) -> bool:
+    if depth > 16:
+        return true
+    t := _base_ty(&g, ty, 0)
+    if t == target:
+        return true
+    return _type_members_contain(&g, t, target, depth)
+
+fn _type_members_contain(g: inout G, t: string, target: string, depth: int) -> bool:
+    if depth > 16:
+        return true
+    h := _head(t)
+    if h == "map":
+        return false
+    if h == "arr":
+        et := _arr_elt(t)
+        if len(et) > 0 and _type_contains(&g, et, target, depth + 1):
+            return true
+        return false
+    if h == "tup":
+        for a in _targs(t):
+            if _type_contains(&g, a, target, depth + 1):
+                return true
+        return false
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            for f in g.m.structs[g.sidx[nm]].fields:
+                if _type_contains(&g, f.ty, target, depth + 1):
+                    return true
+    if _is_enum_t(&g, t):
+        vn := _enum_vnames(&g, t)
+        for vi := 0; vi < len(vn); vi += 1:
+            for py in _enum_pays(&g, t, vi):
+                if _type_contains(&g, py, target, depth + 1):
+                    return true
+    return false
+
 fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
     if depth > 16:
         return false
@@ -6935,7 +6973,9 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
         et := _arr_elt(t)
         data := _newtmp(&g)
         _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
-        if len(et) > 0 and _head(_base_ty(&g, et, 0)) == "map":
+        if len(et) > 0 and _destroy_needed(&g, et, 0) and
+                (_head(_base_ty(&g, et, 0)) == "map" or
+                    not _type_members_contain(&g, _base_ty(&g, et, 0), _base_ty(&g, et, 0), 0)):
             elt := _lty(&g, et)
             ln := _newtmp(&g)
             _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")

@@ -959,4 +959,51 @@ if [ "$LAM_KB" -gt "$AMLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM arraymap peak RSS ${LAM_KB} KiB exceeds limit ${AMLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Deeper array-element composite destruction: arrays of structs with map
+# fields destroy each element's map before releasing the array buffer;
+# self-recursive element types are skipped by the recursion guard to avoid
+# code explosion. 40 outer map<int, [Box]> loops x 10 inner 8k-entry maps
+# inside Box.m: ~6.7 MiB vs ~103.8 MiB before (C 5.7 MiB, limit 69.7 MiB).
+cat > "$T/wdir/arrmapcomp.ty" <<'TY'
+struct Box:
+    m: [int: int]
+    tag: int
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<40:
+        z = bump(&z)
+        m := []int: [Box]
+        for j in 0..<10:
+            z = bump(&z)
+            inner := []int: int
+            for i in 0..<8000:
+                z = bump(&z)
+                inner[i] = i
+            total += len(inner)
+            m[j] = [Box(inner, j)]
+        total += len(m)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/arrmapcomp.ty" -o "$T/acc" >"$T/acc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrmapcomp.ty" -o "$T/acll" >"$T/acll.build" 2>&1; then
+    echo "FAIL llvm-mem: arrmapcomp fixture build failed" >&2
+    cat "$T/acc.build" "$T/acll.build" >&2
+    exit 1
+fi
+CAC_KB=$(rss_kb "$T/acc" acc)
+LAC_KB=$(rss_kb "$T/acll" acll)
+if ! cmp -s "$T/acc.out" "$T/acll.out"; then
+    echo "FAIL llvm-mem: arrmapcomp output parity mismatch" >&2
+    exit 1
+fi
+ACLIMIT_KB=$((CAC_KB + 65536))
+echo "llvm-mem: arrmapcomp peak RSS C ${CAC_KB} KiB vs LLVM ${LAC_KB} KiB (limit ${ACLIMIT_KB} KiB)"
+if [ "$LAC_KB" -gt "$ACLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrmapcomp peak RSS ${LAC_KB} KiB exceeds limit ${ACLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
