@@ -651,7 +651,10 @@ of deep-cloned, because the assignment overwrites the binding; a second use
 still clones. A `return` context similarly moves each distinct function-local
 slot embedded in a tuple/array/struct/enum/slice return value (checked against
 the callee's parameter/capture boundary) so returning `(out, i)` moves the
-array rather than copying every element. Read-only match payload bindings that
+array rather than copying every element. A loop-free single-use local (one
+`LET`, one `LOCAL` mention, no `SET`/`ADDR`) is also moved without cloning
+when consumed by `push` (non-promoted targets) or a `SET` place write, via
+`_last_use_local`. Read-only match payload bindings that
 only flow into scalar expressions or borrowed call arguments remain borrowed
 from the subject (`_ret_mentions` distinguishes a returned value from a local
 read inside a returned expression); mutating, address-taking, capturing or
@@ -953,10 +956,11 @@ matches the map's keys/values lifetime (a lookup-time rehash could allocate in
 a loop/function scratch region that resets before the outer map dies). New
 `own_map_lookup` fixture exercises an 8-entry outer map built in loops, then
 looked up in a scratch loop with large overwrites (the pre-fix lookup rehash
-crashed; now byte-identical to C). Fresh-argument and loop-free last-use local sink moves landed; remaining
-sink moves inside loop callers, general move-on-last-use, per-arena CoW and
-root map destructors remain open; copying every value is observably identical
-to C's sound elisions.
+crashed; now byte-identical to C). Fresh-argument and loop-free last-use
+local sink moves and dead-local push/SET moves landed (the checker rejects
+named sink variables inside loop callers); remaining general alias/field
+last-use moves, per-arena CoW and root map destructors remain open; copying
+every value is observably identical to C's sound elisions.
 
 Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
 `strings` 1.99 MiB (C) vs 4.13 MiB (LLVM), down from 308.9 MiB before the
@@ -1375,7 +1379,7 @@ compiler bootstraps through this backend with a byte-identical stage-2/stage-3
 fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
 scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions and self-contained nested blocks; still open are
-move-on-last-use and non-fresh sink moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
+general alias/field move-on-last-use moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
 functions, closure environment freeing in ineligible functions and for escaping
 closures, map destructor/side-index lifetimes for root-context maps outliving

@@ -2473,6 +2473,11 @@ fn _sink_last_use_arg(g: inout G, fi: int, arg: tir.Node) -> bool:
     _sink_ref_scan(&g, f.body, slot, &refs, 0)
     return refs[0] == 1 and refs[1] == 1 and refs[2] == 0
 
+fn _last_use_local(g: inout G, n: tir.Node) -> bool:
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return false
+    return _sink_last_use_arg(&g, g.cfi, n)
+
 fn _sink_scan_node(g: inout G, n: tir.Node, name: string, pi: int,
         fi: int, state: inout [int], depth: int):
     if depth > 300:
@@ -8310,7 +8315,8 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, "call void @ty_ll_esc_begin()")
             g.esc_mode = true
             g.promo = true
-        if promo or not _fresh_expr(&g, kid1):
+        if promo or (not _fresh_expr(&g, kid1) and
+                not _last_use_local(&g, kid1)):
             snapped := _snap_acc_str(&g, et, kid1, v)
             if snapped == v:
                 v = _clone_val(&g, et, v)
@@ -8338,7 +8344,8 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
         _line(&g, "call void @ty_ll_esc_begin()")
         g.esc_mode = true
         g.promo = true
-    if promo or not _fresh_expr(&g, n.kids[1]):
+    if promo or (not _fresh_expr(&g, n.kids[1]) and
+            not _last_use_local(&g, n.kids[1])):
         snapped := _snap_acc_str(&g, et, n.kids[1], v)
         if snapped == v:
             v = _clone_val(&g, et, v)
@@ -10622,7 +10629,8 @@ fn _stmt0(g: inout G, n: tir.Node):
             _line(&g, "call void @ty_ll_esc_begin()")
             g.esc_mode = true
             g.promo = true
-        if not _fresh_expr(&g, n.kids[1]) or promo:
+        if promo or (not _fresh_expr(&g, n.kids[1]) and
+                not _last_use_local(&g, n.kids[1])):
             v = _clone_val(&g, ty, v)
         pos := 0
         p := _late_addr(&g, n.kids[0], ivs, &pos)
