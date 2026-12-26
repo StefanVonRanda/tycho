@@ -544,7 +544,8 @@ fi
 # malloc-backed with TyBufHdr so ty_buf_grow reallocs instead of abandoning
 # bump generations; root side-index tables use calloc/free on rehash. 26 maps
 # of 60k entries (no loop scratch due to inout bump) fit under the C+64 MiB
-# bound (~61 MiB vs ~174 MiB on the old path).
+# bound (7.4 MiB now with loop-local destruction; ~61 MiB before it, ~174 MiB
+# on the old path).
 cat > "$T/wdir/mapgrow.ty" <<'TY'
 fn bump(v: inout int) -> int:
     v += 1

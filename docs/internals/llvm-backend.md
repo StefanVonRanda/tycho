@@ -728,8 +728,9 @@ index/mapget/mapdel/`len` (no moves, calls, captures or returns). New
 before (C 5.3 MiB, limit 70.8 MiB). `own_map_destroy` and
 `own_map_loop_destroy` check one destroy call each plus `own` output parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
-(26 root maps of 60k entries with loop scratch disabled) holds 57 MiB vs
-~161 MiB before (C 5.3 MiB, limit 70.9 MiB). Root-context SoA field buffers
+(26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
+~161 MiB before root recycling; with loop-local map destruction it now
+holds 7.4 MiB (C 5.3 MiB, limit 70.8 MiB). Root-context SoA field buffers
 also use the malloc header path (`ty_buf_alloc_soa`/`ty_ll_buf_grow` realloc),
 while region/escape/cell SoA buffers stay raw bump with in-place extension;
 new `soagrow` fixture (25 root SoAs of 60k 4-field rows) holds 51 MiB vs
