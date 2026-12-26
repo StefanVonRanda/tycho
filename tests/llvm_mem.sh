@@ -660,4 +660,42 @@ if [ "$LMD_KB" -gt "$MDLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM mapdestroy peak RSS ${LMD_KB} KiB exceeds limit ${MDLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Root-context loop-local map destruction: a map declared with LET inside a
+# loop body (no loop scratch because of an inout call) destroys the previous
+# iteration's root map buffers before storing the fresh map, provided the
+# slot is only touched through map index/len/get (no moves/captures/calls).
+cat > "$T/wdir/maploop.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<40:
+        z = bump(&z)
+        m := []int: int
+        for i in 0..<60000:
+            z = bump(&z)
+            m[i + r] = i
+        total += len(m) + m.get(r, 0)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/maploop.ty" -o "$T/mlc" >"$T/mlc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maploop.ty" -o "$T/mlll" >"$T/mlll.build" 2>&1; then
+    echo "FAIL llvm-mem: maploop fixture build failed" >&2
+    cat "$T/mlc.build" "$T/mlll.build" >&2
+    exit 1
+fi
+CML_KB=$(rss_kb "$T/mlc" mlc)
+LML_KB=$(rss_kb "$T/mlll" mlll)
+if ! cmp -s "$T/mlc.out" "$T/mlll.out"; then
+    echo "FAIL llvm-mem: maploop output parity mismatch" >&2
+    exit 1
+fi
+MLLIMIT_KB=$((CML_KB + 65536))
+echo "llvm-mem: maploop peak RSS C ${CML_KB} KiB vs LLVM ${LML_KB} KiB (limit ${MLLIMIT_KB} KiB)"
+if [ "$LML_KB" -gt "$MLLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM maploop peak RSS ${LML_KB} KiB exceeds limit ${MLLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

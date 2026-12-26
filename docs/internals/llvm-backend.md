@@ -717,9 +717,16 @@ generation; root map side-index tables use calloc/free on rehash (region maps st
 `keys_heap`/`vals_heap`) and calloc side indexes; emitted for a `SET` that
 overwrites a function-local map slot when not in loop scratch (`slot in
 reg_locals` skipped), not promoted/escape mode, and the RHS does not mention
-the slot. New `llvm-mem` mapdestroy fixture (40 overwrites of a 60k-entry root
-map) holds 7.6 MiB vs ~83 MiB before and C 129 MiB (absolute 64 MiB bound);
-`own_map_destroy` checks one destroy call and `own` output parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+the slot. Function-local map slots are zero-initialized in the prologue. A
+`LET` that redeclares a map slot inside a loop (after the first iteration)
+also destroys the prior iteration's storage when the slot is not in loop
+scratch, not escape mode, and every use of the slot is through map
+index/mapget/mapdel/`len` (no moves, calls, captures or returns). New
+`llvm-mem` mapdestroy fixture (40 overwrites of a 60k-entry root map) holds
+7.6 MiB vs ~83 MiB before and C 129 MiB (absolute 64 MiB bound); new
+`maploop` fixture (40 loop-local 60k-entry maps) holds 7.4 MiB vs ~85 MiB
+before (C 5.3 MiB, limit 70.8 MiB). `own_map_destroy` and
+`own_map_loop_destroy` check one destroy call each plus `own` output parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) holds 57 MiB vs
 ~161 MiB before (C 5.3 MiB, limit 70.9 MiB). Root-context SoA field buffers
