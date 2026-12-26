@@ -2283,5 +2283,56 @@ if [ "$LMG_KB" -gt "$MGLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM mapgetfun peak RSS ${LMG_KB} KiB exceeds limit ${MGLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Array closure-holder element overwrite: array index assignment whose value
+# type needs destruction and RHS is fresh (or last-use fresh LOCAL) loads the
+# old element and destroys it via _destroy_val before the store. Loop with
+# a := [Holder] seeded once then overwritten a[0] := mk(i), 600k iterations:
+# ~4.1 MiB vs ~104.3 MiB before (C 2.2 MiB, limit 66.2 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    a: [Holder] = []\n'
+    printf '    push(a, mk(0))\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        a[0] = mk(i)\n'
+    printf '        total += a[0].f(1) + a[0].f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/arrover.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/arrover.ty" -o "$T/aoc" >"$T/aoc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrover.ty" -o "$T/aoll" >"$T/aoll.build" 2>&1; then
+    echo "FAIL llvm-mem: arrover fixture build failed" >&2
+    cat "$T/aoc.build" "$T/aoll.build" >&2
+    exit 1
+fi
+CAO_KB=$(rss_kb "$T/aoc" aoc)
+LAO_KB=$(rss_kb "$T/aoll" aoll)
+if ! cmp -s "$T/aoc.out" "$T/aoll.out"; then
+    echo "FAIL llvm-mem: arrover output parity mismatch" >&2
+    exit 1
+fi
+AOLIMIT_KB=$((CAO_KB + 65536))
+echo "llvm-mem: arrover peak RSS C ${CAO_KB} KiB vs LLVM ${LAO_KB} KiB (limit ${AOLIMIT_KB} KiB)"
+if [ "$LAO_KB" -gt "$AOLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrover peak RSS ${LAO_KB} KiB exceeds limit ${AOLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

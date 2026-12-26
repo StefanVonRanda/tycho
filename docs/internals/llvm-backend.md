@@ -1000,7 +1000,13 @@ ref, so loop/function cleanup releases it. New `llvm-mem` mapgetfun fixture
 (loop overwriting `m[0] := mk(i)`, `f := m.get(0, d)`, `f(1)+f(2)`, complex
 16-capture lambda, 600k iterations) holds 3.7 MiB vs ~103.9 MiB before (C
 1.9 MiB, limit 65.9 MiB); `own_fun_mapget_local` checks finalizer/retain/
-release IR plus parity. Closure envs
+release IR plus parity. Array element assignment (`INDEX` with `arr`
+subject) whose value type needs destruction and whose RHS is fresh (or a
+last-use fresh local) also destroys the previous element via `_destroy_val`
+before the store, matching map overwrite. New `llvm-mem` arrover fixture
+(loop overwriting `a[0] := mk(i)` on a seeded `[Holder]` array, 600k
+iterations) holds 4.1 MiB vs ~104.3 MiB before (C 2.2 MiB, limit 66.2 MiB);
+`own_array_holder_overwrite` checks destroy/env-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

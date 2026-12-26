@@ -11698,8 +11698,10 @@ fn _stmt0(g: inout G, n: tir.Node):
                 not promo and not g.esc_mode:
             _map_slot_destroy(&g, n.kids[0].i, n.kids[1])
         lt := _lty(&g, ty)
-        if n.kids[0].op == tir.INDEX and len(n.kids[0].kids) >= 1 and
-                _head(_base_ty(&g, n.kids[0].kids[0].ty, 0)) == "map" and
+        lhs_h := ""
+        if n.kids[0].op == tir.INDEX and len(n.kids[0].kids) >= 1:
+            lhs_h = _head(_base_ty(&g, n.kids[0].kids[0].ty, 0))
+        if (lhs_h == "map" or lhs_h == "arr") and
                 not promo and not g.esc_mode and _destroy_needed(&g, ty, 0) and
                 (_fresh_expr(&g, n.kids[1]) or
                     (n.kids[1].op == tir.LOCAL and _last_use_local(&g, n.kids[1]) and
