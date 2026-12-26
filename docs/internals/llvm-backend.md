@@ -986,7 +986,14 @@ finalizers and frees descriptor/buffers). New `llvm-mem` fieldmap fixture
 (factory returns `Holder([0: complex 16-capture closure], n)` read via
 `h.m[0]`, 600k iterations) holds 3.6 MiB vs ~369.5 MiB before (C 2.2 MiB,
 limit 66.2 MiB); `own_struct_map_field_closure_env` checks finalizer/
-destroy/map-destroy/env-release IR plus parity. Closure envs
+destroy/map-destroy/env-release IR plus parity. Fun LETs whose RHS is a
+struct/tuple field read (`FIELD`/`TUPIDX`) are also cleanup-eligible: the
+LET clones once via `_clone_val` (owning that env ref) and direct callval
+uses are allowed, so locals bound from holder fields release their env at
+loop/function cleanup. New `llvm-mem` fieldfun fixture (loop with
+`h := mk(i); f := h.f; f(1)+f(2)`, complex 16-capture lambda, 600k
+iterations) holds 3.7 MiB vs ~102.1 MiB before (C 1.9 MiB, limit 65.9
+MiB); `own_fun_field_local` checks finalizer/retain/release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
