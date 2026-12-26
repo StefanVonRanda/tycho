@@ -540,4 +540,43 @@ if [ "$LGR_KB" -gt "$GLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM grow peak RSS ${LGR_KB} KiB exceeds limit ${GLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Root-context map growth recycling: root map key/value buffers and arrays are
+# malloc-backed with TyBufHdr so ty_buf_grow reallocs instead of abandoning
+# bump generations; root side-index tables use calloc/free on rehash. 26 maps
+# of 60k entries (no loop scratch due to inout bump) fit under the C+64 MiB
+# bound (~61 MiB vs ~174 MiB on the old path).
+cat > "$T/wdir/mapgrow.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<26:
+        z = bump(&z)
+        m := []int: int
+        for i in 0..<60000:
+            z = bump(&z)
+            m[i + r] = i
+        total += len(m) + m.get(r, 0)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/mapgrow.ty" -o "$T/mgc" >"$T/mgc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapgrow.ty" -o "$T/mgll" >"$T/mgll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapgrow fixture build failed" >&2
+    cat "$T/mgc.build" "$T/mgll.build" >&2
+    exit 1
+fi
+CMG_KB=$(rss_kb "$T/mgc" mgc)
+LMG_KB=$(rss_kb "$T/mgll" mgll)
+if ! cmp -s "$T/mgc.out" "$T/mgll.out"; then
+    echo "FAIL llvm-mem: mapgrow output parity mismatch" >&2
+    exit 1
+fi
+MGLIMIT_KB=$((CMG_KB + 65536))
+echo "llvm-mem: mapgrow peak RSS C ${CMG_KB} KiB vs LLVM ${LMG_KB} KiB (limit ${MGLIMIT_KB} KiB)"
+if [ "$LMG_KB" -gt "$MGLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapgrow peak RSS ${LMG_KB} KiB exceeds limit ${MGLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

@@ -709,9 +709,14 @@ magic) always take the fresh-copy path. When a bump/escape/cell buffer is the
 most recent allocation of the current arena, `ty_buf_grow` extends it in place
 by advancing the arena cursor (`ty_buf_extend_raw`) instead of copying and
 abandoning the old generation; escape-block header buffers update the header
-size on extension. New `llvm-mem` grow fixture (80 rounds of an inout-helper
-built 60k-int array) holds 57 MiB vs ~84 MiB before (C 3.6 MiB, limit
-69.1 MiB). The runtime constructor sets glibc
+size on extension. Root-context (no active region/escape/cell arena) small
+`ty_buf_alloc` buffers also use malloc-backed `TyBufHdr` headers, so
+`ty_buf_grow` reallocs map key/value buffers and root arrays and frees the old
+generation; root map side-index tables use calloc/free on rehash (region maps
+stay bump). New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
+(26 root maps of 60k entries with loop scratch disabled) holds 57 MiB vs
+~161 MiB before (C 5.3 MiB, limit 70.9 MiB). The runtime constructor sets glibc
 `M_ARENA_MAX` to 2 to stop per-thread malloc arenas from reserving gigabytes
 of unused virtual address space alongside the bump blocks. Before the
 first task spawn the allocator state and pool are plain globals, so the common
@@ -968,8 +973,8 @@ crashed; now byte-identical to C). Fresh-argument and loop-free last-use
 local sink moves, loop-local last-use push/SET moves and constructor move
 elision landed (the checker rejects named sink variables inside loop callers);
 remaining map-key/closure-capture and alias/field last-use moves, per-arena
-CoW and root map destructors remain open (in-place buffer growth landed);
-copying
+CoW and root map destructors remain open (in-place/root growth recycling
+landed); copying
 every value is observably identical to C's sound elisions.
 
 Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
@@ -1389,9 +1394,9 @@ compiler bootstraps through this backend with a byte-identical stage-2/stage-3
 fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
 scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions and self-contained nested blocks; still open are
-general map-key/closure/alias last-use moves, CoW sharing and map/SoA growth
-recycling (constructor/loop-local last-use and in-place array/bytes buffer
-growth landed), escaping-loop
+general map-key/closure/alias last-use moves, CoW sharing and SoA growth
+recycling (constructor/loop-local last-use and in-place/root map/array growth
+recycling landed), escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
 functions, closure environment freeing in ineligible functions and for escaping
 closures, map destructor/side-index lifetimes for root-context maps outliving

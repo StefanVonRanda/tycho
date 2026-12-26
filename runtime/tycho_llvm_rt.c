@@ -664,8 +664,14 @@ static int ty_in_scratch(void) {
     return ty_reg_gn > 0;
 }
 
+static int ty_buf_root_ctx(void) {
+    if (ty_cell_arena || ty_esc_on) return 0;
+    if (ty_bump_is_mt()) return ty_reg_tn == 0;
+    return ty_reg_gn == 0;
+}
+
 static void *ty_buf_alloc(size_t bytes, int zero) {
-    if (bytes < TY_LARGE_MIN) {
+    if (bytes < TY_LARGE_MIN && !ty_buf_root_ctx()) {
         void *p = ty_bump(bytes);
         if (zero && p) memset(p, 0, bytes);
         return p;
@@ -740,8 +746,10 @@ static void *ty_buf_extend_raw(void *old, size_t oldbytes, size_t newbytes) {
 
 static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
                          size_t copylen) {
-    if (old && oldbytes >= TY_LARGE_MIN) {
-        TyBufHdr *h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
+    TyBufHdr *h = NULL;
+    int is_b = 0;
+    if (old && !ty_cell_arena) {
+        h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
         if (h->magic == TY_BUF_MAGIC_M) {
             TyOwnRec *r = (TyOwnRec *)h->own;
             TyBufHdr *nh = (TyBufHdr *)realloc(h, TY_BUF_HDR + newbytes);
@@ -757,16 +765,14 @@ static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
             }
             return (char *)nh + TY_BUF_HDR;
         }
-        if (h->magic == TY_BUF_MAGIC_B) {
-            void *nd = ty_buf_extend_raw(old, oldbytes, newbytes);
-            if (nd) {
-                h->bytes = (uint64_t)newbytes;
-                return nd;
-            }
-        }
-    } else if (old) {
+        if (h->magic == TY_BUF_MAGIC_B) is_b = 1;
+    }
+    if (old) {
         void *nd = ty_buf_extend_raw(old, oldbytes, newbytes);
-        if (nd) return nd;
+        if (nd) {
+            if (is_b && h) h->bytes = (uint64_t)newbytes;
+            return nd;
+        }
     }
     void *nd = ty_buf_alloc(newbytes, 0);
     if (old && copylen > 0) memcpy(nd, old, copylen);
@@ -1908,7 +1914,7 @@ static int ty_map_in_region(void) {
 static void *ty_map_idx_alloc(long long n, int *bump) {
     if (n < 1 || (uint64_t)n > (uint64_t)(SIZE_MAX / sizeof(long long))) ty_ll_oom();
     size_t bytes = (size_t)n * sizeof(long long);
-    if (bytes <= ((size_t)1u << 20) || ty_map_in_region()) {
+    if (ty_map_in_region()) {
         *bump = 1;
         void *p = ty_bump(bytes);
         memset(p, 0, bytes);
