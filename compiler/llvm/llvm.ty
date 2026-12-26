@@ -2990,7 +2990,8 @@ fn _collect_fn_map_exits_rec(g: inout G, fi: int, n: tir.Node,
     if depth > 300:
         return
     if n.op == tir.LOOP:
-        return
+        if _loop_scratch(&g, n):
+            return
     if _owned_let_eligible(&g, fi, n):
         push(out, n.i)
     for k in n.kids:

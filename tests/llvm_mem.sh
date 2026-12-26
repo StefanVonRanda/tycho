@@ -2483,5 +2483,55 @@ if [ "$LFX_KB" -gt "$FXLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM fixfun peak RSS ${LFX_KB} KiB exceeds limit ${FXLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Early return from inside a loop: function-exit collection now recurses
+# into loop bodies too (not just non-loop blocks), so eligible locals
+# declared inside a loop are destroyed when the function returns from inside
+# the loop; loop post/done cleanup plus function-exit cleanup is idempotent
+# because slot destruction zeroes the slot. work() allocates f := mk(n+i) in
+# a loop and returns inside it, called 600k times: ~3.7 MiB vs ~103.8 MiB
+# before (C 2.0 MiB, limit 66.0 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn work(n: int) -> int:\n    for i in 0..<2:\n'
+    printf '        f := mk(n + i)\n        return f(1) + f(2)\n    return 0\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        total += work(i)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/retloop.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/retloop.ty" -o "$T/rlc" >"$T/rlc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/retloop.ty" -o "$T/rlll" >"$T/rlll.build" 2>&1; then
+    echo "FAIL llvm-mem: retloop fixture build failed" >&2
+    cat "$T/rlc.build" "$T/rlll.build" >&2
+    exit 1
+fi
+CRL_KB=$(rss_kb "$T/rlc" rlc)
+LRL_KB=$(rss_kb "$T/rlll" rlll)
+if ! cmp -s "$T/rlc.out" "$T/rlll.out"; then
+    echo "FAIL llvm-mem: retloop output parity mismatch" >&2
+    exit 1
+fi
+RLLIMIT_KB=$((CRL_KB + 65536))
+echo "llvm-mem: retloop peak RSS C ${CRL_KB} KiB vs LLVM ${LRL_KB} KiB (limit ${RLLIMIT_KB} KiB)"
+if [ "$LRL_KB" -gt "$RLLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM retloop peak RSS ${LRL_KB} KiB exceeds limit ${RLLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

@@ -899,9 +899,9 @@ twice, 600k iterations) holds 21.8 MiB vs ~121.9 MiB before (C 1.9 MiB,
 limit 65.9 MiB); `own_option_closure_env` checks finalizer/destroy/release
 IR plus parity. Function-exit cleanup (`_collect_fn_map_exits`) now
 recurses through nested function-body blocks via `_collect_fn_map_exits_rec`
-(skipping loops, which collect their own locals), so eligible closure/holder/
-enum LETs declared inside `if`/match/nested blocks are destroyed at every
-return and function exit as well. New `llvm-mem` blkenv fixture (closure
+(including loop bodies, whose own post/done cleanup remains), so eligible
+closure/holder/enum LETs declared inside `if`/match/nested/loop blocks are
+destroyed at every return and function exit as well. New `llvm-mem` blkenv fixture (closure
 factory called inside an `if` block in `work(n)`, called 600k times) holds
 3.6 MiB vs ~104.4 MiB before (C 1.9 MiB, limit 65.9 MiB);
 `own_block_closure_env` checks finalizer/release IR plus parity.
@@ -1027,7 +1027,17 @@ arrays of closures destroy element envs/finalizers then release the buffer.
 New `llvm-mem` fixfun fixture (loop `a: [1]fn = [mk(i)]` read via `a[0]`,
 complex 16-capture lambda, 600k iterations) holds 4.0 MiB vs ~104.2 MiB
 before (C 1.9 MiB, limit 65.9 MiB); `own_fixed_array_closure_env` checks
-finalizer/release/buffer-release IR plus parity. Closure envs
+finalizer/release/buffer-release IR plus parity. Function-exit collection
+(`_collect_fn_map_exits_rec`) also recurses into non-scratch loop bodies
+(skipping `_loop_scratch` loops, whose bump env is region-owned), so
+eligible locals declared inside a non-scratch loop are destroyed when a
+function returns from inside the loop; loop post/done cleanup and
+function-exit cleanup are idempotent because slot destruction zeroes the
+slot. New `llvm-mem` retloop
+fixture (`work()` creates `f := mk(n+i)` in a loop and returns inside it,
+called 600k times) holds 3.7 MiB vs ~103.8 MiB before (C 2.0 MiB, limit
+66.0 MiB); `own_loop_local_return_cleanup` checks finalizer/release IR plus
+parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
