@@ -694,6 +694,50 @@ static void *ty_buf_alloc(size_t bytes, int zero) {
     return d;
 }
 
+/* Grow a buffer in place when it is the most recent allocation of the
+ * current bump/escape/cell arena: the old storage is extended by moving the
+ * arena cursor, so no copy or abandoned prefix is needed. */
+static void *ty_buf_extend_raw(void *old, size_t oldbytes, size_t newbytes) {
+    if (!old) return NULL;
+    size_t olda = (oldbytes + 15u) & ~(size_t)15u;
+    size_t newa = (newbytes + 15u) & ~(size_t)15u;
+    if (newa <= olda) return old;
+    size_t grow = newa - olda;
+    if (ty_cell_arena) {
+        TyCellBlk *c = ty_cell_arena->cur;
+        if (!c) return NULL;
+        char *base = (char *)c + TY_CELL_HDR;
+        if ((char *)old + olda == base + c->used &&
+                c->cap - c->used >= grow) {
+            c->used += grow;
+            return old;
+        }
+        return NULL;
+    }
+    if (ty_esc_on) {
+        if (ty_esc_blk && (char *)old + olda == ty_esc_cur &&
+                (size_t)(ty_esc_end - ty_esc_cur) >= grow) {
+            ty_esc_cur += grow;
+            return old;
+        }
+        return NULL;
+    }
+    if (ty_bump_is_mt()) {
+        if (ty_blk_t && (char *)old + olda == ty_bump_cur &&
+                (size_t)(ty_bump_end - ty_bump_cur) >= grow) {
+            ty_bump_cur += grow;
+            return old;
+        }
+        return NULL;
+    }
+    if (ty_blk_g && (char *)old + olda == ty_bump_gcur &&
+            (size_t)(ty_bump_gend - ty_bump_gcur) >= grow) {
+        ty_bump_gcur += grow;
+        return old;
+    }
+    return NULL;
+}
+
 static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
                          size_t copylen) {
     if (old && oldbytes >= TY_LARGE_MIN) {
@@ -713,6 +757,16 @@ static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
             }
             return (char *)nh + TY_BUF_HDR;
         }
+        if (h->magic == TY_BUF_MAGIC_B) {
+            void *nd = ty_buf_extend_raw(old, oldbytes, newbytes);
+            if (nd) {
+                h->bytes = (uint64_t)newbytes;
+                return nd;
+            }
+        }
+    } else if (old) {
+        void *nd = ty_buf_extend_raw(old, oldbytes, newbytes);
+        if (nd) return nd;
     }
     void *nd = ty_buf_alloc(newbytes, 0);
     if (old && copylen > 0) memcpy(nd, old, copylen);

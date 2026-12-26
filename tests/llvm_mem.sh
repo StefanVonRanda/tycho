@@ -507,4 +507,37 @@ if [ "$LBM_KB" -gt "$BMLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM bigmap peak RSS ${LBM_KB} KiB exceeds limit ${BMLIMIT_KB} KiB" >&2
     exit 1
 fi
+# In-place bump buffer growth: repeated pushes through an inout helper extend
+# the top bump allocation in place instead of copying and abandoning every
+# growth generation (old path ~84 MiB vs ~57 MiB here; C 6 MiB, limit 73.3 MiB).
+cat > "$T/wdir/grow.ty" <<'TY'
+fn put(xs: inout [int], v: int):
+    push(xs, v)
+fn main():
+    total := 0
+    for r in 0..<80:
+        xs := []int
+        for i in 0..<60000:
+            put(&xs, i + r)
+        total += len(xs) + xs[59999]
+    println(str(total % 1000003))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/grow.ty" -o "$T/grc" >"$T/grc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/grow.ty" -o "$T/grll" >"$T/grll.build" 2>&1; then
+    echo "FAIL llvm-mem: grow fixture build failed" >&2
+    cat "$T/grc.build" "$T/grll.build" >&2
+    exit 1
+fi
+CGR_KB=$(rss_kb "$T/grc" grc)
+LGR_KB=$(rss_kb "$T/grll" grll)
+if ! cmp -s "$T/grc.out" "$T/grll.out"; then
+    echo "FAIL llvm-mem: grow output parity mismatch" >&2
+    exit 1
+fi
+GLIMIT_KB=$((CGR_KB + 65536))
+echo "llvm-mem: grow peak RSS C ${CGR_KB} KiB vs LLVM ${LGR_KB} KiB (limit ${GLIMIT_KB} KiB)"
+if [ "$LGR_KB" -gt "$GLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM grow peak RSS ${LGR_KB} KiB exceeds limit ${GLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

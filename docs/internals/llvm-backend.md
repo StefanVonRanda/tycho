@@ -703,7 +703,13 @@ scratch/escape regions carry a hidden header (`TyBufHdr`, 32 bytes with
 malloc-backed, so geometric growth `realloc`s in place and releases the dead
 generation instead of abandoning every doubling in bump blocks; small buffers
 and scratch-region buffers stay pure bump, and interior/slice views (missing
-magic) always take the fresh-copy path. The runtime constructor sets glibc
+magic) always take the fresh-copy path. When a bump/escape/cell buffer is the
+most recent allocation of the current arena, `ty_buf_grow` extends it in place
+by advancing the arena cursor (`ty_buf_extend_raw`) instead of copying and
+abandoning the old generation; escape-block header buffers update the header
+size on extension. New `llvm-mem` grow fixture (80 rounds of an inout-helper
+built 60k-int array) holds 57 MiB vs ~84 MiB before (C 3.6 MiB, limit
+69.1 MiB). The runtime constructor sets glibc
 `M_ARENA_MAX` to 2 to stop per-thread malloc arenas from reserving gigabytes
 of unused virtual address space alongside the bump blocks. Before the
 first task spawn the allocator state and pool are plain globals, so the common
@@ -959,7 +965,7 @@ looked up in a scratch loop with large overwrites (the pre-fix lookup rehash
 crashed; now byte-identical to C). Fresh-argument and loop-free last-use
 local sink moves and dead-local push/SET moves landed (the checker rejects
 named sink variables inside loop callers); remaining general alias/field
-last-use moves, per-arena CoW and root map destructors remain open; copying
+last-use moves, per-arena CoW and root map destructors remain open (in-place buffer growth landed); copying
 every value is observably identical to C's sound elisions.
 
 Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
@@ -1379,7 +1385,7 @@ compiler bootstraps through this backend with a byte-identical stage-2/stage-3
 fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
 scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions and self-contained nested blocks; still open are
-general alias/field move-on-last-use moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
+general alias/field move-on-last-use moves, CoW sharing and map/SoA growth recycling (in-place array/bytes buffer growth landed), escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
 functions, closure environment freeing in ineligible functions and for escaping
 closures, map destructor/side-index lifetimes for root-context maps outliving
