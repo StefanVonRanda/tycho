@@ -66,6 +66,8 @@ typedef struct TyBlk {
     size_t cap;
     size_t mapped;
     size_t pad;
+    struct TyBlk *own_next;
+    int owned;
 } TyBlk;
 #define TY_BLK_HDR ((size_t)sizeof(TyBlk))
 
@@ -78,6 +80,9 @@ static __thread char *ty_bump_cur;
 static __thread char *ty_bump_end;
 static __thread TyBlk *ty_blk_t;
 static __thread TyBlk *ty_pool_t;
+static __thread TyBlk *ty_own_t;
+static __thread int ty_task_scrub;
+static __thread int ty_task_keep;
 /* Escape allocations: values promoted out of a worker scratch region (e.g.
  * channel payloads) live in durable per-thread blocks that are never reset or
  * returned to the pool. ty_ll_esc_begin/end redirect ty_bump while generated
@@ -133,6 +138,8 @@ static TyBlk *ty_bump_block_new(size_t a) {
     b->cap = total - TY_BLK_HDR;
     b->mapped = (size_t)mapped;
     b->pad = 0;
+    b->own_next = NULL;
+    b->owned = 0;
     return b;
 }
 
@@ -165,12 +172,34 @@ static TyBlk *ty_bump_block_get(size_t a) {
             }
         }
     }
-    if (!b) b = ty_bump_block_new(a);
+    if (!b) {
+        b = ty_bump_block_new(a);
+        if (ty_task_scrub) {
+            b->owned = 1;
+            b->own_next = ty_own_t;
+            ty_own_t = b;
+        }
+    }
     b->next = NULL;
     return b;
 }
 
+static void ty_own_remove(TyBlk *b) {
+    if (!b->owned) return;
+    TyBlk **pp = &ty_own_t;
+    while (*pp) {
+        if (*pp == b) {
+            *pp = b->own_next;
+            break;
+        }
+        pp = &(*pp)->own_next;
+    }
+    b->owned = 0;
+    b->own_next = NULL;
+}
+
 static void ty_bump_block_free_os(TyBlk *b) {
+    ty_own_remove(b);
 #if defined(__linux__)
     if (b->mapped) {
         munmap((void *)b, TY_BLK_HDR + b->cap);
@@ -204,6 +233,22 @@ static void ty_ll_pool_flush(void) {
         TyBlk *b = ty_pool_t;
         ty_pool_t = b->next;
         ty_bump_block_free_os(b);
+    }
+}
+
+static void ty_ll_worker_free_all(void) {
+    TyBlk *b = ty_own_t;
+    ty_own_t = NULL;
+    ty_pool_t = NULL;
+    ty_blk_t = NULL;
+    ty_bump_cur = NULL;
+    ty_bump_end = NULL;
+    while (b) {
+        TyBlk *nx = b->own_next;
+        b->owned = 0;
+        b->own_next = NULL;
+        ty_bump_block_free_os(b);
+        b = nx;
     }
 }
 
@@ -2305,6 +2350,7 @@ static LLChanCell *ty_ll_chan_send_cell(LLChan *ch) {
 
 void ty_ll_chan_send(void *p, const void *src, long long size) {
     LLChan *ch = (LLChan *)p;
+    if (ty_task_scrub) ty_task_keep = 1;
     LLChanCell *c = ty_ll_chan_send_cell(ch);
     if (size < 1) size = 1;
     memcpy(c->val, src, (size_t)size);
@@ -2498,6 +2544,7 @@ typedef struct {
     void *argblock;
     void *ret;
     int done;
+    int scrub;
 } LLTask;
 
 static _Atomic long long ty_ll_live_tasks = 0;
@@ -2513,8 +2560,16 @@ static long long ty_ll_max_tasks(void) {
 
 static void *ty_ll_task_trampoline(void *p) {
     LLTask *t = (LLTask *)p;
+    ty_task_scrub = t->scrub;
+    ty_task_keep = 0;
     void *r = t->fn(t->argblock);
-    ty_ll_pool_flush();
+    if (t->scrub && !ty_task_keep) {
+        ty_ll_worker_free_all();
+    } else {
+        ty_ll_pool_flush();
+    }
+    ty_task_scrub = 0;
+    ty_task_keep = 0;
     return r;
 }
 
@@ -2533,7 +2588,7 @@ void *ty_ll_task_arg(void *p, long long n) {
     return b;
 }
 
-void ty_ll_task_start(void *p, void *fn, void *arg) {
+static void ty_ll_task_start_impl(void *p, void *fn, void *arg, int scrub) {
     LLTask *t = (LLTask *)p;
     if (atomic_fetch_add(&ty_ll_live_tasks, 1) + 1 > ty_ll_max_tasks()) {
         atomic_fetch_sub(&ty_ll_live_tasks, 1);
@@ -2543,11 +2598,25 @@ void ty_ll_task_start(void *p, void *fn, void *arg) {
     }
     t->fn = (void *(*)(void *))fn;
     t->argblock = arg;
+    t->scrub = scrub;
+    if (ty_task_scrub) ty_task_keep = 1;
     atomic_store_explicit(&ty_bump_mt, 1, memory_order_release);
     if (pthread_create(&t->th, NULL, ty_ll_task_trampoline, t) != 0) {
         atomic_fetch_sub(&ty_ll_live_tasks, 1);
         ty_ll_conc_die("tycho: spawn failed (cannot create thread)");
     }
+}
+
+void ty_ll_task_start(void *p, void *fn, void *arg) {
+    ty_ll_task_start_impl(p, fn, arg, 0);
+}
+
+void ty_ll_task_start_worker(void *p, void *fn, void *arg) {
+    ty_ll_task_start_impl(p, fn, arg, 1);
+}
+
+void ty_ll_task_keep_current(void) {
+    if (ty_task_scrub) ty_task_keep = 1;
 }
 
 void ty_ll_task_join(void *p) {

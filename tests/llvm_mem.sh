@@ -70,4 +70,51 @@ if [ "$LL_KB" -gt "$LIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM peak RSS ${LL_KB} KiB exceeds limit ${LIMIT_KB} KiB" >&2
     exit 1
 fi
+# Worker arena teardown: each parallel statement spawns workers that allocate
+# bump-backed arrays (no loop-scratch region because of the inout call);
+# leaked owner blocks show up as hundreds of MiB RSS across the outer loop,
+# while teardown keeps RSS near C.
+mkdir -p "$T/wdir"
+cat > "$T/wdir/workers.ty" <<'TY'
+fn add1(v: inout int) -> int:
+    v += 1
+    return v
+fn mk(n: int, k: int) -> [int]:
+    xs := []int
+    z := 0
+    for i := 0; i < n; i += 1:
+        z = add1(&z)
+        push(xs, i + k + z)
+    return xs
+fn main():
+    total := 0
+    for k in 0..<24:
+        acc := 0
+        parallel(8) for i in 0..<32:
+            xs := mk(60000, i)
+            v := 0
+            v = add1(&v)
+            acc += len(xs) + v + xs[59999] % 3
+        total += acc
+    println(str(total))
+
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/workers.ty" -o "$T/wc" >"$T/wc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/workers.ty" -o "$T/wll" >"$T/wll.build" 2>&1; then
+    echo "FAIL llvm-mem: worker fixture build failed" >&2
+    cat "$T/wc.build" "$T/wll.build" >&2
+    exit 1
+fi
+CW_KB=$(rss_kb "$T/wc" wc)
+LW_KB=$(rss_kb "$T/wll" wll)
+if ! cmp -s "$T/wc.out" "$T/wll.out"; then
+    echo "FAIL llvm-mem: worker output parity mismatch" >&2
+    exit 1
+fi
+WLIMIT_KB=$((CW_KB + 65536))
+echo "llvm-mem: worker peak RSS C ${CW_KB} KiB vs LLVM ${LW_KB} KiB (limit ${WLIMIT_KB} KiB)"
+if [ "$LW_KB" -gt "$WLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM worker peak RSS ${LW_KB} KiB exceeds limit ${WLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

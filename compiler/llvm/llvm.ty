@@ -1243,6 +1243,8 @@ fn _runtime_decls() -> string:
         "declare ptr @ty_ll_task_new()\n" +
         "declare ptr @ty_ll_task_arg(ptr, i64)\n" +
         "declare void @ty_ll_task_start(ptr, ptr, ptr)\n" +
+        "declare void @ty_ll_task_start_worker(ptr, ptr, ptr)\n" +
+        "declare void @ty_ll_task_keep_current()\n" +
         "declare void @ty_ll_task_join(ptr)\n" +
         "declare ptr @ty_ll_task_ret(ptr)\n" +
         "declare ptr @ty_ll_task_set_ret(ptr, i64)\n" +
@@ -4750,6 +4752,8 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     sbmarks := g.bmarks
     slmarks := g.lmarks
     slreg := g.lreg
+    sscratchw := g.scratch_worker
+    g.scratch_worker = true
     g.tmp = 0
     g.lbl = 0
     g.term = false
@@ -4963,6 +4967,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
     g.bmarks = sbmarks
     g.lmarks = slmarks
     g.lreg = slreg
+    g.scratch_worker = sscratchw
     push(g.defs, "\n" + text)
 
 fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
@@ -5100,7 +5105,7 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
         _line(&g, cp + " = getelementptr inbounds i8, ptr " + ap + ", i64 " +
             str(coffs[j]))
         _line(&g, "store " + lt + " " + cv + ", ptr " + cp + ", align 1")
-    _line(&g, "call void @ty_ll_task_start(ptr " + tk + ", ptr @ty_parfor_" + id +
+    _line(&g, "call void @ty_ll_task_start_worker(ptr " + tk + ", ptr @ty_parfor_" + id +
         ", ptr " + ap + ")")
     tp := _newtmp(&g)
     _line(&g, tp + " = getelementptr [64 x ptr], ptr " + tarr + ", i64 0, i64 " + pcv)
@@ -8067,6 +8072,8 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 _line(&g, "call void @ty_ll_chan_send(ptr " + ch + ", ptr " + slot +
                     ", i64 " + str(_sizeof(&g, et)) + ")")
                 return ""
+            if g.scratch_worker and not _esc_supported(&g, et, 0):
+                _line(&g, "call void @ty_ll_task_keep_current()")
             cell := _newtmp(&g)
             _line(&g, cell + " = call ptr @ty_ll_chan_send_begin(ptr " + ch + ")")
             cv := ""

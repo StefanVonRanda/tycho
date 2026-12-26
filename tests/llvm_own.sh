@@ -891,6 +891,7 @@ else
 fi
 if "$TY" --emit-llvm "$T/own_parfor_scratch.ty" >"$T/own_parfor_scratch.ll" 2>"$T/own_parfor_scratch.ll.err" &&
         grep -q 'define internal ptr @ty_parfor_' "$T/own_parfor_scratch.ll" &&
+        grep -q 'call void @ty_ll_task_start_worker(ptr' "$T/own_parfor_scratch.ll" &&
         grep -q 'call void @ty_ll_reg_push()' "$T/own_parfor_scratch.ll" &&
         grep -q 'call void @ty_ll_reg_reset()' "$T/own_parfor_scratch.ll" &&
         grep -q 'call void @ty_ll_reg_pop()' "$T/own_parfor_scratch.ll"; then
