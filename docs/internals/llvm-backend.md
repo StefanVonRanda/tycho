@@ -860,7 +860,15 @@ frees; `_destroy_val` on `fun` calls `ty_ll_env_release` so containers
 destroy; `_destroy_needed` treats `fun` as needing destruction. New
 `llvm-mem` envmap fixture (20k loops x 100 closures stored in a map and
 map destroyed each loop) holds 5.8 MiB vs ~131.0 MiB before (C 1.9 MiB,
-limit 65.9 MiB); `own_closure_map_env` checks env release in IR plus parity. Closure envs
+limit 65.9 MiB); `own_closure_map_env` checks env release in IR plus parity. `_owned_let_eligible`
+also treats a `fun` LET whose RHS is a `CALL` (returned closure) or any
+`LOCAL` copy as owning an env reference (LET fun copies retain via
+`_clone_val`), so returned/copied closures are released by the caller's
+loop/function cleanup without needing the lambda finder. New `llvm-mem`
+closret fixture (`f := mk(i)` factory returning a complex 16-capture
+lambda called twice, 600k iterations) holds 4.1 MiB vs ~104.4 MiB before
+(C 2.0 MiB, limit 66.1 MiB); `own_closure_return_env` checks finalizer and
+release calls in IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

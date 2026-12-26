@@ -2726,16 +2726,7 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
             if lf.ncaps <= 0:
                 return false
             return _clos_let_destroy_ok(&g, fi, k.i)
-        if k.kids[0].op == tir.LOCAL:
-            src := k.kids[0].i
-            if src < 0 or src >= len(g.m.funcs[fi].locals):
-                return false
-            if _head(_base_ty(&g, g.m.funcs[fi].locals[src].ty, 0)) != "fun":
-                return false
-            lfis := []int
-            _clos_find_lambda(&g, fi, g.m.funcs[fi].body, k.i, &lfis, 0)
-            if len(lfis) == 0 or lfis[0] < 0 or g.m.funcs[lfis[0]].ncaps <= 0:
-                return false
+        if k.kids[0].op == tir.LOCAL or k.kids[0].op == tir.CALL:
             return _clos_let_destroy_ok(&g, fi, k.i)
     return false
 
@@ -2764,22 +2755,6 @@ fn _arr_destroy_slot_addr(g: inout G, slot: int):
     _line(&g, v + " = load %tycho_arr, ptr " + addr + ", align 8")
     _destroy_val(&g, f.locals[slot].ty, v, 0)
     _line(&g, "store %tycho_arr zeroinitializer, ptr " + addr + ", align 8")
-
-fn _clos_find_lambda(g: inout G, fi: int, n: tir.Node, slot: int, out: inout [int], depth: int):
-    if depth > 300:
-        return
-    if n.op == tir.LET and n.i == slot and len(n.kids) > 0:
-        if n.kids[0].op == tir.CLOSURE and n.kids[0].s in g.fmap:
-            if len(out) == 0:
-                push(out, g.fmap[n.kids[0].s])
-            else:
-                out[0] = -1
-            return
-        if n.kids[0].op == tir.LOCAL and fi >= 0 and fi < len(g.m.funcs):
-            _clos_find_lambda(&g, fi, g.m.funcs[fi].body, n.kids[0].i, &out, depth + 1)
-            return
-    for c in n.kids:
-        _clos_find_lambda(&g, fi, c, slot, &out, depth + 1)
 
 fn _clos_destroy_slot_addr(g: inout G, slot: int):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):

@@ -1441,5 +1441,53 @@ if [ "$LEMC_KB" -gt "$EMCLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM envmapcomp peak RSS ${LEMC_KB} KiB exceeds limit ${EMCLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Escaping closure environments from function returns: caller-local closure
+# f := mk(i) now owns the returned env ref and cleanup releases it at loop
+# exit; the finalizer (if any) runs on last release. Complex 16-capture
+# lambda called twice prevents inlining/scalarization. 600k iterations:
+# ~4.1 MiB vs ~104.4 MiB before (C 2.0 MiB, limit 66.1 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        f := mk(i)\n        total += f(1) + f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/closret.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/closret.ty" -o "$T/clrc" >"$T/clrc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closret.ty" -o "$T/clrll" >"$T/clrll.build" 2>&1; then
+    echo "FAIL llvm-mem: closret fixture build failed" >&2
+    cat "$T/clrc.build" "$T/clrll.build" >&2
+    exit 1
+fi
+CCR_KB=$(rss_kb "$T/clrc" clrc)
+LCR_KB=$(rss_kb "$T/clrll" clrll)
+if ! cmp -s "$T/clrc.out" "$T/clrll.out"; then
+    echo "FAIL llvm-mem: closret output parity mismatch" >&2
+    exit 1
+fi
+CRLIMIT_KB=$((CCR_KB + 65536))
+echo "llvm-mem: closret peak RSS C ${CCR_KB} KiB vs LLVM ${LCR_KB} KiB (limit ${CRLIMIT_KB} KiB)"
+if [ "$LCR_KB" -gt "$CRLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM closret peak RSS ${LCR_KB} KiB exceeds limit ${CRLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
