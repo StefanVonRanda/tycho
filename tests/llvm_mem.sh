@@ -1975,5 +1975,56 @@ if [ "$LMF_KB" -gt "$MFLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM mapfun peak RSS ${LMF_KB} KiB exceeds limit ${MFLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Fun locals bound from indexed containers: fun LETs whose RHS is INDEX are
+# cleanup-eligible (LET clones once via _clone_val so the local owns its env
+# ref, and _clos_let_uses_ok permits direct callval uses). Loop overwriting
+# m[0] := mk(i), binding f := m[0], then calling f(1)+f(2), complex
+# 16-capture lambda, 600k iterations: ~3.7 MiB vs ~104.1 MiB before (C 2.0
+# MiB, limit 66.0 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    m := []int: fn(int) -> int\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        m[0] = mk(i)\n        f := m[0]\n'
+    printf '        total += f(1) + f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/indexfun.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/indexfun.ty" -o "$T/ifc" >"$T/ifc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/indexfun.ty" -o "$T/ifll" >"$T/ifll.build" 2>&1; then
+    echo "FAIL llvm-mem: indexfun fixture build failed" >&2
+    cat "$T/ifc.build" "$T/ifll.build" >&2
+    exit 1
+fi
+CIF_KB=$(rss_kb "$T/ifc" ifc)
+LIF_KB=$(rss_kb "$T/ifll" ifll)
+if ! cmp -s "$T/ifc.out" "$T/ifll.out"; then
+    echo "FAIL llvm-mem: indexfun output parity mismatch" >&2
+    exit 1
+fi
+IFLIMIT_KB=$((CIF_KB + 65536))
+echo "llvm-mem: indexfun peak RSS C ${CIF_KB} KiB vs LLVM ${LIF_KB} KiB (limit ${IFLIMIT_KB} KiB)"
+if [ "$LIF_KB" -gt "$IFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM indexfun peak RSS ${LIF_KB} KiB exceeds limit ${IFLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

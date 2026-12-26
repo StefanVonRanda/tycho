@@ -2843,7 +2843,7 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
                 return false
             return _clos_let_destroy_ok(&g, fi, k.i)
         if k.kids[0].op == tir.LOCAL or k.kids[0].op == tir.CALL or
-                k.kids[0].op == tir.PAYLOAD:
+                k.kids[0].op == tir.PAYLOAD or k.kids[0].op == tir.INDEX:
             return _clos_let_destroy_ok(&g, fi, k.i)
     if _is_enum_t(&g, _base_ty(&g, k.kids[0].ty, 0)):
         bt := _base_ty(&g, k.kids[0].ty, 0)

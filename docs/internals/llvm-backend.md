@@ -954,7 +954,14 @@ mapover old-slot destruction. New `llvm-mem` mapfun fixture (loop
 overwriting `m[0] := mk(i)` and calling `m[0](1)+m[0](2)`, complex
 16-capture lambda, 600k iterations) holds 3.7 MiB vs ~104.8 MiB before (C
 1.9 MiB, limit 65.9 MiB); `own_map_fun_read_call` checks finalizer/release
-IR plus parity. Closure envs
+IR plus parity. Fun LETs whose RHS is an `INDEX` expression are also
+cleanup-eligible: the LET clones the loaded fun value once via `_clone_val`
+(owning that env ref) and `_clos_let_uses_ok` permits direct callval uses,
+so local bindings from indexed containers release their env at loop/function
+cleanup. New `llvm-mem` indexfun fixture (loop overwriting `m[0] := mk(i)`,
+binding `f := m[0]`, calling `f(1)+f(2)`, complex 16-capture lambda, 600k
+iterations) holds 3.7 MiB vs ~104.1 MiB before (C 2.0 MiB, limit 66.0 MiB);
+`own_fun_index_local` checks finalizer/retain/release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

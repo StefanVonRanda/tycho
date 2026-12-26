@@ -143381,7 +143381,7 @@ static TYCHO_UNUSED int h_llvm___owned_let_eligible(Arena *_parent, S_llvm__G *h
             { int _ret = h_llvm___clos_let_destroy_ok(_parent, &((*h_g)), _ina_h_g, h_fi, ((h_k).f_i)); arena_free(&_scope); return _ret; }
         }
 #line 2845 "compiler/driver/../llvm/llvm.ty"
-        if (((((tycho_arr_K25_get(((h_k).f_kids), 0LL)).f_op) == 5LL) || (((tycho_arr_K25_get(((h_k).f_kids), 0LL)).f_op) == 8LL)) || (((tycho_arr_K25_get(((h_k).f_kids), 0LL)).f_op) == 18LL)) {
+        if ((((((tycho_arr_K25_get(((h_k).f_kids), 0LL)).f_op) == 5LL) || (((tycho_arr_K25_get(((h_k).f_kids), 0LL)).f_op) == 8LL)) || (((tycho_arr_K25_get(((h_k).f_kids), 0LL)).f_op) == 18LL)) || (((tycho_arr_K25_get(((h_k).f_kids), 0LL)).f_op) == 11LL)) {
 #line 2847 "compiler/driver/../llvm/llvm.ty"
             { int _ret = h_llvm___clos_let_destroy_ok(_parent, &((*h_g)), _ina_h_g, h_fi, ((h_k).f_i)); arena_free(&_scope); return _ret; }
         }
