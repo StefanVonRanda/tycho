@@ -1836,11 +1836,19 @@ long long ty_ll_now(void) {
 
 void ty_ll_exit(long long code) { exit((int)code); }
 
-/* SoA field-buffer helpers: fresh bump storage, copied bytes, and no
- * free (the prototype's malloc-without-free ownership model, like arr_clone). */
+/* SoA field-buffer helpers: root-context buffers use the malloc-backed
+ * header path so growth reallocs instead of abandoning bump prefixes;
+ * region/escape/cell buffers stay raw bump with in-place extension when
+ * possible. */
+static void *ty_buf_alloc_soa(size_t bytes) {
+    if (bytes == 0) return NULL;
+    if (ty_buf_root_ctx()) return ty_buf_alloc(bytes, 0);
+    return ty_bump(bytes);
+}
+
 void *ty_ll_buf_copy(const void *src, long long bytes) {
     if (bytes <= 0) return NULL;
-    void *p = ty_bump((size_t)bytes);
+    void *p = ty_buf_alloc_soa((size_t)bytes);
     if (src) memcpy(p, src, (size_t)bytes);
     return p;
 }
@@ -1849,15 +1857,30 @@ void *ty_ll_buf_grow(const void *old, long long len, long long nc,
                      long long esz) {
     if (nc < 1) nc = 1;
     if (esz < 1) esz = 1;
-    void *p = ty_bump((size_t)nc * (size_t)esz);
-    if (len > 0 && old) memcpy(p, old, (size_t)len * (size_t)esz);
+    size_t oldbytes = len > 0 ? (size_t)len * (size_t)esz : 0;
+    size_t newbytes = (size_t)nc * (size_t)esz;
+    if (old && !ty_cell_arena) {
+        TyBufHdr *h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
+        if (h->magic == TY_BUF_MAGIC_M) {
+            return ty_buf_grow((void *)old, oldbytes, newbytes, oldbytes);
+        }
+    }
+    if (ty_buf_root_ctx()) {
+        return ty_buf_grow((void *)old, oldbytes, newbytes, oldbytes);
+    }
+    if (old) {
+        void *nd = ty_buf_extend_raw((void *)old, oldbytes, newbytes);
+        if (nd) return nd;
+    }
+    void *p = ty_bump(newbytes);
+    if (old && oldbytes > 0) memcpy(p, old, oldbytes);
     return p;
 }
 
 void *ty_ll_buf_slice(const void *src, long long lo, long long n,
                       long long esz) {
     if (n <= 0 || esz < 1) return NULL;
-    void *p = ty_bump((size_t)n * (size_t)esz);
+    void *p = ty_buf_alloc_soa((size_t)n * (size_t)esz);
     if (src) memcpy(p, (const char *)src + lo * esz, (size_t)n * (size_t)esz);
     return p;
 }

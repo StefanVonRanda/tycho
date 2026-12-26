@@ -579,4 +579,46 @@ if [ "$LMG_KB" -gt "$MGLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM mapgrow peak RSS ${LMG_KB} KiB exceeds limit ${MGLIMIT_KB} KiB" >&2
     exit 1
 fi
+# SoA root growth recycling: root SoA field buffers use malloc-backed headers
+# so growth reallocs fields instead of abandoning bump prefixes (old ~123 MiB
+# vs ~51 MiB; loop scratch disabled by inout bump).
+cat > "$T/wdir/soagrow.ty" <<'TY'
+struct Row:
+    a: int
+    b: int
+    c: int
+    d: int
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<25:
+        z = bump(&z)
+        ps := soa []Row
+        for i in 0..<60000:
+            z = bump(&z)
+            push(ps, Row(i, i + 1, i + 2, i + 3))
+        total += len(ps) + ps[59999].a
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/soagrow.ty" -o "$T/sgc" >"$T/sgc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/soagrow.ty" -o "$T/sgll" >"$T/sgll.build" 2>&1; then
+    echo "FAIL llvm-mem: soagrow fixture build failed" >&2
+    cat "$T/sgc.build" "$T/sgll.build" >&2
+    exit 1
+fi
+CSG_KB=$(rss_kb "$T/sgc" sgc)
+LSG_KB=$(rss_kb "$T/sgll" sgll)
+if ! cmp -s "$T/sgc.out" "$T/sgll.out"; then
+    echo "FAIL llvm-mem: soagrow output parity mismatch" >&2
+    exit 1
+fi
+SGLIMIT_KB=$((CSG_KB + 65536))
+echo "llvm-mem: soagrow peak RSS C ${CSG_KB} KiB vs LLVM ${LSG_KB} KiB (limit ${SGLIMIT_KB} KiB)"
+if [ "$LSG_KB" -gt "$SGLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM soagrow peak RSS ${LSG_KB} KiB exceeds limit ${SGLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
