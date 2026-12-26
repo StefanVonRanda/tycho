@@ -699,4 +699,47 @@ if [ "$LML_KB" -gt "$MLLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM maploop peak RSS ${LML_KB} KiB exceeds limit ${MLLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Nested/recursive map destruction: overwriting/loop-redeclaring an outer root
+# map recursively destroys map-valued entries before freeing the outer key/val
+# buffers; LET-destroy eligibility also accepts SET/constructor/push operands
+# that clone (not last-use move) a map local. 40 outer maps x 10 inner 8k-entry
+# maps: 17 MiB vs ~221 MiB before (C 6.1 MiB, limit 71.6 MiB).
+cat > "$T/wdir/nestedmap.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<40:
+        z = bump(&z)
+        m := []int: [int: int]
+        for j in 0..<10:
+            z = bump(&z)
+            inner := []int: int
+            for i in 0..<8000:
+                z = bump(&z)
+                inner[i] = i
+            m[j] = inner
+        total += len(m) + len(m[0])
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/nestedmap.ty" -o "$T/nmc" >"$T/nmc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/nestedmap.ty" -o "$T/nmll" >"$T/nmll.build" 2>&1; then
+    echo "FAIL llvm-mem: nestedmap fixture build failed" >&2
+    cat "$T/nmc.build" "$T/nmll.build" >&2
+    exit 1
+fi
+CNM_KB=$(rss_kb "$T/nmc" nmc)
+LNM_KB=$(rss_kb "$T/nmll" nmll)
+if ! cmp -s "$T/nmc.out" "$T/nmll.out"; then
+    echo "FAIL llvm-mem: nestedmap output parity mismatch" >&2
+    exit 1
+fi
+NMLIMIT_KB=$((CNM_KB + 65536))
+echo "llvm-mem: nestedmap peak RSS C ${CNM_KB} KiB vs LLVM ${LNM_KB} KiB (limit ${NMLIMIT_KB} KiB)"
+if [ "$LNM_KB" -gt "$NMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM nestedmap peak RSS ${LNM_KB} KiB exceeds limit ${NMLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

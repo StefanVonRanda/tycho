@@ -2478,7 +2478,7 @@ fn _sink_last_use_arg(g: inout G, fi: int, arg: tir.Node) -> bool:
         return false
     return let_path[0] == ref_path[0]
 
-fn _map_let_uses_ok(n: tir.Node, slot: int, depth: int) -> bool:
+fn _map_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> bool:
     if depth > 300:
         return false
     op := n.op
@@ -2489,14 +2489,46 @@ fn _map_let_uses_ok(n: tir.Node, slot: int, depth: int) -> bool:
         if len(n.kids) > 0 and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
             start = 1
         for i := start; i < len(n.kids); i += 1:
-            if not _map_let_uses_ok(n.kids[i], slot, depth + 1):
+            if not _map_let_uses_ok(&g, fi, n.kids[i], slot, depth + 1):
                 return false
         return true
     if op == tir.BUILTIN and n.s == "len" and len(n.kids) == 1 and
             n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
         return true
+    if op == tir.SET:
+        for i := 0; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if i == 0 and k.op == tir.LOCAL and k.i == slot:
+                continue
+            if i == 1 and k.op == tir.LOCAL and k.i == slot:
+                if _sink_last_use_arg(&g, fi, k):
+                    return false
+                continue
+            if not _map_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
+    if op == tir.ARRAY or op == tir.NEW or op == tir.TUPLE or op == tir.VARIANT or
+            op == tir.MAPLIT:
+        for k in n.kids:
+            if k.op == tir.LOCAL and k.i == slot:
+                if _sink_last_use_arg(&g, fi, k):
+                    return false
+                continue
+            if not _map_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
+    if op == tir.BUILTIN and n.s == "push" and len(n.kids) >= 2:
+        for i := 0; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if i == 1 and k.op == tir.LOCAL and k.i == slot:
+                if _sink_last_use_arg(&g, fi, k):
+                    return false
+                continue
+            if not _map_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
     for c in n.kids:
-        if not _map_let_uses_ok(c, slot, depth + 1):
+        if not _map_let_uses_ok(&g, fi, c, slot, depth + 1):
             return false
     return true
 
@@ -2508,7 +2540,7 @@ fn _map_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
         return false
     if slot in g.reg_locals:
         return false
-    return _map_let_uses_ok(f.body, slot, 0)
+    return _map_let_uses_ok(&g, fi, f.body, slot, 0)
 
 fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
@@ -2525,7 +2557,11 @@ fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
     _line(&g, oldm + " = load %tycho_map, ptr " + addr + ", align 8")
     oldp := _newtmp(&g)
     _line(&g, oldp + " = extractvalue %tycho_map " + oldm + ", 0")
-    _line(&g, "call void @ty_ll_map_destroy(ptr " + oldp + ")")
+    mi := _map_reg(&g, _base_ty(&g, f.locals[slot].ty, 0))
+    if mi >= 0:
+        _line(&g, "call void @map_" + str(mi) + "_destroy(ptr " + oldp + ")")
+    else:
+        _line(&g, "call void @ty_ll_map_destroy(ptr " + oldp + ")")
 
 fn _last_use_local(g: inout G, n: tir.Node) -> bool:
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
@@ -6786,6 +6822,54 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     _term(&g, "ret %tycho_arr " + r)
     return _tag_def(&g, "define %tycho_arr " + tname + "(%tycho_map %m) {\n" + _fncode(&g) + "}\n")
 
+fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
+    _map_beg(&g, "map_" + str(mi) + "_destroy", mi)
+    vll := _lty(&g, v)
+    vsz := _sizeof(&g, v)
+    nested := -1
+    if _head(_base_ty(&g, v, 0)) == "map":
+        nested = _map_reg(&g, v)
+    cmp0 := _newtmp(&g)
+    _line(&g, cmp0 + " = icmp eq ptr %d, null")
+    lret := _newlbl(&g)
+    lgo := _newlbl(&g)
+    _term(&g, "br i1 " + cmp0 + ", label %" + lret + ", label %" + lgo)
+    _start(&g, lret)
+    _term(&g, "ret void")
+    _start(&g, lgo)
+    if nested >= 0:
+        ln := _newtmp(&g)
+        _line(&g, ln + " = call i64 @ty_ll_map_len(ptr %d)")
+        ip := _newtmp(&g)
+        _alloca(&g, ip + " = alloca i64, align 8")
+        _line(&g, "store i64 0, ptr " + ip + ", align 8")
+        lcond := _newlbl(&g)
+        _term(&g, "br label %" + lcond)
+        _start(&g, lcond)
+        i := _newtmp(&g)
+        _line(&g, i + " = load i64, ptr " + ip + ", align 8")
+        cmp := _newtmp(&g)
+        _line(&g, cmp + " = icmp slt i64 " + i + ", " + ln)
+        lbody := _newlbl(&g)
+        ldone := _newlbl(&g)
+        _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
+        _start(&g, lbody)
+        vp := _newtmp(&g)
+        _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr %d, i64 " + i + ", i64 " + str(vsz) + ")")
+        vv := _newtmp(&g)
+        _line(&g, vv + " = load " + vll + ", ptr " + vp + ", align 1" + _tbaa(&g, v))
+        inner := _newtmp(&g)
+        _line(&g, inner + " = extractvalue %tycho_map " + vv + ", 0")
+        _line(&g, "call void @map_" + str(nested) + "_destroy(ptr " + inner + ")")
+        i2 := _newtmp(&g)
+        _line(&g, i2 + " = add i64 " + i + ", 1")
+        _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
+        _term(&g, "br label %" + lcond)
+        _start(&g, ldone)
+    _line(&g, "call void @ty_ll_map_destroy(ptr %d)")
+    _term(&g, "ret void")
+    return _tag_def(&g, "define void @map_" + str(mi) + "_destroy(ptr %d) {\n" + _fncode(&g) + "}\n")
+
 fn _emit_map_core(g: inout G, mi: int, t: string) -> string:
     k := g.mapk[mi]
     v := g.mapv[mi]
@@ -6796,6 +6880,7 @@ fn _emit_map_core(g: inout G, mi: int, t: string) -> string:
     out = out + _map_has_fn(&g, mi, k)
     out = out + _map_del_fn(&g, mi, k, v)
     out = out + _map_keys_fn(&g, mi, k)
+    out = out + _map_destroy_fn(&g, mi, k, v)
     return out
 
 fn _emit_map_eq(g: inout G, mi: int, t: string) -> string:

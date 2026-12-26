@@ -726,7 +726,16 @@ index/mapget/mapdel/`len` (no moves, calls, captures or returns). New
 7.6 MiB vs ~83 MiB before and C 129 MiB (absolute 64 MiB bound); new
 `maploop` fixture (40 loop-local 60k-entry maps) holds 7.4 MiB vs ~85 MiB
 before (C 5.3 MiB, limit 70.8 MiB). `own_map_destroy` and
-`own_map_loop_destroy` check one destroy call each plus `own` output parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+`own_map_loop_destroy` check one destroy call each plus `own` output parity.
+Each map type also gets a generated `@map_<n>_destroy` helper that recursively
+destroys map-valued entries before freeing the outer key/value buffers and
+side index; `ty_ll_map_destroy` remains the leaf runtime helper. `LET`
+destroy eligibility additionally accepts map-slot mentions in `SET` LHS/RHS,
+constructor and `push` operands when they are clone paths (not last-use moves).
+New `llvm-mem` nestedmap fixture (40 outer maps x 10 inner 8k-entry maps with
+loop scratch disabled) holds 16.5 MiB vs ~216 MiB before (C 5.8 MiB, limit
+71.4 MiB); `own_nested_map_destroy` checks the outer destroy call and the
+recursive inner destroy call in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now
