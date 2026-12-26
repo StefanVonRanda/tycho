@@ -1219,6 +1219,7 @@ fn _runtime_decls() -> string:
         "declare noalias nonnull ptr @ty_ll_map_new(i64, i64, i64)\n" +
         "declare i64 @ty_ll_map_len(ptr)\n" +
         "declare void @ty_ll_map_set_len(ptr, i64)\n" +
+        "declare void @ty_ll_map_destroy(ptr)\n" +
         "declare void @ty_ll_map_ensure(ptr, i64, i64)\n" +
         "declare ptr @ty_ll_map_keyptr(ptr, i64, i64)\n" +
         "declare ptr @ty_ll_map_valptr(ptr, i64, i64)\n" +
@@ -2476,6 +2477,23 @@ fn _sink_last_use_arg(g: inout G, fi: int, arg: tir.Node) -> bool:
     if refs[0] != 1 or refs[1] != 1 or refs[2] != 0:
         return false
     return let_path[0] == ref_path[0]
+
+fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return
+    f := g.m.funcs[g.cfi]
+    if slot < f.nparams or slot < f.ncaps:
+        return
+    if slot in g.reg_locals:
+        return
+    if _node_mentions(rhs, slot, 0):
+        return
+    addr := _local_addr(&g, slot)
+    oldm := _newtmp(&g)
+    _line(&g, oldm + " = load %tycho_map, ptr " + addr + ", align 8")
+    oldp := _newtmp(&g)
+    _line(&g, oldp + " = extractvalue %tycho_map " + oldm + ", 0")
+    _line(&g, "call void @ty_ll_map_destroy(ptr " + oldp + ")")
 
 fn _last_use_local(g: inout G, n: tir.Node) -> bool:
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
@@ -10644,6 +10662,9 @@ fn _stmt0(g: inout G, n: tir.Node):
             v = _clone_val(&g, ty, v)
         pos := 0
         p := _late_addr(&g, n.kids[0], ivs, &pos)
+        if n.kids[0].op == tir.LOCAL and _head(_base_ty(&g, ty, 0)) == "map" and
+                not promo and not g.esc_mode:
+            _map_slot_destroy(&g, n.kids[0].i, n.kids[1])
         lt := _lty(&g, ty)
         _line(&g, "store " + lt + " " + v + ", ptr " + p + ", align " +
             str(_place_align(&g, n.kids[0])) + _tbaa(&g, ty))

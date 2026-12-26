@@ -700,6 +700,12 @@ static void *ty_buf_alloc(size_t bytes, int zero) {
     return d;
 }
 
+static int ty_buf_alloc_is_heap(size_t bytes) {
+    if (ty_buf_root_ctx()) return 1;
+    if (bytes >= TY_LARGE_MIN && ty_esc_on) return 1;
+    return 0;
+}
+
 /* Grow a buffer in place when it is the most recent allocation of the
  * current bump/escape/cell arena: the old storage is extended by moving the
  * arena cursor, so no copy or abandoned prefix is needed. */
@@ -1922,6 +1928,8 @@ typedef struct {
     int idx_bump;
     int sidx_bump;
     int hb_bump;
+    int keys_heap;
+    int vals_heap;
 } TyMapData;
 
 /* Side indexes up to 1 MiB live in the bump allocator: they are reclaimed
@@ -1961,8 +1969,12 @@ void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
     TyMapData *m = (TyMapData *)ty_bump(sizeof(TyMapData));
     memset(m, 0, sizeof(TyMapData));
     if (cap > 0) {
-        m->keys = ty_buf_alloc((size_t)cap * (size_t)ksz, 1);
-        m->vals = ty_buf_alloc((size_t)cap * (size_t)vsz, 1);
+        size_t kb = (size_t)cap * (size_t)ksz;
+        size_t vb = (size_t)cap * (size_t)vsz;
+        m->keys_heap = ty_buf_alloc_is_heap(kb);
+        m->vals_heap = ty_buf_alloc_is_heap(vb);
+        m->keys = ty_buf_alloc(kb, 1);
+        m->vals = ty_buf_alloc(vb, 1);
         m->cap = cap;
     }
     return m;
@@ -1979,14 +1991,49 @@ void ty_ll_map_set_len(void *p, long long n) {
     ((TyMapData *)p)->len = n;
 }
 
+void ty_ll_map_destroy(void *p) {
+    if (!p) return;
+    TyMapData *m = (TyMapData *)p;
+    if (m->keys_heap && m->keys) free((char *)m->keys - TY_BUF_HDR);
+    if (m->vals_heap && m->vals) free((char *)m->vals - TY_BUF_HDR);
+    ty_map_idx_free(m->idx, m->idx_bump);
+    ty_map_idx_free(m->sidx, m->sidx_bump);
+    ty_map_idx_free(m->hbucket, m->hb_bump);
+    m->keys = NULL;
+    m->vals = NULL;
+    m->idx = NULL;
+    m->sidx = NULL;
+    m->hbucket = NULL;
+    m->len = 0;
+    m->cap = 0;
+    m->icap = 0;
+    m->sicap = 0;
+    m->hbcap = 0;
+    m->keys_heap = 0;
+    m->vals_heap = 0;
+    m->idx_bump = 0;
+    m->sidx_bump = 0;
+    m->hb_bump = 0;
+}
+
 static void ty_ll_map_grow(TyMapData *m, long long ksz, long long vsz) {
     long long nc = m->cap ? m->cap * 2 : 4;
-    void *nk = ty_buf_grow(m->keys, (size_t)m->cap * (size_t)ksz,
-        (size_t)nc * (size_t)ksz, (size_t)m->len * (size_t)ksz);
-    void *nv = ty_buf_grow(m->vals, (size_t)m->cap * (size_t)vsz,
-        (size_t)nc * (size_t)vsz, (size_t)m->len * (size_t)vsz);
+    void *oldk = m->keys;
+    void *oldv = m->vals;
+    size_t nkb = (size_t)nc * (size_t)ksz;
+    size_t nvb = (size_t)nc * (size_t)vsz;
+    void *nk = ty_buf_grow(oldk, (size_t)m->cap * (size_t)ksz,
+        nkb, (size_t)m->len * (size_t)ksz);
+    void *nv = ty_buf_grow(oldv, (size_t)m->cap * (size_t)vsz,
+        nvb, (size_t)m->len * (size_t)vsz);
+    int kh = m->keys_heap;
+    int vh = m->vals_heap;
+    if (nk != oldk) kh = kh || ty_buf_alloc_is_heap(nkb);
+    if (nv != oldv) vh = vh || ty_buf_alloc_is_heap(nvb);
     m->keys = nk;
     m->vals = nv;
+    m->keys_heap = kh;
+    m->vals_heap = vh;
     m->cap = nc;
     if (m->hhash) {
         long long *nh = (long long *)ty_bump((size_t)nc * sizeof(long long));

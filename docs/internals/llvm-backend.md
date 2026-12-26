@@ -712,8 +712,14 @@ abandoning the old generation; escape-block header buffers update the header
 size on extension. Root-context (no active region/escape/cell arena) small
 `ty_buf_alloc` buffers also use malloc-backed `TyBufHdr` headers, so
 `ty_buf_grow` reallocs map key/value buffers and root arrays and frees the old
-generation; root map side-index tables use calloc/free on rehash (region maps
-stay bump). New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+generation; root map side-index tables use calloc/free on rehash (region maps stay bump).
+`ty_ll_map_destroy` frees malloc-header key/value buffers (tracked in
+`keys_heap`/`vals_heap`) and calloc side indexes; emitted for a `SET` that
+overwrites a function-local map slot when not in loop scratch (`slot in
+reg_locals` skipped), not promoted/escape mode, and the RHS does not mention
+the slot. New `llvm-mem` mapdestroy fixture (40 overwrites of a 60k-entry root
+map) holds 7.6 MiB vs ~83 MiB before and C 129 MiB (absolute 64 MiB bound);
+`own_map_destroy` checks one destroy call and `own` output parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) holds 57 MiB vs
 ~161 MiB before (C 5.3 MiB, limit 70.9 MiB). Root-context SoA field buffers
@@ -977,8 +983,9 @@ crashed; now byte-identical to C). Fresh-argument and loop-free last-use
 local sink moves, loop-local last-use push/SET moves and constructor move
 elision landed (the checker rejects named sink variables inside loop callers);
 remaining map-key/closure-capture and alias/field last-use moves, per-arena
-CoW and root map destructors remain open (in-place/root growth recycling
-landed); copying
+CoW and root map destructors on scope/function exit or nested map elements
+remain open (overwrite destroy and in-place/root growth recycling landed);
+copying
 every value is observably identical to C's sound elisions.
 
 Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
@@ -1399,8 +1406,8 @@ fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
 scratch reset exists for provably non-escaping loops and scalar-returning tame
 function regions and self-contained nested blocks; still open are
 general map-key/closure/alias last-use moves, CoW sharing and region-context
-map/SoA growth recycling (constructor/loop-local last-use and root map/SoA/
-array growth recycling landed), escaping-loop
+map/SoA growth recycling (constructor/loop-local last-use and root map/SoA/array growth +
+overwrite map destruction landed), escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
 functions, closure environment freeing in ineligible functions and for escaping
 closures, map destructor/side-index lifetimes for root-context maps outliving

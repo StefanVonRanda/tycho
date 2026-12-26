@@ -621,4 +621,43 @@ if [ "$LSG_KB" -gt "$SGLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM soagrow peak RSS ${LSG_KB} KiB exceeds limit ${SGLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Root-context map destructor on local overwrite: reassigning a root map
+# frees its malloc-backed key/value buffers and calloc side index (old path
+# leaked every overwritten map; absolute bound 64 MiB targets the destructor;
+# C also leaks overwritten root maps so C+64 is not a useful bound here).
+cat > "$T/wdir/mapdestroy.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    m := []int: int
+    for r in 0..<40:
+        z = bump(&z)
+        m = []int: int
+        for i in 0..<60000:
+            z = bump(&z)
+            m[i + r] = i
+        total += len(m) + m.get(r, 0)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/mapdestroy.ty" -o "$T/mdc" >"$T/mdc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapdestroy.ty" -o "$T/mdll" >"$T/mdll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapdestroy fixture build failed" >&2
+    cat "$T/mdc.build" "$T/mdll.build" >&2
+    exit 1
+fi
+CMD_KB=$(rss_kb "$T/mdc" mdc)
+LMD_KB=$(rss_kb "$T/mdll" mdll)
+if ! cmp -s "$T/mdc.out" "$T/mdll.out"; then
+    echo "FAIL llvm-mem: mapdestroy output parity mismatch" >&2
+    exit 1
+fi
+MDLIMIT_KB=65536
+echo "llvm-mem: mapdestroy peak RSS C ${CMD_KB} KiB vs LLVM ${LMD_KB} KiB (absolute limit ${MDLIMIT_KB} KiB)"
+if [ "$LMD_KB" -gt "$MDLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapdestroy peak RSS ${LMD_KB} KiB exceeds limit ${MDLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
