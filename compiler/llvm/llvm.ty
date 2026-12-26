@@ -1244,6 +1244,7 @@ fn _runtime_decls() -> string:
         "declare ptr @ty_ll_task_arg(ptr, i64)\n" +
         "declare void @ty_ll_task_start(ptr, ptr, ptr)\n" +
         "declare void @ty_ll_task_start_worker(ptr, ptr, ptr)\n" +
+        "declare void @ty_ll_task_start_reclaim(ptr, ptr, ptr)\n" +
         "declare void @ty_ll_task_keep_current()\n" +
         "declare void @ty_ll_task_join(ptr)\n" +
         "declare ptr @ty_ll_task_ret(ptr)\n" +
@@ -4490,6 +4491,28 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
     g.dbgscope = sdbg
     g.line = sline
 
+fn _scalar_reclaim_ty(g: inout G, t0: string) -> bool:
+    t := _base_ty(&g, t0, 0)
+    return t == "void" or t == "char" or _is_int(t) or t == "bool" or
+        t == "float" or t == "f32"
+
+# A spawn whose callee is tame (no externs, channels, closures, spawns or
+# parallel loops), takes only scalar arguments and returns a scalar or void
+# cannot publish pointers into its thread arena. Such tasks track their owned
+# blocks and hand them to the task handle so wait/cleanup frees them after the
+# scalar result has been read.
+fn _task_reclaim_ok(g: inout G, fi: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    f := g.m.funcs[fi]
+    if f.ncaps >= 0 or not _scalar_reclaim_ty(&g, f.ret):
+        return false
+    for i := 0; i < f.nparams and i < len(f.locals); i += 1:
+        if not _scalar_reclaim_ty(&g, f.locals[i].ty) or f.locals[i].by_ref:
+            return false
+    vis := []int: bool
+    return _fn_tame(&g, fi, &vis, 0)
+
 fn _spawn_expr(g: inout G, n: tir.Node) -> string:
     if not (n.s in g.fmap):
         _err(&g, "llvm: spawn of unknown function '" + n.s + "' (" +
@@ -4533,7 +4556,10 @@ fn _spawn_expr(g: inout G, n: tir.Node) -> string:
     spid := str(g.spawnn)
     g.spawnn += 1
     _spawn_thunk(&g, spid, fi, offs, n.line)
-    _line(&g, "call void @ty_ll_task_start(ptr " + tk + ", ptr @ty_spawn_" + spid +
+    startfn := "ty_ll_task_start"
+    if _task_reclaim_ok(&g, fi):
+        startfn = "ty_ll_task_start_reclaim"
+    _line(&g, "call void @" + startfn + "(ptr " + tk + ", ptr @ty_spawn_" + spid +
         ", ptr " + ap + ")")
     return tk
 

@@ -236,13 +236,7 @@ static void ty_ll_pool_flush(void) {
     }
 }
 
-static void ty_ll_worker_free_all(void) {
-    TyBlk *b = ty_own_t;
-    ty_own_t = NULL;
-    ty_pool_t = NULL;
-    ty_blk_t = NULL;
-    ty_bump_cur = NULL;
-    ty_bump_end = NULL;
+static void ty_own_free_list(TyBlk *b) {
     while (b) {
         TyBlk *nx = b->own_next;
         b->owned = 0;
@@ -250,6 +244,16 @@ static void ty_ll_worker_free_all(void) {
         ty_bump_block_free_os(b);
         b = nx;
     }
+}
+
+static void ty_ll_worker_free_all(void) {
+    TyBlk *b = ty_own_t;
+    ty_own_t = NULL;
+    ty_pool_t = NULL;
+    ty_blk_t = NULL;
+    ty_bump_cur = NULL;
+    ty_bump_end = NULL;
+    ty_own_free_list(b);
 }
 
 static __attribute__((noinline)) void *ty_bump_refill(size_t a) {
@@ -2545,6 +2549,7 @@ typedef struct {
     void *ret;
     int done;
     int scrub;
+    void *owns;
 } LLTask;
 
 static _Atomic long long ty_ll_live_tasks = 0;
@@ -2563,8 +2568,18 @@ static void *ty_ll_task_trampoline(void *p) {
     ty_task_scrub = t->scrub;
     ty_task_keep = 0;
     void *r = t->fn(t->argblock);
-    if (t->scrub && !ty_task_keep) {
-        ty_ll_worker_free_all();
+    if (t->scrub == 1) {
+        if (!ty_task_keep) {
+            ty_ll_worker_free_all();
+        } else {
+            ty_ll_pool_flush();
+        }
+    } else if (t->scrub == 2) {
+        ty_ll_pool_flush();
+        if (!ty_task_keep) {
+            t->owns = ty_own_t;
+        }
+        ty_own_t = NULL;
     } else {
         ty_ll_pool_flush();
     }
@@ -2599,6 +2614,7 @@ static void ty_ll_task_start_impl(void *p, void *fn, void *arg, int scrub) {
     t->fn = (void *(*)(void *))fn;
     t->argblock = arg;
     t->scrub = scrub;
+    t->owns = NULL;
     if (ty_task_scrub) ty_task_keep = 1;
     atomic_store_explicit(&ty_bump_mt, 1, memory_order_release);
     if (pthread_create(&t->th, NULL, ty_ll_task_trampoline, t) != 0) {
@@ -2613,6 +2629,10 @@ void ty_ll_task_start(void *p, void *fn, void *arg) {
 
 void ty_ll_task_start_worker(void *p, void *fn, void *arg) {
     ty_ll_task_start_impl(p, fn, arg, 1);
+}
+
+void ty_ll_task_start_reclaim(void *p, void *fn, void *arg) {
+    ty_ll_task_start_impl(p, fn, arg, 2);
 }
 
 void ty_ll_task_keep_current(void) {
@@ -2647,6 +2667,7 @@ void ty_ll_task_release(void *p) {
     if (!t) return;
     if (t->argblock) { free(t->argblock); t->argblock = NULL; }
     if (t->ret) { free(t->ret); t->ret = NULL; }
+    if (t->owns) { ty_own_free_list((TyBlk *)t->owns); t->owns = NULL; }
 }
 
 void ty_ll_task_free(void *p) {

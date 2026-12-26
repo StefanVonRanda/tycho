@@ -823,16 +823,24 @@ never-freed path: small strings/bytes and small array/map buffers below 1 MiB;
 values in loops that fail the escape gate (escaping pushes/slices/maps/fields/
 closures, returns, calls/externs, channels/tasks, spawn/parallel); closure
 environments, SoA buffers and map descriptors/side-index arrays (still
-bump/`malloc`/`calloc` per map, freed only with the process). Spawn task threads keep their final
-active blocks in TLS until `wait` clones the result; parallel-for workers track
-every owned block (`TyBlk.owned`/`ty_own_t`) and at trampoline exit free all of
-them (`ty_ll_worker_free_all`), with the free-list pool flushed by
-`ty_ll_pool_flush` (matching the C runtime's `tycho_pool_flush`). A worker
-that sends a non-cell payload (`ty_ll_chan_send`), spawns a nested task, or
-sends a strict-unsupported payload calls `ty_ll_task_keep_current` and keeps
-its blocks alive instead; parallel-for workers always deep-copy channel
-payloads through the cell arena (including string/bytes durable copies) and
-are launched via `ty_ll_task_start_worker` (`scrub=1`). Channel messages with
+bump/`malloc`/`calloc` per map, freed only with the process). Spawn tasks whose callee is tame
+(no externs, channels, closures, spawns or parallel loops), takes scalar
+arguments and returns a scalar or void cannot publish pointers into their
+thread arena; they are launched via `ty_ll_task_start_reclaim` (`scrub=2`),
+track every owned block (`TyBlk.owned`/`ty_own_t`), and hand the active list
+to the task handle at trampoline exit, where `ty_ll_task_release` frees it
+after `wait` read the scalar result (a nested task or channel send marks
+`ty_task_keep_current` and preserves the old leaked lifetime). Other spawn
+tasks keep their final active blocks in TLS until process exit (returned
+heap data may point into them). Parallel-for workers track every owned block
+and at trampoline exit free all of them (`ty_ll_worker_free_all`), with the
+free-list pool flushed by `ty_ll_pool_flush` (matching the C runtime's
+`tycho_pool_flush`). A worker that sends a non-cell payload
+(`ty_ll_chan_send`), spawns a nested task, or sends a strict-unsupported
+payload calls `ty_ll_task_keep_current` and keeps its blocks alive instead;
+parallel-for workers always deep-copy channel payloads through the cell
+arena (including string/bytes durable copies) and are launched via
+`ty_ll_task_start_worker` (`scrub=1`). Channel messages with
 escape-supported element types copy into the receiving cell's recycled payload
 arena instead of a worker escape block, and the arena is freed with the
 channel; receiver copies still live in the receiver's arena/scope. Move-on-last-use / sink moves,
@@ -1254,8 +1262,8 @@ including `conc_services`), the rest of arena/ownership parity
 (loop scratch reset exists for provably non-escaping loops; still open are
 function/block scratch arenas, move-on-last-use/sink moves, buffer recycling
 on array/map/SoA growth and CoW sharing, escaping-loop allocation into an
-owning parent arena instead of never-freed bump, per-task thread arena
-teardown, and freeing closure environments outside reset loops), debug
+owning parent arena instead of never-freed bump, and freeing closure
+environments outside reset loops), debug
 target multiversioning, IR-level PGO metadata,
 differential runs over the whole corpus/fuzz/Urani (initial Urani lane landed
 as above), bootstrapping the compiler with this backend, and only then

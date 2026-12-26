@@ -117,4 +117,55 @@ if [ "$LW_KB" -gt "$WLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM worker peak RSS ${LW_KB} KiB exceeds limit ${WLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Spawn task teardown: tame scalar-returning spawns track owned blocks and
+# hand them to the task handle so wait frees them after reading the result;
+# leaking them would hold hundreds of MiB across the outer loop.
+cat > "$T/wdir/tasks.ty" <<'TY'
+fn add1(v: inout int) -> int:
+    v += 1
+    return v
+fn make(n: int, k: int) -> [int]:
+    xs := []int
+    z := 0
+    for i := 0; i < n; i += 1:
+        z = add1(&z)
+        push(xs, i + k + z)
+    return xs
+fn work(k: int) -> int:
+    xs := make(60000, k)
+    v := 0
+    v = add1(&v)
+    return len(xs) + v + xs[59999] % 3
+fn main():
+    total := 0
+    for r in 0..<24:
+        t0 := spawn work(0)
+        t1 := spawn work(1)
+        t2 := spawn work(2)
+        t3 := spawn work(3)
+        t4 := spawn work(4)
+        t5 := spawn work(5)
+        t6 := spawn work(6)
+        t7 := spawn work(7)
+        total += wait(t0) + wait(t1) + wait(t2) + wait(t3) + wait(t4) + wait(t5) + wait(t6) + wait(t7)
+    println(str(total))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/tasks.ty" -o "$T/tc" >"$T/tc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tasks.ty" -o "$T/tll" >"$T/tll.build" 2>&1; then
+    echo "FAIL llvm-mem: task fixture build failed" >&2
+    cat "$T/tc.build" "$T/tll.build" >&2
+    exit 1
+fi
+CT_KB=$(rss_kb "$T/tc" tc)
+LT_KB=$(rss_kb "$T/tll" tll)
+if ! cmp -s "$T/tc.out" "$T/tll.out"; then
+    echo "FAIL llvm-mem: task output parity mismatch" >&2
+    exit 1
+fi
+TLIMIT_KB=$((CT_KB + 65536))
+echo "llvm-mem: task peak RSS C ${CT_KB} KiB vs LLVM ${LT_KB} KiB (limit ${TLIMIT_KB} KiB)"
+if [ "$LT_KB" -gt "$TLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM task peak RSS ${LT_KB} KiB exceeds limit ${TLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

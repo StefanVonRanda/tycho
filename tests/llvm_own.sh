@@ -808,7 +808,26 @@ fn main():
     println(str(with_chan()))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested"
+mk own_task_reclaim <<'TY'
+fn add1(v: inout int) -> int:
+    v += 1
+    return v
+
+fn work(k: int) -> int:
+    xs := []int
+    z := 0
+    for i := 0; i < 2000; i += 1:
+        z = add1(&z)
+        push(xs, i + k + z)
+    return len(xs) + xs[1999] % 7
+
+fn main():
+    a := spawn work(1)
+    b := spawn work(2)
+    println(str(wait(a) + wait(b)))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim"
 bad=0
 pass=0
 for f in $CASES; do
@@ -898,6 +917,22 @@ if "$TY" --emit-llvm "$T/own_parfor_scratch.ty" >"$T/own_parfor_scratch.ll" 2>"$
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: non-escaping parallel-for worker lacks loop scratch region" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_task_reclaim.ty" >"$T/own_task_reclaim.ll" 2>"$T/own_task_reclaim.ll.err" &&
+        grep -q 'call void @ty_ll_task_start_reclaim(ptr' "$T/own_task_reclaim.ll" &&
+        grep -q 'define internal ptr @ty_spawn_' "$T/own_task_reclaim.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: tame scalar spawn missing reclaim start" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_spawn.ty" >"$T/own_spawn.ll" 2>"$T/own_spawn.ll.err" &&
+        grep -q 'call void @ty_ll_task_start(ptr' "$T/own_spawn.ll" &&
+        ! grep -q 'call void @ty_ll_task_start_reclaim(ptr' "$T/own_spawn.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: string-returning spawn unexpectedly marked reclaim" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_acc_alias.ty" >"$T/own_acc_alias.ll" 2>"$T/own_acc_alias.ll.err" &&
