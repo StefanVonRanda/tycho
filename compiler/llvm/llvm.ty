@@ -2734,6 +2734,11 @@ fn _holder_ok(g: inout G, ty0: string, depth: int, path: string) -> bool:
             if not _holder_ok(&g, a, depth + 1, p2):
                 return false
         return true
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(t)
+        if len(et) == 0:
+            return false
+        return _holder_ok(&g, et, depth + 1, p2)
     if len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
         for f in g.m.structs[g.sidx[t[1:]]].fields:
             if not _holder_ok(&g, f.ty, depth + 1, p2):
@@ -2765,6 +2770,11 @@ fn _holder_has_fun(g: inout G, ty0: string, depth: int, path: string) -> bool:
         for a in _targs(t):
             if _holder_has_fun(&g, a, depth + 1, p2):
                 return true
+        return false
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(t)
+        if len(et) > 0 and _holder_has_fun(&g, et, depth + 1, p2):
+            return true
         return false
     if len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
         for f in g.m.structs[g.sidx[t[1:]]].fields:

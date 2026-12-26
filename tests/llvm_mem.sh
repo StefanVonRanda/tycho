@@ -2077,5 +2077,57 @@ if [ "$LMR_KB" -gt "$MRLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM maprhs peak RSS ${LMR_KB} KiB exceeds limit ${MRLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Struct holders with array-of-closure fields: _holder_ok/_holder_has_fun
+# recurse through arr/fix/bnd element types, so a local Holder containing an
+# array of fun is cleanup-eligible; _destroy_val walks the struct via
+# destroy_<n>, destroys array elements (envs/finalizers) and releases the
+# buffer. Factory returns Holder([complex 16-capture closure], n) read via
+# h.a[0], 600k iterations: ~3.6 MiB vs ~104.8 MiB before (C 1.9 MiB, limit
+# 65.9 MiB).
+{
+    printf 'struct Holder:\n    a: [fn(int) -> int]\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    f := fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n    return Holder([f], n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        h := mk(i)\n'
+    printf '        total += h.a[0](1) + h.a[0](2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/fieldarr.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/fieldarr.ty" -o "$T/fac" >"$T/fac.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/fieldarr.ty" -o "$T/fall" >"$T/fall.build" 2>&1; then
+    echo "FAIL llvm-mem: fieldarr fixture build failed" >&2
+    cat "$T/fac.build" "$T/fall.build" >&2
+    exit 1
+fi
+CFA_KB=$(rss_kb "$T/fac" fac)
+LFA_KB=$(rss_kb "$T/fall" fall)
+if ! cmp -s "$T/fac.out" "$T/fall.out"; then
+    echo "FAIL llvm-mem: fieldarr output parity mismatch" >&2
+    exit 1
+fi
+FALIMIT_KB=$((CFA_KB + 65536))
+echo "llvm-mem: fieldarr peak RSS C ${CFA_KB} KiB vs LLVM ${LFA_KB} KiB (limit ${FALIMIT_KB} KiB)"
+if [ "$LFA_KB" -gt "$FALIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM fieldarr peak RSS ${LFA_KB} KiB exceeds limit ${FALIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

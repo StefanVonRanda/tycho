@@ -969,7 +969,16 @@ destroyed via `_destroy_val` before the store (aliasing/borrowed RHS still
 keeps the conservative path). New `llvm-mem` maprhs fixture (loop with
 `h := mk(i); m[0] = h`, 600k iterations) holds 3.7 MiB vs ~104.5 MiB before
 (C 1.9 MiB, limit 65.9 MiB); `own_map_holder_local_assign` checks destroy/
-env-release IR plus parity. Closure envs
+env-release IR plus parity. Struct/tuple holder field types may include
+`arr`/`fix`/`bnd` whose element type is itself a holder: `_holder_ok` and
+`_holder_has_fun` recurse through array element types, so local holders with
+array-of-closure fields are cleanup-eligible; `_destroy_val` walks the
+struct via `destroy_<n>`, destroys array elements (envs/finalizers) and
+releases the buffer. New `llvm-mem` fieldarr fixture (factory returns
+`Holder([complex 16-capture closure], n)` read via `h.a[0]`, 600k
+iterations) holds 3.6 MiB vs ~104.8 MiB before (C 1.9 MiB, limit 65.9 MiB);
+`own_struct_array_field_closure_env` checks finalizer/destroy/env-release/
+buffer-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
