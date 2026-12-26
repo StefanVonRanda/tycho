@@ -927,7 +927,32 @@ fn main():
     println(str(total))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop"
+mk own_heap_fnreg <<'TY'
+struct S:
+    s: string
+    xs: [int]
+
+fn build(n: int) -> S:
+    a := "v" + str(n)
+    xs := [n, n + 1, n + 2]
+    return S(a, xs)
+
+fn big(n: int) -> string:
+    s := ""
+    for i in 0..<n:
+        s = s + "abcdefghij"
+    return s
+
+fn main():
+    total := 0
+    for i in 0..<200:
+        s := build(i)
+        total += len(s.s) + s.xs[2]
+    b := big(20)
+    println(str(total) + " " + str(len(b)) + " " + b[0:10])
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg"
 bad=0
 pass=0
 for f in $CASES; do
@@ -1031,6 +1056,16 @@ else
     cat "$T/own_fn_region.ll.err" >&2
     bad=1
 fi
+if "$TY" --emit-llvm "$T/own_heap_fnreg.ty" >"$T/own_heap_fnreg.ll" 2>"$T/own_heap_fnreg.ll.err" &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_push()' "$T/own_heap_fnreg.ll")" = "2" ] &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_pop_keep()' "$T/own_heap_fnreg.ll")" = "2" ] &&
+        ! grep -q 'call void @ty_ll_fnreg_pop()' "$T/own_heap_fnreg.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: heap-returning fnreg copy-out IR missing" >&2
+    cat "$T/own_heap_fnreg.ll.err" >&2
+    bad=1
+fi
 if "$TY" --emit-llvm "$T/own_closure_loop.ty" >"$T/own_closure_loop.ll" 2>"$T/own_closure_loop.ll.err" &&
         [ "$(grep -c 'call void @ty_ll_reg_push()' "$T/own_closure_loop.ll")" = "1" ] &&
         [ "$(grep -c 'call void @ty_ll_reg_reset()' "$T/own_closure_loop.ll")" = "1" ] &&
@@ -1044,7 +1079,8 @@ fi
 if "$TY" --emit-llvm "$T/own_block_scratch.ty" >"$T/own_block_scratch.ll" 2>"$T/own_block_scratch.ll.err" &&
         [ "$(grep -c 'call void @ty_ll_reg_push()' "$T/own_block_scratch.ll")" = "1" ] &&
         [ "$(grep -c 'call void @ty_ll_reg_pop()' "$T/own_block_scratch.ll")" = "1" ] &&
-        ! grep -q 'call void @ty_ll_fnreg_push()' "$T/own_block_scratch.ll"; then
+        [ "$(grep -c 'call void @ty_ll_fnreg_push()' "$T/own_block_scratch.ll")" = "2" ] &&
+        [ "$(grep -c 'call void @ty_ll_fnreg_pop_keep()' "$T/own_block_scratch.ll")" = "2" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: block scratch IR mismatch (outer heap write blocked?)" >&2
@@ -1112,11 +1148,12 @@ else
 fi
 if "$TY" --emit-llvm "$T/own_str_scope.ty" >"$T/own_str_scope.ll" 2>"$T/own_str_scope.ll.err" &&
         grep -q 'call void @ty_ll_scope_begin()' "$T/own_str_scope.ll" &&
-        grep -q 'call void @ty_ll_scope_pin(ptr' "$T/own_str_scope.ll" &&
-        grep -q 'call void @ty_ll_scope_end()' "$T/own_str_scope.ll"; then
+        grep -q 'call void @ty_ll_scope_end()' "$T/own_str_scope.ll" &&
+        grep -q 'call void @ty_ll_esc_begin()' "$T/own_str_scope.ll" &&
+        grep -q 'call void @ty_ll_fnreg_pop_keep()' "$T/own_str_scope.ll"; then
     pass=$((pass + 1))
 else
-    echo "FAIL llvm-own: scope lifetime IR missing begin/pin/end" >&2
+    echo "FAIL llvm-own: heap-return scope copy-out IR missing" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_scope_chan.ty" >"$T/own_scope_chan.ll" 2>"$T/own_scope_chan.ll.err" &&
@@ -1144,19 +1181,20 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_scope_view.ty" >"$T/own_scope_view.ll" 2>"$T/own_scope_view.ll.err" &&
-        grep -q 'call void @ty_ll_scope_pin(ptr' "$T/own_scope_view.ll" &&
+        grep -q 'call void @ty_ll_fnreg_pop_keep()' "$T/own_scope_view.ll" &&
         grep -q '@ty_ll_arr_view' "$T/own_scope_view.ll"; then
     pass=$((pass + 1))
 else
-    echo "FAIL llvm-own: array view return scope pin IR missing" >&2
+    echo "FAIL llvm-own: array view return copy-out IR missing" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_scope_nested.ty" >"$T/own_scope_nested.ll" 2>"$T/own_scope_nested.ll.err" &&
-        grep -q 'call void @ty_ll_scope_pin(ptr' "$T/own_scope_nested.ll" &&
+        grep -q 'call void @ty_ll_esc_begin()' "$T/own_scope_nested.ll" &&
+        grep -q 'call void @ty_ll_fnreg_pop_keep()' "$T/own_scope_nested.ll" &&
         grep -q 'call void @ty_ll_scope_begin()' "$T/own_scope_nested.ll"; then
     pass=$((pass + 1))
 else
-    echo "FAIL llvm-own: nested array scope pin IR missing" >&2
+    echo "FAIL llvm-own: nested array copy-out IR missing" >&2
     bad=1
 fi
 [ "$bad" -eq 0 ] || exit 1

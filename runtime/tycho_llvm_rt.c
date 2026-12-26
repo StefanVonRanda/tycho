@@ -464,14 +464,14 @@ void ty_ll_reg_reset(void) {
     if (r->tls == 1) ty_reg_release(r, 1);
 }
 
-static void ty_reg_pop_impl(int fnreg) {
+static void ty_reg_pop_impl(int mode) {
     int is_tls = ty_bump_is_mt();
     if (!is_tls) {
         if (ty_reg_govf > 0) { ty_reg_govf--; return; }
         if (ty_reg_gn <= 0) return;
         TyReg *r = &ty_regs_g[ty_reg_gn - 1];
         if (r->tls == 0) {
-            if (fnreg && r->fnreg) ty_reg_esc_release(r);
+            if (mode == 1 && r->fnreg) ty_reg_esc_release(r);
             ty_reg_release(r, 0);
         }
         ty_reg_gn--;
@@ -481,7 +481,7 @@ static void ty_reg_pop_impl(int fnreg) {
     if (ty_reg_tn <= 0) return;
     TyReg *r = &ty_regs_t[ty_reg_tn - 1];
     if (r->tls == 1) {
-        if (fnreg && r->fnreg) ty_reg_esc_release(r);
+        if (mode == 1 && r->fnreg) ty_reg_esc_release(r);
         ty_reg_release(r, 1);
     }
     ty_reg_tn--;
@@ -489,6 +489,7 @@ static void ty_reg_pop_impl(int fnreg) {
 
 void ty_ll_reg_pop(void) { ty_reg_pop_impl(0); }
 void ty_ll_fnreg_pop(void) { ty_reg_pop_impl(1); }
+void ty_ll_fnreg_pop_keep(void) { ty_reg_pop_impl(2); }
 
 void ty_ll_esc_begin(void) { ty_esc_on++; }
 void ty_ll_esc_end(void) { if (ty_esc_on > 0) ty_esc_on--; }

@@ -385,4 +385,44 @@ if [ "$LCL_KB" -gt "$CLLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM closure-loop peak RSS ${LCL_KB} KiB exceeds limit ${CLLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Heap-returning small-allocation function region: make() builds temporary
+# string/array storage and returns a short string; copy-out to the escape arena
+# plus fnreg pop reclaims the temporaries (old path leaked ~88 MiB).
+cat > "$T/wdir/heap.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn make(n: int) -> string:
+    tmp := "x" + str(n)
+    xs := [n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7]
+    return tmp + ":" + str(xs[0] + xs[7])
+fn main():
+    sink := 0
+    total := 0
+    for r in 0..<600000:
+        s := make(r)
+        k := 0
+        k = bump(&k)
+        sink += k
+        total += len(s)
+    println(str(total % 1000003) + " " + str(sink))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/heap.ty" -o "$T/hc" >"$T/hc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/heap.ty" -o "$T/hll" >"$T/hll.build" 2>&1; then
+    echo "FAIL llvm-mem: heap fixture build failed" >&2
+    cat "$T/hc.build" "$T/hll.build" >&2
+    exit 1
+fi
+CH_KB=$(rss_kb "$T/hc" hc)
+LH_KB=$(rss_kb "$T/hll" hll)
+if ! cmp -s "$T/hc.out" "$T/hll.out"; then
+    echo "FAIL llvm-mem: heap output parity mismatch" >&2
+    exit 1
+fi
+HLIMIT_KB=$((CH_KB + 65536))
+echo "llvm-mem: heap peak RSS C ${CH_KB} KiB vs LLVM ${LH_KB} KiB (limit ${HLIMIT_KB} KiB)"
+if [ "$LH_KB" -gt "$HLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM heap peak RSS ${LH_KB} KiB exceeds limit ${HLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

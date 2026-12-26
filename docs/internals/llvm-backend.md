@@ -857,6 +857,24 @@ regions. Void `return` paths now
 pop any active loop regions before ending the scope/function region so returns
 from inside a scratch loop keep the runtime region stack balanced.
 
+### Heap-returning function regions
+
+A scope-eligible function whose return type owns heap storage (`use_sstr` and
+`_owns_heap(ret)`, i.e. strings/bytes, arrays/fixed/bounded arrays, tuples and
+structs built from those) also gets `@ty_ll_fnreg_push` and
+`@ty_ll_fnreg_pop_keep`. On each heap return the value is deep-copied into the
+durable escape arena (`ty_ll_esc_begin` + `_esc_val` with the `@esc_<n>` /
+`ty_ll_str_clone` helpers), then `_handle_cleanup`/loop pops, `ty_ll_scope_end`
+frees the original unpinned malloc records, and `ty_ll_fnreg_pop_keep` resets
+the bump region while leaving the escape blocks intact for an enclosing fnreg
+to reclaim on its own return (or process lifetime at the root). This reclaims
+small bump temporaries inside heap-returning functions; the scope-pin path is
+kept as a runtime helper but heap-returning scopes now use copy-out (all
+pin-supported heap returns take this path, scalar returns use normal fnreg).
+Implicit zero-value fallthrough uses `pop_keep` without a copy. The extra copy
+is proportional to the returned value; the old original is freed by scope/region
+end.
+
 ### Block scratch regions
 
 A nested `BLOCK` statement inside a function gets an additional bump region
@@ -1339,8 +1357,8 @@ move-on-last-use/sink moves, buffer recycling on array/map/SoA growth and CoW sh
 allocation into an owning parent arena for heap-returning or ineligible
 functions, closure environment freeing in heap-returning/ineligible functions and for
 escaping closures, map destructor and side-index lifetimes for maps outliving
-scratch regions or growing past 1 MiB tables, and small-allocation arenas in
-heap-returning functions), per-function target
+scratch regions or growing past 1 MiB tables, and small-allocation regions for
+heap-returning functions outside the scope-eligible class), per-function target
 multiversioning, IR-level PGO metadata, aggregate TBAA/user-pointer alias
 facts, a Wasm target after native parity, and a long bake before switching
 the default away from C and retiring the C emitter.

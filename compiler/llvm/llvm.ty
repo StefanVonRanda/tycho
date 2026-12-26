@@ -120,6 +120,7 @@ struct G:
     strscope: bool
     tameok: [int: int]
     fnreg: bool
+    fnreg_heap: bool
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -144,7 +145,7 @@ fn _newg(m: tir.Module) -> G:
         -1, false, false, []int: bool, []int: bool, []string: [string], []string: [string],
         []int: bool, []string: int, []string: int, []string: int, []string: int,
         []string: int, []string: int, []string: bool, []string: string, false, []int: int,
-        false)
+        false, false)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -1261,6 +1262,7 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_reg_pop()\n" +
         "declare void @ty_ll_fnreg_push()\n" +
         "declare void @ty_ll_fnreg_pop()\n" +
+        "declare void @ty_ll_fnreg_pop_keep()\n" +
         "declare void @ty_ll_esc_begin()\n" +
         "declare void @ty_ll_scope_begin()\n" +
         "declare void @ty_ll_scope_end()\n" +
@@ -2627,7 +2629,12 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     use_sstr := _str_scope_ok(&g, fi)
     g.strscope = use_sstr
     use_freg := _fn_region_ok(&g, fi, use_sstr)
+    use_heapreg := false
+    if not use_freg and use_sstr and _owns_heap(&g, f.ret, 0):
+        use_freg = true
+        use_heapreg = true
     g.fnreg = use_freg
+    g.fnreg_heap = use_heapreg
     if use_freg:
         _line(&g, "call void @ty_ll_fnreg_push()")
     if use_sstr:
@@ -2707,7 +2714,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
         if use_sstr:
             _line(&g, "call void @ty_ll_scope_end()")
         if use_freg:
-            _line(&g, "call void @ty_ll_fnreg_pop()")
+            if use_heapreg:
+                _line(&g, "call void @ty_ll_fnreg_pop_keep()")
+            else:
+                _line(&g, "call void @ty_ll_fnreg_pop()")
         if f.ret == "void":
             _term(&g, "ret void")
         else:
@@ -10625,7 +10635,12 @@ fn _stmt0(g: inout G, n: tir.Node):
         if not move:
             v = _clone_val(&g, g.ret, v)
         if g.strscope:
-            _pin_emit(&g, g.ret, v, 0)
+            if g.fnreg_heap:
+                _line(&g, "call void @ty_ll_esc_begin()")
+                v = _esc_val(&g, g.ret, v)
+                _line(&g, "call void @ty_ll_esc_end()")
+            else:
+                _pin_emit(&g, g.ret, v, 0)
         lt := _lty(&g, g.ret)
         _handle_cleanup(&g, 0)
         pops := 0
@@ -10637,7 +10652,10 @@ fn _stmt0(g: inout G, n: tir.Node):
         if g.strscope:
             _line(&g, "call void @ty_ll_scope_end()")
         if g.fnreg:
-            _line(&g, "call void @ty_ll_fnreg_pop()")
+            if g.fnreg_heap:
+                _line(&g, "call void @ty_ll_fnreg_pop_keep()")
+            else:
+                _line(&g, "call void @ty_ll_fnreg_pop()")
         _term(&g, "ret " + lt + " " + v)
         return
     if op == tir.SELECT:
