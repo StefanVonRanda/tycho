@@ -745,7 +745,18 @@ open). New `llvm-mem` loopexit fixture (`work(z: inout int)`
 builds 10 loop-local 60k-entry maps and is called 40 times; inout disables
 function scratch, so the final loop map would leak per call) holds 7.1 MiB
 vs ~83.3 MiB before (C 5.2 MiB, limit 69.2 MiB); `own_map_loop_destroy`
-now also checks the three slot-destroy calls (LET, post, done). New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+now also checks the three slot-destroy calls (LET, post, done). At function
+exit, top-level block map locals (LET directly in the function body block)
+passing `_map_let_destroy_ok` are destroyed before scope/arena pop on both
+final fall-through and early void/value returns; return expressions may read
+the map through `len`/index/mapget but direct returns and constructors
+containing the map are excluded (move/copy-out paths), and nested-block or
+loop-declared locals are excluded here (loop cleanup/regions handle those).
+New `llvm-mem` fnexit fixture (`work(z: inout int)` fills a top-level
+60k-entry map in a loop and returns `len(m)`; inout disables function scratch
+so each call would leak the root map) holds 7.0 MiB vs ~83.1 MiB before (C
+5.3 MiB, limit 69.3 MiB); `own_fn_map_exit` checks two early-return destroy
+calls and that a returned map local is not destroyed. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

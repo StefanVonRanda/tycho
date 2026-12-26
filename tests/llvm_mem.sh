@@ -786,4 +786,44 @@ if [ "$LLE_KB" -gt "$LELIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM loopexit peak RSS ${LLE_KB} KiB exceeds limit ${LELIMIT_KB} KiB" >&2
     exit 1
 fi
+# Function-exit map cleanup: top-level map locals with read-only/return-safe
+# uses are destroyed on the final fall-through and on early returns before
+# scope/arena pop. work(z: inout int) fills a top-level 60k-entry map in a loop
+# and returns len(m); inout disables function scratch so each call would leak
+# the root map: ~7.0 MiB vs ~83.1 MiB before (C 5.3 MiB, limit 69.3 MiB).
+cat > "$T/wdir/fnexit.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn work(z: inout int) -> int:
+    m := []int: int
+    for i in 0..<60000:
+        z = bump(&z)
+        m[i] = i
+    return len(m)
+fn main():
+    z := 0
+    total := 0
+    for c in 0..<40:
+        total += work(&z)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/fnexit.ty" -o "$T/fec" >"$T/fec.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/fnexit.ty" -o "$T/fell" >"$T/fell.build" 2>&1; then
+    echo "FAIL llvm-mem: fnexit fixture build failed" >&2
+    cat "$T/fec.build" "$T/fell.build" >&2
+    exit 1
+fi
+CFE_KB=$(rss_kb "$T/fec" fec)
+LFE_KB=$(rss_kb "$T/fell" fell)
+if ! cmp -s "$T/fec.out" "$T/fell.out"; then
+    echo "FAIL llvm-mem: fnexit output parity mismatch" >&2
+    exit 1
+fi
+FELIMIT_KB=$((CFE_KB + 65536))
+echo "llvm-mem: fnexit peak RSS C ${CFE_KB} KiB vs LLVM ${LFE_KB} KiB (limit ${FELIMIT_KB} KiB)"
+if [ "$LFE_KB" -gt "$FELIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM fnexit peak RSS ${LFE_KB} KiB exceeds limit ${FELIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
