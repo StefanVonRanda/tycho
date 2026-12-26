@@ -581,10 +581,10 @@ clang's instrumentation/use passes consume the flags. LTO stays the probed
 manifest do not apply to the LLVM build. Refusals for missing directories/paths,
 combined generate+use, and cc-rejected profile paths are tested.
 
-Still open: target multiversioning;
-IR-level profile metadata;
-integer value ranges and user-pointer alias/nonnull facts; and TBAA for
-aggregate enum payload/SoA/map storage.
+Still open: target multiversioning; IR-level profile metadata; integer value
+ranges and user-pointer `noalias` facts (by-ref `nonnull`/readonly params
+landed); TBAA for aggregate enum payload/SoA/map storage (scalar enum payload
+tags landed).
 
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments
