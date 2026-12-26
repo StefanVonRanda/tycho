@@ -2884,5 +2884,54 @@ if [ "$LTC2_KB" -gt "$TC2LIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM tmpcall2 peak RSS ${LTC2_KB} KiB exceeds limit ${TC2LIMIT_KB} KiB" >&2
     exit 1
 fi
+# Temporary fresh closure arguments to borrowed fn params: _param_holder_read_ok
+# now also permits a direct callval on the LOCAL parameter, so use2(mk(i))
+# destroys the temporary closure env after the call. Loop use2(mk(i)) with a
+# 16-capture closure, 600k iterations: ~3.7 MiB vs ~102.1 MiB before (C 2.0
+# MiB, limit 66.0 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn use2(f: fn(int) -> int) -> int:\n    return f(1) + f(2)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        total += use2(mk(i))\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/tmpcall3.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/tmpcall3.ty" -o "$T/tc3c" >"$T/tc3c.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tmpcall3.ty" -o "$T/tc3ll" >"$T/tc3ll.build" 2>&1; then
+    echo "FAIL llvm-mem: tmpcall3 fixture build failed" >&2
+    cat "$T/tc3c.build" "$T/tc3ll.build" >&2
+    exit 1
+fi
+CTC3_KB=$(rss_kb "$T/tc3c" tc3c)
+LTC3_KB=$(rss_kb "$T/tc3ll" tc3ll)
+if ! cmp -s "$T/tc3c.out" "$T/tc3ll.out"; then
+    echo "FAIL llvm-mem: tmpcall3 output parity mismatch" >&2
+    exit 1
+fi
+TC3LIMIT_KB=$((CTC3_KB + 65536))
+echo "llvm-mem: tmpcall3 peak RSS C ${CTC3_KB} KiB vs LLVM ${LTC3_KB} KiB (limit ${TC3LIMIT_KB} KiB)"
+if [ "$LTC3_KB" -gt "$TC3LIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM tmpcall3 peak RSS ${LTC3_KB} KiB exceeds limit ${TC3LIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

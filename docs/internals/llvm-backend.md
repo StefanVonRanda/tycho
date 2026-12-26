@@ -1085,6 +1085,12 @@ reads fields of the parameter (`_param_holder_read_ok`). New `llvm-mem`
 tmpcall2 fixture (loop `use(mk(i))` with a complex 16-capture closure,
 600k iterations) holds 3.7 MiB vs ~104.4 MiB before (C 2.0 MiB, limit
 66.0 MiB); `own_temp_holder_arg` checks destroy/env-release IR plus parity.
+`_param_holder_read_ok` also permits a direct `callval` on the `LOCAL`
+parameter, so a borrowed `fn` parameter called inside the callee is accepted
+for temporary fresh-argument destruction (e.g. `use2(mk(i))`). New
+`llvm-mem` tmpcall3 fixture (loop `use2(mk(i))`, complex 16-capture lambda,
+600k iterations) holds 3.7 MiB vs ~102.1 MiB before (C 2.0 MiB, limit 66.0
+MiB); `own_temp_fun_arg` checks finalizer/release IR plus parity.
 Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
