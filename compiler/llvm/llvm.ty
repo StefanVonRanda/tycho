@@ -2542,16 +2542,10 @@ fn _map_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
         return false
     return _map_let_uses_ok(&g, fi, f.body, slot, 0)
 
-fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
+fn _map_destroy_slot_addr(g: inout G, slot: int):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return
     f := g.m.funcs[g.cfi]
-    if slot < f.nparams or slot < f.ncaps:
-        return
-    if slot in g.reg_locals:
-        return
-    if _node_mentions(rhs, slot, 0):
-        return
     addr := _local_addr(&g, slot)
     oldm := _newtmp(&g)
     _line(&g, oldm + " = load %tycho_map, ptr " + addr + ", align 8")
@@ -2562,6 +2556,31 @@ fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
         _line(&g, "call void @map_" + str(mi) + "_destroy(ptr " + oldp + ")")
     else:
         _line(&g, "call void @ty_ll_map_destroy(ptr " + oldp + ")")
+    _line(&g, "store %tycho_map zeroinitializer, ptr " + addr + ", align 8")
+
+fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return
+    f := g.m.funcs[g.cfi]
+    if slot < f.nparams or slot < f.ncaps:
+        return
+    if slot in g.reg_locals:
+        return
+    if _node_mentions(rhs, slot, 0):
+        return
+    _map_destroy_slot_addr(&g, slot)
+
+fn _collect_loop_map_lets(g: inout G, n: tir.Node, out: inout [int], depth: int):
+    if depth > 300:
+        return
+    if n.op == tir.LOOP:
+        return
+    if n.op == tir.LET and len(n.kids) > 0 and
+            _head(_base_ty(&g, n.kids[0].ty, 0)) == "map":
+        if _map_let_destroy_ok(&g, g.cfi, n.i):
+            push(out, n.i)
+    for k in n.kids:
+        _collect_loop_map_lets(&g, k, &out, depth + 1)
 
 fn _last_use_local(g: inout G, n: tir.Node) -> bool:
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
@@ -10838,6 +10857,9 @@ fn _stmt0(g: inout G, n: tir.Node):
                 _collect_loop_lets(k, &rl2)
             g.reg_locals = rl2
             g.in_reg = true
+        lmap := []int
+        if not use_reg:
+            _collect_loop_map_lets(&g, n.kids[1], &lmap, 0)
         cl := _newlbl(&g)
         bl := _newlbl(&g)
         pl := _newlbl(&g)
@@ -10874,6 +10896,9 @@ fn _stmt0(g: inout G, n: tir.Node):
         if not g.term:
             _term(&g, "br label %" + pl)
         _start(&g, pl)
+        if not use_reg:
+            for lslot in lmap:
+                _map_destroy_slot_addr(&g, lslot)
         _stmt(&g, n.kids[2])
         if not g.term:
             if n.i < 0 or n.i > 0:
@@ -10890,6 +10915,9 @@ fn _stmt0(g: inout G, n: tir.Node):
         g.in_reg = old_in_reg
         g.reg_locals = old_reg_locals
         _start(&g, done)
+        if not use_reg:
+            for lslot in lmap:
+                _map_destroy_slot_addr(&g, lslot)
         return
     if op == tir.BREAK:
         if len(g.brk) == 0:

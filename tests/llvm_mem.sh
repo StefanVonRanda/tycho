@@ -742,4 +742,48 @@ if [ "$LNM_KB" -gt "$NMLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM nestedmap peak RSS ${LNM_KB} KiB exceeds limit ${NMLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Loop-exit map cleanup: eligible loop-body map locals (not scratch) are
+# destroyed/zeroed at the loop post and done blocks, so the last iteration's
+# map is released when leaving the loop (normal exit, continue or break).
+# work(z: inout int) builds 10 loop-local 60k-entry maps and main calls it 40
+# times; inout param disables function scratch so root maps would otherwise
+# leak one per call: ~7.1 MiB vs ~83.3 MiB before (C 5.2 MiB, limit 69.2 MiB).
+cat > "$T/wdir/loopexit.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn work(z: inout int) -> int:
+    total := 0
+    for r in 0..<10:
+        z = bump(&z)
+        m := []int: int
+        for i in 0..<60000:
+            m[i + r] = i
+        total += len(m)
+    return total
+fn main():
+    z := 0
+    total := 0
+    for c in 0..<40:
+        total += work(&z)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/loopexit.ty" -o "$T/lec" >"$T/lec.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/loopexit.ty" -o "$T/lell" >"$T/lell.build" 2>&1; then
+    echo "FAIL llvm-mem: loopexit fixture build failed" >&2
+    cat "$T/lec.build" "$T/lell.build" >&2
+    exit 1
+fi
+CLE_KB=$(rss_kb "$T/lec" lec)
+LLE_KB=$(rss_kb "$T/lell" lell)
+if ! cmp -s "$T/lec.out" "$T/lell.out"; then
+    echo "FAIL llvm-mem: loopexit output parity mismatch" >&2
+    exit 1
+fi
+LELIMIT_KB=$((CLE_KB + 65536))
+echo "llvm-mem: loopexit peak RSS C ${CLE_KB} KiB vs LLVM ${LLE_KB} KiB (limit ${LELIMIT_KB} KiB)"
+if [ "$LLE_KB" -gt "$LELIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM loopexit peak RSS ${LLE_KB} KiB exceeds limit ${LELIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

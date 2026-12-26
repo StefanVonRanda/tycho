@@ -735,7 +735,17 @@ constructor and `push` operands when they are clone paths (not last-use moves).
 New `llvm-mem` nestedmap fixture (40 outer maps x 10 inner 8k-entry maps with
 loop scratch disabled) holds 16.5 MiB vs ~216 MiB before (C 5.8 MiB, limit
 71.4 MiB); `own_nested_map_destroy` checks the outer destroy call and the
-recursive inner destroy call in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+recursive inner destroy call in IR plus parity. Slot destruction zeroes the
+`%tycho_map` slot after calling the destroy helper. For non-scratch loops,
+map locals declared directly in the loop body (nested loops excluded) are
+also destroyed at the loop post and done blocks, releasing the final
+iteration's map on normal exit, `continue` and `break`; early `return`
+still leaves that iteration's map live (function-exit map cleanup remains
+open). New `llvm-mem` loopexit fixture (`work(z: inout int)`
+builds 10 loop-local 60k-entry maps and is called 40 times; inout disables
+function scratch, so the final loop map would leak per call) holds 7.1 MiB
+vs ~83.3 MiB before (C 5.2 MiB, limit 69.2 MiB); `own_map_loop_destroy`
+now also checks the three slot-destroy calls (LET, post, done). New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

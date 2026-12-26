@@ -1257,7 +1257,8 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_map_loop_destroy.ty" >"$T/own_map_loop_destroy.ll" 2>"$T/own_map_loop_destroy.ll.err" &&
-        [ "$(grep -c 'call void @ty_ll_map_destroy(ptr' "$T/own_map_loop_destroy.ll")" = "1" ]; then
+        [ "$(grep -c 'call void @ty_ll_map_destroy(ptr' "$T/own_map_loop_destroy.ll")" = "1" ] &&
+        [ "$(grep -c 'call void @map_0_destroy(ptr' "$T/own_map_loop_destroy.ll")" = "3" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: loop-local map destruction IR mismatch" >&2
