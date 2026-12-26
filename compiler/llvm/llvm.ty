@@ -5190,6 +5190,8 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         raw := _newtmp(&g)
         _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
             mv + ", " + kll + " " + kk + ", " + vll + " " + zv + ")")
+        if _head(_base_ty(&g, v, 0)) == "fun":
+            return raw
         return _clone_val(&g, v, raw)
     if h == "vec":
         sv := _expr(&g, n.kids[0])

@@ -1924,5 +1924,56 @@ if [ "$LMO_KB" -gt "$MOLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM mapover peak RSS ${LMO_KB} KiB exceeds limit ${MOLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Map fun-value reads: a map index read of a fun value returns the loaded
+# function value without the extra _clone_val env retain (consuming contexts
+# like LET/return clone once; direct callval borrows the map's env while the
+# map is alive). Together with mapover old-slot destruction this balances
+# map-owned closure envs. Loop overwriting m[0] := mk(i) and calling
+# m[0](1)+m[0](2), complex 16-capture lambda, 600k iterations: ~3.7 MiB vs
+# ~104.8 MiB before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    m := []int: fn(int) -> int\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        m[0] = mk(i)\n        total += m[0](1) + m[0](2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/mapfun.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/mapfun.ty" -o "$T/mfc" >"$T/mfc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapfun.ty" -o "$T/mfll" >"$T/mfll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapfun fixture build failed" >&2
+    cat "$T/mfc.build" "$T/mfll.build" >&2
+    exit 1
+fi
+CMF_KB=$(rss_kb "$T/mfc" mfc)
+LMF_KB=$(rss_kb "$T/mfll" mfll)
+if ! cmp -s "$T/mfc.out" "$T/mfll.out"; then
+    echo "FAIL llvm-mem: mapfun output parity mismatch" >&2
+    exit 1
+fi
+MFLIMIT_KB=$((CMF_KB + 65536))
+echo "llvm-mem: mapfun peak RSS C ${CMF_KB} KiB vs LLVM ${LMF_KB} KiB (limit ${MFLIMIT_KB} KiB)"
+if [ "$LMF_KB" -gt "$MFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapfun peak RSS ${LMF_KB} KiB exceeds limit ${MFLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
