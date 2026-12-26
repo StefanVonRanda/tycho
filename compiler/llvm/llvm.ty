@@ -11859,8 +11859,12 @@ fn _stmt0(g: inout G, n: tir.Node):
             if _last_use_local(&g, n.kids[1]) and _slot_fresh_let(&g, g.cfi, n.kids[1].i):
                 ov_new = true
         ov_al := lhs_h == "map" or lhs_h == "arr"
+        ov_clone := not _fresh_expr(&g, n.kids[1]) and
+            not _last_use_local(&g, n.kids[1]) and
+            (_head(ty) == "fun" or _needs_clone(&g, ty))
+        ov_destroy := ov_new or (ov_clone and (ov_al or lhs_loc or lhs_fld))
         if (ov_al or lhs_loc or lhs_fld) and not promo and not g.esc_mode and
-                _destroy_needed(&g, ty, 0) and ov_new:
+                _destroy_needed(&g, ty, 0) and ov_destroy:
             if ov_al or lhs_fld or not _node_mentions(n.kids[1], n.kids[0].i, 0):
                 ov := _newtmp(&g)
                 _line(&g, ov + " = load " + lt + ", ptr " + p + ", align 1" + _tbaa(&g, ty))

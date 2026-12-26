@@ -1090,7 +1090,14 @@ parameter, so a borrowed `fn` parameter called inside the callee is accepted
 for temporary fresh-argument destruction (e.g. `use2(mk(i))`). New
 `llvm-mem` tmpcall3 fixture (loop `use2(mk(i))`, complex 16-capture lambda,
 600k iterations) holds 3.7 MiB vs ~102.1 MiB before (C 2.0 MiB, limit 66.0
-MiB); `own_temp_fun_arg` checks finalizer/release IR plus parity.
+MiB); `own_temp_fun_arg` checks finalizer/release IR plus parity. When `_stmt
+SET` clones a non-fresh RHS (`_needs_clone` or `fun`), the new value owns a
+distinct reference, so previous local/field/container values are also
+destroyed via `_destroy_val` before the store (`ov_clone`). New `llvm-mem`
+localset2 fixture (loop `m[0] := mk(i); f = m[0]`, 600k iterations) holds
+4.1 MiB vs ~104.1 MiB before; C also leaks overwritten locals (165 MiB), so
+the fixture uses an absolute 64 MiB limit;
+`own_set_cloned_closure_local` checks retain/release IR plus parity.
 Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
