@@ -6817,9 +6817,12 @@ fn _blocked_scan(g: inout G, n: tir.Node, depth: int):
 # unobservable waste.
 fn _fun_env_ty(g: inout G, ty0: string) -> bool:
     t := _base_ty(&g, ty0, 0)
-    if _head(t) == "fun":
+    h := _head(t)
+    if h == "fun":
         return true
-    return _holder_ok(&g, t, 0, "") and _holder_has_fun(&g, t, 0, "")
+    if h == "tup" or (len(t) > 0 and t[0] == 64 and t[1:] in g.sidx):
+        return _holder_ok(&g, t, 0, "") and _holder_has_fun(&g, t, 0, "")
+    return false
 
 fn _arr_fun_elt(g: inout G, ty0: string) -> bool:
     t := _base_ty(&g, ty0, 0)

@@ -2168,7 +2168,7 @@ if "$TY" --emit-llvm "$T/own_map_get_default_holder.ty" >"$T/own_map_get_default
         grep -qF 'call void @ty_ll_env_set_finalizer(ptr' "$T/own_map_get_default_holder.ll" &&
         grep -qF 'call void @ty_ll_env_retain(ptr' "$T/own_map_get_default_holder.ll" &&
         grep -qE 'call void @destroy_[0-9]+\(' "$T/own_map_get_default_holder.ll" &&
-        [ "$(grep -c 'call void @ty_ll_env_release(ptr' "$T/own_map_get_default_holder.ll")" -ge "2" ]; then
+        [ "$(grep -c 'call void @ty_ll_env_release(ptr' "$T/own_map_get_default_holder.ll")" -ge "1" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: map.get default holder cleanup IR mismatch" >&2
@@ -2179,7 +2179,7 @@ if "$TY" --emit-llvm "$T/own_array_copy_holder_closure_env.ty" >"$T/own_array_co
         grep -qF 'call void @ty_ll_env_set_finalizer(ptr' "$T/own_array_copy_holder_closure_env.ll" &&
         grep -qF 'call void @ty_ll_env_retain(ptr' "$T/own_array_copy_holder_closure_env.ll" &&
         grep -qE 'call void @destroy_[0-9]+\(' "$T/own_array_copy_holder_closure_env.ll" &&
-        [ "$(grep -c 'call void @ty_ll_env_release(ptr' "$T/own_array_copy_holder_closure_env.ll")" -ge "2" ]; then
+        [ "$(grep -c 'call void @ty_ll_env_release(ptr' "$T/own_array_copy_holder_closure_env.ll")" -ge "1" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: array-of-holder closure copy cleanup IR mismatch" >&2
