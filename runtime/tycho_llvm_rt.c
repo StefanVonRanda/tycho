@@ -2006,7 +2006,14 @@ static void ty_ll_map_irehash(TyMapData *m, long long want) {
 
 static inline __attribute__((always_inline)) long long ty_ll_map_ifind(TyMapData *m, long long k) {
     if (!m || m->len <= 0) return -1;
-    if (!m->idx || m->icap < m->len * 2 + 2) ty_ll_map_irehash(m, m->len + 1);
+    if (!m->idx || m->icap < m->len * 2) {
+        /* Lookups never allocate: a map with no usable side index is scanned
+         * linearly (insertion/slot paths maintain the index afterwards). */
+        long long *ok = (long long *)m->keys;
+        for (long long i = 0; i < m->len; i++)
+            if (ok[i] == k) return i;
+        return -1;
+    }
     long long mask = m->icap - 1;
     long long h = (long long)(ty_ll_hash_i(k) & (unsigned long long)mask);
     long long *ok = (long long *)m->keys;
@@ -2133,7 +2140,12 @@ static void ty_ll_map_srehash(TyMapData *m, long long want) {
 
 static inline __attribute__((always_inline)) long long ty_ll_map_sfind(TyMapData *m, const char *k) {
     if (!m || m->len <= 0) return -1;
-    if (!m->sidx || m->sicap < m->len * 2 + 2) ty_ll_map_srehash(m, m->len + 1);
+    if (!m->sidx || m->sicap < m->len * 2) {
+        const char **ok = (const char **)m->keys;
+        for (long long i = 0; i < m->len; i++)
+            if (ty_ll_str_eq_i(ok[i], k)) return i;
+        return -1;
+    }
     long long mask = m->sicap - 1;
     long long h = (long long)(ty_ll_hash_s(k) & (unsigned long long)mask);
     const char **ok = (const char **)m->keys;

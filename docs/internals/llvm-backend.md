@@ -876,7 +876,14 @@ side-index tables (`idx`, string `sidx`, composite `hbucket`, up to 1 MiB) are
 zeroed bump allocations (`ty_map_idx_alloc`), so they are reclaimed with their
 loop/function/call region or channel cell arena and reused by the block pool;
 `ty_map_idx_free` only frees the heap path when the old capacity exceeds
-1 MiB. Move-on-last-use / sink moves,
+1 MiB. Map lookups never allocate or rehash (`ty_ll_map_ifind`/`sfind` use the
+index when `cap >= len * 2`, otherwise scan keys linearly), so side-index
+allocations only happen on the insertion/slot path whose context already
+matches the map's keys/values lifetime (a lookup-time rehash could allocate in
+a loop/function scratch region that resets before the outer map dies). New
+`own_map_lookup` fixture exercises an 8-entry outer map built in loops, then
+looked up in a scratch loop with large overwrites (the pre-fix lookup rehash
+crashed; now byte-identical to C). Move-on-last-use / sink moves,
 per-arena CoW and small-allocation function/block arenas remain open; copying
 every value is observably identical to C's sound elisions.
 
