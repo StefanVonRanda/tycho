@@ -756,7 +756,15 @@ New `llvm-mem` fnexit fixture (`work(z: inout int)` fills a top-level
 60k-entry map in a loop and returns `len(m)`; inout disables function scratch
 so each call would leak the root map) holds 7.0 MiB vs ~83.1 MiB before (C
 5.3 MiB, limit 69.3 MiB); `own_fn_map_exit` checks two early-return destroy
-calls and that a returned map local is not destroyed. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+calls and that a returned map local is not destroyed. Recursive map value
+destruction goes beyond direct map values: `_destroy_needed`/`_destroy_val`
+walk struct and tuple values and recursively destroy map fields through
+`extractvalue` before the outer buffers are freed (strings/arrays/Option/
+Result/enum payloads remain untouched). New `llvm-mem` structmap fixture
+(40 outer maps holding `Box(m: [int:int], tag)` values with 10 inner
+8k-entry maps each) holds 6.9 MiB vs ~104 MiB before (C 5.7 MiB, limit
+70.7 MiB); `own_struct_map_destroy` checks the struct-field extract and
+nested destroy call in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

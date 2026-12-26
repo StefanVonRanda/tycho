@@ -826,4 +826,50 @@ if [ "$LFE_KB" -gt "$FELIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM fnexit peak RSS ${LFE_KB} KiB exceeds limit ${FELIMIT_KB} KiB" >&2
     exit 1
 fi
+# Deeper composite map value destruction: map-valued struct fields are
+# recursively destroyed before the outer key/value buffers are freed.
+# 40 outer map<int, Box(Box{m:[int:int], tag})> loops x 10 inner 8k-entry
+# maps: ~6.9 MiB vs ~104 MiB before (C 5.7 MiB, limit 70.7 MiB).
+cat > "$T/wdir/structmap.ty" <<'TY'
+struct Box:
+    m: [int: int]
+    tag: int
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<40:
+        z = bump(&z)
+        m := []int: Box
+        for j in 0..<10:
+            z = bump(&z)
+            inner := []int: int
+            for i in 0..<8000:
+                z = bump(&z)
+                inner[i] = i
+            total += len(inner)
+            m[j] = Box(inner, j)
+        total += len(m)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/structmap.ty" -o "$T/smc" >"$T/smc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/structmap.ty" -o "$T/smll" >"$T/smll.build" 2>&1; then
+    echo "FAIL llvm-mem: structmap fixture build failed" >&2
+    cat "$T/smc.build" "$T/smll.build" >&2
+    exit 1
+fi
+CSM_KB=$(rss_kb "$T/smc" smc)
+LSM_KB=$(rss_kb "$T/smll" smll)
+if ! cmp -s "$T/smc.out" "$T/smll.out"; then
+    echo "FAIL llvm-mem: structmap output parity mismatch" >&2
+    exit 1
+fi
+SMLIMIT_KB=$((CSM_KB + 65536))
+echo "llvm-mem: structmap peak RSS C ${CSM_KB} KiB vs LLVM ${LSM_KB} KiB (limit ${SMLIMIT_KB} KiB)"
+if [ "$LSM_KB" -gt "$SMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM structmap peak RSS ${LSM_KB} KiB exceeds limit ${SMLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

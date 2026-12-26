@@ -1153,7 +1153,26 @@ fn main():
     println(str(pick(1, &z)) + " " + str(pick(0, &z)) + " " + str(mk().get(1, 0)))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move own_ctor_move own_map_destroy own_map_loop_destroy own_nested_map_destroy own_fn_map_exit"
+mk own_struct_map_destroy <<'TY'
+struct Box:
+    m: [int: int]
+    tag: int
+fn work() -> int:
+    m := []int: Box
+    b := Box([]int: int, 1)
+    b.m[2] = 3
+    m[1] = b
+    m = []int: Box
+    b2 := Box([]int: int, 2)
+    b2.m[4] = 5
+    m[2] = b2
+    return len(m)
+
+fn main():
+    println(str(work()))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move own_ctor_move own_map_destroy own_map_loop_destroy own_nested_map_destroy own_fn_map_exit own_struct_map_destroy"
 bad=0
 pass=0
 for f in $CASES; do
@@ -1264,6 +1283,16 @@ if "$TY" --emit-llvm "$T/own_sink_move.ty" >"$T/own_sink_move.ll" 2>"$T/own_sink
 else
     echo "FAIL llvm-own: fresh sink argument still cloned" >&2
     cat "$T/own_sink_move.ll.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_struct_map_destroy.ty" >"$T/own_struct_map_destroy.ll" 2>"$T/own_struct_map_destroy.ll.err" &&
+        grep -qF 'define void @map_0_destroy(ptr %d)' "$T/own_struct_map_destroy.ll" &&
+        grep -qF 'extractvalue %S_0' "$T/own_struct_map_destroy.ll" &&
+        grep -qF 'call void @map_1_destroy(ptr' "$T/own_struct_map_destroy.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: struct map field destruction IR mismatch" >&2
+    cat "$T/own_struct_map_destroy.ll.err" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_fn_map_exit.ty" >"$T/own_fn_map_exit.ll" 2>"$T/own_fn_map_exit.ll.err" &&

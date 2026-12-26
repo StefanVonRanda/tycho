@@ -6889,13 +6889,71 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     _term(&g, "ret %tycho_arr " + r)
     return _tag_def(&g, "define %tycho_arr " + tname + "(%tycho_map %m) {\n" + _fncode(&g) + "}\n")
 
+fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
+    if depth > 16:
+        return false
+    t := _base_ty(&g, ty, 0)
+    h := _head(t)
+    if h == "map":
+        return true
+    if h == "tup":
+        for a in _targs(t):
+            if _destroy_needed(&g, a, depth + 1):
+                return true
+        return false
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            s := g.m.structs[g.sidx[nm]]
+            for f in s.fields:
+                if _destroy_needed(&g, f.ty, depth + 1):
+                    return true
+    return false
+
+fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
+    if depth > 16:
+        return
+    t := _base_ty(&g, ty, 0)
+    h := _head(t)
+    if h == "map":
+        mi := _map_reg(&g, t)
+        if mi >= 0:
+            p := _newtmp(&g)
+            _line(&g, p + " = extractvalue %tycho_map " + v + ", 0")
+            _line(&g, "call void @map_" + str(mi) + "_destroy(ptr " + p + ")")
+        return
+    if h == "tup":
+        ti := _tup_idx(&g, t)
+        if ti < 0:
+            return
+        args := _targs(t)
+        for k := 0; k < len(args); k += 1:
+            ft := args[k]
+            if _destroy_needed(&g, ft, 0):
+                li := _tuple_field_llidx(&g, t, k)
+                fv := _newtmp(&g)
+                _line(&g, fv + " = extractvalue %T_" + str(ti) + " " + v + ", " + str(li))
+                _destroy_val(&g, ft, fv, depth + 1)
+        return
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            si := g.sidx[nm]
+            s := g.m.structs[si]
+            for k := 0; k < len(s.fields); k += 1:
+                ft := s.fields[k].ty
+                if _destroy_needed(&g, ft, 0):
+                    li := _field_llidx(&g, si, k)
+                    fv := _newtmp(&g)
+                    _line(&g, fv + " = extractvalue %S_" + str(si) + " " + v + ", " + str(li))
+                    _destroy_val(&g, ft, fv, depth + 1)
+            return
+
 fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _map_beg(&g, "map_" + str(mi) + "_destroy", mi)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
-    nested := -1
-    if _head(_base_ty(&g, v, 0)) == "map":
-        nested = _map_reg(&g, v)
+    dneed := _destroy_needed(&g, v, 0)
     cmp0 := _newtmp(&g)
     _line(&g, cmp0 + " = icmp eq ptr %d, null")
     lret := _newlbl(&g)
@@ -6904,7 +6962,7 @@ fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _start(&g, lret)
     _term(&g, "ret void")
     _start(&g, lgo)
-    if nested >= 0:
+    if dneed:
         ln := _newtmp(&g)
         _line(&g, ln + " = call i64 @ty_ll_map_len(ptr %d)")
         ip := _newtmp(&g)
@@ -6925,9 +6983,7 @@ fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
         _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr %d, i64 " + i + ", i64 " + str(vsz) + ")")
         vv := _newtmp(&g)
         _line(&g, vv + " = load " + vll + ", ptr " + vp + ", align 1" + _tbaa(&g, v))
-        inner := _newtmp(&g)
-        _line(&g, inner + " = extractvalue %tycho_map " + vv + ", 0")
-        _line(&g, "call void @map_" + str(nested) + "_destroy(ptr " + inner + ")")
+        _destroy_val(&g, v, vv, 0)
         i2 := _newtmp(&g)
         _line(&g, i2 + " = add i64 " + i + ", 1")
         _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
