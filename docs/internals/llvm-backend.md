@@ -868,7 +868,13 @@ loop/function cleanup without needing the lambda finder. New `llvm-mem`
 closret fixture (`f := mk(i)` factory returning a complex 16-capture
 lambda called twice, 600k iterations) holds 4.1 MiB vs ~104.4 MiB before
 (C 2.0 MiB, limit 66.1 MiB); `own_closure_return_env` checks finalizer and
-release calls in IR plus parity. Closure envs
+release calls in IR plus parity. Array locals whose element type is `fun`
+are also cleanup-eligible: `_owned_let_eligible` allows arr LETs with fun
+elements (closure values retain refcounted envs; array destroy loops
+elements via `_destroy_val` releasing envs/finalizers, then releases the
+data buffer). New `llvm-mem` arrenv fixture (20k loops x 100 closure
+elements) holds 3.7 MiB vs ~189.1 MiB before (C 1.9 MiB, limit 65.9 MiB);
+`own_array_closure_env` checks env/buffer release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

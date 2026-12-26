@@ -1489,5 +1489,45 @@ if [ "$LCR_KB" -gt "$CRLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM closret peak RSS ${LCR_KB} KiB exceeds limit ${CRLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Array locals of closure values: _owned_let_eligible allows arr locals
+# whose element type is fun (closures retain refcounted envs; array destroy
+# releases each element env then the data buffer). 20k loops x 100 closure
+# elements: ~3.7 MiB vs ~189.1 MiB before (C 1.9 MiB, limit 65.9 MiB).
+cat > "$T/wdir/arrenv.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<20000:
+        z = bump(&z)
+        arr: [fn(int) -> int] = []
+        for j in 0..<100:
+            z = bump(&z)
+            v := r + j
+            w := v + 1
+            push(arr, fn(x: int) -> int: x + v + w)
+        total += len(arr)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/arrenv.ty" -o "$T/aec" >"$T/aec.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrenv.ty" -o "$T/aell" >"$T/aell.build" 2>&1; then
+    echo "FAIL llvm-mem: arrenv fixture build failed" >&2
+    cat "$T/aec.build" "$T/aell.build" >&2
+    exit 1
+fi
+CAE_KB=$(rss_kb "$T/aec" aec)
+LAE_KB=$(rss_kb "$T/aell" aell)
+if ! cmp -s "$T/aec.out" "$T/aell.out"; then
+    echo "FAIL llvm-mem: arrenv output parity mismatch" >&2
+    exit 1
+fi
+AELIMIT_KB=$((CAE_KB + 65536))
+echo "llvm-mem: arrenv peak RSS C ${CAE_KB} KiB vs LLVM ${LAE_KB} KiB (limit ${AELIMIT_KB} KiB)"
+if [ "$LAE_KB" -gt "$AELIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrenv peak RSS ${LAE_KB} KiB exceeds limit ${AELIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

@@ -2716,8 +2716,10 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
     if h == "map":
         return _map_let_destroy_ok(&g, fi, k.i)
     if h == "arr" and (k.kids[0].op == tir.ARRAY or k.kids[0].op == tir.CALL):
-        et := _arr_elt(_base_ty(&g, k.kids[0].ty, 0))
-        if len(et) > 0 and _destroy_needed(&g, et, 0):
+        at := _base_ty(&g, k.kids[0].ty, 0)
+        et := _arr_elt(at)
+        if len(et) > 0 and _destroy_needed(&g, et, 0) and
+                _head(_base_ty(&g, et, 0)) != "fun":
             return false
         return _arr_let_destroy_ok(&g, fi, k.i)
     if h == "fun":
