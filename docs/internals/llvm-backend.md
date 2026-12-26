@@ -570,7 +570,10 @@ Emitted by this backend from TIR/layout information:
   lists scalar member type nodes at their byte offsets (e.g. `int` at 0/8,
   `float` at 16) and each field store attaches an access tag
   `!{!struct_node, !field_type_node, i64 offset}`; whole-struct copies stay
-  untagged so they remain may-alias.
+  untagged so they remain may-alias. Tuple field loads/stores use matching
+  tuple-path tags (`_tbaa_tup`): a `"T:<ty>"` tuple node lists scalar member
+  type nodes at their offsets and each `.n` access attaches
+  `!{!tuple_node, !member_type_node, i64 offset}`.
 
 `likely(cond)`/`unlikely(cond)` attach cached `!prof !{!"branch_weights", i32
 2000, i32 1}` / `!{!"branch_weights", i32 1, i32 2000}` metadata to the
@@ -591,8 +594,9 @@ combined generate+use, and cc-rejected profile paths are tested.
 
 Still open: target multiversioning; IR-level profile metadata; non-enum
 integer value ranges and further user-pointer alias facts (by-ref
-`noalias`/`nonnull`/`readonly` params landed); further TBAA for tuple/enum
-payload/SoA/map storage and aggregate copies (struct-field path tags landed).
+`noalias`/`nonnull`/`readonly` params landed); further TBAA for enum
+payload/SoA/map storage and aggregate copies (struct- and tuple-field path tags
+landed).
 
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments

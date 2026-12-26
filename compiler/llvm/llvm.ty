@@ -1775,9 +1775,40 @@ fn _tbaa_field(g: inout G, n: tir.Node) -> string:
             str(_tbaa_id(&g, ft)) + ", i64 " + str(s.fields[n.i].offset) + "}")
     return ", !tbaa !" + str(g.tbaaidx[pkey])
 
+fn _tbaa_tup(g: inout G, n: tir.Node) -> string:
+    if n.op != tir.TUPIDX or len(n.kids) < 1:
+        return ""
+    bt := _base_ty(&g, n.kids[0].ty, 0)
+    if _head(bt) != "tup":
+        return ""
+    args := _targs(bt)
+    if n.i < 0 or n.i >= len(args):
+        return ""
+    ft := args[n.i]
+    if len(_tbaa(&g, ft)) == 0:
+        return ""
+    _sz, offs := _tuple_layout(&g, bt)
+    key := "T:" + bt
+    if not (key in g.tbaaidx):
+        if g.tbaa_root <= 0:
+            g.tbaa_root = _mnode(&g, "!{!\"Tycho TBAA\"}")
+        body := "!{!\"T:" + _mstr(bt) + "\""
+        for k := 0; k < len(args); k += 1:
+            if len(_tbaa(&g, args[k])) > 0:
+                body = body + ", !" + str(_tbaa_id(&g, args[k])) + ", i64 " + str(offs[k])
+        body = body + "}"
+        g.tbaaidx[key] = _mnode(&g, body)
+    pkey := "Q:" + bt + ":" + str(n.i)
+    if not (pkey in g.tbaaidx):
+        g.tbaaidx[pkey] = _mnode(&g, "!{!" + str(g.tbaaidx[key]) + ", !" +
+            str(_tbaa_id(&g, ft)) + ", i64 " + str(offs[n.i]) + "}")
+    return ", !tbaa !" + str(g.tbaaidx[pkey])
+
 fn _tbaa_lhs(g: inout G, n: tir.Node, ty: string) -> string:
     if n.op == tir.FIELD:
         return _tbaa_field(&g, n)
+    if n.op == tir.TUPIDX:
+        return _tbaa_tup(&g, n)
     return _tbaa(&g, ty)
 
 fn _enum_rng(g: inout G, t0: string, width: int) -> string:
@@ -11101,7 +11132,7 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         al := _place_align(&g, n)
         t := _newtmp(&g)
         _line(&g, t + " = load " + lt + ", ptr " + p + ", align " + str(al) +
-            _bool_rng(&g, n.ty) + _tbaa(&g, n.ty))
+            _bool_rng(&g, n.ty) + _tbaa_lhs(&g, n, n.ty))
         return t
     if op == tir.VARIANT:
         return _expr_variant(&g, n)
