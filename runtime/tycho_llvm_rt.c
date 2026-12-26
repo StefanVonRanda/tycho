@@ -785,6 +785,27 @@ static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
     return nd;
 }
 
+/* Closure environment allocation: scratch/regional contexts keep raw bump
+ * storage (freed with the region); root contexts use an untracked
+ * malloc-header block so eligible closure-slot cleanup can release it via
+ * ty_ll_buf_release without scope tracking risking an escaping env. */
+void *ty_ll_alloc_env(long long n) {
+    if (n < 1) n = 1;
+    if (ty_cell_arena || ty_in_scratch()) {
+        void *p = ty_bump((size_t)n);
+        memset(p, 0, (size_t)n);
+        return p;
+    }
+    TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + (size_t)n);
+    if (!h) ty_ll_oom();
+    h->magic = TY_BUF_MAGIC_M;
+    h->bytes = (uint64_t)n;
+    h->own = NULL;
+    void *d = (char *)h + TY_BUF_HDR;
+    memset(d, 0, (size_t)n);
+    return d;
+}
+
 /* Release a malloc-header array/vector data buffer created by ty_buf_alloc.
  * Raw bump/escape/cell buffers have no M header and stay arena-owned; if the
  * buffer is tracked by a function scope, detach the scope record so the

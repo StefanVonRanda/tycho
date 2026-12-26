@@ -833,7 +833,18 @@ through them (direct `len`/`str`/print builtins, string index reads and
 BIN operands allowed; SET on the param, ADDR, CALL/EXTERN/CLOSURE/SPAWN/
 PARFOR mentions and value copies rejected). `own_param_readonly` checks
 `ptr readonly` on pure read functions and no `readonly` on a param passed
-to another call, plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+to another call, plus parity. Closure environments use new runtime
+`ty_ll_alloc_env`: raw bump in scratch/regional contexts, untracked
+malloc-header block in root contexts so cleanup can release it via
+`ty_ll_buf_release`. Closure locals eligible via `_clos_let_uses_ok` /
+`_clos_let_destroy_ok` (LET RHS `CLOSURE` with scalar/string/bytes/ptr
+captures, used only as `CALLVAL` callee, no copies/escapes) are zeroed and
+released by `_clos_destroy_slot_addr` at loop post/done and function
+exit/early returns. New `llvm-mem` closenv fixture (3M loop iterations
+creating a 4-capture closure with loop scratch disabled by inout bump)
+holds 4.0 MiB vs ~94.1 MiB before (C 1.9 MiB, limit 66.0 MiB);
+`own_closure_env` checks env allocation and release calls in IR plus
+parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

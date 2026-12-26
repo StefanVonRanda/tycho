@@ -1230,5 +1230,45 @@ if [ "$LCW_KB" -gt "$CWLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM cowmap peak RSS ${LCW_KB} KiB exceeds limit ${CWLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Closure environment reclamation: eligible closure locals (CALLVAL callee
+# only, scalar/string/ptr captures) are zero-initialized and release their
+# untracked malloc-header env block via _clos_destroy_slot_addr at loop
+# post/done and function exit/early returns. 3M loop iterations creating a
+# 4-capture closure with loop scratch disabled by inout bump: ~4.0 MiB vs
+# ~94.1 MiB before (C 1.9 MiB, limit 66.0 MiB).
+cat > "$T/wdir/closenv.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for i in 0..<3000000:
+        z = bump(&z)
+        a := i + 1
+        b := i + 2
+        c := i + 3
+        f := fn(x: int) -> int: x + i + a + b + c
+        total += f(1) + f(2)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/closenv.ty" -o "$T/cec" >"$T/cec.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closenv.ty" -o "$T/cell" >"$T/cell.build" 2>&1; then
+    echo "FAIL llvm-mem: closenv fixture build failed" >&2
+    cat "$T/cec.build" "$T/cell.build" >&2
+    exit 1
+fi
+CCE_KB=$(rss_kb "$T/cec" cec)
+LCE_KB=$(rss_kb "$T/cell" cell)
+if ! cmp -s "$T/cec.out" "$T/cell.out"; then
+    echo "FAIL llvm-mem: closenv output parity mismatch" >&2
+    exit 1
+fi
+CELIMIT_KB=$((CCE_KB + 65536))
+echo "llvm-mem: closenv peak RSS C ${CCE_KB} KiB vs LLVM ${LCE_KB} KiB (limit ${CELIMIT_KB} KiB)"
+if [ "$LCE_KB" -gt "$CELIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM closenv peak RSS ${LCE_KB} KiB exceeds limit ${CELIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
