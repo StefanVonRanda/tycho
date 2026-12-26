@@ -928,10 +928,14 @@ escape-supported element types copy into the receiving cell's recycled payload
 arena instead of a worker escape block, and the arena is freed with the
 channel; receiver copies still live in the receiver's arena/scope. Small map
 side-index tables (`idx`, string `sidx`, composite `hbucket`, up to 1 MiB) are
-zeroed bump allocations (`ty_map_idx_alloc`), so they are reclaimed with their
-loop/function/call region or channel cell arena and reused by the block pool;
-`ty_map_idx_free` only frees the heap path when the old capacity exceeds
-1 MiB. Map lookups never allocate or rehash (`ty_ll_map_ifind`/`sfind` use the
+always zeroed bump allocations (`ty_map_idx_alloc`); tables over 1 MiB also use
+the bump path when the map is mutated inside a region, escape arena or cell
+arena (`ty_map_in_region`), and fall back to calloc/free only in root context.
+Per-map `idx_bump`/`sidx_bump`/`hb_bump` flags record whether the current table
+is bump-backed so rehash never frees a bump pointer; `ty_map_idx_free` frees
+only calloc-backed tables. Region-allocated tables are reclaimed with their
+loop/function/call/block region or channel cell arena and reused by the block
+pool. Map lookups never allocate or rehash (`ty_ll_map_ifind`/`sfind` use the
 index when `cap >= len * 2`, otherwise scan keys linearly), so side-index
 allocations only happen on the insertion/slot path whose context already
 matches the map's keys/values lifetime (a lookup-time rehash could allocate in
@@ -1362,8 +1366,8 @@ function regions and self-contained nested blocks; still open are
 move-on-last-use/sink moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
 functions, closure environment freeing in ineligible functions and for escaping
-closures, map destructor and side-index lifetimes for maps outliving scratch
-regions or growing past 1 MiB tables, and small-allocation regions for
+closures, map destructor/side-index lifetimes for root-context maps outliving
+regions, and small-allocation regions for
 heap-returning functions outside the scope-eligible and closure-safe classes),
 per-function target
 multiversioning, IR-level PGO metadata, aggregate TBAA/user-pointer alias

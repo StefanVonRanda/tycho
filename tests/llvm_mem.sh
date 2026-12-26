@@ -465,4 +465,46 @@ if [ "$LHC_KB" -gt "$HCLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM heap-closure peak RSS ${LHC_KB} KiB exceeds limit ${HCLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Large map side-index (>1 MiB) in a function region: a 70k-entry map built
+# without loop scratch (inout call disqualifies it) allocates its 2 MiB table
+# on the bump path inside the fnreg and frees it with the call (old calloc path
+# leaked ~96 MiB across the outer loop).
+cat > "$T/wdir/bigmap.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn work(k: int) -> int:
+    m := []int: int
+    z := 0
+    for i in 0..<70000:
+        z = bump(&z)
+        m[i + k] = z
+    acc := 0
+    for i in 0..<70000:
+        acc += m.get(i + k, 0)
+    return acc % 1000003
+fn main():
+    total := 0
+    for r in 0..<40:
+        total += work(r)
+    println(str(total))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/bigmap.ty" -o "$T/bmc" >"$T/bmc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/bigmap.ty" -o "$T/bmll" >"$T/bmll.build" 2>&1; then
+    echo "FAIL llvm-mem: bigmap fixture build failed" >&2
+    cat "$T/bmc.build" "$T/bmll.build" >&2
+    exit 1
+fi
+CBM_KB=$(rss_kb "$T/bmc" bmc)
+LBM_KB=$(rss_kb "$T/bmll" bmll)
+if ! cmp -s "$T/bmc.out" "$T/bmll.out"; then
+    echo "FAIL llvm-mem: bigmap output parity mismatch" >&2
+    exit 1
+fi
+BMLIMIT_KB=$((CBM_KB + 65536))
+echo "llvm-mem: bigmap peak RSS C ${CBM_KB} KiB vs LLVM ${LBM_KB} KiB (limit ${BMLIMIT_KB} KiB)"
+if [ "$LBM_KB" -gt "$BMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM bigmap peak RSS ${LBM_KB} KiB exceeds limit ${BMLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
