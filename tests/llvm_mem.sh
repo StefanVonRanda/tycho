@@ -1186,4 +1186,49 @@ if [ "$LAF_KB" -gt "$AFLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM arrfnexit peak RSS ${LAF_KB} KiB exceeds limit ${AFLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Map copy-on-write snapshots: map value copies retain the descriptor; a
+# mutation checks the refcount and detaches through @map_<n>_detach only when
+# shared. 40 id(m) snapshots of a 60k-entry map plus one mutation: ~8.9 MiB
+# vs ~83.8 MiB deep-copy snapshots before (absolute limit 64 MiB; C deep-copies
+# too at ~64.5 MiB).
+{
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn id(x: [int: int]) -> [int: int]:\n    return x\n'
+    printf 'fn main():\n    z := 0\n    m := []int: int\n'
+    printf '    for i in 0..<60000:\n        z = bump(&z)\n        m[i] = i\n'
+    printf '    m[7] = 7\n'
+    i=0
+    while [ "$i" -lt 40 ]; do
+        printf '    s%s := id(m)\n' "$i"
+        i=$((i + 1))
+    done
+    printf '    total := 0'
+    i=0
+    while [ "$i" -lt 40 ]; do
+        printf ' + len(s%s)' "$i"
+        i=$((i + 1))
+    done
+    printf '\n    s0[7] = 999\n'
+    printf '    total += s0.get(7, 0) + m.get(7, 0)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/cowmap.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/cowmap.ty" -o "$T/cwc" >"$T/cwc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/cowmap.ty" -o "$T/cwll" >"$T/cwll.build" 2>&1; then
+    echo "FAIL llvm-mem: cowmap fixture build failed" >&2
+    cat "$T/cwc.build" "$T/cwll.build" >&2
+    exit 1
+fi
+CCW_KB=$(rss_kb "$T/cwc" cwc)
+LCW_KB=$(rss_kb "$T/cwll" cwll)
+if ! cmp -s "$T/cwc.out" "$T/cwll.out"; then
+    echo "FAIL llvm-mem: cowmap output parity mismatch" >&2
+    exit 1
+fi
+CWLIMIT_KB=65536
+echo "llvm-mem: cowmap peak RSS C ${CCW_KB} KiB vs LLVM ${LCW_KB} KiB (absolute limit ${CWLIMIT_KB} KiB)"
+if [ "$LCW_KB" -gt "$CWLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM cowmap peak RSS ${LCW_KB} KiB exceeds limit ${CWLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

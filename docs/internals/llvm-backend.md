@@ -816,7 +816,18 @@ expression, excluding borrow-aliased `b := a` and slice views. New `llvm-mem` ar
 (`work(z: inout int)` 300k-int array called 40 times) fixtures hold 4.0 MiB
 vs ~96.4 MiB and 5.9 MiB vs ~95.4 MiB before (C 2.5 / 4.6 MiB);
 `own_array_exit_destroy` checks buffer release and slot zeroing in IR plus
-parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+parity. Maps now use copy-on-write sharing: `TyMapData` carries a refcount;
+normal map clone helpers (`@clone_<n>`) retain the descriptor and return
+the same `%tycho_map` value, escape clones (`@esc_<n>`) still deep-copy,
+generated `@map_<n>_ensure` detaches shared maps through
+`@map_<n>_detach` on the first mutation (slot/put/del helpers), destroy
+helpers call `ty_ll_map_begin_destroy` to decrement shared refs or free
+when unique, and struct/tuple/array/map value cloning/destruction retains
+or releases nested maps accordingly. New `llvm-mem` cowmap fixture (40
+`id(m)` snapshots of a 60k-entry map plus one mutation) holds 8.9 MiB vs
+~83.8 MiB deep-copy snapshots before (absolute limit 64 MiB; C deep-copies
+at ~64.5 MiB); `own_map_cow_snapshot` checks retain/ensure/detach in IR
+plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

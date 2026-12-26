@@ -1273,7 +1273,19 @@ fn main():
     println(str(work(&z)))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move own_ctor_move own_map_destroy own_map_loop_destroy own_nested_map_destroy own_fn_map_exit own_struct_map_destroy own_enum_map_destroy own_array_map_destroy own_array_composite_map_destroy own_recursive_array_map_destroy own_map_len_read own_array_exit_destroy"
+mk own_map_cow_snapshot <<'TY'
+fn work() -> int:
+    m := []int: int
+    m[1] = 2
+    n := m
+    n[2] = 3
+    return len(m) + len(n) + m.get(1, 0) + n.get(2, 0)
+
+fn main():
+    println(str(work()))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move own_ctor_move own_map_destroy own_map_loop_destroy own_nested_map_destroy own_fn_map_exit own_struct_map_destroy own_enum_map_destroy own_array_map_destroy own_array_composite_map_destroy own_recursive_array_map_destroy own_map_len_read own_array_exit_destroy own_map_cow_snapshot"
 bad=0
 pass=0
 for f in $CASES; do
@@ -1386,6 +1398,16 @@ else
     cat "$T/own_sink_move.ll.err" >&2
     bad=1
 fi
+if "$TY" --emit-llvm "$T/own_map_cow_snapshot.ty" >"$T/own_map_cow_snapshot.ll" 2>"$T/own_map_cow_snapshot.ll.err" &&
+        grep -qF 'call void @ty_ll_map_retain(ptr' "$T/own_map_cow_snapshot.ll" &&
+        grep -qF 'call i32 @ty_ll_map_shared(ptr' "$T/own_map_cow_snapshot.ll" &&
+        grep -qF 'call %tycho_map @map_0_detach' "$T/own_map_cow_snapshot.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: map CoW retain/detach IR mismatch" >&2
+    cat "$T/own_map_cow_snapshot.ll.err" >&2
+    bad=1
+fi
 if "$TY" --emit-llvm "$T/own_array_exit_destroy.ty" >"$T/own_array_exit_destroy.ll" 2>"$T/own_array_exit_destroy.ll.err" &&
         grep -qF 'call void @ty_ll_buf_release(ptr' "$T/own_array_exit_destroy.ll" &&
         [ "$(grep -c 'store %tycho_arr zeroinitializer, ptr %slot' "$T/own_array_exit_destroy.ll")" -ge "2" ]; then
@@ -1396,7 +1418,7 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_map_len_read.ty" >"$T/own_map_len_read.ll" 2>"$T/own_map_len_read.ll.err" &&
-        ! grep -qF 'call %tycho_map @clone_' "$T/own_map_len_read.ll" &&
+        ! sed -n '/define internal i64 @fn_0/,/^}/p' "$T/own_map_len_read.ll" | grep -qF 'call %tycho_map @clone_' &&
         [ "$(grep -c 'call i64 @ty_ll_map_len(ptr' "$T/own_map_len_read.ll")" -ge "2" ]; then
     pass=$((pass + 1))
 else

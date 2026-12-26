@@ -1948,6 +1948,7 @@ typedef struct {
     int hb_bump;
     int keys_heap;
     int vals_heap;
+    long long refs;
 } TyMapData;
 
 /* Side indexes up to 1 MiB live in the bump allocator: they are reclaimed
@@ -1986,6 +1987,7 @@ void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
     if (vsz < 1) vsz = 1;
     TyMapData *m = (TyMapData *)ty_bump(sizeof(TyMapData));
     memset(m, 0, sizeof(TyMapData));
+    m->refs = 1;
     if (cap > 0) {
         size_t kb = (size_t)cap * (size_t)ksz;
         size_t vb = (size_t)cap * (size_t)vsz;
@@ -2007,6 +2009,30 @@ long long ty_ll_map_len(void *p) {
 void ty_ll_map_set_len(void *p, long long n) {
     if (!p) return;
     ((TyMapData *)p)->len = n;
+}
+
+void ty_ll_map_retain(void *p) {
+    if (p) ((TyMapData *)p)->refs++;
+}
+
+int ty_ll_map_shared(void *p) {
+    return p && ((TyMapData *)p)->refs > 1;
+}
+
+void ty_ll_map_drop(void *p) {
+    if (!p) return;
+    TyMapData *m = (TyMapData *)p;
+    if (m->refs > 0) m->refs--;
+}
+
+int ty_ll_map_begin_destroy(void *p) {
+    if (!p) return 0;
+    TyMapData *m = (TyMapData *)p;
+    if (m->refs > 1) {
+        m->refs--;
+        return 0;
+    }
+    return 1;
 }
 
 void ty_ll_map_destroy(void *p) {
@@ -2032,6 +2058,7 @@ void ty_ll_map_destroy(void *p) {
     m->idx_bump = 0;
     m->sidx_bump = 0;
     m->hb_bump = 0;
+    m->refs = 0;
 }
 
 static void ty_ll_map_grow(TyMapData *m, long long ksz, long long vsz) {

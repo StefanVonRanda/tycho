@@ -1224,6 +1224,10 @@ fn _runtime_decls() -> string:
         "declare i64 @ty_ll_map_len(ptr)\n" +
         "declare void @ty_ll_map_set_len(ptr, i64)\n" +
         "declare void @ty_ll_map_destroy(ptr)\n" +
+        "declare void @ty_ll_map_retain(ptr)\n" +
+        "declare i32 @ty_ll_map_shared(ptr)\n" +
+        "declare void @ty_ll_map_drop(ptr)\n" +
+        "declare i32 @ty_ll_map_begin_destroy(ptr)\n" +
         "declare void @ty_ll_map_ensure(ptr, i64, i64)\n" +
         "declare ptr @ty_ll_map_keyptr(ptr, i64, i64)\n" +
         "declare ptr @ty_ll_map_valptr(ptr, i64, i64)\n" +
@@ -6839,6 +6843,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     vsz := _sizeof(&g, v)
     if _map_key_kind(&g, k) == "int":
         _map_beg(&g, "map_" + str(mi) + "_slot", mi)
+        _line(&g, "call void @map_" + str(mi) + "_ensure(ptr %mvp)")
         zv := _zero_ll(&g, v)
         zp := _newtmp(&g)
         _alloca(&g, zp + " = alloca " + vll + ", align 8")
@@ -6850,6 +6855,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
     if _map_key_kind(&g, k) == "str":
         _map_beg(&g, "map_" + str(mi) + "_slot", mi)
+        _line(&g, "call void @map_" + str(mi) + "_ensure(ptr %mvp)")
         zv := _zero_ll(&g, v)
         zp := _newtmp(&g)
         _alloca(&g, zp + " = alloca " + vll + ", align 8")
@@ -6860,6 +6866,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         _term(&g, "ret ptr " + p)
         return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
     _map_beg(&g, "map_" + str(mi) + "_slot", mi)
+    _line(&g, "call void @map_" + str(mi) + "_ensure(ptr %mvp)")
     d0 := _newtmp(&g)
     _line(&g, d0 + " = load ptr, ptr %mvp, align 8")
     nul := _newtmp(&g)
@@ -6968,6 +6975,7 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     ksz := _map_ksz(&g, k)
     vsz := _sizeof(&g, v)
     _map_beg(&g, "map_" + str(mi) + "_del", mi)
+    _line(&g, "call void @map_" + str(mi) + "_ensure(ptr %mvp)")
     d := _newtmp(&g)
     _line(&g, d + " = load ptr, ptr %mvp, align 8")
     idx := _newtmp(&g)
@@ -7232,9 +7240,16 @@ fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _line(&g, cmp0 + " = icmp eq ptr %d, null")
     lret := _newlbl(&g)
     lgo := _newlbl(&g)
-    _term(&g, "br i1 " + cmp0 + ", label %" + lret + ", label %" + lgo)
+    lchk := _newlbl(&g)
+    _term(&g, "br i1 " + cmp0 + ", label %" + lret + ", label %" + lchk)
     _start(&g, lret)
     _term(&g, "ret void")
+    _start(&g, lchk)
+    cont := _newtmp(&g)
+    _line(&g, cont + " = call i32 @ty_ll_map_begin_destroy(ptr %d)")
+    is0 := _newtmp(&g)
+    _line(&g, is0 + " = icmp eq i32 " + cont + ", 0")
+    _term(&g, "br i1 " + is0 + ", label %" + lret + ", label %" + lgo)
     _start(&g, lgo)
     if dneed:
         ln := _newtmp(&g)
@@ -7267,6 +7282,84 @@ fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _term(&g, "ret void")
     return _tag_def(&g, "define void @map_" + str(mi) + "_destroy(ptr %d) {\n" + _fncode(&g) + "}\n")
 
+fn _map_ensure_fn(g: inout G, mi: int, t: string) -> string:
+    _map_beg(&g, "map_" + str(mi) + "_ensure", mi)
+    g.dbgscope = 0
+    om := _newtmp(&g)
+    _line(&g, om + " = load %tycho_map, ptr %mvp, align 8")
+    od := _newtmp(&g)
+    _line(&g, od + " = extractvalue %tycho_map " + om + ", 0")
+    sh := _newtmp(&g)
+    _line(&g, sh + " = call i32 @ty_ll_map_shared(ptr " + od + ")")
+    isnz := _newtmp(&g)
+    _line(&g, isnz + " = icmp ne i32 " + sh + ", 0")
+    ldo := _newlbl(&g)
+    ldone := _newlbl(&g)
+    _term(&g, "br i1 " + isnz + ", label %" + ldo + ", label %" + ldone)
+    _start(&g, ldo)
+    nmv := _newtmp(&g)
+    _line(&g, nmv + " = call %tycho_map @map_" + str(mi) + "_detach(%tycho_map " + om + ")")
+    _line(&g, "store %tycho_map " + nmv + ", ptr %mvp, align 8")
+    _line(&g, "call void @ty_ll_map_drop(ptr " + od + ")")
+    _term(&g, "br label %" + ldone)
+    _start(&g, ldone)
+    _term(&g, "ret void")
+    return _tag_def(&g, "define void @map_" + str(mi) + "_ensure(ptr %mvp) {\n" + _fncode(&g) + "}\n")
+
+fn _map_detach_fn(g: inout G, mi: int, t: string) -> string:
+    k := g.mapk[mi]
+    v := g.mapv[mi]
+    kll := _map_key_ll(&g, k)
+    ksz := _map_ksz(&g, k)
+    vll := _lty(&g, v)
+    vsz := _sizeof(&g, v)
+    _map_beg(&g, "map_" + str(mi) + "_detach", mi)
+    sd := _newtmp(&g)
+    _line(&g, sd + " = extractvalue %tycho_map %arg0, 0")
+    ln := _newtmp(&g)
+    _line(&g, ln + " = call i64 @ty_ll_map_len(ptr " + sd + ")")
+    nd := _newtmp(&g)
+    _line(&g, nd + " = call noalias ptr @ty_ll_map_new(i64 " + ln + ", i64 " + str(ksz) + ", i64 " + str(vsz) + ")")
+    m0 := _newtmp(&g)
+    _line(&g, m0 + " = insertvalue %tycho_map zeroinitializer, ptr " + nd + ", 0")
+    slot := _newtmp(&g)
+    _alloca(&g, slot + " = alloca %tycho_map, align 8")
+    _line(&g, "store %tycho_map " + m0 + ", ptr " + slot + ", align 8")
+    ip := _newtmp(&g)
+    _alloca(&g, ip + " = alloca i64, align 8")
+    _line(&g, "store i64 0, ptr " + ip + ", align 8")
+    lcond := _newlbl(&g)
+    _term(&g, "br label %" + lcond)
+    _start(&g, lcond)
+    i := _newtmp(&g)
+    _line(&g, i + " = load i64, ptr " + ip + ", align 8")
+    cmp := _newtmp(&g)
+    _line(&g, cmp + " = icmp slt i64 " + i + ", " + ln)
+    lbody := _newlbl(&g)
+    ldone := _newlbl(&g)
+    _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
+    _start(&g, lbody)
+    kp := _newtmp(&g)
+    _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + sd + ", i64 " + i + ", i64 " + str(ksz) + ")")
+    kv := _newtmp(&g)
+    _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1" + _tbaa(&g, k))
+    vp := _newtmp(&g)
+    _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr " + sd + ", i64 " + i + ", i64 " + str(vsz) + ")")
+    vv := _newtmp(&g)
+    _line(&g, vv + " = load " + vll + ", ptr " + vp + ", align 1" + _tbaa(&g, v))
+    cv := _clone_val(&g, v, vv)
+    _line(&g, "call void @map_" + str(mi) + "_put(ptr " + slot + ", " + kll + " " + kv +
+        ", " + vll + " " + cv + ")")
+    i2 := _newtmp(&g)
+    _line(&g, i2 + " = add i64 " + i + ", 1")
+    _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
+    _term(&g, "br label %" + lcond)
+    _start(&g, ldone)
+    res := _newtmp(&g)
+    _line(&g, res + " = load %tycho_map, ptr " + slot + ", align 8")
+    _term(&g, "ret %tycho_map " + res)
+    return _tag_def(&g, "define %tycho_map @map_" + str(mi) + "_detach(%tycho_map %arg0) {\n" + _fncode(&g) + "}\n")
+
 fn _emit_map_core(g: inout G, mi: int, t: string) -> string:
     k := g.mapk[mi]
     v := g.mapv[mi]
@@ -7278,6 +7371,8 @@ fn _emit_map_core(g: inout G, mi: int, t: string) -> string:
     out = out + _map_del_fn(&g, mi, k, v)
     out = out + _map_keys_fn(&g, mi, k)
     out = out + _map_destroy_fn(&g, mi, k, v)
+    out = out + _map_ensure_fn(&g, mi, k)
+    out = out + _map_detach_fn(&g, mi, t)
     return out
 
 fn _emit_map_eq(g: inout G, mi: int, t: string) -> string:
@@ -7452,6 +7547,12 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         if mi < 0:
             _term(&g, "ret zeroinitializer")
             return ""
+        if not g.esc_mode:
+            sd := _newtmp(&g)
+            _line(&g, sd + " = extractvalue %tycho_map %arg0, 0")
+            _line(&g, "call void @ty_ll_map_retain(ptr " + sd + ")")
+            _term(&g, "ret %tycho_map %arg0")
+            return _tag_def(&g, "define %tycho_map @" + hn + "(%tycho_map %arg0) {\n" + _fncode(&g) + "}\n")
         k := g.mapk[mi]
         v := g.mapv[mi]
         kll := _map_key_ll(&g, k)
