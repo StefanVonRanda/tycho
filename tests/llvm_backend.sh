@@ -4056,10 +4056,10 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/tbaa_tuple.ty" >"$T/tbaa_tuple.ll" 2>"$T/tbaa_tuple.err" &&
-        grep -qE '!\\{!"T:tup\\(int,int,float\\)", ![0-9]+, i64 0, ![0-9]+, i64 8, ![0-9]+, i64 16\\}' "$T/tbaa_tuple.ll" &&
-        grep -qE '!\\{![0-9]+, ![0-9]+, i64 0\\}' "$T/tbaa_tuple.ll" &&
-        grep -qE '!\\{![0-9]+, ![0-9]+, i64 8\\}' "$T/tbaa_tuple.ll" &&
-        grep -qE '!\\{![0-9]+, ![0-9]+, i64 16\\}' "$T/tbaa_tuple.ll" &&
+        grep -qE '!\{!"T:tup\(int,int,float\)", ![0-9]+, i64 0, ![0-9]+, i64 8, ![0-9]+, i64 16\}' "$T/tbaa_tuple.ll" &&
+        grep -qE '!\{![0-9]+, ![0-9]+, i64 0\}' "$T/tbaa_tuple.ll" &&
+        grep -qE '!\{![0-9]+, ![0-9]+, i64 8\}' "$T/tbaa_tuple.ll" &&
+        grep -qE '!\{![0-9]+, ![0-9]+, i64 16\}' "$T/tbaa_tuple.ll" &&
         [ "$(grep -c '!tbaa !' "$T/tbaa_tuple.ll")" -ge 6 ]; then
     pass=$((pass + 1))
 else
