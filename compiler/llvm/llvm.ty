@@ -2575,6 +2575,91 @@ fn _map_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
         return false
     return _map_let_uses_ok(&g, fi, f.body, slot, 0)
 
+fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> bool:
+    if depth > 300:
+        return false
+    op := n.op
+    if op == tir.LOCAL and n.i == slot:
+        return false
+    if op == tir.RETURN:
+        if _map_ret_bad(n, slot, 0):
+            return false
+        for c in n.kids:
+            if not _arr_let_uses_ok(&g, fi, c, slot, depth + 1):
+                return false
+        return true
+    if op == tir.INDEX:
+        if len(n.kids) > 0 and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+            for i := 1; i < len(n.kids); i += 1:
+                if not _arr_let_uses_ok(&g, fi, n.kids[i], slot, depth + 1):
+                    return false
+            return true
+        for c in n.kids:
+            if not _arr_let_uses_ok(&g, fi, c, slot, depth + 1):
+                return false
+        return true
+    if op == tir.BUILTIN and len(n.kids) >= 1 and
+            (n.s == "len" or n.s == "pop" or n.s == "reserve" or n.s == "push") and
+            n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+        for i := 1; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if n.s == "push" and k.op == tir.LOCAL and k.i == slot:
+                if _sink_last_use_arg(&g, fi, k):
+                    return false
+                continue
+            if not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
+    if op == tir.SET:
+        for i := 0; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if i == 0 and k.op == tir.LOCAL and k.i == slot:
+                return false
+            if i == 1 and k.op == tir.LOCAL and k.i == slot:
+                if _sink_last_use_arg(&g, fi, k):
+                    return false
+                continue
+            if not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
+    if op == tir.ARRAY or op == tir.NEW or op == tir.TUPLE or op == tir.VARIANT or
+            op == tir.MAPLIT:
+        for k in n.kids:
+            if k.op == tir.LOCAL and k.i == slot:
+                if _sink_last_use_arg(&g, fi, k):
+                    return false
+                continue
+            if not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
+    for c in n.kids:
+        if not _arr_let_uses_ok(&g, fi, c, slot, depth + 1):
+            return false
+    return true
+
+fn _arr_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    f := g.m.funcs[fi]
+    if slot < f.nparams or slot < f.ncaps:
+        return false
+    if slot in g.reg_locals:
+        return false
+    return _arr_let_uses_ok(&g, fi, f.body, slot, 0)
+
+fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
+    if k.op != tir.LET or len(k.kids) == 0:
+        return false
+    h := _head(_base_ty(&g, k.kids[0].ty, 0))
+    if h == "map":
+        return _map_let_destroy_ok(&g, fi, k.i)
+    if h == "arr" and (k.kids[0].op == tir.ARRAY or k.kids[0].op == tir.CALL):
+        et := _arr_elt(_base_ty(&g, k.kids[0].ty, 0))
+        if len(et) > 0 and _destroy_needed(&g, et, 0):
+            return false
+        return _arr_let_destroy_ok(&g, fi, k.i)
+    return false
+
 fn _map_destroy_slot_addr(g: inout G, slot: int):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return
@@ -2590,6 +2675,26 @@ fn _map_destroy_slot_addr(g: inout G, slot: int):
     else:
         _line(&g, "call void @ty_ll_map_destroy(ptr " + oldp + ")")
     _line(&g, "store %tycho_map zeroinitializer, ptr " + addr + ", align 8")
+
+fn _arr_destroy_slot_addr(g: inout G, slot: int):
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return
+    f := g.m.funcs[g.cfi]
+    addr := _local_addr(&g, slot)
+    v := _newtmp(&g)
+    _line(&g, v + " = load %tycho_arr, ptr " + addr + ", align 8")
+    _destroy_val(&g, f.locals[slot].ty, v, 0)
+    _line(&g, "store %tycho_arr zeroinitializer, ptr " + addr + ", align 8")
+
+fn _owned_destroy_slot(g: inout G, slot: int):
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return
+    f := g.m.funcs[g.cfi]
+    h := _head(_base_ty(&g, f.locals[slot].ty, 0))
+    if h == "map":
+        _map_destroy_slot_addr(&g, slot)
+    elif h == "arr":
+        _arr_destroy_slot_addr(&g, slot)
 
 fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
@@ -2608,10 +2713,8 @@ fn _collect_loop_map_lets(g: inout G, n: tir.Node, out: inout [int], depth: int)
         return
     if n.op == tir.LOOP:
         return
-    if n.op == tir.LET and len(n.kids) > 0 and
-            _head(_base_ty(&g, n.kids[0].ty, 0)) == "map":
-        if _map_let_destroy_ok(&g, g.cfi, n.i):
-            push(out, n.i)
+    if _owned_let_eligible(&g, g.cfi, n):
+        push(out, n.i)
     for k in n.kids:
         _collect_loop_map_lets(&g, k, &out, depth + 1)
 
@@ -2622,16 +2725,14 @@ fn _collect_fn_map_exits(g: inout G, fi: int, out: inout [int]):
     if f.body.op != tir.BLOCK:
         return
     for k in f.body.kids:
-        if k.op == tir.LET and len(k.kids) > 0 and
-                _head(_base_ty(&g, k.kids[0].ty, 0)) == "map":
-            if _map_let_destroy_ok(&g, fi, k.i):
-                push(out, k.i)
+        if _owned_let_eligible(&g, fi, k):
+            push(out, k.i)
 
 fn _emit_fn_map_cleanup(g: inout G, fi: int):
     slots := []int
     _collect_fn_map_exits(&g, fi, &slots)
     for s in slots:
-        _map_destroy_slot_addr(&g, s)
+        _owned_destroy_slot(&g, s)
 
 fn _last_use_local(g: inout G, n: tir.Node) -> bool:
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
@@ -2998,7 +3099,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             lt := _lty(&g, l.ty)
             an := "%slot" + str(i)
             _alloca(&g, an + " = alloca " + lt + ", align 8")
-            if i >= f.nparams and _head(_base_ty(&g, l.ty, 0)) == "map":
+            if i >= f.nparams and (_head(_base_ty(&g, l.ty, 0)) == "map" or
+                    _head(_base_ty(&g, l.ty, 0)) == "arr"):
                 _line(&g, "store " + lt + " zeroinitializer, ptr " + an + ", align 8")
             av := ""
             if i < f.nparams:
@@ -11178,7 +11280,7 @@ fn _stmt0(g: inout G, n: tir.Node):
         _start(&g, pl)
         if not use_reg:
             for lslot in lmap:
-                _map_destroy_slot_addr(&g, lslot)
+                _owned_destroy_slot(&g, lslot)
         _stmt(&g, n.kids[2])
         if not g.term:
             if n.i < 0 or n.i > 0:
@@ -11197,7 +11299,7 @@ fn _stmt0(g: inout G, n: tir.Node):
         _start(&g, done)
         if not use_reg:
             for lslot in lmap:
-                _map_destroy_slot_addr(&g, lslot)
+                _owned_destroy_slot(&g, lslot)
         return
     if op == tir.BREAK:
         if len(g.brk) == 0:

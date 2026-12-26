@@ -799,7 +799,24 @@ instead of materializing a deep clone that would be discarded (and leaked);
 new `llvm-mem` maplen fixture (40 outer loops x 10 inner 8k-entry maps read
 via `len(m[j])` and `len(m.get(...))`) holds 6.9 MiB vs ~206 MiB before (C
 5.9 MiB, limit 71.4 MiB); `own_map_len_read` checks the raw map length
-reads and absence of clone calls in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+reads and absence of clone calls in IR plus parity. Array locals get the
+same lifecycle treatment: prologue zero-initializes `arr` slots, and
+`_collect_loop_map_lets`/`_collect_fn_map_exits` now use
+`_owned_let_eligible` to include eligible `arr` locals (`_arr_let_uses_ok`:
+push/pop/reserve/len targets, index reads, clone-path SET/constructor/push
+operands, no slice-view LET, no overwrite SET, no last-use moves or direct
+calls). `_owned_destroy_slot` dispatches to `_arr_destroy_slot_addr`, which
+loads `%tycho_arr`, runs `_destroy_val` (buffer release) and zeroes the
+slot, at loop post/done and function exit/early returns. Array locals whose
+element type has nested owned heap resources (`_destroy_needed`) are
+excluded for now because array element reads return shallow descriptors;
+only scalar/string/POD-element array buffers are released. Array cleanup
+also requires the declaring LET RHS to be a fresh `ARRAY` or `CALL`
+expression, excluding borrow-aliased `b := a` and slice views. New `llvm-mem` arrloop (loop-local 60k-int arrays) and arrfnexit
+(`work(z: inout int)` 300k-int array called 40 times) fixtures hold 4.0 MiB
+vs ~96.4 MiB and 5.9 MiB vs ~95.4 MiB before (C 2.5 / 4.6 MiB);
+`own_array_exit_destroy` checks buffer release and slot zeroing in IR plus
+parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now

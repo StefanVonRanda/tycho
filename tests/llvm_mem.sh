@@ -1106,4 +1106,84 @@ if [ "$LMLN_KB" -gt "$MLNLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM maplen peak RSS ${LMLN_KB} KiB exceeds limit ${MLNLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Local array cleanup: eligible array locals (push/len/index uses, no
+# overwrites/slices/moves) are zero-initialized and destroyed via
+# _owned_destroy_slot/_arr_destroy_slot_addr (release data buffer, destroy
+# map elements) at loop post/done and function exit/early returns.
+# Loop-local arrays: 20 outer x 10 inner 60k-int arrays: ~4.0 MiB vs ~96.4
+# MiB before (C 2.5 MiB, limit 66.0 MiB).
+cat > "$T/wdir/arrloop.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<20:
+        z = bump(&z)
+        for j in 0..<10:
+            z = bump(&z)
+            a: [int] = []
+            for i in 0..<60000:
+                z = bump(&z)
+                push(a, i + r)
+            total += len(a)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/arrloop.ty" -o "$T/alpc" >"$T/alpc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrloop.ty" -o "$T/alpll" >"$T/alpll.build" 2>&1; then
+    echo "FAIL llvm-mem: arrloop fixture build failed" >&2
+    cat "$T/alpc.build" "$T/alpll.build" >&2
+    exit 1
+fi
+CALP_KB=$(rss_kb "$T/alpc" alpc)
+LALP_KB=$(rss_kb "$T/alpll" alpll)
+if ! cmp -s "$T/alpc.out" "$T/alpll.out"; then
+    echo "FAIL llvm-mem: arrloop output parity mismatch" >&2
+    exit 1
+fi
+ALPLIMIT_KB=$((CALP_KB + 65536))
+echo "llvm-mem: arrloop peak RSS C ${CALP_KB} KiB vs LLVM ${LALP_KB} KiB (limit ${ALPLIMIT_KB} KiB)"
+if [ "$LALP_KB" -gt "$ALPLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrloop peak RSS ${LALP_KB} KiB exceeds limit ${ALPLIMIT_KB} KiB" >&2
+    exit 1
+fi
+# Function-exit array cleanup: work(z: inout int) builds a top-level
+# 300k-int array in a loop and main calls it 40 times (inout disables function
+# scratch): ~5.9 MiB vs ~95.4 MiB before (C 4.6 MiB, limit 68.6 MiB).
+cat > "$T/wdir/arrfnexit.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn work(z: inout int) -> int:
+    a: [int] = []
+    for i in 0..<300000:
+        z = bump(&z)
+        push(a, i)
+    return len(a)
+fn main():
+    z := 0
+    total := 0
+    for c in 0..<40:
+        total += work(&z)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/arrfnexit.ty" -o "$T/afc" >"$T/afc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrfnexit.ty" -o "$T/afll" >"$T/afll.build" 2>&1; then
+    echo "FAIL llvm-mem: arrfnexit fixture build failed" >&2
+    cat "$T/afc.build" "$T/afll.build" >&2
+    exit 1
+fi
+CAF_KB=$(rss_kb "$T/afc" afc)
+LAF_KB=$(rss_kb "$T/afll" afll)
+if ! cmp -s "$T/afc.out" "$T/afll.out"; then
+    echo "FAIL llvm-mem: arrfnexit output parity mismatch" >&2
+    exit 1
+fi
+AFLIMIT_KB=$((CAF_KB + 65536))
+echo "llvm-mem: arrfnexit peak RSS C ${CAF_KB} KiB vs LLVM ${LAF_KB} KiB (limit ${AFLIMIT_KB} KiB)"
+if [ "$LAF_KB" -gt "$AFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrfnexit peak RSS ${LAF_KB} KiB exceeds limit ${AFLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
