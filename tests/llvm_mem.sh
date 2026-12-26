@@ -1270,5 +1270,45 @@ if [ "$LCE_KB" -gt "$CELIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM closenv peak RSS ${LCE_KB} KiB exceeds limit ${CELIMIT_KB} KiB" >&2
     exit 1
 fi
+# Composite closure captures: eligible closure cleanup destroys captured
+# heap resources from the env struct field(s) before releasing the env, and
+# array locals captured directly by a closure clone into the env so the
+# original array stays eligible for loop cleanup. 100 loops capturing a
+# 60k-int array: ~3.8 MiB vs ~95.2 MiB before (C 3.5 MiB, limit 65.9 MiB).
+cat > "$T/wdir/closcomp.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<100:
+        z = bump(&z)
+        a: [int] = []
+        for i in 0..<60000:
+            z = bump(&z)
+            push(a, i)
+        f := fn(x: int) -> int: x + len(a) + a[0] + a[59999]
+        total += f(1) + f(2)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/closcomp.ty" -o "$T/ccc" >"$T/ccc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closcomp.ty" -o "$T/ccill" >"$T/ccill.build" 2>&1; then
+    echo "FAIL llvm-mem: closcomp fixture build failed" >&2
+    cat "$T/ccc.build" "$T/ccill.build" >&2
+    exit 1
+fi
+CCC_KB=$(rss_kb "$T/ccc" ccc)
+LCC_KB=$(rss_kb "$T/ccill" ccill)
+if ! cmp -s "$T/ccc.out" "$T/ccill.out"; then
+    echo "FAIL llvm-mem: closcomp output parity mismatch" >&2
+    exit 1
+fi
+CCCLIMIT_KB=$((CCC_KB + 65536))
+echo "llvm-mem: closcomp peak RSS C ${CCC_KB} KiB vs LLVM ${LCC_KB} KiB (limit ${CCCLIMIT_KB} KiB)"
+if [ "$LCC_KB" -gt "$CCCLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM closcomp peak RSS ${LCC_KB} KiB exceeds limit ${CCCLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

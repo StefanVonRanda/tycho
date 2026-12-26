@@ -844,7 +844,16 @@ exit/early returns. New `llvm-mem` closenv fixture (3M loop iterations
 creating a 4-capture closure with loop scratch disabled by inout bump)
 holds 4.0 MiB vs ~94.1 MiB before (C 1.9 MiB, limit 66.0 MiB);
 `own_closure_env` checks env allocation and release calls in IR plus
-parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
+parity. Closure cleanup now handles composite captures too: `_clos_find_lambda`
+finds the unique `CLOSURE` LET for the slot, `_clos_destroy_slot_addr`
+destroys each env capture field via `_destroy_val` before releasing the
+env (array/map/struct captures released or ref-dropped; scalars/strings
+no-op), and `_arr_let_uses_ok` allows a local captured directly by
+`CLOSURE` since `_closure` clones captures (so the original local remains
+owned and loop-cleanable). New `llvm-mem` closcomp fixture (100 loops
+capturing a 60k-int array) holds 3.8 MiB vs ~95.2 MiB before (C 3.5 MiB,
+limit 65.9 MiB); `own_closure_comp_capture` checks Env capture GEP and
+release calls in IR plus parity. New `llvm-mem` grow fixture (80 rounds of an inout-helper built
 60k-int array) holds 41 MiB (57 MiB before root malloc); new `mapgrow` fixture
 (26 root maps of 60k entries with loop scratch disabled) held 57 MiB vs
 ~161 MiB before root recycling; with loop-local map destruction it now
