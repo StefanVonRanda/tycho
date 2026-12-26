@@ -961,7 +961,15 @@ so local bindings from indexed containers release their env at loop/function
 cleanup. New `llvm-mem` indexfun fixture (loop overwriting `m[0] := mk(i)`,
 binding `f := m[0]`, calling `f(1)+f(2)`, complex 16-capture lambda, 600k
 iterations) holds 3.7 MiB vs ~104.1 MiB before (C 2.0 MiB, limit 66.0 MiB);
-`own_fun_index_local` checks finalizer/retain/release IR plus parity. Closure envs
+`own_fun_index_local` checks finalizer/retain/release IR plus parity.
+Map overwrite destruction also covers a last-use `LOCAL` RHS whose LET
+initializer is fresh (`_slot_fresh_let` scans the function body): such a
+binding moves ownership into the map slot, and the old slot value is
+destroyed via `_destroy_val` before the store (aliasing/borrowed RHS still
+keeps the conservative path). New `llvm-mem` maprhs fixture (loop with
+`h := mk(i); m[0] = h`, 600k iterations) holds 3.7 MiB vs ~104.5 MiB before
+(C 1.9 MiB, limit 65.9 MiB); `own_map_holder_local_assign` checks destroy/
+env-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

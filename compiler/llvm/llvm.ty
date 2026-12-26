@@ -6424,6 +6424,27 @@ fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
         op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
         op == tir.CALL or op == tir.MAPGET or op == tir.CLOSURE
 
+fn _slot_fresh_let_scan(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> int:
+    if depth > 300:
+        return -1
+    st := 0
+    if n.op == tir.LET and n.i == slot and len(n.kids) > 0:
+        if not _fresh_expr(&g, n.kids[0]):
+            return -1
+        st = 1
+    for k in n.kids:
+        r := _slot_fresh_let_scan(&g, fi, k, slot, depth + 1)
+        if r < 0:
+            return -1
+        if r == 1:
+            st = 1
+    return st
+
+fn _slot_fresh_let(g: inout G, fi: int, slot: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    return _slot_fresh_let_scan(&g, fi, g.m.funcs[fi].body, slot, 0) == 1
+
 fn _fresh_or_moved(g: inout G, n: tir.Node) -> bool:
     if _fresh_expr(&g, n):
         return true
@@ -11654,7 +11675,9 @@ fn _stmt0(g: inout G, n: tir.Node):
         if n.kids[0].op == tir.INDEX and len(n.kids[0].kids) >= 1 and
                 _head(_base_ty(&g, n.kids[0].kids[0].ty, 0)) == "map" and
                 not promo and not g.esc_mode and _destroy_needed(&g, ty, 0) and
-                _fresh_expr(&g, n.kids[1]):
+                (_fresh_expr(&g, n.kids[1]) or
+                    (n.kids[1].op == tir.LOCAL and _last_use_local(&g, n.kids[1]) and
+                        _slot_fresh_let(&g, g.cfi, n.kids[1].i))):
             ov := _newtmp(&g)
             _line(&g, ov + " = load " + lt + ", ptr " + p + ", align 1" + _tbaa(&g, ty))
             _destroy_val(&g, ty, ov, 0)

@@ -2026,5 +2026,56 @@ if [ "$LIF_KB" -gt "$IFLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM indexfun peak RSS ${LIF_KB} KiB exceeds limit ${IFLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Map closure-holder updates with non-fresh local RHS: when the RHS is a
+# last-use LOCAL whose LET initializer is fresh (_slot_fresh_let; e.g.
+# h := mk(i) then m[0] = h), ownership of h's env moves into the map slot
+# and the old slot value is destroyed via _destroy_val before the store.
+# Loop overwriting m[0] with fresh local Holder h, 600k iterations: ~3.7 MiB
+# vs ~104.5 MiB before (C 1.9 MiB, limit 65.9 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    m := []int: Holder\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        h := mk(i)\n        m[0] = h\n'
+    printf '        total += m[0].f(1) + m[0].f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/maprhs.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/maprhs.ty" -o "$T/mrc" >"$T/mrc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maprhs.ty" -o "$T/mrll" >"$T/mrll.build" 2>&1; then
+    echo "FAIL llvm-mem: maprhs fixture build failed" >&2
+    cat "$T/mrc.build" "$T/mrll.build" >&2
+    exit 1
+fi
+CMR_KB=$(rss_kb "$T/mrc" mrc)
+LMR_KB=$(rss_kb "$T/mrll" mrll)
+if ! cmp -s "$T/mrc.out" "$T/mrll.out"; then
+    echo "FAIL llvm-mem: maprhs output parity mismatch" >&2
+    exit 1
+fi
+MRLIMIT_KB=$((CMR_KB + 65536))
+echo "llvm-mem: maprhs peak RSS C ${CMR_KB} KiB vs LLVM ${LMR_KB} KiB (limit ${MRLIMIT_KB} KiB)"
+if [ "$LMR_KB" -gt "$MRLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM maprhs peak RSS ${LMR_KB} KiB exceeds limit ${MRLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
