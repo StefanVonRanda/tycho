@@ -896,7 +896,28 @@ fn main():
     println(str(add(5)))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg"
+mk own_block_scratch <<'TY'
+fn work(n: int) -> string:
+    if n > 0:
+        tmp := "x" + str(n)
+        ys := []int
+        push(ys, n)
+        println(tmp + ":" + str(len(ys)))
+    return "ok"
+
+fn work2(n: int) -> string:
+    s := ""
+    if n > 0:
+        tmp := "x" + str(n)
+        s = s + tmp
+    return s
+
+fn main():
+    println(work(3))
+    println(work2(4))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch"
 bad=0
 pass=0
 for f in $CASES; do
@@ -998,6 +1019,16 @@ if "$TY" --emit-llvm "$T/own_fn_region.ty" >"$T/own_fn_region.ll" 2>"$T/own_fn_r
 else
     echo "FAIL llvm-own: scalar-returning allocating fn lacks single function region" >&2
     cat "$T/own_fn_region.ll.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_block_scratch.ty" >"$T/own_block_scratch.ll" 2>"$T/own_block_scratch.ll.err" &&
+        [ "$(grep -c 'call void @ty_ll_reg_push()' "$T/own_block_scratch.ll")" = "1" ] &&
+        [ "$(grep -c 'call void @ty_ll_reg_pop()' "$T/own_block_scratch.ll")" = "1" ] &&
+        ! grep -q 'call void @ty_ll_fnreg_push()' "$T/own_block_scratch.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: block scratch IR mismatch (outer heap write blocked?)" >&2
+    cat "$T/own_block_scratch.ll.err" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_closure_fnreg.ty" >"$T/own_closure_fnreg.ll" 2>"$T/own_closure_fnreg.ll.err" &&

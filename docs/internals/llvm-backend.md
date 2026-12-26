@@ -850,6 +850,21 @@ regions. Void `return` paths now
 pop any active loop regions before ending the scope/function region so returns
 from inside a scratch loop keep the runtime region stack balanced.
 
+### Block scratch regions
+
+A nested `BLOCK` statement inside a function gets an additional bump region
+(`@ty_ll_reg_push`/`@ty_ll_reg_pop`, skipped when already inside a loop scratch
+region) when it actually allocates and its body is provably self-contained:
+no `CALLVAL`/`CLOSURE`/`SPAWN`/`PARFOR`/`SELECT`/`EXTERN`/`ADDR`/`RETURN`/
+`BREAK`/`CONTINUE`/`LOOP`, no channel/task builtins, calls only to
+`_fn_scratch_ok` user functions, `MAPDEL` only on block-local maps, and no
+`SET`/`push`/`pop`/`reserve` whose root is an outer place that owns heap
+storage (scalar outer places stay writable). Locals declared anywhere in the
+block are considered block-local; nested blocks are analyzed with their own
+local set, so a write to an outer block's heap local rejects only the inner
+region. This reclaims temporary strings/arrays/structs created in branches and
+match arms of heap-returning or otherwise non-fnreg functions.
+
 ### What still uses durable never-freed storage
 
 Allocations outside eligible loops, function scopes and scalar-returning
@@ -1311,8 +1326,8 @@ differential, Zorah crop5 cook parity and the full Zorah gate/4K lane; the
 compiler bootstraps through this backend with a byte-identical stage-2/stage-3
 fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
 scratch reset exists for provably non-escaping loops and scalar-returning tame
-function regions; still open are block scratch arenas, move-on-last-use/sink
-moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
+function regions and self-contained nested blocks; still open are
+move-on-last-use/sink moves, buffer recycling on array/map/SoA growth and CoW sharing, escaping-loop
 allocation into an owning parent arena for heap-returning or ineligible
 functions, closure environment freeing in heap-returning/ineligible functions and for
 escaping closures, map destructor and side-index lifetimes for maps outliving

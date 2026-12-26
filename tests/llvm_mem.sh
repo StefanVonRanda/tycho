@@ -318,4 +318,39 @@ if [ "$LC_KB" -gt "$CLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM closure peak RSS ${LC_KB} KiB exceeds limit ${CLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Block-level scratch region: a block-local string/array in a heap-returning
+# function is reclaimed at block exit (old path leaked ~115 MiB here).
+cat > "$T/wdir/block.ty" <<'TY'
+fn work(n: int, sink: inout int) -> string:
+    if n > 0:
+        tmp := "abcde" + str(n) + str(n * 2)
+        ys := [n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7, n + 8, n + 9]
+        sink += len(tmp) + ys[0] + ys[9]
+    return "ok"
+fn main():
+    sink := 0
+    total := 0
+    for r in 0..<800000:
+        s := work(r, &sink)
+        total += len(s)
+    println(str(sink % 1000003) + " " + str(total))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/block.ty" -o "$T/bc" >"$T/bc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/block.ty" -o "$T/bll" >"$T/bll.build" 2>&1; then
+    echo "FAIL llvm-mem: block fixture build failed" >&2
+    cat "$T/bc.build" "$T/bll.build" >&2
+    exit 1
+fi
+CB_KB=$(rss_kb "$T/bc" bc)
+LB_KB=$(rss_kb "$T/bll" bll)
+if ! cmp -s "$T/bc.out" "$T/bll.out"; then
+    echo "FAIL llvm-mem: block output parity mismatch" >&2
+    exit 1
+fi
+BLIMIT_KB=$((CB_KB + 65536))
+echo "llvm-mem: block peak RSS C ${CB_KB} KiB vs LLVM ${LB_KB} KiB (limit ${BLIMIT_KB} KiB)"
+if [ "$LB_KB" -gt "$BLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM block peak RSS ${LB_KB} KiB exceeds limit ${BLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
