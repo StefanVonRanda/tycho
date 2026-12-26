@@ -860,7 +860,16 @@ frees; `_destroy_val` on `fun` calls `ty_ll_env_release` so containers
 destroy; `_destroy_needed` treats `fun` as needing destruction. New
 `llvm-mem` envmap fixture (20k loops x 100 closures stored in a map and
 map destroyed each loop) holds 5.8 MiB vs ~131.0 MiB before (C 1.9 MiB,
-limit 65.9 MiB); `own_closure_map_env` checks env release in IR plus parity. Closure cleanup now handles composite captures too: `_clos_find_lambda`
+limit 65.9 MiB); `own_closure_map_env` checks env release in IR plus parity. Closure envs
+carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
+header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
+that destroys each captured field via `_destroy_val`; the last
+`ty_ll_env_release` (local cleanup or container destroy) runs the finalizer
+before freeing the env, so closures released through maps/arrays/structs
+also destroy composite captures. New `llvm-mem` envmapcomp fixture (30
+outer maps x 10 closures each capturing a 60k-int array) holds 7.1 MiB vs
+~141.6 MiB before (C 9.5 MiB, limit 74.6 MiB); `own_closure_env_finalizer`
+checks finalizer/helper/release IR plus parity. Closure cleanup now handles composite captures too: `_clos_find_lambda`
 finds the unique `CLOSURE` LET for the slot, `_clos_destroy_slot_addr`
 destroys each env capture field via `_destroy_val` before releasing the
 env (array/map/struct captures released or ref-dropped; scalars/strings

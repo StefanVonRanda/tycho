@@ -1398,5 +1398,48 @@ if [ "$LEM2_KB" -gt "$EM2LIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM envmap peak RSS ${LEM2_KB} KiB exceeds limit ${EM2LIMIT_KB} KiB" >&2
     exit 1
 fi
+# Closure env finalizers: env_destroy_<lambda> destroys captured heap
+# values when the last env reference is released (including container
+# releases); 30 outer maps x 10 closures each capturing a 60k-int array:
+# ~7.1 MiB vs ~141.6 MiB before (C 9.5 MiB, limit 74.6 MiB).
+cat > "$T/wdir/envmapcomp.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn main():
+    z := 0
+    total := 0
+    for r in 0..<30:
+        z = bump(&z)
+        m := []int: fn(int) -> int
+        for j in 0..<10:
+            z = bump(&z)
+            a: [int] = []
+            for i in 0..<60000:
+                z = bump(&z)
+                push(a, i)
+            f := fn(x: int) -> int: x + len(a) + a[0]
+            m[j] = f
+        total += len(m)
+    println(str(total % 1000003) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/envmapcomp.ty" -o "$T/emcc" >"$T/emcc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/envmapcomp.ty" -o "$T/emccll" >"$T/emccll.build" 2>&1; then
+    echo "FAIL llvm-mem: envmapcomp fixture build failed" >&2
+    cat "$T/emcc.build" "$T/emccll.build" >&2
+    exit 1
+fi
+CEMC_KB=$(rss_kb "$T/emcc" emcc)
+LEMC_KB=$(rss_kb "$T/emccll" emccll)
+if ! cmp -s "$T/emcc.out" "$T/emccll.out"; then
+    echo "FAIL llvm-mem: envmapcomp output parity mismatch" >&2
+    exit 1
+fi
+EMCLIMIT_KB=$((CEMC_KB + 65536))
+echo "llvm-mem: envmapcomp peak RSS C ${CEMC_KB} KiB vs LLVM ${LEMC_KB} KiB (limit ${EMCLIMIT_KB} KiB)"
+if [ "$LEMC_KB" -gt "$EMCLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM envmapcomp peak RSS ${LEMC_KB} KiB exceeds limit ${EMCLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

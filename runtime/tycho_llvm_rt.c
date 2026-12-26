@@ -816,23 +816,10 @@ void ty_ll_env_retain(void *p) {
     if (h->magic == TY_BUF_MAGIC_M) h->pad++;
 }
 
-int ty_ll_env_dec(void *p) {
-    if (!p) return 0;
-    TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    if (h->magic != TY_BUF_MAGIC_M) return 0;
-    if (h->pad > 1) {
-        h->pad--;
-        return 0;
-    }
-    return 1;
-}
-
-void ty_ll_env_free(void *p) {
+void ty_ll_env_set_finalizer(void *p, void *fin) {
     if (!p) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    if (h->magic != TY_BUF_MAGIC_M) return;
-    h->magic = 0;
-    free(h);
+    if (h->magic == TY_BUF_MAGIC_M) h->own = fin;
 }
 
 void ty_ll_env_release(void *p) {
@@ -843,7 +830,13 @@ void ty_ll_env_release(void *p) {
         h->pad--;
         return;
     }
+    void *fin = h->own;
+    h->own = NULL;
     h->magic = 0;
+    if (fin) {
+        typedef void (*TyEnvFin)(void *);
+        ((TyEnvFin)fin)(p);
+    }
     free(h);
 }
 
