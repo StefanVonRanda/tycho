@@ -2431,30 +2431,31 @@ fn _sink_arg_fresh(n: tir.Node) -> bool:
         op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
         op == tir.CALL or op == tir.MAPGET
 
-fn _node_has_loop(g: inout G, n: tir.Node, depth: int) -> bool:
-    if depth > 300:
-        return true
-    if n.op == tir.LOOP:
-        return true
-    for k in n.kids:
-        if _node_has_loop(&g, k, depth + 1):
-            return true
-    return false
-
 fn _sink_ref_scan(g: inout G, n: tir.Node, slot: int, refs: inout [int],
-        depth: int):
+        let_path: inout [string], ref_path: inout [string],
+        path: string, counter: inout [int], depth: int):
     if depth > 300:
         refs[0] = refs[0] + 2
         return
     op := n.op
+    if op == tir.LOOP:
+        counter[0] = counter[0] + 1
+        np := path + "/" + str(counter[0])
+        for k in n.kids:
+            _sink_ref_scan(&g, k, slot, &refs, &let_path, &ref_path, np, &counter,
+                depth + 1)
+        return
     if op == tir.LOCAL and n.i == slot:
         refs[0] = refs[0] + 1
+        ref_path[0] = path
     if op == tir.LET and n.i == slot:
         refs[1] = refs[1] + 1
+        let_path[0] = path
     if op == tir.SET and len(n.kids) >= 1 and _place_root(n.kids[0]) == slot:
         refs[2] = refs[2] + 1
     for k in n.kids:
-        _sink_ref_scan(&g, k, slot, &refs, depth + 1)
+        _sink_ref_scan(&g, k, slot, &refs, &let_path, &ref_path, path, &counter,
+            depth + 1)
 
 fn _sink_last_use_arg(g: inout G, fi: int, arg: tir.Node) -> bool:
     if arg.op != tir.LOCAL:
@@ -2465,13 +2466,16 @@ fn _sink_last_use_arg(g: inout G, fi: int, arg: tir.Node) -> bool:
     f := g.m.funcs[fi]
     if slot < f.nparams or slot < f.ncaps:
         return false
-    if _node_has_loop(&g, f.body, 0):
-        return false
     if _addr_mentions_slot(f.body, slot, 0):
         return false
     refs := [0, 0, 0]
-    _sink_ref_scan(&g, f.body, slot, &refs, 0)
-    return refs[0] == 1 and refs[1] == 1 and refs[2] == 0
+    let_path := [""]
+    ref_path := [""]
+    counter := [0]
+    _sink_ref_scan(&g, f.body, slot, &refs, &let_path, &ref_path, "", &counter, 0)
+    if refs[0] != 1 or refs[1] != 1 or refs[2] != 0:
+        return false
+    return let_path[0] == ref_path[0]
 
 fn _last_use_local(g: inout G, n: tir.Node) -> bool:
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
