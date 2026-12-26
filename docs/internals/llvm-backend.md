@@ -904,7 +904,17 @@ enum LETs declared inside `if`/match/nested blocks are destroyed at every
 return and function exit as well. New `llvm-mem` blkenv fixture (closure
 factory called inside an `if` block in `work(n)`, called 600k times) holds
 3.6 MiB vs ~104.4 MiB before (C 1.9 MiB, limit 65.9 MiB);
-`own_block_closure_env` checks finalizer/release IR plus parity. Closure envs
+`own_block_closure_env` checks finalizer/release IR plus parity.
+Arrays of closures now retain envs on copy: `arr` LETs accept `LOCAL` alias
+copies, `_arr_let_uses_ok` follows copied-local uses (like closure LET
+aliases), `_borrow_safe` is false for arrays with `fun` elements
+(`_arr_fun_elt`), and the array clone helper/slice-copy element loop clones
+`fun` elements via `_clone_val` so `ty_ll_env_retain` balances the later
+array element destroy. New `llvm-mem` arrcopy fixture (loop with
+`a := [] + push(mk(i))`, `b := a`, calling both arrays' closure elements,
+600k iterations) holds 3.7 MiB vs ~223.5 MiB before (C 2.0 MiB, limit
+66.0 MiB); `own_array_copy_closure_env` checks finalizer/retain/release/
+buffer-release IR plus parity. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last

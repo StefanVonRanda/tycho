@@ -2597,6 +2597,15 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
             if not _arr_let_uses_ok(&g, fi, c, slot, depth + 1):
                 return false
         return true
+    if op == tir.LET and n.i != slot and len(n.kids) > 0 and
+            n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+        if depth > 20 or fi < 0 or fi >= len(g.m.funcs):
+            return false
+        if not _arr_fun_elt(&g, g.m.funcs[fi].locals[slot].ty):
+            return false
+        if not _arr_let_uses_ok(&g, fi, g.m.funcs[fi].body, n.i, depth + 1):
+            return false
+        return true
     if op == tir.INDEX:
         if len(n.kids) > 0 and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
             for i := 1; i < len(n.kids); i += 1:
@@ -2818,7 +2827,8 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
     h := _head(_base_ty(&g, k.kids[0].ty, 0))
     if h == "map":
         return _map_let_destroy_ok(&g, fi, k.i)
-    if h == "arr" and (k.kids[0].op == tir.ARRAY or k.kids[0].op == tir.CALL):
+    if h == "arr" and (k.kids[0].op == tir.ARRAY or k.kids[0].op == tir.CALL or
+            (k.kids[0].op == tir.LOCAL and _arr_fun_elt(&g, k.kids[0].ty))):
         at := _base_ty(&g, k.kids[0].ty, 0)
         et := _arr_elt(at)
         if len(et) > 0 and _destroy_needed(&g, et, 0) and
@@ -6610,6 +6620,15 @@ fn _blocked_scan(g: inout G, n: tir.Node, depth: int):
 # common `for x in xs` binding and hidden loop snapshot: both are read-only and
 # their source array/param is immutable, so cloning every element/subtree is
 # unobservable waste.
+fn _arr_fun_elt(g: inout G, ty0: string) -> bool:
+    t := _base_ty(&g, ty0, 0)
+    h := _head(t)
+    if h == "arr" or h == "fix" or h == "bnd":
+        et := _arr_elt(t)
+        if len(et) > 0 and _head(_base_ty(&g, et, 0)) == "fun":
+            return true
+    return false
+
 fn _borrow_safe(g: inout G, n: tir.Node) -> bool:
     if len(n.kids) < 1:
         return false
@@ -6622,7 +6641,7 @@ fn _borrow_safe(g: inout G, n: tir.Node) -> bool:
         r = _place_root(rhs.kids[0])
     if r < 0 or r == n.i:
         return false
-    if _head(_base_ty(&g, rhs.ty, 0)) == "fun":
+    if _head(_base_ty(&g, rhs.ty, 0)) == "fun" or _arr_fun_elt(&g, rhs.ty):
         return false
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return false
@@ -7949,7 +7968,7 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         _line(&g, "store %tycho_arr %arg0, ptr " + sp + ", align 8")
         dp := _newtmp(&g)
         _alloca(&g, dp + " = alloca %tycho_arr, align 8")
-        if not _needs_clone(&g, et):
+        if not _needs_clone(&g, et) and _head(_base_ty(&g, et, 0)) != "fun":
             _line(&g, "call void @ty_ll_arr_clone(ptr " + dp + ", ptr " + sp +
                 ", i64 " + str(esz) + ")")
             r := _newtmp(&g)
@@ -10183,7 +10202,7 @@ fn _slice(g: inout G, n: tir.Node, view: bool) -> string:
             ", i64 " + str(n.line) + ")")
         t := _newtmp(&g)
         _line(&g, t + " = load %tycho_arr, ptr " + oslot + ", align 1")
-        if not view and _needs_clone(&g, et):
+        if not view and (_needs_clone(&g, et) or _head(_base_ty(&g, et, 0)) == "fun"):
             ln := _newtmp(&g)
             _line(&g, ln + " = extractvalue %tycho_arr " + t + ", 1")
             ddata := _newtmp(&g)

@@ -1682,5 +1682,57 @@ if [ "$LBK_KB" -gt "$BKLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM blkenv peak RSS ${LBK_KB} KiB exceeds limit ${BKLIMIT_KB} KiB" >&2
     exit 1
 fi
+# Array-of-closure copies: arr LETs accept LOCAL alias copies and
+# _arr_let_uses_ok follows copied-local uses; _borrow_safe is false for
+# arrays with fun elements, so copies go through clone_<n>, whose element
+# loop retains each closure env; both copies are cleanup-eligible and balance
+# refs. Loop with a := [] + push(mk(i)), b := a, call both elements through
+# both arrays, 600k iterations: ~3.7 MiB vs ~223.5 MiB before (C 2.0 MiB,
+# limit 66.0 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        a: [fn(int) -> int] = []\n        push(a, mk(i))\n'
+    printf '        b := a\n'
+    printf '        total += b[0](1) + b[0](2) + a[0](1) + a[0](2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/arrcopy.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/arrcopy.ty" -o "$T/acc" >"$T/acc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrcopy.ty" -o "$T/acll" >"$T/acll.build" 2>&1; then
+    echo "FAIL llvm-mem: arrcopy fixture build failed" >&2
+    cat "$T/acc.build" "$T/acll.build" >&2
+    exit 1
+fi
+CAC_KB=$(rss_kb "$T/acc" acc)
+LAC_KB=$(rss_kb "$T/acll" acll)
+if ! cmp -s "$T/acc.out" "$T/acll.out"; then
+    echo "FAIL llvm-mem: arrcopy output parity mismatch" >&2
+    exit 1
+fi
+ACLIMIT_KB=$((CAC_KB + 65536))
+echo "llvm-mem: arrcopy peak RSS C ${CAC_KB} KiB vs LLVM ${LAC_KB} KiB (limit ${ACLIMIT_KB} KiB)"
+if [ "$LAC_KB" -gt "$ACLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrcopy peak RSS ${LAC_KB} KiB exceeds limit ${ACLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
