@@ -2688,6 +2688,13 @@ fn _map_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
             if not _map_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
         return true
+    if op == tir.BUILTIN and n.s == "send" and len(n.kids) == 2:
+        if _map_slot_mentioned(n.kids[0], slot, 0):
+            return false
+        k := n.kids[1]
+        if k.op == tir.LOCAL and k.i == slot:
+            return true
+        return _map_let_uses_ok(&g, fi, k, slot, depth + 1)
     if op == tir.BUILTIN and n.s == "push" and len(n.kids) >= 2:
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
@@ -2782,6 +2789,13 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
             if not _arr_let_uses_ok(&g, fi, c, slot, depth + 1):
                 return false
         return true
+    if op == tir.BUILTIN and n.s == "send" and len(n.kids) == 2:
+        if _map_slot_mentioned(n.kids[0], slot, 0):
+            return false
+        k := n.kids[1]
+        if k.op == tir.LOCAL and k.i == slot:
+            return true
+        return _arr_let_uses_ok(&g, fi, k, slot, depth + 1)
     if op == tir.BUILTIN and len(n.kids) >= 1 and
             (n.s == "len" or n.s == "pop" or n.s == "reserve" or n.s == "push") and
             n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
@@ -2984,6 +2998,13 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
                 return false
             return true
         return _clos_let_uses_ok(&g, fi, rhs, slot, depth + 1)
+    if op == tir.BUILTIN and n.s == "send" and len(n.kids) == 2:
+        if _map_slot_mentioned(n.kids[0], slot, 0):
+            return false
+        k := n.kids[1]
+        if k.op == tir.LOCAL and k.i == slot:
+            return true
+        return _clos_let_uses_ok(&g, fi, k, slot, depth + 1)
     if op == tir.BUILTIN and n.s == "push" and len(n.kids) == 2:
         if _map_slot_mentioned(n.kids[0], slot, 0):
             return false
@@ -3188,6 +3209,13 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
             elif not _holder_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
         return true
+    if op == tir.BUILTIN and n.s == "send" and len(n.kids) == 2:
+        if _map_slot_mentioned(n.kids[0], slot, 0):
+            return false
+        k := n.kids[1]
+        if k.op == tir.LOCAL and k.i == slot:
+            return true
+        return _holder_let_uses_ok(&g, fi, k, slot, depth + 1)
     if op == tir.BUILTIN and n.s == "push" and len(n.kids) == 2:
         if _map_slot_mentioned(n.kids[0], slot, 0):
             return false
@@ -3282,7 +3310,8 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
             return false
         if k.kids[0].op != tir.VARIANT and k.kids[0].op != tir.CALL and
                 not (k.kids[0].op == tir.BUILTIN and
-                    (k.kids[0].s == "pop" or k.kids[0].s == "wait")):
+                    (k.kids[0].s == "pop" or k.kids[0].s == "wait" or
+                        k.kids[0].s == "recv")):
             return false
         return _holder_let_destroy_ok(&g, fi, k.i)
     if h == "tup" or (len(_base_ty(&g, k.kids[0].ty, 0)) > 0 and
@@ -6270,7 +6299,7 @@ fn _select_stmt(g: inout G, n: tir.Node):
             raw := _newtmp(&g)
             _line(&g, raw + " = load " + lt + ", ptr " + dst + ", align 1" + _bool_rng(&g, et) +
                 _tbaa(&g, et))
-            cv = _clone_val(&g, et, raw)
+            cv = raw
         slot := n.kids[3 * i + 1].i
         addr := _local_addr(&g, slot)
         _line(&g, "store " + lt + " " + cv + ", ptr " + addr + ", align " +
@@ -7055,7 +7084,7 @@ fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
     op := n.op
     if op == tir.BUILTIN and n.s == "pop":
         return true
-    if op == tir.BUILTIN and (n.s == "wait" or n.s == "keys"):
+    if op == tir.BUILTIN and (n.s == "wait" or n.s == "keys" or n.s == "recv"):
         return true
     return op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or
         op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
@@ -10157,11 +10186,9 @@ fn _chan_copy_out(g: inout G, et: string, ch: string, cell: string, deep: bool) 
     raw := _newtmp(&g)
     _line(&g, raw + " = load " + lt + ", ptr " + vp + ", align 1" + _bool_rng(&g, et) +
         _tbaa(&g, et))
-    cv := ""
+    cv := raw
     if deep:
         cv = _esc_val(&g, et, raw)
-    else:
-        cv = _clone_val(&g, et, raw)
     _line(&g, "call void @ty_ll_chan_cell_done(ptr " + ch + ", ptr " + cell + ")")
     return cv
 
@@ -10217,7 +10244,7 @@ fn _chan_recv_opt(g: inout G, ch: string, et: string, nty: string, is_try: bool)
         raw := _newtmp(&g)
         _line(&g, raw + " = load " + lt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et) +
             _tbaa(&g, et))
-        cv := _clone_val(&g, et, raw)
+        cv := raw
         oc := _mk_opt(&g, nty, 1, cv)
         _line(&g, "store ptr " + oc + ", ptr " + res + ", align 8")
         _term(&g, "br label %" + ldone)

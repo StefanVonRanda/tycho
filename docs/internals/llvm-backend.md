@@ -1279,7 +1279,17 @@ cleanup admits closure/map/array/holder/enum locals bound from `wait`. New
 spawn-returned closure calls) hold **~4.2 MiB** / **~4.0 MiB** vs **~155.5
 MiB** / **~84.5 MiB** before (C 2.0/2.2 MiB, limit C+64 MiB);
 `own_spawn_arg_cleanup` and `own_spawn_result_cleanup` check the thunk
-release, wait adoption and local cleanup IR plus parity. Closure locals
+release, wait adoption and local cleanup IR plus parity. Channel element
+ownership balances: send moves fresh expressions or clones local values into
+the channel cell (cleanup scanners admit local closure/holder/map/array
+`send` arguments via `_fresh_expr`/scanner branches), while `recv`, `select`
+and `_chan_copy_out` adopt the channel-held value instead of cloning it
+again; Option values bound from `recv` are fresh and cleanup-eligible, so
+match/Option destruction releases closure/holder payloads. New `llvm-mem`
+chanclo fixture (200k iterations of fresh closure, local closure and local
+holder send/recv) holds **~4.1 MiB** vs **>84 MiB** before (C 2.0 MiB, limit
+C+64 MiB); `own_chan_closure_send_recv` checks send/recv/finalizer/destroy/
+retain/release IR plus parity and `chan_own` covers the differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body

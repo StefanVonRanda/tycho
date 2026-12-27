@@ -4281,3 +4281,61 @@ if [ "$LKL_KB" -gt "$KLLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Channel element ownership: send transfers or clones an owned value into the
+# channel cell (fresh expressions move, local values clone), and recv/select/
+# chan_copy_out adopt the channel-held value instead of cloning it again;
+# Option temps bound from recv are fresh and cleanup-eligible, and send args
+# to a local closure/holder are allowed by the local cleanup scanners. Loop
+# over fresh closure, local closure and local holder send/recv 200k times:
+# ~4.2 MiB vs >84 MiB before (local closure/holder leaks alone measured
+# ~84 MiB at 200k; C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    ch := channel(fn(int) -> int, 2)\n'
+    printf '    chh := channel(Holder, 2)\n    total := 0\n'
+    printf '    for i in 0..<200000:\n'
+    printf '        f := mk(i)\n        send(ch, f)\n'
+    printf '        match recv(ch):\n            Some(g): total += g(1) + f(2)\n            None: total += f(1)\n'
+    printf '        send(ch, mk(i))\n'
+    printf '        match recv(ch):\n            Some(g): total += g(1)\n            None: total += 0\n'
+    printf '        h := Holder(mk(i), i)\n        send(chh, h)\n'
+    printf '        match recv(chh):\n            Some(x): total += x.f(1)\n            None: total += h.tag\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/chanclo.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/chanclo.ty" -o "$T/cc_c" >"$T/cc_c.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/chanclo.ty" -o "$T/cc_l" >"$T/cc_l.build" 2>&1; then
+    echo "FAIL llvm-mem: chanclo fixture build failed" >&2
+    cat "$T/cc_c.build" "$T/cc_l.build" >&2
+    exit 1
+fi
+CCC_KB=$(rss_kb "$T/cc_c" cc_c)
+CLC_KB=$(rss_kb "$T/cc_l" cc_l)
+if ! cmp -s "$T/cc_c.out" "$T/cc_l.out"; then
+    echo "FAIL llvm-mem: chanclo output parity mismatch" >&2
+    exit 1
+fi
+CCLIMIT_KB=$((CCC_KB + 65536))
+echo "llvm-mem: chanclo peak RSS C ${CCC_KB} KiB vs LLVM ${CLC_KB} KiB (limit ${CCLIMIT_KB} KiB)"
+if [ "$CLC_KB" -gt "$CCLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM chanclo peak RSS ${CLC_KB} KiB exceeds limit ${CCLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
