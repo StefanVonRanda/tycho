@@ -3380,4 +3380,53 @@ if [ "$LALF_KB" -gt "$ALFLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Closure local assigned with SET inside a loop: f LET's cleanup is allowed
+# when every SET to the slot stores a fresh or cloned-and-retained closure
+# (so old slot destruction and final slot cleanup own distinct refs). Loop
+# f := mk(0); f = mk(i); call f, 600k iterations: ~3.7 MiB vs ~104.1 MiB
+# before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        f := mk(0)\n'
+    printf '        f = mk(i)\n        total += f(1) + f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/setfunloop.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/setfunloop.ty" -o "$T/sflc" >"$T/sflc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/setfunloop.ty" -o "$T/sflll" >"$T/sflll.build" 2>&1; then
+    echo "FAIL llvm-mem: setfunloop fixture build failed" >&2
+    cat "$T/sflc.build" "$T/sflll.build" >&2
+    exit 1
+fi
+CSFL_KB=$(rss_kb "$T/sflc" sflc)
+LSFL_KB=$(rss_kb "$T/sflll" sflll)
+if ! cmp -s "$T/sflc.out" "$T/sflll.out"; then
+    echo "FAIL llvm-mem: setfunloop output parity mismatch" >&2
+    exit 1
+fi
+SFLLIMIT_KB=$((CSFL_KB + 65536))
+echo "llvm-mem: setfunloop peak RSS C ${CSFL_KB} KiB vs LLVM ${LSFL_KB} KiB (limit ${SFLLIMIT_KB} KiB)"
+if [ "$LSFL_KB" -gt "$SFLLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM setfunloop peak RSS ${LSFL_KB} KiB exceeds limit ${SFLLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

@@ -1165,7 +1165,14 @@ env, so the outer local can release its own ref. New `llvm-mem` mapfunset
 fixture holds **3.7 MiB** vs **~104.4 MiB** before and arrlitfun fixture
 holds **3.7 MiB** vs **~104.1 MiB** before (C 2.0/1.9 MiB, limit C+64 MiB);
 `own_closure_stored_in_container` checks finalizer/retain/release IR plus
-parity. Closure-bearing pointer enum cells
+parity. A closure local assigned through `SET` is cleanup-eligible when each
+assignment to the slot stores a fresh or non-last-use cloned/retained
+closure (so per-assignment old-slot destruction and final slot cleanup own
+distinct refs); last-use local copies stay non-eligible. New `llvm-mem`
+setfunloop fixture (loop `f := mk(0); f = mk(i)`, 600k iterations) holds
+**3.7 MiB** vs **~104.1 MiB** before (C 2.0 MiB, limit C+64 MiB);
+`own_closure_local_assign_cleanup` checks finalizer/release IR plus parity.
+Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the

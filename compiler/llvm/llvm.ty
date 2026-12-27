@@ -2798,17 +2798,23 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
     if op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR:
         return not _map_slot_mentioned(n, slot, 0)
     if op == tir.SET:
-        if len(n.kids) > 0 and _map_slot_mentioned(n.kids[0], slot, 0):
+        if len(n.kids) < 2:
             return false
-        for i := 1; i < len(n.kids); i += 1:
-            k := n.kids[i]
-            if k.op == tir.LOCAL and k.i == slot:
-                if _sink_last_use_arg(&g, fi, k):
-                    return false
-                continue
-            if not _clos_let_uses_ok(&g, fi, k, slot, depth + 1):
+        lhs := n.kids[0]
+        rhs := n.kids[1]
+        if lhs.op == tir.LOCAL and lhs.i == slot:
+            if _map_slot_mentioned(rhs, slot, 0):
                 return false
-        return true
+            if not _fresh_expr(&g, rhs) and _last_use_local(&g, rhs):
+                return false
+            return true
+        if _map_slot_mentioned(lhs, slot, 0):
+            return false
+        if rhs.op == tir.LOCAL and rhs.i == slot:
+            if _sink_last_use_arg(&g, fi, rhs):
+                return false
+            return true
+        return _clos_let_uses_ok(&g, fi, rhs, slot, depth + 1)
     if op == tir.BUILTIN and n.s == "push" and len(n.kids) == 2:
         if _map_slot_mentioned(n.kids[0], slot, 0):
             return false
