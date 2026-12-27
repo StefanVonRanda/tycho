@@ -1228,7 +1228,13 @@ behavior. New `llvm-mem` maphstore fixture (loop `h := mk(i); m[0] = h`,
 complex 16-capture holder, 600k iterations) holds **3.7 MiB** vs **~104.3 MiB**
 before (C 2.0 MiB, limit C+64 MiB); `own_holder_stored_in_container` checks
 finalizer/retain/release/destroy/buffer-release/map-destroy IR plus parity.
-Closure-bearing pointer enum cells
+Locals used as a `map.get` default argument keep their own ref (`_expr MAPGET`
+clones the result and only destroys fresh defaults), so closure, holder, array
+and map use scanners accept a direct `LOCAL` default; new `llvm-mem`
+mapgetlocal fixture (loop `f := mk(i); m.get(0, f)(1)+(2)`, 600k iterations)
+holds **3.7 MiB** vs **~104.4 MiB** before (C 1.9 MiB, limit C+64 MiB);
+`own_map_get_local_default` covers closure/holder/array/map defaults with
+finalizer/retain/release IR plus parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the
