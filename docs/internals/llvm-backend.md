@@ -1185,7 +1185,14 @@ released at scope exit); last-use copies stay non-eligible. New `llvm-mem`
 setarrloop fixture (loop `arr := [mk(0)]; arr = [mk(i)]`, 600k iterations)
 holds **3.7 MiB** vs **~104.4 MiB** before (C 1.9 MiB, limit C+64 MiB);
 `own_closure_array_assign_cleanup` checks finalizer/release/buffer-release
-IR plus parity. Closure-bearing pointer enum cells
+IR plus parity. Closure-holder (struct/tuple) locals assigned via `SET` are
+also cleanup-eligible when the slot type satisfies
+`_holder_ok`/`_holder_has_fun` and each assignment stores a fresh or
+non-last-use cloned holder; field updates like `h.f = ...` keep the prior
+recursion. New `llvm-mem` setholder fixture (loop `h := mk(0); h = mk(i)`,
+600k iterations) holds **3.7 MiB** vs **~103.7 MiB** before (C 1.9 MiB,
+limit C+64 MiB); `own_holder_local_assign_cleanup` checks finalizer/destroy/
+release IR plus parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the

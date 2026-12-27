@@ -3527,4 +3527,54 @@ if [ "$LSAL_KB" -gt "$SALLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Closure-holder local assigned via SET: holder LETs whose slot type satisfies
+# _holder_ok/_holder_has_fun are cleanup-eligible when each SET stores a fresh
+# or non-last-use cloned holder (old holder destroyed per SET, final holder
+# destroyed at loop exit). Loop h := mk(0); h = mk(i), 600k iterations:
+# ~3.7 MiB vs ~103.7 MiB before (C 1.9 MiB, limit C+64 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        h := mk(0)\n'
+    printf '        h = mk(i)\n        total += h.f(1) + h.f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/setholder.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/setholder.ty" -o "$T/shc" >"$T/shc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/setholder.ty" -o "$T/shll" >"$T/shll.build" 2>&1; then
+    echo "FAIL llvm-mem: setholder fixture build failed" >&2
+    cat "$T/shc.build" "$T/shll.build" >&2
+    exit 1
+fi
+CSH_KB=$(rss_kb "$T/shc" shc)
+LSH_KB=$(rss_kb "$T/shll" shll)
+if ! cmp -s "$T/shc.out" "$T/shll.out"; then
+    echo "FAIL llvm-mem: setholder output parity mismatch" >&2
+    exit 1
+fi
+SHLIMIT_KB=$((CSH_KB + 65536))
+echo "llvm-mem: setholder peak RSS C ${CSH_KB} KiB vs LLVM ${LSH_KB} KiB (limit ${SHLIMIT_KB} KiB)"
+if [ "$LSH_KB" -gt "$SHLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM setholder peak RSS ${LSH_KB} KiB exceeds limit ${SHLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

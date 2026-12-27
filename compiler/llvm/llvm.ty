@@ -2968,6 +2968,19 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
         if not _holder_let_uses_ok(&g, fi, g.m.funcs[fi].body, n.i, depth + 1):
             return false
         return true
+    if op == tir.SET and len(n.kids) >= 2 and n.kids[0].op == tir.LOCAL and
+            n.kids[0].i == slot:
+        if fi < 0 or fi >= len(g.m.funcs) or slot >= len(g.m.funcs[fi].locals):
+            return false
+        st := g.m.funcs[fi].locals[slot].ty
+        if not _holder_ok(&g, st, 0, "") or not _holder_has_fun(&g, st, 0, ""):
+            return false
+        rhs := n.kids[1]
+        if _map_slot_mentioned(rhs, slot, 0):
+            return false
+        if not _fresh_expr(&g, rhs) and _last_use_local(&g, rhs):
+            return false
+        return true
     if op == tir.CALL or op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR or
             op == tir.CLOSURE:
         return not _map_slot_mentioned(n, slot, 0)
