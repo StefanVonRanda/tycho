@@ -2038,9 +2038,9 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
             kv := _expr(&g, n.kids[1])
             kk := _map_key_in(&g, k, kv)
             p := _newtmp(&g)
+            mvk := _map_key_move_arg(&g, n.kids[1], k, false)
             _line(&g, p + " = call ptr @map_" + str(mi) + "_slot(ptr " + ap + ", " +
-                kll + " " + kk + ")")
-            _map_key_drop_fresh(&g, n.kids[1], k, kv)
+                kll + " " + kk + mvk + ")")
             return p
         if h == "vec":
             if not _is_place_op(n.kids[0].op):
@@ -2207,10 +2207,14 @@ fn _late_addr(g: inout G, n: tir.Node, ivs: [string], pos: inout int) -> string:
             kk := _map_key_in(&g, g.mapk[mi], raw)
             kll := _map_key_ll(&g, g.mapk[mi])
             p := _newtmp(&g)
+            mvk := ""
+            if _map_key_movable(&g, g.mapk[mi]):
+                if g.promo:
+                    mvk = ", i1 1"
+                else:
+                    mvk = _map_key_move_arg(&g, n.kids[1], g.mapk[mi], false)
             _line(&g, p + " = call ptr @map_" + str(mi) + "_slot(ptr " + ap + ", " +
-                kll + " " + kk + ")")
-            if not g.promo:
-                _map_key_drop_fresh(&g, n.kids[1], g.mapk[mi], raw)
+                kll + " " + kk + mvk + ")")
             g.line = ol
             return p
         if h == "vec":
@@ -3898,16 +3902,6 @@ fn _inout_noalias_ok(g: inout G, fi: int) -> bool:
             return false
     return true
 
-fn _node_has_closure(g: inout G, n: tir.Node, depth: int) -> bool:
-    if depth > 200:
-        return false
-    if n.op == tir.CLOSURE or n.op == tir.CALLVAL:
-        return true
-    for k in n.kids:
-        if _node_has_closure(&g, k, depth + 1):
-            return true
-    return false
-
 fn _fn_heapreg_ok(g: inout G, fi: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
@@ -3919,10 +3913,8 @@ fn _fn_heapreg_ok(g: inout G, fi: int) -> bool:
     if not _esc_supported(&g, f.ret, 0):
         return false
     for pi := 0; pi < f.nparams; pi += 1:
-        if f.locals[pi].by_ref:
+        if f.locals[pi].by_ref and _owns_heap(&g, f.locals[pi].ty, 0):
             return false
-    if not _node_has_closure(&g, f.body, 0):
-        return false
     av := []int: bool
     if not _fn_alloc_ok(&g, fi, &av, true, 0):
         return false
@@ -8085,8 +8077,26 @@ fn _map_key_in(g: inout G, k: string, v: string) -> string:
         return v
     return _int_to_i64(&g, v, k)
 
+fn _map_key_movable(g: inout G, k: string) -> bool:
+    return _map_key_kind(&g, k) == "comp" and _destroy_needed(&g, k, 0)
+
+fn _map_key_move_arg(g: inout G, kn: tir.Node, k: string, promo: bool) -> string:
+    if not _map_key_movable(&g, k):
+        return ""
+    if not promo:
+        if _fresh_expr(&g, kn):
+            return ", i1 1"
+        if _last_use_local(&g, kn):
+            if g.cfi >= 0 and kn.i < len(g.m.funcs[g.cfi].locals):
+                mty := g.m.funcs[g.cfi].locals[kn.i].ty
+                maddr := _local_addr(&g, kn.i)
+                _line(&g, "store " + _lty(&g, mty) + " zeroinitializer, ptr " + maddr +
+                    ", align 8" + _tbaa(&g, mty))
+            return ", i1 1"
+    return ", i1 0"
+
 fn _map_key_drop_fresh(g: inout G, kn: tir.Node, k: string, kv: string):
-    if _map_key_kind(&g, k) == "comp" and _fresh_expr(&g, kn) and _destroy_needed(&g, k, 0):
+    if _map_key_movable(&g, k) and _fresh_expr(&g, kn):
         _destroy_val(&g, k, kv, 0)
 
 fn _map_key_from(g: inout G, k: string, v: string) -> string:
@@ -8270,6 +8280,15 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _start(&g, lex)
     pe := _newtmp(&g)
     _line(&g, pe + " = call ptr @ty_ll_map_valptr(ptr " + d + ", i64 " + idx + ", i64 " + str(vsz) + ")")
+    mvable := _map_key_movable(&g, k)
+    if mvable:
+        ldk := _newlbl(&g)
+        lrk := _newlbl(&g)
+        _term(&g, "br i1 %movek, label %" + ldk + ", label %" + lrk)
+        _start(&g, ldk)
+        _destroy_val(&g, k, "%k", 0)
+        _term(&g, "br label %" + lrk)
+        _start(&g, lrk)
     _term(&g, "ret ptr " + pe)
     _start(&g, lins)
     hv := _hash_val(&g, k, "%k")
@@ -8279,7 +8298,20 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     kp := _newtmp(&g)
     _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + d + ", i64 " + ln + ", i64 " + str(ksz) + ")")
     stk := "%k"
-    if _map_key_kind(&g, k) == "comp":
+    if mvable:
+        lmvk := _newlbl(&g)
+        lclk := _newlbl(&g)
+        ljk := _newlbl(&g)
+        _term(&g, "br i1 %movek, label %" + lmvk + ", label %" + lclk)
+        _start(&g, lmvk)
+        _term(&g, "br label %" + ljk)
+        _start(&g, lclk)
+        clk := _clone_val(&g, k, "%k")
+        _term(&g, "br label %" + ljk)
+        _start(&g, ljk)
+        stk = _newtmp(&g)
+        _line(&g, stk + " = phi " + kll + " [ %k, %" + lmvk + " ], [ " + clk + ", %" + lclk + " ]")
+    elif _map_key_kind(&g, k) == "comp":
         stk = _clone_val(&g, k, "%k")
     _line(&g, "store " + kll + " " + stk + ", ptr " + kp + ", align 1" + _tbaa(&g, k))
     _line(&g, "call void @ty_ll_map_hadd(ptr " + d + ", i64 " + ln + ", i64 " + hv + ")")
@@ -8296,18 +8328,24 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _line(&g, lp + " = getelementptr inbounds %tycho_map, ptr %mvp, i32 0, i32 1")
     _line(&g, "store i32 " + nl32 + ", ptr " + lp + ", align 4" + _tbaa(&g, "i32"))
     _term(&g, "ret ptr " + vp)
-    return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
+    mp := ""
+    if mvable:
+        mp = ", i1 %movek"
+    return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k" + mp + ") {\n" + _fncode(&g) + "}\n")
 
 fn _map_put_fn(g: inout G, mi: int, k: string, v: string) -> string:
     tname := "@map_" + str(mi) + "_put"
     kll := _map_key_ll(&g, k)
     vll := _lty(&g, v)
     _map_beg(&g, "map_" + str(mi) + "_put", mi)
+    mp := ""
+    if _map_key_movable(&g, k):
+        mp = ", i1 %movek"
     p := _newtmp(&g)
-    _line(&g, p + " = call ptr @map_" + str(mi) + "_slot(ptr %mvp, " + kll + " %k)")
+    _line(&g, p + " = call ptr @map_" + str(mi) + "_slot(ptr %mvp, " + kll + " %k" + mp + ")")
     _line(&g, "store " + vll + " %v, ptr " + p + ", align 1" + _tbaa(&g, v))
     _term(&g, "ret void")
-    return _tag_def(&g, "define void " + tname + "(ptr %mvp, " + kll + " %k, " + vll + " %v) {\n" + _fncode(&g) + "}\n")
+    return _tag_def(&g, "define void " + tname + "(ptr %mvp, " + kll + " %k, " + vll + " %v" + mp + ") {\n" + _fncode(&g) + "}\n")
 
 fn _map_get_fn(g: inout G, mi: int, k: string, v: string) -> string:
     tname := "@map_" + str(mi) + "_get"
@@ -8842,8 +8880,11 @@ fn _map_detach_fn(g: inout G, mi: int, t: string) -> string:
     vv := _newtmp(&g)
     _line(&g, vv + " = load " + vll + ", ptr " + vp + ", align 1" + _tbaa(&g, v))
     cv := _clone_val(&g, v, vv)
+    mvk := ""
+    if _map_key_movable(&g, k):
+        mvk = ", i1 0"
     _line(&g, "call void @map_" + str(mi) + "_put(ptr " + slot + ", " + kll + " " + kv +
-        ", " + vll + " " + cv + ")")
+        ", " + vll + " " + cv + mvk + ")")
     i2 := _newtmp(&g)
     _line(&g, i2 + " = add i64 " + i + ", 1")
     _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8" + _tbaa(&g, "i64"))
@@ -9092,8 +9133,14 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         vv := _newtmp(&g)
         _line(&g, vv + " = load " + vll + ", ptr " + vp + ", align 1" + _tbaa(&g, v))
         cv := _clone_val(&g, v, vv)
+        mvk := ""
+        if _map_key_movable(&g, k):
+            if g.esc_mode:
+                mvk = ", i1 1"
+            else:
+                mvk = ", i1 0"
         _line(&g, "call void @map_" + str(mi) + "_put(ptr " + slot + ", " + kll + " " + ck +
-            ", " + vll + " " + cv + ")")
+            ", " + vll + " " + cv + mvk + ")")
         i2 := _newtmp(&g)
         _line(&g, i2 + " = add i64 " + i + ", 1")
         _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8" + _tbaa(&g, "i64"))
@@ -12089,9 +12136,9 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
             if not _fresh_or_moved(&g, n.kids[i + 1]) and
                     not _last_use_local(&g, n.kids[i + 1]):
                 cv = _clone_val(&g, v, vv)
+            mvk := _map_key_move_arg(&g, n.kids[i], k, false)
             _line(&g, "call void @map_" + str(mi) + "_put(ptr " + slot + ", " +
-                kll + " " + kk + ", " + vll + " " + cv + ")")
-            _map_key_drop_fresh(&g, n.kids[i], k, kv)
+                kll + " " + kk + ", " + vll + " " + cv + mvk + ")")
             i += 2
         res := _newtmp(&g)
         _line(&g, res + " = load %tycho_map, ptr " + slot + ", align 8")

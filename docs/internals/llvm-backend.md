@@ -1703,13 +1703,11 @@ kept as a runtime helper but heap-returning scopes now use copy-out (all
 pin-supported heap returns take this path, scalar returns use normal fnreg).
 Implicit zero-value fallthrough uses `pop_keep` without a copy. The extra copy
 is proportional to the returned value; the old original is freed by scope/region
-end. Functions that use safe local closures and return heap values rejected by
-`_str_scope_ok` (for example maps, Option/Result or pointer-cell enums, or
-string/array returns with a `CLOSURE`/`CALLVAL` body) also enter this path via
-`_fn_heapreg_ok`: the return must be `_esc_supported`, the function must contain
-a closure node, have no `by_ref` parameters, allocate, and pass the
-closure-safe `_region_node` scan; they get `fnreg_push`/`pop_keep` copy-out
-without a malloc scope (large malloc buffers keep the old untracked behavior).
+end. Tame functions returning any `_esc_supported` heap value rejected by
+`_str_scope_ok` (maps, Option/Result, pointer-cell enums, recursive aggregates,
+or functions with safe local closures or heap-free `by_ref` parameters) also
+enter this path via `_fn_heapreg_ok`: they get `fnreg_push`/`pop_keep` copy-out
+without a malloc scope.
 
 ### Block scratch regions
 
@@ -2195,18 +2193,14 @@ Differential coverage has landed on Linux x86_64 and macOS arm64: flat corpus
 20 seeds, Urani 51 standalone + 5 package fixtures and the 11-check engine
 differential, Zorah crop5 cook parity and the full Zorah gate/4K lane; the
 compiler bootstraps through this backend with a byte-identical stage-2/stage-3
-fixpoint (0b007993). Still open: the rest of arena/ownership parity (loop
-scratch reset exists for provably non-escaping loops and scalar-returning tame
-function regions and self-contained nested blocks; still open are
-general map-key/closure/alias last-use moves, CoW sharing and region-context
-map/SoA growth recycling (constructor/loop-local last-use and root map/SoA/array growth +
-overwrite map destruction landed), escaping-loop
-allocation into an owning parent arena for heap-returning or ineligible
-functions, closure environment freeing in ineligible functions and for escaping
-closures, map destructor/side-index lifetimes for root-context maps outliving
-regions, and small-allocation regions for
-heap-returning functions outside the scope-eligible and closure-safe classes),
-per-function target
-multiversioning, IR-level PGO metadata, aggregate TBAA/further pointer alias
-facts, a Wasm target after native parity, and a long bake before switching
-the default away from C and retiring the C emitter.
+fixpoint and runs AddressSanitizer-clean under self-host. Composite map-key
+destruction, `hhash`/`hnext` heap reclamation, fresh/last-use composite map-key
+and closure-capture moves, atomic MT refcounts (with a single-threaded fast
+path), and generalized `_fn_heapreg_ok` copy-out regions for all tame
+`_esc_supported` heap-returning functions have landed. Still open: general
+alias last-use moves, region-context map/SoA growth recycling, escaping-loop
+allocation into an owning parent arena for ineligible functions, closure
+environment freeing for escaping closures, per-function target
+multiversioning, IR-level PGO metadata, a Wasm target after native parity, and
+a bake period before switching the default away from C and retiring the C
+emitter.
