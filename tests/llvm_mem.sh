@@ -5006,3 +5006,58 @@ if [ "$LOA_KB" -gt "$OALIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Value-if/match declaration overwrite cleanup: a synthetic slot initialized to
+# zero and assigned from a match payload clone must destroy its previous value
+# on each overwrite and at loop end. A loop that binds a match-expression
+# closure local and a match-expression array local from `Some(mk(...))`
+# payloads holds ~4 MiB vs >64 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn mkarr(n: int) -> [fn(int) -> int]:\n    return [mk(n)]\n'
+    printf 'fn mkopt(n: int) -> Option(fn(int) -> int):\n    return Some(mk(n))\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<300000:\n'
+    printf '        f := match mkopt(i):\n'
+    printf '            Some(g): g\n            None: mk(0)\n'
+    printf '        total += f(1)\n'
+    printf '        a := match Some(mkarr(i)):\n'
+    printf '            Some(x): x\n            None: mkarr(0)\n'
+    printf '        total += a[0](1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/matchval.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/matchval.ty" -o "$T/mvc" >"$T/mvc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/matchval.ty" -o "$T/mvll" >"$T/mvll.build" 2>&1; then
+    echo "FAIL llvm-mem: matchval fixture build failed" >&2
+    cat "$T/mvc.build" "$T/mvll.build" >&2
+    exit 1
+fi
+CMV_KB=$(rss_kb "$T/mvc" mvc)
+LMV_KB=$(rss_kb "$T/mvll" mvll)
+if ! cmp -s "$T/mvc.out" "$T/mvll.out"; then
+    echo "FAIL llvm-mem: matchval output parity mismatch" >&2
+    exit 1
+fi
+MVLIMIT_KB=$((CMV_KB + 65536))
+echo "llvm-mem: matchval peak RSS C ${CMV_KB} KiB vs LLVM ${LMV_KB} KiB (limit ${MVLIMIT_KB} KiB)"
+if [ "$LMV_KB" -gt "$MVLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM matchval peak RSS ${LMV_KB} KiB exceeds limit ${MVLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

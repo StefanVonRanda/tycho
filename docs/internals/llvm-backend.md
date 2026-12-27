@@ -1384,6 +1384,16 @@ closures. New `llvm-mem` optarr fixture (400k `Some([mk(i)])` matches into an
 array local) holds **~4.1 MiB** vs **~76 MiB** before (C 2.0 MiB, limit
 C+64 MiB); `own_option_payload_array_cleanup` checks destroy/buffer/env
 release/finalizer IR plus parity and `optarr_own` covers the differential.
+Value `if`/`match` declaration locals (synthetic zero LETs, closure zero FNVAL
+included) are now overwrite-destroyed and cleanup-eligible when assigned from a
+moved last-use local; `_let_owned_value` treats cloned non-borrowed LETs such
+as enum `PAYLOAD` bindings as owned values, so assigning them into a
+destination destroys the old destination instead of leaking it. New `llvm-mem`
+matchval fixture (300k loop iterations binding match-expression closure and
+array locals from `Some(mk(...))` payloads) holds **~3.8 MiB** vs >64 MiB
+before (C 2.0 MiB, limit C+64 MiB); `own_match_expr_value_cleanup` checks
+destroy/buffer/env release/finalizer IR plus parity and `matchval_own` covers
+the differential.
 Parallel-for channel workers now own each received channel element and destroy
 the channel loop variable at iteration end (`lcln` block, plus idempotent
 cleanup at loop exit for break paths), in both worker and sequential channel

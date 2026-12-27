@@ -2841,8 +2841,6 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
             rhs := n.kids[1]
             if _map_slot_mentioned(rhs, slot, 0):
                 return false
-            if not _fresh_expr(&g, rhs) and _last_use_local(&g, rhs):
-                return false
             return true
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
@@ -3033,8 +3031,6 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
         rhs := n.kids[1]
         if lhs.op == tir.LOCAL and lhs.i == slot:
             if _map_slot_mentioned(rhs, slot, 0):
-                return false
-            if not _fresh_expr(&g, rhs) and _last_use_local(&g, rhs):
                 return false
             return true
         if _map_slot_mentioned(lhs, slot, 0):
@@ -3246,8 +3242,6 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
             rhs := n.kids[1]
             if _map_slot_mentioned(rhs, slot, 0):
                 return false
-            if not _fresh_expr(&g, rhs) and _last_use_local(&g, rhs):
-                return false
             return true
         if not _holder_let_uses_ok(&g, fi, n.kids[0], slot, depth + 1):
             return false
@@ -3389,6 +3383,8 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
             lf := g.m.funcs[g.fmap[k.kids[0].s]]
             if lf.ncaps <= 0:
                 return false
+            return _clos_let_destroy_ok(&g, fi, k.i)
+        if k.kids[0].op == tir.FNVAL:
             return _clos_let_destroy_ok(&g, fi, k.i)
         if k.kids[0].op == tir.LOCAL or k.kids[0].op == tir.CALL or
                 k.kids[0].op == tir.PAYLOAD or k.kids[0].op == tir.INDEX or
@@ -7326,12 +7322,21 @@ fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
         op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
         op == tir.CALL or op == tir.MAPGET or op == tir.CLOSURE
 
+fn _let_owned_value(g: inout G, n: tir.Node) -> bool:
+    if n.op != tir.LET or len(n.kids) < 1:
+        return false
+    if _fresh_expr(&g, n.kids[0]):
+        return true
+    if _borrow_safe(&g, n):
+        return false
+    return _destroy_needed(&g, n.kids[0].ty, 0)
+
 fn _slot_fresh_let_scan(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> int:
     if depth > 300:
         return -1
     st := 0
     if n.op == tir.LET and n.i == slot and len(n.kids) > 0:
-        if not _fresh_expr(&g, n.kids[0]):
+        if not _let_owned_value(&g, n):
             return -1
         st = 1
     for k in n.kids:
