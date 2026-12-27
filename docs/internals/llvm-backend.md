@@ -583,8 +583,13 @@ Emitted by this backend from TIR/layout information:
   (`tbaa_helper_more`); internal i64 loop-index/temp slots in array/map/clone/
   hash/parfor/extern-helper loops also carry scalar i64 tags; remaining
   pointer temp/task-header/bytes-mutable scalar stores and task-header pointer
-  loads carry scalar ptr tags (`tbaa_helper_more` store assertion);
-  SoA field-buffer scalar
+  loads carry scalar ptr tags (`tbaa_helper_more` store assertion); handle and
+  heap-enum pointer values (`chan`/`task`/declared handles/`opt`/`res`/
+  non-inline enums) use the scalar ptr tag via `_tbaa_ptr_ty`, as do
+  zero-initialized pointer local slots, receive/select/task-array/channel
+  cleanup pointer temp loads, and bytes-mutable pointer loads/stores
+  (`tbaa_helper_scalar`/`tbaa_helper_more` align-8 ptr assertions); aggregate
+  copies remain untagged; SoA field-buffer scalar
   loads/stores (gather/scatter, push/pop, equality, field stores) carry the
   field type's tag; scalar enum payload loads/stores carry their payload
   type's tag (aggregate payloads stay untagged). Aggregate copies, byte/string

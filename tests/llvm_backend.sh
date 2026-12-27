@@ -4698,6 +4698,8 @@ if "$TY" --emit-llvm "$T/tbaa_helper_scalar.ty" >"$T/tbaa_helper_scalar.ll" 2>"$
         [ "$(grep -cE 'store i64 .*align 1, !tbaa !' "$T/tbaa_helper_scalar.ll")" -ge 2 ] &&
         [ "$(grep -cE 'load ptr, ptr .*align 1, !tbaa !' "$T/tbaa_helper_scalar.ll")" -ge 1 ] &&
         [ "$(grep -cE 'store ptr .*align 1, !tbaa !' "$T/tbaa_helper_scalar.ll")" -ge 1 ] &&
+        [ "$(grep -cE 'load ptr, ptr .*align 8, !tbaa !' "$T/tbaa_helper_scalar.ll")" -ge 8 ] &&
+        [ "$(grep -cE 'store ptr .*align 8, !tbaa !' "$T/tbaa_helper_scalar.ll")" -ge 8 ] &&
         ! grep -qE '(load|store) %S_[0-9]+[ ,].*!tbaa !' "$T/tbaa_helper_scalar.ll"; then
     pass=$((pass + 1))
 else
@@ -4729,7 +4731,8 @@ if "$TY" --emit-llvm "$T/tbaa_helper_more.ty" >"$T/tbaa_helper_more.ll" 2>"$T/tb
         [ "$(grep -cE 'load i64, ptr .*align 8, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "1" ] &&
         [ "$(grep -cE 'store i64 .*align 8, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "1" ] &&
         grep -qE 'load ptr, ptr %mvp, align 8, !tbaa !' "$T/tbaa_helper_more.ll" &&
-        [ "$(grep -cE 'store ptr .*align 8, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "1" ] &&
+        [ "$(grep -cE 'store ptr .*align 8, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "7" ] &&
+        [ "$(grep -cE 'load ptr, ptr .*align 8, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "8" ] &&
         ! grep -qE '(load|store) %tycho_(arr|map)[ ,].*!tbaa !' "$T/tbaa_helper_more.ll"; then
     pass=$((pass + 1))
 else
