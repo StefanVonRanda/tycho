@@ -4339,3 +4339,57 @@ if [ "$CLC_KB" -gt "$CCLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Select-bound channel element ownership: select recv adopts the claimed cell
+# value and bound locals are cleaned up through loop/function exit collection
+# (_select_slot_destroy_ok with SELECT-aware scanners), including closure and
+# holder payloads. Loop over closure and holder select recvs 400k times:
+# ~76 MiB closure select alone before (plus holder select), C 2.0 MiB, limit
+# C+64 MiB.
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    ch := channel(fn(int) -> int, 1)\n'
+    printf '    chh := channel(Holder, 1)\n    total := 0\n'
+    printf '    for i in 0..<400000:\n'
+    printf '        send(ch, mk(i))\n'
+    printf '        select:\n            recv(ch, f):\n                total += f(1)\n            default:\n                total += 0\n'
+    printf '        h := Holder(mk(i), i)\n        send(chh, h)\n'
+    printf '        select:\n            recv(chh, x):\n                total += x.f(1) + x.tag\n            default:\n                total += h.tag\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/selclo.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/selclo.ty" -o "$T/slc" >"$T/slc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/selclo.ty" -o "$T/sll" >"$T/sll.build" 2>&1; then
+    echo "FAIL llvm-mem: selclo fixture build failed" >&2
+    cat "$T/slc.build" "$T/sll.build" >&2
+    exit 1
+fi
+CSL_KB=$(rss_kb "$T/slc" slc)
+LSL_KB=$(rss_kb "$T/sll" sll)
+if ! cmp -s "$T/slc.out" "$T/sll.out"; then
+    echo "FAIL llvm-mem: selclo output parity mismatch" >&2
+    exit 1
+fi
+SLLIMIT_KB=$((CSL_KB + 65536))
+echo "llvm-mem: selclo peak RSS C ${CSL_KB} KiB vs LLVM ${LSL_KB} KiB (limit ${SLLIMIT_KB} KiB)"
+if [ "$LSL_KB" -gt "$SLLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM selclo peak RSS ${LSL_KB} KiB exceeds limit ${SLLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

@@ -1289,7 +1289,16 @@ match/Option destruction releases closure/holder payloads. New `llvm-mem`
 chanclo fixture (200k iterations of fresh closure, local closure and local
 holder send/recv) holds **~4.1 MiB** vs **>84 MiB** before (C 2.0 MiB, limit
 C+64 MiB); `own_chan_closure_send_recv` checks send/recv/finalizer/destroy/
-retain/release IR plus parity and `chan_own` covers the differential. Closure locals
+retain/release IR plus parity and `chan_own` covers the differential.
+Select-bound channel values are cleanup-eligible too: the scanners skip the
+`SELECT` declaration slot and check arm bodies, `_select_slot_destroy_ok`
+dispatches by bound type, and `_collect_select_slots` adds eligible select
+slots to loop and function-exit cleanup (idempotent zeroing makes loop/exit
+cleanup safe across break/return). New `llvm-mem` selclo fixture (400k
+iterations of closure and holder select recvs) holds **~4.0 MiB** vs **~76
+MiB** closure select alone before (C 2.0 MiB, limit C+64 MiB);
+`own_select_closure_cleanup` checks try_recv/finalizer/destroy/release IR plus
+parity and `select_own` covers the differential including break cleanup. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body

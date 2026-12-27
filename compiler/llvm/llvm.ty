@@ -2712,6 +2712,29 @@ fn _map_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
             if not _map_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
         return true
+    if op == tir.SELECT:
+        extra := 0
+        if n.i % 2 == 1:
+            extra += 1
+        if n.i >= 2:
+            extra += 1
+        nr := (len(n.kids) - extra) / 3
+        for i := 0; i < nr; i += 1:
+            if 3 * i + 2 < len(n.kids):
+                if not _map_let_uses_ok(&g, fi, n.kids[3 * i], slot, depth + 1):
+                    return false
+                if not _map_let_uses_ok(&g, fi, n.kids[3 * i + 2], slot, depth + 1):
+                    return false
+        ti := 3 * nr
+        if n.i % 2 == 1:
+            if ti < len(n.kids) and
+                    not _map_let_uses_ok(&g, fi, n.kids[ti], slot, depth + 1):
+                return false
+            ti += 1
+        if n.i >= 2 and ti < len(n.kids) and
+                not _map_let_uses_ok(&g, fi, n.kids[ti], slot, depth + 1):
+            return false
+        return true
     for c in n.kids:
         if not _map_let_uses_ok(&g, fi, c, slot, depth + 1):
             return false
@@ -2846,6 +2869,29 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
                 continue
             if not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
+        return true
+    if op == tir.SELECT:
+        extra := 0
+        if n.i % 2 == 1:
+            extra += 1
+        if n.i >= 2:
+            extra += 1
+        nr := (len(n.kids) - extra) / 3
+        for i := 0; i < nr; i += 1:
+            if 3 * i + 2 < len(n.kids):
+                if not _arr_let_uses_ok(&g, fi, n.kids[3 * i], slot, depth + 1):
+                    return false
+                if not _arr_let_uses_ok(&g, fi, n.kids[3 * i + 2], slot, depth + 1):
+                    return false
+        ti := 3 * nr
+        if n.i % 2 == 1:
+            if ti < len(n.kids) and
+                    not _arr_let_uses_ok(&g, fi, n.kids[ti], slot, depth + 1):
+                return false
+            ti += 1
+        if n.i >= 2 and ti < len(n.kids) and
+                not _arr_let_uses_ok(&g, fi, n.kids[ti], slot, depth + 1):
+            return false
         return true
     for c in n.kids:
         if not _arr_let_uses_ok(&g, fi, c, slot, depth + 1):
@@ -3023,6 +3069,29 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
                 continue
             if not _clos_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
+        return true
+    if op == tir.SELECT:
+        extra := 0
+        if n.i % 2 == 1:
+            extra += 1
+        if n.i >= 2:
+            extra += 1
+        nr := (len(n.kids) - extra) / 3
+        for i := 0; i < nr; i += 1:
+            if 3 * i + 2 < len(n.kids):
+                if not _clos_let_uses_ok(&g, fi, n.kids[3 * i], slot, depth + 1):
+                    return false
+                if not _clos_let_uses_ok(&g, fi, n.kids[3 * i + 2], slot, depth + 1):
+                    return false
+        ti := 3 * nr
+        if n.i % 2 == 1:
+            if ti < len(n.kids) and
+                    not _clos_let_uses_ok(&g, fi, n.kids[ti], slot, depth + 1):
+                return false
+            ti += 1
+        if n.i >= 2 and ti < len(n.kids) and
+                not _clos_let_uses_ok(&g, fi, n.kids[ti], slot, depth + 1):
+            return false
         return true
     if op == tir.ADDR:
         return not _map_slot_mentioned(n, slot, 0)
@@ -3250,6 +3319,29 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
         return not _map_slot_mentioned(n, slot, 0)
     if op == tir.ADDR:
         return not _map_slot_mentioned(n, slot, 0)
+    if op == tir.SELECT:
+        extra := 0
+        if n.i % 2 == 1:
+            extra += 1
+        if n.i >= 2:
+            extra += 1
+        nr := (len(n.kids) - extra) / 3
+        for i := 0; i < nr; i += 1:
+            if 3 * i + 2 < len(n.kids):
+                if not _holder_let_uses_ok(&g, fi, n.kids[3 * i], slot, depth + 1):
+                    return false
+                if not _holder_let_uses_ok(&g, fi, n.kids[3 * i + 2], slot, depth + 1):
+                    return false
+        ti := 3 * nr
+        if n.i % 2 == 1:
+            if ti < len(n.kids) and
+                    not _holder_let_uses_ok(&g, fi, n.kids[ti], slot, depth + 1):
+                return false
+            ti += 1
+        if n.i >= 2 and ti < len(n.kids) and
+                not _holder_let_uses_ok(&g, fi, n.kids[ti], slot, depth + 1):
+            return false
+        return true
     for c in n.kids:
         if not _holder_let_uses_ok(&g, fi, c, slot, depth + 1):
             return false
@@ -3409,6 +3501,46 @@ fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
         return
     _map_destroy_slot_addr(&g, slot)
 
+fn _select_slot_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    f := g.m.funcs[fi]
+    if slot < 0 or slot >= len(f.locals):
+        return false
+    if slot < f.nparams or slot < f.ncaps:
+        return false
+    if slot in g.reg_locals:
+        return false
+    bt := _base_ty(&g, f.locals[slot].ty, 0)
+    h := _head(bt)
+    if h == "map":
+        return _map_let_destroy_ok(&g, fi, slot)
+    if h == "arr" or h == "fix" or h == "bnd":
+        return _arr_let_destroy_ok(&g, fi, slot)
+    if h == "fun":
+        return _clos_let_destroy_ok(&g, fi, slot)
+    if h == "tup" or (len(bt) > 0 and bt[0] == 64 and bt[1:] in g.sidx) or
+            _is_enum_t(&g, bt):
+        if not _destroy_needed(&g, bt, 0):
+            return false
+        return _holder_let_destroy_ok(&g, fi, slot)
+    return false
+
+fn _collect_select_slots(g: inout G, fi: int, n: tir.Node, out: inout [int]):
+    if n.op != tir.SELECT:
+        return
+    extra := 0
+    if n.i % 2 == 1:
+        extra += 1
+    if n.i >= 2:
+        extra += 1
+    nr := (len(n.kids) - extra) / 3
+    for i := 0; i < nr; i += 1:
+        if 3 * i + 1 < len(n.kids):
+            sl := n.kids[3 * i + 1].i
+            if _select_slot_destroy_ok(&g, fi, sl):
+                push(out, sl)
+
 fn _collect_loop_map_lets(g: inout G, n: tir.Node, out: inout [int], depth: int):
     if depth > 300:
         return
@@ -3416,6 +3548,7 @@ fn _collect_loop_map_lets(g: inout G, n: tir.Node, out: inout [int], depth: int)
         return
     if _owned_let_eligible(&g, g.cfi, n):
         push(out, n.i)
+    _collect_select_slots(&g, g.cfi, n, &out)
     for k in n.kids:
         _collect_loop_map_lets(&g, k, &out, depth + 1)
 
@@ -3428,6 +3561,7 @@ fn _collect_fn_map_exits_rec(g: inout G, fi: int, n: tir.Node,
             return
     if _owned_let_eligible(&g, fi, n):
         push(out, n.i)
+    _collect_select_slots(&g, fi, n, &out)
     for k in n.kids:
         _collect_fn_map_exits_rec(&g, fi, k, &out, depth + 1)
 
