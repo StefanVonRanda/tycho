@@ -11168,6 +11168,14 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
                 g.file + ":" + str(n.line) + ")")
             return "0"
         si := g.sidx[nm]
+        if n.kids[0].op == tir.LOCAL and n.i >= 0 and n.i < len(g.m.structs[si].fields):
+            p := _addr(&g, n)
+            lt := _lty(&g, n.ty)
+            t := _newtmp(&g)
+            _line(&g, t + " = load " + lt + ", ptr " + p + ", align " +
+                str(_place_align(&g, n)) + _bool_rng(&g, n.ty) +
+                _tbaa_spath(&g, bt, n.i, n.ty))
+            return t
         sv := _expr(&g, n.kids[0])
         li := _field_llidx(&g, si, n.i)
         t := _newtmp(&g)

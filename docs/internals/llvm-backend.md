@@ -576,7 +576,10 @@ Emitted by this backend from TIR/layout information:
   `!{!tuple_node, !member_type_node, i64 offset}`. SoA field-buffer scalar
   loads/stores (push/pop/index/equality/scatter) use the same struct-path
   access tags via `_tbaa_spath`, so `s[i].a` and SoA gathers share the
-  `"S:<ty>"` field offsets.
+  `"S:<ty>"` field offsets. Reading a scalar field from a local or parameter
+  struct place now emits a direct field-address load with the same path tag
+  instead of loading the whole struct and extracting (`tbaa_struct_load`);
+  whole-struct copies and non-local aggregate bases stay untagged.
 
 `likely(cond)`/`unlikely(cond)` attach cached `!prof !{!"branch_weights", i32
 2000, i32 1}` / `!{!"branch_weights", i32 1, i32 2000}` metadata to the

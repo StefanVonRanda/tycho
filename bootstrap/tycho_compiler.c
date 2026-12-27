@@ -163488,63 +163488,76 @@ static TYCHO_UNUSED char *h_llvm___expr0(Arena *_parent, S_llvm__G *h_g, Arena *
 #line 11170 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_si = tycho_mapM1_get((((*h_g)).f_sidx), h_nm, 0LL);
 #line 11171 "compiler/driver/../llvm/llvm.ty"
-        char *h_sv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL));
+        if (((((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_op) == 5LL) && (((h_n).f_i) >= 0LL)) && (((h_n).f_i) < ((((tycho_arr_K28_get((((((*h_g)).f_m)).f_structs), h_si)).f_fields)).len))) {
 #line 11172 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_li = h_llvm___field_llidx(_parent, &((*h_g)), _ina_h_g, h_si, ((h_n).f_i));
+            char *h_p = h_llvm___addr(&_scope, &((*h_g)), _ina_h_g, h_n);
 #line 11173 "compiler/driver/../llvm/llvm.ty"
-        char *h_t = h_llvm___newtmp(_parent, &((*h_g)), _ina_h_g);
+            char *h_lt = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty));
 #line 11174 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, h_t, TYCHO_LIT(" = extractvalue %S_"), tycho_int_to_str(&_t, h_si), TYCHO_LIT(" "), h_sv, TYCHO_LIT(", ")), tycho_int_to_str(&_t, h_li))); arena_free(&_t); }
+            char *h_t = h_llvm___newtmp(_parent, &((*h_g)), _ina_h_g);
 #line 11175 "compiler/driver/../llvm/llvm.ty"
+            { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, tycho_str_concat6(&_t, h_t, TYCHO_LIT(" = load "), h_lt, TYCHO_LIT(", ptr "), h_p, TYCHO_LIT(", align ")), tycho_int_to_str(&_t, h_llvm___place_align(_parent, &((*h_g)), _ina_h_g, h_n)), h_llvm___bool_rng(&_t, &((*h_g)), _ina_h_g, ((h_n).f_ty)), h_llvm___tbaa_spath(&_t, &((*h_g)), _ina_h_g, h_bt, ((h_n).f_i), ((h_n).f_ty)))); arena_free(&_t); }
+#line 11178 "compiler/driver/../llvm/llvm.ty"
+            { char *_ret = h_t; arena_free(&_scope); return _ret; }
+        }
+#line 11179 "compiler/driver/../llvm/llvm.ty"
+        char *h_sv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL));
+#line 11180 "compiler/driver/../llvm/llvm.ty"
+        tycho_int h_li = h_llvm___field_llidx(_parent, &((*h_g)), _ina_h_g, h_si, ((h_n).f_i));
+#line 11181 "compiler/driver/../llvm/llvm.ty"
+        char *h_t = h_llvm___newtmp(_parent, &((*h_g)), _ina_h_g);
+#line 11182 "compiler/driver/../llvm/llvm.ty"
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, h_t, TYCHO_LIT(" = extractvalue %S_"), tycho_int_to_str(&_t, h_si), TYCHO_LIT(" "), h_sv, TYCHO_LIT(", ")), tycho_int_to_str(&_t, h_li))); arena_free(&_t); }
+#line 11183 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_t; arena_free(&_scope); return _ret; }
     }
-#line 11176 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 32LL) {
-#line 11177 "compiler/driver/../llvm/llvm.ty"
-        char *h_mt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL);
-#line 11178 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_mi = h_llvm___map_reg(_parent, &((*h_g)), _ina_h_g, h_mt);
-#line 11179 "compiler/driver/../llvm/llvm.ty"
-        if (h_mi < 0LL) {
-#line 11180 "compiler/driver/../llvm/llvm.ty"
-            { char *_ret = TYCHO_LIT("zeroinitializer"); arena_free(&_scope); return _ret; }
-        }
-#line 11181 "compiler/driver/../llvm/llvm.ty"
-        if (((((h_n).f_kids)).len) == 0LL) {
-#line 11182 "compiler/driver/../llvm/llvm.ty"
-            { char *_ret = TYCHO_LIT("zeroinitializer"); arena_free(&_scope); return _ret; }
-        }
-#line 11183 "compiler/driver/../llvm/llvm.ty"
-        char *h_k = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_mapk), h_mi));
 #line 11184 "compiler/driver/../llvm/llvm.ty"
-        char *h_v = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_mapv), h_mi));
+    if (h_op == 32LL) {
 #line 11185 "compiler/driver/../llvm/llvm.ty"
-        char *h_kll = h_llvm___map_key_ll(&_scope, &((*h_g)), _ina_h_g, h_k);
+        char *h_mt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL);
 #line 11186 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_ksz = h_llvm___map_ksz(_parent, &((*h_g)), _ina_h_g, h_k);
+        tycho_int h_mi = h_llvm___map_reg(_parent, &((*h_g)), _ina_h_g, h_mt);
 #line 11187 "compiler/driver/../llvm/llvm.ty"
-        char *h_vll = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, h_v);
+        if (h_mi < 0LL) {
 #line 11188 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_vsz = h_llvm___sizeof(_parent, &((*h_g)), _ina_h_g, h_v);
+            { char *_ret = TYCHO_LIT("zeroinitializer"); arena_free(&_scope); return _ret; }
+        }
 #line 11189 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_cap = ((((((h_n).f_kids)).len)) / 2LL);
+        if (((((h_n).f_kids)).len) == 0LL) {
 #line 11190 "compiler/driver/../llvm/llvm.ty"
-        char *h_d = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+            { char *_ret = TYCHO_LIT("zeroinitializer"); arena_free(&_scope); return _ret; }
+        }
 #line 11191 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat3(&_t, tycho_str_concat6(&_t, h_d, TYCHO_LIT(" = call noalias ptr @ty_ll_map_new(i64 "), tycho_int_to_str(&_t, h_cap), TYCHO_LIT(", i64 "), tycho_int_to_str(&_t, h_ksz), TYCHO_LIT(", i64 ")), tycho_int_to_str(&_t, h_vsz), TYCHO_LIT(")"))); arena_free(&_t); }
+        char *h_k = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_mapk), h_mi));
+#line 11192 "compiler/driver/../llvm/llvm.ty"
+        char *h_v = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_mapv), h_mi));
 #line 11193 "compiler/driver/../llvm/llvm.ty"
-        char *h_m0 = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+        char *h_kll = h_llvm___map_key_ll(&_scope, &((*h_g)), _ina_h_g, h_k);
 #line 11194 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_m0, TYCHO_LIT(" = insertvalue %tycho_map zeroinitializer, ptr "), h_d, TYCHO_LIT(", 0"))); arena_free(&_t); }
+        tycho_int h_ksz = h_llvm___map_ksz(_parent, &((*h_g)), _ina_h_g, h_k);
 #line 11195 "compiler/driver/../llvm/llvm.ty"
-        char *h_slot = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+        char *h_vll = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, h_v);
 #line 11196 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___alloca(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, h_slot, TYCHO_LIT(" = alloca %tycho_map, align 8"))); arena_free(&_t); }
+        tycho_int h_vsz = h_llvm___sizeof(_parent, &((*h_g)), _ina_h_g, h_v);
 #line 11197 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("store %tycho_map "), h_m0, TYCHO_LIT(", ptr "), h_slot, TYCHO_LIT(", align 8"))); arena_free(&_t); }
+        tycho_int h_cap = ((((((h_n).f_kids)).len)) / 2LL);
 #line 11198 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_i = 0LL;
+        char *h_d = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
 #line 11199 "compiler/driver/../llvm/llvm.ty"
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat3(&_t, tycho_str_concat6(&_t, h_d, TYCHO_LIT(" = call noalias ptr @ty_ll_map_new(i64 "), tycho_int_to_str(&_t, h_cap), TYCHO_LIT(", i64 "), tycho_int_to_str(&_t, h_ksz), TYCHO_LIT(", i64 ")), tycho_int_to_str(&_t, h_vsz), TYCHO_LIT(")"))); arena_free(&_t); }
+#line 11201 "compiler/driver/../llvm/llvm.ty"
+        char *h_m0 = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+#line 11202 "compiler/driver/../llvm/llvm.ty"
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_m0, TYCHO_LIT(" = insertvalue %tycho_map zeroinitializer, ptr "), h_d, TYCHO_LIT(", 0"))); arena_free(&_t); }
+#line 11203 "compiler/driver/../llvm/llvm.ty"
+        char *h_slot = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+#line 11204 "compiler/driver/../llvm/llvm.ty"
+        { Arena _t = arena_new(0); h_llvm___alloca(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, h_slot, TYCHO_LIT(" = alloca %tycho_map, align 8"))); arena_free(&_t); }
+#line 11205 "compiler/driver/../llvm/llvm.ty"
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("store %tycho_map "), h_m0, TYCHO_LIT(", ptr "), h_slot, TYCHO_LIT(", align 8"))); arena_free(&_t); }
+#line 11206 "compiler/driver/../llvm/llvm.ty"
+        tycho_int h_i = 0LL;
+#line 11207 "compiler/driver/../llvm/llvm.ty"
         {
             Arena _scr16865 = arena_child(&_scope); _scr16865.name = "llvm___expr0:0";
             #if defined(__GNUC__) && !defined(__clang__)
@@ -163552,513 +163565,513 @@ static TYCHO_UNUSED char *h_llvm___expr0(Arena *_parent, S_llvm__G *h_g, Arena *
             #endif
             while ((h_i + 1LL) < ((((h_n).f_kids)).len)) {
                 arena_reset(&_scr16865);
-#line 11200 "compiler/driver/../llvm/llvm.ty"
+#line 11208 "compiler/driver/../llvm/llvm.ty"
                 char *h_kv = h_llvm___expr(&_scr16865, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[h_i]);
-#line 11201 "compiler/driver/../llvm/llvm.ty"
+#line 11209 "compiler/driver/../llvm/llvm.ty"
                 char *h_kk = h_llvm___map_key_in(&_scr16865, &((*h_g)), _ina_h_g, h_k, h_kv);
-#line 11202 "compiler/driver/../llvm/llvm.ty"
+#line 11210 "compiler/driver/../llvm/llvm.ty"
                 char *h_vv = h_llvm___expr(&_scr16865, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[(h_i + 1LL)]);
-#line 11203 "compiler/driver/../llvm/llvm.ty"
+#line 11211 "compiler/driver/../llvm/llvm.ty"
                 char *h_cv = tycho_str_copy(&_scr16865, h_vv);
-#line 11204 "compiler/driver/../llvm/llvm.ty"
+#line 11212 "compiler/driver/../llvm/llvm.ty"
                 if ((!h_llvm___fresh_or_moved(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[(h_i + 1LL)])) && (!h_llvm___last_use_local(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[(h_i + 1LL)]))) {
-#line 11206 "compiler/driver/../llvm/llvm.ty"
+#line 11214 "compiler/driver/../llvm/llvm.ty"
                     h_cv = h_llvm___clone_val(&_scr16865, &((*h_g)), _ina_h_g, h_v, h_vv);
                 }
-#line 11207 "compiler/driver/../llvm/llvm.ty"
+#line 11215 "compiler/driver/../llvm/llvm.ty"
                 h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat3(&_scr16865, tycho_str_concat6(&_scr16865, tycho_str_concat6(&_scr16865, TYCHO_LIT("call void @map_"), tycho_int_to_str(&_scr16865, h_mi), TYCHO_LIT("_put(ptr "), h_slot, TYCHO_LIT(", "), h_kll), TYCHO_LIT(" "), h_kk, TYCHO_LIT(", "), h_vll, TYCHO_LIT(" ")), h_cv, TYCHO_LIT(")")));
-#line 11209 "compiler/driver/../llvm/llvm.ty"
+#line 11217 "compiler/driver/../llvm/llvm.ty"
                 h_i = (h_i + 2LL);
             }
             arena_free(&_scr16865);
         }
-#line 11210 "compiler/driver/../llvm/llvm.ty"
+#line 11218 "compiler/driver/../llvm/llvm.ty"
         char *h_res = h_llvm___newtmp(_parent, &((*h_g)), _ina_h_g);
-#line 11211 "compiler/driver/../llvm/llvm.ty"
+#line 11219 "compiler/driver/../llvm/llvm.ty"
         { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_res, TYCHO_LIT(" = load %tycho_map, ptr "), h_slot, TYCHO_LIT(", align 8"))); arena_free(&_t); }
-#line 11212 "compiler/driver/../llvm/llvm.ty"
+#line 11220 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_res; arena_free(&_scope); return _ret; }
     }
-#line 11213 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 33LL) {
-#line 11214 "compiler/driver/../llvm/llvm.ty"
-        if (((((h_n).f_kids)).len) < 3LL) {
-#line 11215 "compiler/driver/../llvm/llvm.ty"
-            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: mapget without map/key/default ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 11216 "compiler/driver/../llvm/llvm.ty"
-            { char *_ret = TYCHO_LIT("0"); arena_free(&_scope); return _ret; }
-        }
-#line 11217 "compiler/driver/../llvm/llvm.ty"
-        char *h_mt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL);
-#line 11218 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_mi = h_llvm___map_reg(_parent, &((*h_g)), _ina_h_g, h_mt);
-#line 11219 "compiler/driver/../llvm/llvm.ty"
-        if (h_mi < 0LL) {
-#line 11220 "compiler/driver/../llvm/llvm.ty"
-            { char *_ret = TYCHO_LIT("0"); arena_free(&_scope); return _ret; }
-        }
 #line 11221 "compiler/driver/../llvm/llvm.ty"
-        char *h_k = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_mapk), h_mi));
+    if (h_op == 33LL) {
 #line 11222 "compiler/driver/../llvm/llvm.ty"
-        char *h_v = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_mapv), h_mi));
+        if (((((h_n).f_kids)).len) < 3LL) {
 #line 11223 "compiler/driver/../llvm/llvm.ty"
-        char *h_kll = h_llvm___map_key_ll(&_scope, &((*h_g)), _ina_h_g, h_k);
+            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: mapget without map/key/default ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 11224 "compiler/driver/../llvm/llvm.ty"
-        char *h_vll = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, h_v);
+            { char *_ret = TYCHO_LIT("0"); arena_free(&_scope); return _ret; }
+        }
 #line 11225 "compiler/driver/../llvm/llvm.ty"
-        char *h_mv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
+        char *h_mt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL);
 #line 11226 "compiler/driver/../llvm/llvm.ty"
-        char *h_kv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]);
+        tycho_int h_mi = h_llvm___map_reg(_parent, &((*h_g)), _ina_h_g, h_mt);
 #line 11227 "compiler/driver/../llvm/llvm.ty"
-        char *h_dv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[2LL]);
+        if (h_mi < 0LL) {
 #line 11228 "compiler/driver/../llvm/llvm.ty"
-        char *h_kk = h_llvm___map_key_in(&_scope, &((*h_g)), _ina_h_g, h_k, h_kv);
+            { char *_ret = TYCHO_LIT("0"); arena_free(&_scope); return _ret; }
+        }
 #line 11229 "compiler/driver/../llvm/llvm.ty"
-        char *h_raw = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+        char *h_k = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_mapk), h_mi));
 #line 11230 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, tycho_str_concat6(&_t, tycho_str_concat6(&_t, h_raw, TYCHO_LIT(" = call "), h_vll, TYCHO_LIT(" @map_"), tycho_int_to_str(&_t, h_mi), TYCHO_LIT("_get(%tycho_map ")), h_mv, TYCHO_LIT(", "), h_kll, TYCHO_LIT(" "), h_kk), TYCHO_LIT(", "), h_vll, TYCHO_LIT(" "), h_dv, TYCHO_LIT(")"))); arena_free(&_t); }
+        char *h_v = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_mapv), h_mi));
+#line 11231 "compiler/driver/../llvm/llvm.ty"
+        char *h_kll = h_llvm___map_key_ll(&_scope, &((*h_g)), _ina_h_g, h_k);
 #line 11232 "compiler/driver/../llvm/llvm.ty"
-        char *h_rv = h_llvm___clone_val(_parent, &((*h_g)), _ina_h_g, h_v, h_raw);
+        char *h_vll = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, h_v);
 #line 11233 "compiler/driver/../llvm/llvm.ty"
-        if ((h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[2LL]) && h_llvm___destroy_needed(_parent, &((*h_g)), _ina_h_g, h_v, 0LL)) && (tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, h_v, 0LL)), TYCHO_LIT("fun")) || h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, h_v))) {
+        char *h_mv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
+#line 11234 "compiler/driver/../llvm/llvm.ty"
+        char *h_kv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]);
 #line 11235 "compiler/driver/../llvm/llvm.ty"
+        char *h_dv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[2LL]);
+#line 11236 "compiler/driver/../llvm/llvm.ty"
+        char *h_kk = h_llvm___map_key_in(&_scope, &((*h_g)), _ina_h_g, h_k, h_kv);
+#line 11237 "compiler/driver/../llvm/llvm.ty"
+        char *h_raw = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+#line 11238 "compiler/driver/../llvm/llvm.ty"
+        { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, tycho_str_concat6(&_t, tycho_str_concat6(&_t, h_raw, TYCHO_LIT(" = call "), h_vll, TYCHO_LIT(" @map_"), tycho_int_to_str(&_t, h_mi), TYCHO_LIT("_get(%tycho_map ")), h_mv, TYCHO_LIT(", "), h_kll, TYCHO_LIT(" "), h_kk), TYCHO_LIT(", "), h_vll, TYCHO_LIT(" "), h_dv, TYCHO_LIT(")"))); arena_free(&_t); }
+#line 11240 "compiler/driver/../llvm/llvm.ty"
+        char *h_rv = h_llvm___clone_val(_parent, &((*h_g)), _ina_h_g, h_v, h_raw);
+#line 11241 "compiler/driver/../llvm/llvm.ty"
+        if ((h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[2LL]) && h_llvm___destroy_needed(_parent, &((*h_g)), _ina_h_g, h_v, 0LL)) && (tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, h_v, 0LL)), TYCHO_LIT("fun")) || h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, h_v))) {
+#line 11243 "compiler/driver/../llvm/llvm.ty"
             h_llvm___destroy_val(_parent, &((*h_g)), _ina_h_g, h_v, h_dv, 0LL);
         }
-#line 11236 "compiler/driver/../llvm/llvm.ty"
+#line 11244 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_rv; arena_free(&_scope); return _ret; }
     }
-#line 11237 "compiler/driver/../llvm/llvm.ty"
+#line 11245 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 11LL) {
-#line 11238 "compiler/driver/../llvm/llvm.ty"
+#line 11246 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___expr_index(_parent, &((*h_g)), _ina_h_g, h_n); arena_free(&_scope); return _ret; }
     }
-#line 11239 "compiler/driver/../llvm/llvm.ty"
+#line 11247 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 12LL) {
-#line 11240 "compiler/driver/../llvm/llvm.ty"
+#line 11248 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___expr_array(_parent, &((*h_g)), _ina_h_g, h_n); arena_free(&_scope); return _ret; }
     }
-#line 11241 "compiler/driver/../llvm/llvm.ty"
+#line 11249 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 13LL) {
-#line 11242 "compiler/driver/../llvm/llvm.ty"
+#line 11250 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___expr_new(_parent, &((*h_g)), _ina_h_g, h_n); arena_free(&_scope); return _ret; }
     }
-#line 11243 "compiler/driver/../llvm/llvm.ty"
+#line 11251 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 29LL) {
-#line 11244 "compiler/driver/../llvm/llvm.ty"
+#line 11252 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___expr_tuple(_parent, &((*h_g)), _ina_h_g, h_n); arena_free(&_scope); return _ret; }
     }
-#line 11245 "compiler/driver/../llvm/llvm.ty"
+#line 11253 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 30LL) {
-#line 11246 "compiler/driver/../llvm/llvm.ty"
+#line 11254 "compiler/driver/../llvm/llvm.ty"
         char *h_p = h_llvm___addr(&_scope, &((*h_g)), _ina_h_g, h_n);
-#line 11247 "compiler/driver/../llvm/llvm.ty"
+#line 11255 "compiler/driver/../llvm/llvm.ty"
         char *h_lt = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty));
-#line 11248 "compiler/driver/../llvm/llvm.ty"
+#line 11256 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_al = h_llvm___place_align(_parent, &((*h_g)), _ina_h_g, h_n);
-#line 11249 "compiler/driver/../llvm/llvm.ty"
+#line 11257 "compiler/driver/../llvm/llvm.ty"
         char *h_t = h_llvm___newtmp(_parent, &((*h_g)), _ina_h_g);
-#line 11250 "compiler/driver/../llvm/llvm.ty"
+#line 11258 "compiler/driver/../llvm/llvm.ty"
         { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, tycho_str_concat6(&_t, h_t, TYCHO_LIT(" = load "), h_lt, TYCHO_LIT(", ptr "), h_p, TYCHO_LIT(", align ")), tycho_int_to_str(&_t, h_al), h_llvm___bool_rng(&_t, &((*h_g)), _ina_h_g, ((h_n).f_ty)), h_llvm___tbaa_lhs(&_t, &((*h_g)), _ina_h_g, h_n, ((h_n).f_ty)))); arena_free(&_t); }
-#line 11252 "compiler/driver/../llvm/llvm.ty"
+#line 11260 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_t; arena_free(&_scope); return _ret; }
     }
-#line 11253 "compiler/driver/../llvm/llvm.ty"
+#line 11261 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 16LL) {
-#line 11254 "compiler/driver/../llvm/llvm.ty"
+#line 11262 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___expr_variant(_parent, &((*h_g)), _ina_h_g, h_n); arena_free(&_scope); return _ret; }
     }
-#line 11255 "compiler/driver/../llvm/llvm.ty"
+#line 11263 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 17LL) {
-#line 11256 "compiler/driver/../llvm/llvm.ty"
+#line 11264 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___expr_tag(_parent, &((*h_g)), _ina_h_g, h_n); arena_free(&_scope); return _ret; }
     }
-#line 11257 "compiler/driver/../llvm/llvm.ty"
+#line 11265 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 18LL) {
-#line 11258 "compiler/driver/../llvm/llvm.ty"
+#line 11266 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___expr_payload(_parent, &((*h_g)), _ina_h_g, h_n); arena_free(&_scope); return _ret; }
     }
-#line 11259 "compiler/driver/../llvm/llvm.ty"
+#line 11267 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 31LL) {
-#line 11260 "compiler/driver/../llvm/llvm.ty"
+#line 11268 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___slice(_parent, &((*h_g)), _ina_h_g, h_n, 0); arena_free(&_scope); return _ret; }
     }
-#line 11261 "compiler/driver/../llvm/llvm.ty"
+#line 11269 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 35LL) {
-#line 11262 "compiler/driver/../llvm/llvm.ty"
+#line 11270 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___expr_swizzle(_parent, &((*h_g)), _ina_h_g, h_n); arena_free(&_scope); return _ret; }
     }
-#line 11263 "compiler/driver/../llvm/llvm.ty"
+#line 11271 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 19LL) {
-#line 11264 "compiler/driver/../llvm/llvm.ty"
+#line 11272 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_llvm___extern_call(_parent, &((*h_g)), _ina_h_g, h_n); arena_free(&_scope); return _ret; }
     }
-#line 11265 "compiler/driver/../llvm/llvm.ty"
+#line 11273 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 14LL) {
-#line 11266 "compiler/driver/../llvm/llvm.ty"
+#line 11274 "compiler/driver/../llvm/llvm.ty"
         { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: address-of is only supported as an inout call argument ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 11268 "compiler/driver/../llvm/llvm.ty"
+#line 11276 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = TYCHO_LIT("null"); arena_free(&_scope); return _ret; }
     }
-#line 11269 "compiler/driver/../llvm/llvm.ty"
+#line 11277 "compiler/driver/../llvm/llvm.ty"
     { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("llvm: TIR expression '"), h_tir__op_name(&_t, h_op), TYCHO_LIT("' is not in the LLVM backend subset ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line))), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 11271 "compiler/driver/../llvm/llvm.ty"
+#line 11279 "compiler/driver/../llvm/llvm.ty"
     { char *_ret = TYCHO_LIT("0"); arena_free(&_scope); return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___loop_flat(Arena *_parent, S_tir__Node h_n) {
-#line 11274 "compiler/driver/../llvm/llvm.ty"
+#line 11282 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_op = ((h_n).f_op);
-#line 11275 "compiler/driver/../llvm/llvm.ty"
+#line 11283 "compiler/driver/../llvm/llvm.ty"
     if ((((h_op == 24LL) || (h_op == 25LL)) || (h_op == 26LL)) || (h_op == 27LL)) {
-#line 11276 "compiler/driver/../llvm/llvm.ty"
+#line 11284 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11277 "compiler/driver/../llvm/llvm.ty"
+#line 11285 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrK25 _fc16867 = ((h_n).f_kids);
         for (tycho_int _fi16868 = 0; _fi16868 < _fc16867.len; _fi16868 += 1) {
             S_tir__Node h_k = _fc16867.data[_fi16868];
-#line 11278 "compiler/driver/../llvm/llvm.ty"
+#line 11286 "compiler/driver/../llvm/llvm.ty"
             if (!h_llvm___loop_flat(_parent, h_k)) {
-#line 11279 "compiler/driver/../llvm/llvm.ty"
+#line 11287 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 0; return _ret; }
             }
         }
     }
-#line 11280 "compiler/driver/../llvm/llvm.ty"
+#line 11288 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 1; return _ret; }
 }
 
 static TYCHO_UNUSED tycho_int h_llvm___push_loop(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___push_loop";
-#line 11287 "compiler/driver/../llvm/llvm.ty"
-    if ((!(((h_n).f_op) == 25LL)) || (((((h_n).f_kids)).len) < 3LL)) {
-#line 11288 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
-#line 11289 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_cond = (((h_n).f_kids)).data[0LL];
-#line 11290 "compiler/driver/../llvm/llvm.ty"
-    if ((!(((h_cond).f_op) == 6LL)) || (!(((((h_cond).f_kids)).len) == 2LL))) {
-#line 11291 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
-#line 11292 "compiler/driver/../llvm/llvm.ty"
-    if ((!tycho_str_eq(((h_cond).f_s), TYCHO_LIT("<"))) && (!tycho_str_eq(((h_cond).f_s), TYCHO_LIT("<=")))) {
-#line 11293 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
-#line 11294 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_lhs = (((h_cond).f_kids)).data[0LL];
 #line 11295 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_rhs = (((h_cond).f_kids)).data[1LL];
+    if ((!(((h_n).f_op) == 25LL)) || (((((h_n).f_kids)).len) < 3LL)) {
 #line 11296 "compiler/driver/../llvm/llvm.ty"
-    if ((!(((h_lhs).f_op) == 5LL)) || (!(((h_rhs).f_op) == 1LL))) {
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
 #line 11297 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
+    S_tir__Node h_cond = (((h_n).f_kids)).data[0LL];
 #line 11298 "compiler/driver/../llvm/llvm.ty"
-    tycho_int h_vi = ((h_lhs).f_i);
+    if ((!(((h_cond).f_op) == 6LL)) || (!(((((h_cond).f_kids)).len) == 2LL))) {
 #line 11299 "compiler/driver/../llvm/llvm.ty"
-    if (((h_rhs).f_i) < 0LL) {
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
 #line 11300 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
+    if ((!tycho_str_eq(((h_cond).f_s), TYCHO_LIT("<"))) && (!tycho_str_eq(((h_cond).f_s), TYCHO_LIT("<=")))) {
 #line 11301 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_body = (((h_n).f_kids)).data[1LL];
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
 #line 11302 "compiler/driver/../llvm/llvm.ty"
-    if ((!(((h_body).f_op) == 20LL)) || (!(((((h_body).f_kids)).len) == 1LL))) {
+    S_tir__Node h_lhs = (((h_cond).f_kids)).data[0LL];
 #line 11303 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
+    S_tir__Node h_rhs = (((h_cond).f_kids)).data[1LL];
 #line 11304 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_st = (((h_body).f_kids)).data[0LL];
+    if ((!(((h_lhs).f_op) == 5LL)) || (!(((h_rhs).f_op) == 1LL))) {
 #line 11305 "compiler/driver/../llvm/llvm.ty"
-    if ((!(((h_st).f_op) == 21LL)) || (!(((((h_st).f_kids)).len) == 1LL))) {
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
 #line 11306 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
+    tycho_int h_vi = ((h_lhs).f_i);
 #line 11307 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_bi = (((h_st).f_kids)).data[0LL];
+    if (((h_rhs).f_i) < 0LL) {
 #line 11308 "compiler/driver/../llvm/llvm.ty"
-    if (((!(((h_bi).f_op) == 9LL)) || (!tycho_str_eq(((h_bi).f_s), TYCHO_LIT("push")))) || (!(((((h_bi).f_kids)).len) == 2LL))) {
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
 #line 11309 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
+    S_tir__Node h_body = (((h_n).f_kids)).data[1LL];
 #line 11310 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_tgt = (((h_bi).f_kids)).data[0LL];
+    if ((!(((h_body).f_op) == 20LL)) || (!(((((h_body).f_kids)).len) == 1LL))) {
 #line 11311 "compiler/driver/../llvm/llvm.ty"
-    if (!(((h_tgt).f_op) == 5LL)) {
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
 #line 11312 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
+    S_tir__Node h_st = (((h_body).f_kids)).data[0LL];
 #line 11313 "compiler/driver/../llvm/llvm.ty"
-    char *h_bt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_tgt).f_ty), 0LL);
+    if ((!(((h_st).f_op) == 21LL)) || (!(((((h_st).f_kids)).len) == 1LL))) {
 #line 11314 "compiler/driver/../llvm/llvm.ty"
-    if (!tycho_str_eq(h_llvm___head(&_scope, h_bt), TYCHO_LIT("arr"))) {
-#line 11315 "compiler/driver/../llvm/llvm.ty"
         { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
     }
+#line 11315 "compiler/driver/../llvm/llvm.ty"
+    S_tir__Node h_bi = (((h_st).f_kids)).data[0LL];
 #line 11316 "compiler/driver/../llvm/llvm.ty"
-    TychoArrStr h_a = h_llvm___targs(&_scope, h_bt);
+    if (((!(((h_bi).f_op) == 9LL)) || (!tycho_str_eq(((h_bi).f_s), TYCHO_LIT("push")))) || (!(((((h_bi).f_kids)).len) == 2LL))) {
 #line 11317 "compiler/driver/../llvm/llvm.ty"
-    if (((h_a).len) < 1LL) {
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
 #line 11318 "compiler/driver/../llvm/llvm.ty"
+    S_tir__Node h_tgt = (((h_bi).f_kids)).data[0LL];
+#line 11319 "compiler/driver/../llvm/llvm.ty"
+    if (!(((h_tgt).f_op) == 5LL)) {
+#line 11320 "compiler/driver/../llvm/llvm.ty"
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
+#line 11321 "compiler/driver/../llvm/llvm.ty"
+    char *h_bt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_tgt).f_ty), 0LL);
+#line 11322 "compiler/driver/../llvm/llvm.ty"
+    if (!tycho_str_eq(h_llvm___head(&_scope, h_bt), TYCHO_LIT("arr"))) {
+#line 11323 "compiler/driver/../llvm/llvm.ty"
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
+#line 11324 "compiler/driver/../llvm/llvm.ty"
+    TychoArrStr h_a = h_llvm___targs(&_scope, h_bt);
+#line 11325 "compiler/driver/../llvm/llvm.ty"
+    if (((h_a).len) < 1LL) {
+#line 11326 "compiler/driver/../llvm/llvm.ty"
         { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
     }
     char * * const _ed16875 = (h_a).data;
-#line 11319 "compiler/driver/../llvm/llvm.ty"
+#line 11327 "compiler/driver/../llvm/llvm.ty"
     S_tir__Node h_k1 = (((h_bi).f_kids)).data[1LL];
-#line 11320 "compiler/driver/../llvm/llvm.ty"
+#line 11328 "compiler/driver/../llvm/llvm.ty"
     if ((((tycho_str_eq(_ed16875[0LL], TYCHO_LIT("int")) || tycho_str_eq(_ed16875[0LL], TYCHO_LIT("u8"))) && (((h_k1).f_op) == 15LL)) && (((((h_k1).f_kids)).len) >= 1LL)) && tycho_str_eq(h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (((((h_k1).f_kids)).data[0LL]).f_ty), 0LL), TYCHO_LIT("bytes"))) {
-#line 11322 "compiler/driver/../llvm/llvm.ty"
+#line 11330 "compiler/driver/../llvm/llvm.ty"
         { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
     }
-#line 11323 "compiler/driver/../llvm/llvm.ty"
+#line 11331 "compiler/driver/../llvm/llvm.ty"
     S_tir__Node h_post = tycho_copy_S_tir__Node(&_scope, (((h_n).f_kids)).data[2LL]);
-#line 11324 "compiler/driver/../llvm/llvm.ty"
+#line 11332 "compiler/driver/../llvm/llvm.ty"
     if ((((h_post).f_op) == 20LL) && (((((h_post).f_kids)).len) == 1LL)) {
-#line 11325 "compiler/driver/../llvm/llvm.ty"
+#line 11333 "compiler/driver/../llvm/llvm.ty"
         h_post = tycho_copy_S_tir__Node(&_scope, tycho_arr_K25_get(((h_post).f_kids), 0LL));
     }
-#line 11326 "compiler/driver/../llvm/llvm.ty"
-    if ((!(((h_post).f_op) == 23LL)) || (!(((((h_post).f_kids)).len) == 2LL))) {
-#line 11327 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
-#line 11328 "compiler/driver/../llvm/llvm.ty"
-    if ((!((((((h_post).f_kids)).data[0LL]).f_op) == 5LL)) || (!((((((h_post).f_kids)).data[0LL]).f_i) == h_vi))) {
-#line 11329 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
-#line 11330 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_inc = (((h_post).f_kids)).data[1LL];
-#line 11331 "compiler/driver/../llvm/llvm.ty"
-    if (((!(((h_inc).f_op) == 6LL)) || (!tycho_str_eq(((h_inc).f_s), TYCHO_LIT("+")))) || (!(((((h_inc).f_kids)).len) == 2LL))) {
-#line 11332 "compiler/driver/../llvm/llvm.ty"
-        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
-    }
-#line 11333 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_ia = (((h_inc).f_kids)).data[0LL];
 #line 11334 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_ib = (((h_inc).f_kids)).data[1LL];
+    if ((!(((h_post).f_op) == 23LL)) || (!(((((h_post).f_kids)).len) == 2LL))) {
 #line 11335 "compiler/driver/../llvm/llvm.ty"
-    if ((((!(((h_ia).f_op) == 5LL)) || (!(((h_ia).f_i) == h_vi))) || (!(((h_ib).f_op) == 1LL))) || (!(((h_ib).f_i) == 1LL))) {
-#line 11336 "compiler/driver/../llvm/llvm.ty"
         { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
     }
+#line 11336 "compiler/driver/../llvm/llvm.ty"
+    if ((!((((((h_post).f_kids)).data[0LL]).f_op) == 5LL)) || (!((((((h_post).f_kids)).data[0LL]).f_i) == h_vi))) {
 #line 11337 "compiler/driver/../llvm/llvm.ty"
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
+#line 11338 "compiler/driver/../llvm/llvm.ty"
+    S_tir__Node h_inc = (((h_post).f_kids)).data[1LL];
+#line 11339 "compiler/driver/../llvm/llvm.ty"
+    if (((!(((h_inc).f_op) == 6LL)) || (!tycho_str_eq(((h_inc).f_s), TYCHO_LIT("+")))) || (!(((((h_inc).f_kids)).len) == 2LL))) {
+#line 11340 "compiler/driver/../llvm/llvm.ty"
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
+#line 11341 "compiler/driver/../llvm/llvm.ty"
+    S_tir__Node h_ia = (((h_inc).f_kids)).data[0LL];
+#line 11342 "compiler/driver/../llvm/llvm.ty"
+    S_tir__Node h_ib = (((h_inc).f_kids)).data[1LL];
+#line 11343 "compiler/driver/../llvm/llvm.ty"
+    if ((((!(((h_ia).f_op) == 5LL)) || (!(((h_ia).f_i) == h_vi))) || (!(((h_ib).f_op) == 1LL))) || (!(((h_ib).f_i) == 1LL))) {
+#line 11344 "compiler/driver/../llvm/llvm.ty"
+        { tycho_int _ret = (-1LL); arena_free(&_scope); return _ret; }
+    }
+#line 11345 "compiler/driver/../llvm/llvm.ty"
     { tycho_int _ret = ((h_tgt).f_i); arena_free(&_scope); return _ret; }
 }
 
 static TYCHO_UNUSED void h_llvm___emit_loop_reserve(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n, tycho_int h_rl) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___emit_loop_reserve";
-#line 11340 "compiler/driver/../llvm/llvm.ty"
+#line 11348 "compiler/driver/../llvm/llvm.ty"
     S_tir__Node h_cond = tycho_arr_K25_get(((h_n).f_kids), 0LL);
-#line 11341 "compiler/driver/../llvm/llvm.ty"
+#line 11349 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_vi = ((tycho_arr_K25_get(((h_cond).f_kids), 0LL)).f_i);
-#line 11342 "compiler/driver/../llvm/llvm.ty"
+#line 11350 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_hi = ((tycho_arr_K25_get(((h_cond).f_kids), 1LL)).f_i);
-#line 11343 "compiler/driver/../llvm/llvm.ty"
+#line 11351 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_adj = 0LL;
-#line 11344 "compiler/driver/../llvm/llvm.ty"
+#line 11352 "compiler/driver/../llvm/llvm.ty"
     if (tycho_str_eq(((h_cond).f_s), TYCHO_LIT("<="))) {
-#line 11345 "compiler/driver/../llvm/llvm.ty"
+#line 11353 "compiler/driver/../llvm/llvm.ty"
         h_adj = 1LL;
     }
-#line 11346 "compiler/driver/../llvm/llvm.ty"
+#line 11354 "compiler/driver/../llvm/llvm.ty"
     if (h_hi > 9223372036854775806LL) {
-#line 11347 "compiler/driver/../llvm/llvm.ty"
+#line 11355 "compiler/driver/../llvm/llvm.ty"
         { arena_free(&_scope); return; }
     }
-#line 11348 "compiler/driver/../llvm/llvm.ty"
-    char *h_vp = h_llvm___local_addr(&_scope, &((*h_g)), _ina_h_g, h_vi);
-#line 11349 "compiler/driver/../llvm/llvm.ty"
-    char *h_st = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
-#line 11350 "compiler/driver/../llvm/llvm.ty"
-    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_st, TYCHO_LIT(" = load i64, ptr "), h_vp, TYCHO_LIT(", align 8"))); arena_free(&_t); }
-#line 11351 "compiler/driver/../llvm/llvm.ty"
-    char *h_c0 = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
-#line 11352 "compiler/driver/../llvm/llvm.ty"
-    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_c0, TYCHO_LIT(" = sub i64 "), tycho_int_to_str(&_t, (h_hi + h_adj)), TYCHO_LIT(", "), h_st)); arena_free(&_t); }
-#line 11353 "compiler/driver/../llvm/llvm.ty"
-    char *h_neg = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
-#line 11354 "compiler/driver/../llvm/llvm.ty"
-    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_neg, TYCHO_LIT(" = icmp slt i64 "), h_c0, TYCHO_LIT(", 0"))); arena_free(&_t); }
-#line 11355 "compiler/driver/../llvm/llvm.ty"
-    char *h_cnt = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
 #line 11356 "compiler/driver/../llvm/llvm.ty"
-    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_cnt, TYCHO_LIT(" = select i1 "), h_neg, TYCHO_LIT(", i64 0, i64 "), h_c0)); arena_free(&_t); }
+    char *h_vp = h_llvm___local_addr(&_scope, &((*h_g)), _ina_h_g, h_vi);
 #line 11357 "compiler/driver/../llvm/llvm.ty"
-    S_tir__Node h_bi = tycho_arr_K25_get(((tycho_arr_K25_get(((tycho_arr_K25_get(((h_n).f_kids), 1LL)).f_kids), 0LL)).f_kids), 0LL);
+    char *h_st = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
 #line 11358 "compiler/driver/../llvm/llvm.ty"
-    char *h_bt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((tycho_arr_K25_get(((h_bi).f_kids), 0LL)).f_ty), 0LL);
+    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_st, TYCHO_LIT(" = load i64, ptr "), h_vp, TYCHO_LIT(", align 8"))); arena_free(&_t); }
 #line 11359 "compiler/driver/../llvm/llvm.ty"
-    char *h_et = tycho_str_copy(&_scope, tycho_str_copy(&_scope, tycho_arr_str_get(h_llvm___targs(&_scope, h_bt), 0LL)));
+    char *h_c0 = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
 #line 11360 "compiler/driver/../llvm/llvm.ty"
-    char *h_ap = h_llvm___local_addr(&_scope, &((*h_g)), _ina_h_g, h_rl);
+    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_c0, TYCHO_LIT(" = sub i64 "), tycho_int_to_str(&_t, (h_hi + h_adj)), TYCHO_LIT(", "), h_st)); arena_free(&_t); }
 #line 11361 "compiler/driver/../llvm/llvm.ty"
+    char *h_neg = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+#line 11362 "compiler/driver/../llvm/llvm.ty"
+    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_neg, TYCHO_LIT(" = icmp slt i64 "), h_c0, TYCHO_LIT(", 0"))); arena_free(&_t); }
+#line 11363 "compiler/driver/../llvm/llvm.ty"
+    char *h_cnt = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+#line 11364 "compiler/driver/../llvm/llvm.ty"
+    { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_cnt, TYCHO_LIT(" = select i1 "), h_neg, TYCHO_LIT(", i64 0, i64 "), h_c0)); arena_free(&_t); }
+#line 11365 "compiler/driver/../llvm/llvm.ty"
+    S_tir__Node h_bi = tycho_arr_K25_get(((tycho_arr_K25_get(((tycho_arr_K25_get(((h_n).f_kids), 1LL)).f_kids), 0LL)).f_kids), 0LL);
+#line 11366 "compiler/driver/../llvm/llvm.ty"
+    char *h_bt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((tycho_arr_K25_get(((h_bi).f_kids), 0LL)).f_ty), 0LL);
+#line 11367 "compiler/driver/../llvm/llvm.ty"
+    char *h_et = tycho_str_copy(&_scope, tycho_str_copy(&_scope, tycho_arr_str_get(h_llvm___targs(&_scope, h_bt), 0LL)));
+#line 11368 "compiler/driver/../llvm/llvm.ty"
+    char *h_ap = h_llvm___local_addr(&_scope, &((*h_g)), _ina_h_g, h_rl);
+#line 11369 "compiler/driver/../llvm/llvm.ty"
     { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("call void @ty_ll_arr_reserve_add(ptr "), h_ap, TYCHO_LIT(", i64 "), tycho_int_to_str(&_t, h_llvm___sizeof(_parent, &((*h_g)), _ina_h_g, h_et)), TYCHO_LIT(", i64 "), h_cnt), TYCHO_LIT(")"))); arena_free(&_t); }
     arena_free(&_scope);
 }
 
 static inline TYCHO_UNUSED tycho_int h_llvm___place_root(Arena *_parent, S_tir__Node h_n) {
-#line 11366 "compiler/driver/../llvm/llvm.ty"
+#line 11374 "compiler/driver/../llvm/llvm.ty"
     if (((h_n).f_op) == 5LL) {
-#line 11367 "compiler/driver/../llvm/llvm.ty"
+#line 11375 "compiler/driver/../llvm/llvm.ty"
         { tycho_int _ret = ((h_n).f_i); return _ret; }
     }
-#line 11368 "compiler/driver/../llvm/llvm.ty"
+#line 11376 "compiler/driver/../llvm/llvm.ty"
     if ((((((h_n).f_op) == 10LL) || (((h_n).f_op) == 30LL)) || (((h_n).f_op) == 11LL)) || (((h_n).f_op) == 14LL)) {
-#line 11369 "compiler/driver/../llvm/llvm.ty"
+#line 11377 "compiler/driver/../llvm/llvm.ty"
         if (((((h_n).f_kids)).len) > 0LL) {
-#line 11370 "compiler/driver/../llvm/llvm.ty"
+#line 11378 "compiler/driver/../llvm/llvm.ty"
             { tycho_int _ret = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]); return _ret; }
         }
     }
-#line 11371 "compiler/driver/../llvm/llvm.ty"
+#line 11379 "compiler/driver/../llvm/llvm.ty"
     { tycho_int _ret = (-1LL); return _ret; }
 }
 
 static TYCHO_UNUSED int h_llvm___owns_heap(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_t0, tycho_int h_d) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___owns_heap";
-#line 11374 "compiler/driver/../llvm/llvm.ty"
+#line 11382 "compiler/driver/../llvm/llvm.ty"
     if (h_d > 32LL) {
-#line 11375 "compiler/driver/../llvm/llvm.ty"
+#line 11383 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
-#line 11376 "compiler/driver/../llvm/llvm.ty"
+#line 11384 "compiler/driver/../llvm/llvm.ty"
     char *h_t = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, h_t0, 0LL);
-#line 11377 "compiler/driver/../llvm/llvm.ty"
+#line 11385 "compiler/driver/../llvm/llvm.ty"
     if ((tycho_str_len(h_t) == 0LL) || tycho_str_eq(h_t, TYCHO_LIT("void"))) {
-#line 11378 "compiler/driver/../llvm/llvm.ty"
+#line 11386 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
     const unsigned char * const _ed16878 = (const unsigned char *)tycho_str_data(h_t);
-#line 11379 "compiler/driver/../llvm/llvm.ty"
-    if ((tycho_str_eq(h_t, TYCHO_LIT("string")) || tycho_str_eq(h_t, TYCHO_LIT("bytes"))) || tycho_str_eq(h_t, TYCHO_LIT("ptr"))) {
-#line 11380 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
-#line 11381 "compiler/driver/../llvm/llvm.ty"
-    if (((h_llvm___is_int(_parent, h_t) || tycho_str_eq(h_t, TYCHO_LIT("bool"))) || tycho_str_eq(h_t, TYCHO_LIT("float"))) || tycho_str_eq(h_t, TYCHO_LIT("f32"))) {
-#line 11382 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 0; arena_free(&_scope); return _ret; }
-    }
-#line 11383 "compiler/driver/../llvm/llvm.ty"
-    char *h_h = h_llvm___head(&_scope, h_t);
-#line 11384 "compiler/driver/../llvm/llvm.ty"
-    if ((tycho_str_eq(h_h, TYCHO_LIT("arr")) || tycho_str_eq(h_h, TYCHO_LIT("soa"))) || tycho_str_eq(h_h, TYCHO_LIT("map"))) {
-#line 11385 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
-#line 11386 "compiler/driver/../llvm/llvm.ty"
-    if (tycho_str_eq(h_h, TYCHO_LIT("fix")) || tycho_str_eq(h_h, TYCHO_LIT("bnd"))) {
 #line 11387 "compiler/driver/../llvm/llvm.ty"
+    if ((tycho_str_eq(h_t, TYCHO_LIT("string")) || tycho_str_eq(h_t, TYCHO_LIT("bytes"))) || tycho_str_eq(h_t, TYCHO_LIT("ptr"))) {
+#line 11388 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
-#line 11388 "compiler/driver/../llvm/llvm.ty"
-    if (tycho_str_eq(h_h, TYCHO_LIT("vec"))) {
 #line 11389 "compiler/driver/../llvm/llvm.ty"
+    if (((h_llvm___is_int(_parent, h_t) || tycho_str_eq(h_t, TYCHO_LIT("bool"))) || tycho_str_eq(h_t, TYCHO_LIT("float"))) || tycho_str_eq(h_t, TYCHO_LIT("f32"))) {
+#line 11390 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11390 "compiler/driver/../llvm/llvm.ty"
-    if ((tycho_str_eq(h_h, TYCHO_LIT("chan")) || tycho_str_eq(h_h, TYCHO_LIT("task"))) || tycho_str_eq(h_h, TYCHO_LIT("fun"))) {
 #line 11391 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
+    char *h_h = h_llvm___head(&_scope, h_t);
 #line 11392 "compiler/driver/../llvm/llvm.ty"
-    if ((tycho_str_eq(h_h, TYCHO_LIT("opt")) || tycho_str_eq(h_h, TYCHO_LIT("res"))) || h_llvm___enum_shape(_parent, h_t)) {
+    if ((tycho_str_eq(h_h, TYCHO_LIT("arr")) || tycho_str_eq(h_h, TYCHO_LIT("soa"))) || tycho_str_eq(h_h, TYCHO_LIT("map"))) {
 #line 11393 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
 #line 11394 "compiler/driver/../llvm/llvm.ty"
-    if (tycho_str_eq(h_h, TYCHO_LIT("tup"))) {
+    if (tycho_str_eq(h_h, TYCHO_LIT("fix")) || tycho_str_eq(h_h, TYCHO_LIT("bnd"))) {
 #line 11395 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; arena_free(&_scope); return _ret; }
+    }
+#line 11396 "compiler/driver/../llvm/llvm.ty"
+    if (tycho_str_eq(h_h, TYCHO_LIT("vec"))) {
+#line 11397 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 0; arena_free(&_scope); return _ret; }
+    }
+#line 11398 "compiler/driver/../llvm/llvm.ty"
+    if ((tycho_str_eq(h_h, TYCHO_LIT("chan")) || tycho_str_eq(h_h, TYCHO_LIT("task"))) || tycho_str_eq(h_h, TYCHO_LIT("fun"))) {
+#line 11399 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; arena_free(&_scope); return _ret; }
+    }
+#line 11400 "compiler/driver/../llvm/llvm.ty"
+    if ((tycho_str_eq(h_h, TYCHO_LIT("opt")) || tycho_str_eq(h_h, TYCHO_LIT("res"))) || h_llvm___enum_shape(_parent, h_t)) {
+#line 11401 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; arena_free(&_scope); return _ret; }
+    }
+#line 11402 "compiler/driver/../llvm/llvm.ty"
+    if (tycho_str_eq(h_h, TYCHO_LIT("tup"))) {
+#line 11403 "compiler/driver/../llvm/llvm.ty"
         {
             TychoArrStr _fc16879 = h_llvm___targs(&_scope, h_t);
             for (tycho_int _fi16880 = 0; _fi16880 < _fc16879.len; _fi16880 += 1) {
                 char *h_a = _fc16879.data[_fi16880];
-#line 11396 "compiler/driver/../llvm/llvm.ty"
+#line 11404 "compiler/driver/../llvm/llvm.ty"
                 if (h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, h_a, (h_d + 1LL))) {
-#line 11397 "compiler/driver/../llvm/llvm.ty"
+#line 11405 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 1; arena_free(&_scope); return _ret; }
                 }
             }
         }
-#line 11398 "compiler/driver/../llvm/llvm.ty"
+#line 11406 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11399 "compiler/driver/../llvm/llvm.ty"
+#line 11407 "compiler/driver/../llvm/llvm.ty"
     if ((tycho_str_len(h_t) > 0LL) && (((tycho_int)_ed16878[0LL]) == 64LL)) {
-#line 11400 "compiler/driver/../llvm/llvm.ty"
+#line 11408 "compiler/driver/../llvm/llvm.ty"
         char *h_nm = tycho_str_copy(&_scope, ({ const char *_ss16882 = h_t; tycho_str_substr(&_scope, _ss16882, 1LL, tycho_str_len(_ss16882)); }));
-#line 11401 "compiler/driver/../llvm/llvm.ty"
+#line 11409 "compiler/driver/../llvm/llvm.ty"
         if (tycho_mapM1_has((((*h_g)).f_sidx), h_nm)) {
-#line 11402 "compiler/driver/../llvm/llvm.ty"
+#line 11410 "compiler/driver/../llvm/llvm.ty"
             {
                 TychoArrK27 _fc16883 = tycho_arr_K27_copy(&_scope, ((tycho_arr_K28_get((((((*h_g)).f_m)).f_structs), tycho_mapM1_get((((*h_g)).f_sidx), h_nm, 0LL))).f_fields));
                 for (tycho_int _fi16884 = 0; _fi16884 < _fc16883.len; _fi16884 += 1) {
                     S_tir__Field h_f = _fc16883.data[_fi16884];
-#line 11403 "compiler/driver/../llvm/llvm.ty"
-                    if (h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_f).f_ty), (h_d + 1LL))) {
-#line 11404 "compiler/driver/../llvm/llvm.ty"
-                        { int _ret = 1; arena_free(&_scope); return _ret; }
-                    }
-                }
-            }
-#line 11405 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
-#line 11406 "compiler/driver/../llvm/llvm.ty"
-        if (tycho_mapM1_has((((*h_g)).f_eidx), h_nm)) {
-#line 11407 "compiler/driver/../llvm/llvm.ty"
-            if (!h_llvm___enum_inline(_parent, &((*h_g)), _ina_h_g, h_t)) {
-#line 11408 "compiler/driver/../llvm/llvm.ty"
-                { int _ret = 1; arena_free(&_scope); return _ret; }
-            }
-#line 11409 "compiler/driver/../llvm/llvm.ty"
-            {
-                TychoArrK30 _fc16886 = tycho_arr_K30_copy(&_scope, ((tycho_arr_K31_get((((((*h_g)).f_m)).f_enums), tycho_mapM1_get((((*h_g)).f_eidx), h_nm, 0LL))).f_variants));
-                for (tycho_int _fi16887 = 0; _fi16887 < _fc16886.len; _fi16887 += 1) {
-                    S_tir__Variant h_v = _fc16886.data[_fi16887];
-#line 11410 "compiler/driver/../llvm/llvm.ty"
-                    {
-                        TychoArrStr _fc16889 = ((h_v).f_payload);
-                        for (tycho_int _fi16890 = 0; _fi16890 < _fc16889.len; _fi16890 += 1) {
-                            char *h_p = _fc16889.data[_fi16890];
 #line 11411 "compiler/driver/../llvm/llvm.ty"
-                            if ((!tycho_str_eq(h_p, TYCHO_LIT("void"))) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, h_p, (h_d + 1LL))) {
+                    if (h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_f).f_ty), (h_d + 1LL))) {
 #line 11412 "compiler/driver/../llvm/llvm.ty"
-                                { int _ret = 1; arena_free(&_scope); return _ret; }
-                            }
-                        }
+                        { int _ret = 1; arena_free(&_scope); return _ret; }
                     }
                 }
             }
 #line 11413 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
-    }
 #line 11414 "compiler/driver/../llvm/llvm.ty"
+        if (tycho_mapM1_has((((*h_g)).f_eidx), h_nm)) {
+#line 11415 "compiler/driver/../llvm/llvm.ty"
+            if (!h_llvm___enum_inline(_parent, &((*h_g)), _ina_h_g, h_t)) {
+#line 11416 "compiler/driver/../llvm/llvm.ty"
+                { int _ret = 1; arena_free(&_scope); return _ret; }
+            }
+#line 11417 "compiler/driver/../llvm/llvm.ty"
+            {
+                TychoArrK30 _fc16886 = tycho_arr_K30_copy(&_scope, ((tycho_arr_K31_get((((((*h_g)).f_m)).f_enums), tycho_mapM1_get((((*h_g)).f_eidx), h_nm, 0LL))).f_variants));
+                for (tycho_int _fi16887 = 0; _fi16887 < _fc16886.len; _fi16887 += 1) {
+                    S_tir__Variant h_v = _fc16886.data[_fi16887];
+#line 11418 "compiler/driver/../llvm/llvm.ty"
+                    {
+                        TychoArrStr _fc16889 = ((h_v).f_payload);
+                        for (tycho_int _fi16890 = 0; _fi16890 < _fc16889.len; _fi16890 += 1) {
+                            char *h_p = _fc16889.data[_fi16890];
+#line 11419 "compiler/driver/../llvm/llvm.ty"
+                            if ((!tycho_str_eq(h_p, TYCHO_LIT("void"))) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, h_p, (h_d + 1LL))) {
+#line 11420 "compiler/driver/../llvm/llvm.ty"
+                                { int _ret = 1; arena_free(&_scope); return _ret; }
+                            }
+                        }
+                    }
+                }
+            }
+#line 11421 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
+    }
+#line 11422 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 0; arena_free(&_scope); return _ret; }
 }
 
 static inline TYCHO_UNUSED void h_llvm___collect_loop_lets(Arena *_parent, S_tir__Node h_n, TychoMapM9 *h_m, Arena *_ina_h_m) {
-#line 11417 "compiler/driver/../llvm/llvm.ty"
+#line 11425 "compiler/driver/../llvm/llvm.ty"
     if (((h_n).f_op) == 22LL) {
-#line 11418 "compiler/driver/../llvm/llvm.ty"
+#line 11426 "compiler/driver/../llvm/llvm.ty"
         tycho_int h__mk16893 = ((h_n).f_i);
         tycho_int _mk16893 = h__mk16893;
         int _mv16894 = 1;
         tycho_mapM9_put_fresh(_ina_h_m, &((*h_m)), _mk16893, _mv16894);
     }
-#line 11419 "compiler/driver/../llvm/llvm.ty"
+#line 11427 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrK25 _fc16895 = ((h_n).f_kids);
         for (tycho_int _fi16896 = 0; _fi16896 < _fc16895.len; _fi16896 += 1) {
             S_tir__Node h_k = _fc16895.data[_fi16896];
-#line 11420 "compiler/driver/../llvm/llvm.ty"
+#line 11428 "compiler/driver/../llvm/llvm.ty"
             h_llvm___collect_loop_lets(_parent, h_k, &((*h_m)), _ina_h_m);
         }
     }
@@ -164066,55 +164079,55 @@ static inline TYCHO_UNUSED void h_llvm___collect_loop_lets(Arena *_parent, S_tir
 
 static inline TYCHO_UNUSED int h_llvm___root_owns_heap(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, tycho_int h_r) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___root_owns_heap";
-#line 11423 "compiler/driver/../llvm/llvm.ty"
+#line 11431 "compiler/driver/../llvm/llvm.ty"
     S_tir__Func h_f = tycho_copy_S_tir__Func(&_scope, tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), (((*h_g)).f_cfi)));
-#line 11424 "compiler/driver/../llvm/llvm.ty"
+#line 11432 "compiler/driver/../llvm/llvm.ty"
     if ((h_r < 0LL) || (h_r >= ((((h_f).f_locals)).len))) {
-#line 11425 "compiler/driver/../llvm/llvm.ty"
+#line 11433 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
-#line 11426 "compiler/driver/../llvm/llvm.ty"
+#line 11434 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, (((((h_f).f_locals)).data[h_r]).f_ty), 0LL); arena_free(&_scope); return _ret; }
 }
 
 static TYCHO_UNUSED int h_llvm___fn_scratch_node(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n, TychoMapM9 *h_visiting, Arena *_ina_h_visiting, tycho_int h_depth) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___fn_scratch_node";
-#line 11430 "compiler/driver/../llvm/llvm.ty"
-    if (h_depth > 200LL) {
-#line 11431 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 0; arena_free(&_scope); return _ret; }
-    }
-#line 11432 "compiler/driver/../llvm/llvm.ty"
-    tycho_int h_op = ((h_n).f_op);
-#line 11433 "compiler/driver/../llvm/llvm.ty"
-    if (((((h_op == 41LL) || (h_op == 36LL)) || (h_op == 38LL)) || (h_op == 37LL)) || (h_op == 14LL)) {
-#line 11435 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 0; arena_free(&_scope); return _ret; }
-    }
-#line 11436 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 8LL) {
-#line 11437 "compiler/driver/../llvm/llvm.ty"
-        if (!tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
 #line 11438 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
+    if (h_depth > 200LL) {
 #line 11439 "compiler/driver/../llvm/llvm.ty"
-        if (!h_llvm___fn_scratch_ok(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), &((*h_visiting)), _ina_h_visiting, 0, (h_depth + 1LL))) {
+        { int _ret = 0; arena_free(&_scope); return _ret; }
+    }
 #line 11440 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
-    }
+    tycho_int h_op = ((h_n).f_op);
 #line 11441 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 9LL) {
-#line 11442 "compiler/driver/../llvm/llvm.ty"
-        char *h_nm = tycho_str_copy(&_scope, ((h_n).f_s));
+    if (((((h_op == 41LL) || (h_op == 36LL)) || (h_op == 38LL)) || (h_op == 37LL)) || (h_op == 14LL)) {
 #line 11443 "compiler/driver/../llvm/llvm.ty"
-        if (((((tycho_str_eq(h_nm, TYCHO_LIT("channel")) || tycho_str_eq(h_nm, TYCHO_LIT("send"))) || tycho_str_eq(h_nm, TYCHO_LIT("recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("try_recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("close"))) || tycho_str_eq(h_nm, TYCHO_LIT("wait"))) {
+        { int _ret = 0; arena_free(&_scope); return _ret; }
+    }
+#line 11444 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 8LL) {
 #line 11445 "compiler/driver/../llvm/llvm.ty"
+        if (!tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
+#line 11446 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
+#line 11447 "compiler/driver/../llvm/llvm.ty"
+        if (!h_llvm___fn_scratch_ok(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), &((*h_visiting)), _ina_h_visiting, 0, (h_depth + 1LL))) {
+#line 11448 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
     }
-#line 11446 "compiler/driver/../llvm/llvm.ty"
+#line 11449 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 9LL) {
+#line 11450 "compiler/driver/../llvm/llvm.ty"
+        char *h_nm = tycho_str_copy(&_scope, ((h_n).f_s));
+#line 11451 "compiler/driver/../llvm/llvm.ty"
+        if (((((tycho_str_eq(h_nm, TYCHO_LIT("channel")) || tycho_str_eq(h_nm, TYCHO_LIT("send"))) || tycho_str_eq(h_nm, TYCHO_LIT("recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("try_recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("close"))) || tycho_str_eq(h_nm, TYCHO_LIT("wait"))) {
+#line 11453 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
+    }
+#line 11454 "compiler/driver/../llvm/llvm.ty"
     {
         tycho_int h_i = 0LL;
         #if defined(__GNUC__) && !defined(__clang__)
@@ -164122,417 +164135,417 @@ static TYCHO_UNUSED int h_llvm___fn_scratch_node(Arena *_parent, S_llvm__G *h_g,
         #endif
         while (h_i < ((((h_n).f_kids)).len)) {
             {
-#line 11447 "compiler/driver/../llvm/llvm.ty"
+#line 11455 "compiler/driver/../llvm/llvm.ty"
                 if (!h_llvm___fn_scratch_node(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[h_i], &((*h_visiting)), _ina_h_visiting, (h_depth + 1LL))) {
-#line 11448 "compiler/driver/../llvm/llvm.ty"
+#line 11456 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; arena_free(&_scope); return _ret; }
                 }
             }
             h_i = (h_i + 1LL);
         }
     }
-#line 11449 "compiler/driver/../llvm/llvm.ty"
+#line 11457 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 1; arena_free(&_scope); return _ret; }
 }
 
 static TYCHO_UNUSED int h_llvm___fn_scratch_ok(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, tycho_int h_fi, TychoMapM9 *h_visiting, Arena *_ina_h_visiting, int h_cache, tycho_int h_depth) {
-#line 11453 "compiler/driver/../llvm/llvm.ty"
+#line 11461 "compiler/driver/../llvm/llvm.ty"
     if (tycho_mapM8_has((((*h_g)).f_scratchok), h_fi)) {
-#line 11454 "compiler/driver/../llvm/llvm.ty"
+#line 11462 "compiler/driver/../llvm/llvm.ty"
         { int _ret = (tycho_mapM8_get((((*h_g)).f_scratchok), h_fi, 0LL) == 1LL); return _ret; }
     }
-#line 11455 "compiler/driver/../llvm/llvm.ty"
+#line 11463 "compiler/driver/../llvm/llvm.ty"
     if (tycho_mapM9_has((*h_visiting), h_fi) && tycho_mapM9_get((*h_visiting), h_fi, 0LL)) {
-#line 11456 "compiler/driver/../llvm/llvm.ty"
+#line 11464 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 11457 "compiler/driver/../llvm/llvm.ty"
+#line 11465 "compiler/driver/../llvm/llvm.ty"
     if (((h_depth > 120LL) || (h_fi < 0LL)) || (h_fi >= (((((((*h_g)).f_m)).f_funcs)).len))) {
-#line 11458 "compiler/driver/../llvm/llvm.ty"
+#line 11466 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11459 "compiler/driver/../llvm/llvm.ty"
+#line 11467 "compiler/driver/../llvm/llvm.ty"
     if (((tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), h_fi)).f_ncaps) >= 0LL) {
-#line 11460 "compiler/driver/../llvm/llvm.ty"
+#line 11468 "compiler/driver/../llvm/llvm.ty"
         if (h_cache) {
-#line 11461 "compiler/driver/../llvm/llvm.ty"
+#line 11469 "compiler/driver/../llvm/llvm.ty"
             tycho_int h__mk16900 = h_fi;
             tycho_int _mk16900 = h__mk16900;
             tycho_int _mv16901 = 2LL;
             tycho_mapM8_put_fresh(_ina_h_g, &((((*h_g)).f_scratchok)), _mk16900, _mv16901);
         }
-#line 11462 "compiler/driver/../llvm/llvm.ty"
+#line 11470 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11463 "compiler/driver/../llvm/llvm.ty"
+#line 11471 "compiler/driver/../llvm/llvm.ty"
     tycho_int h__mk16903 = h_fi;
     tycho_int _mk16903 = h__mk16903;
     int _mv16904 = 1;
     tycho_mapM9_put_fresh(_ina_h_visiting, &((*h_visiting)), _mk16903, _mv16904);
-#line 11464 "compiler/driver/../llvm/llvm.ty"
+#line 11472 "compiler/driver/../llvm/llvm.ty"
     int h_ok = h_llvm___fn_scratch_node(_parent, &((*h_g)), _ina_h_g, ((tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), h_fi)).f_body), &((*h_visiting)), _ina_h_visiting, h_depth);
-#line 11465 "compiler/driver/../llvm/llvm.ty"
+#line 11473 "compiler/driver/../llvm/llvm.ty"
     tycho_int h__mk16906 = h_fi;
     tycho_int _mk16906 = h__mk16906;
     int _mv16907 = 0;
     tycho_mapM9_put_fresh(_ina_h_visiting, &((*h_visiting)), _mk16906, _mv16907);
-#line 11466 "compiler/driver/../llvm/llvm.ty"
+#line 11474 "compiler/driver/../llvm/llvm.ty"
     if (h_cache) {
-#line 11467 "compiler/driver/../llvm/llvm.ty"
+#line 11475 "compiler/driver/../llvm/llvm.ty"
         if (h_ok) {
-#line 11468 "compiler/driver/../llvm/llvm.ty"
+#line 11476 "compiler/driver/../llvm/llvm.ty"
             tycho_int h__mk16909 = h_fi;
             tycho_int _mk16909 = h__mk16909;
             tycho_int _mv16910 = 1LL;
             tycho_mapM8_put_fresh(_ina_h_g, &((((*h_g)).f_scratchok)), _mk16909, _mv16910);
         } else {
-#line 11470 "compiler/driver/../llvm/llvm.ty"
+#line 11478 "compiler/driver/../llvm/llvm.ty"
             tycho_int h__mk16912 = h_fi;
             tycho_int _mk16912 = h__mk16912;
             tycho_int _mv16913 = 2LL;
             tycho_mapM8_put_fresh(_ina_h_g, &((((*h_g)).f_scratchok)), _mk16912, _mv16913);
         }
     }
-#line 11471 "compiler/driver/../llvm/llvm.ty"
+#line 11479 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_ok; return _ret; }
 }
 
 static TYCHO_UNUSED int h_llvm___esc_supported_k(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_t0, tycho_int h_depth, int h_allow_ptr) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___esc_supported_k";
-#line 11474 "compiler/driver/../llvm/llvm.ty"
+#line 11482 "compiler/driver/../llvm/llvm.ty"
     if (h_depth > 32LL) {
-#line 11475 "compiler/driver/../llvm/llvm.ty"
+#line 11483 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11476 "compiler/driver/../llvm/llvm.ty"
+#line 11484 "compiler/driver/../llvm/llvm.ty"
     char *h_t = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, h_t0, 0LL);
-#line 11477 "compiler/driver/../llvm/llvm.ty"
+#line 11485 "compiler/driver/../llvm/llvm.ty"
     if ((tycho_str_len(h_t) == 0LL) || tycho_str_eq(h_t, TYCHO_LIT("void"))) {
-#line 11478 "compiler/driver/../llvm/llvm.ty"
+#line 11486 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
     const unsigned char * const _ed16914 = (const unsigned char *)tycho_str_data(h_t);
-#line 11479 "compiler/driver/../llvm/llvm.ty"
+#line 11487 "compiler/driver/../llvm/llvm.ty"
     if (tycho_str_eq(h_t, TYCHO_LIT("string")) || tycho_str_eq(h_t, TYCHO_LIT("bytes"))) {
-#line 11480 "compiler/driver/../llvm/llvm.ty"
+#line 11488 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
-#line 11481 "compiler/driver/../llvm/llvm.ty"
+#line 11489 "compiler/driver/../llvm/llvm.ty"
     if (tycho_str_eq(h_t, TYCHO_LIT("ptr"))) {
-#line 11482 "compiler/driver/../llvm/llvm.ty"
+#line 11490 "compiler/driver/../llvm/llvm.ty"
         { int _ret = h_allow_ptr; arena_free(&_scope); return _ret; }
     }
-#line 11483 "compiler/driver/../llvm/llvm.ty"
-    if ((((h_llvm___is_int(_parent, h_t) || tycho_str_eq(h_t, TYCHO_LIT("bool"))) || tycho_str_eq(h_t, TYCHO_LIT("char"))) || tycho_str_eq(h_t, TYCHO_LIT("float"))) || tycho_str_eq(h_t, TYCHO_LIT("f32"))) {
-#line 11484 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
-#line 11485 "compiler/driver/../llvm/llvm.ty"
-    char *h_h = h_llvm___head(&_scope, h_t);
-#line 11486 "compiler/driver/../llvm/llvm.ty"
-    if (tycho_str_eq(h_h, TYCHO_LIT("vec"))) {
-#line 11487 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
-#line 11488 "compiler/driver/../llvm/llvm.ty"
-    if ((tycho_str_eq(h_h, TYCHO_LIT("arr")) || tycho_str_eq(h_h, TYCHO_LIT("fix"))) || tycho_str_eq(h_h, TYCHO_LIT("bnd"))) {
-#line 11489 "compiler/driver/../llvm/llvm.ty"
-        char *h_et = h_llvm___arr_elt(&_scope, h_t);
-#line 11490 "compiler/driver/../llvm/llvm.ty"
-        if (tycho_str_len(h_et) == 0LL) {
 #line 11491 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
+    if ((((h_llvm___is_int(_parent, h_t) || tycho_str_eq(h_t, TYCHO_LIT("bool"))) || tycho_str_eq(h_t, TYCHO_LIT("char"))) || tycho_str_eq(h_t, TYCHO_LIT("float"))) || tycho_str_eq(h_t, TYCHO_LIT("f32"))) {
 #line 11492 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = h_llvm___esc_supported_k(_parent, &((*h_g)), _ina_h_g, h_et, (h_depth + 1LL), h_allow_ptr); arena_free(&_scope); return _ret; }
+        { int _ret = 1; arena_free(&_scope); return _ret; }
     }
 #line 11493 "compiler/driver/../llvm/llvm.ty"
-    if (tycho_str_eq(h_h, TYCHO_LIT("soa"))) {
+    char *h_h = h_llvm___head(&_scope, h_t);
 #line 11494 "compiler/driver/../llvm/llvm.ty"
+    if (tycho_str_eq(h_h, TYCHO_LIT("vec"))) {
+#line 11495 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; arena_free(&_scope); return _ret; }
+    }
+#line 11496 "compiler/driver/../llvm/llvm.ty"
+    if ((tycho_str_eq(h_h, TYCHO_LIT("arr")) || tycho_str_eq(h_h, TYCHO_LIT("fix"))) || tycho_str_eq(h_h, TYCHO_LIT("bnd"))) {
+#line 11497 "compiler/driver/../llvm/llvm.ty"
+        char *h_et = h_llvm___arr_elt(&_scope, h_t);
+#line 11498 "compiler/driver/../llvm/llvm.ty"
+        if (tycho_str_len(h_et) == 0LL) {
+#line 11499 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
+#line 11500 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = h_llvm___esc_supported_k(_parent, &((*h_g)), _ina_h_g, h_et, (h_depth + 1LL), h_allow_ptr); arena_free(&_scope); return _ret; }
+    }
+#line 11501 "compiler/driver/../llvm/llvm.ty"
+    if (tycho_str_eq(h_h, TYCHO_LIT("soa"))) {
+#line 11502 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11495 "compiler/driver/../llvm/llvm.ty"
+#line 11503 "compiler/driver/../llvm/llvm.ty"
     if (tycho_str_eq(h_h, TYCHO_LIT("map"))) {
-#line 11496 "compiler/driver/../llvm/llvm.ty"
+#line 11504 "compiler/driver/../llvm/llvm.ty"
         {
             TychoArrStr _fc16916 = h_llvm___targs(&_scope, h_t);
             for (tycho_int _fi16917 = 0; _fi16917 < _fc16916.len; _fi16917 += 1) {
                 char *h_a = _fc16916.data[_fi16917];
-#line 11497 "compiler/driver/../llvm/llvm.ty"
+#line 11505 "compiler/driver/../llvm/llvm.ty"
                 if (!h_llvm___esc_supported_k(_parent, &((*h_g)), _ina_h_g, h_a, (h_depth + 1LL), h_allow_ptr)) {
-#line 11498 "compiler/driver/../llvm/llvm.ty"
+#line 11506 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; arena_free(&_scope); return _ret; }
                 }
             }
         }
-#line 11499 "compiler/driver/../llvm/llvm.ty"
+#line 11507 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
-#line 11500 "compiler/driver/../llvm/llvm.ty"
+#line 11508 "compiler/driver/../llvm/llvm.ty"
     if ((tycho_str_eq(h_h, TYCHO_LIT("fun")) || tycho_str_eq(h_h, TYCHO_LIT("chan"))) || tycho_str_eq(h_h, TYCHO_LIT("task"))) {
-#line 11501 "compiler/driver/../llvm/llvm.ty"
+#line 11509 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11502 "compiler/driver/../llvm/llvm.ty"
+#line 11510 "compiler/driver/../llvm/llvm.ty"
     if ((tycho_str_eq(h_h, TYCHO_LIT("tup")) || tycho_str_eq(h_h, TYCHO_LIT("opt"))) || tycho_str_eq(h_h, TYCHO_LIT("res"))) {
-#line 11503 "compiler/driver/../llvm/llvm.ty"
+#line 11511 "compiler/driver/../llvm/llvm.ty"
         {
             TychoArrStr _fc16919 = h_llvm___targs(&_scope, h_t);
             for (tycho_int _fi16920 = 0; _fi16920 < _fc16919.len; _fi16920 += 1) {
                 char *h_a = _fc16919.data[_fi16920];
-#line 11504 "compiler/driver/../llvm/llvm.ty"
+#line 11512 "compiler/driver/../llvm/llvm.ty"
                 if (!h_llvm___esc_supported_k(_parent, &((*h_g)), _ina_h_g, h_a, (h_depth + 1LL), h_allow_ptr)) {
-#line 11505 "compiler/driver/../llvm/llvm.ty"
+#line 11513 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; arena_free(&_scope); return _ret; }
                 }
             }
         }
-#line 11506 "compiler/driver/../llvm/llvm.ty"
+#line 11514 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
-#line 11507 "compiler/driver/../llvm/llvm.ty"
+#line 11515 "compiler/driver/../llvm/llvm.ty"
     if (h_llvm___enum_shape(_parent, h_t)) {
-#line 11508 "compiler/driver/../llvm/llvm.ty"
+#line 11516 "compiler/driver/../llvm/llvm.ty"
         if ((tycho_str_len(h_t) > 0LL) && (((tycho_int)_ed16914[0LL]) == 64LL)) {
-#line 11509 "compiler/driver/../llvm/llvm.ty"
+#line 11517 "compiler/driver/../llvm/llvm.ty"
             char *h_nm = tycho_str_copy(&_scope, ({ const char *_ss16922 = h_t; tycho_str_substr(&_scope, _ss16922, 1LL, tycho_str_len(_ss16922)); }));
-#line 11510 "compiler/driver/../llvm/llvm.ty"
+#line 11518 "compiler/driver/../llvm/llvm.ty"
             if (tycho_mapM1_has((((*h_g)).f_eidx), h_nm)) {
-#line 11511 "compiler/driver/../llvm/llvm.ty"
+#line 11519 "compiler/driver/../llvm/llvm.ty"
                 S_tir__Enum h_e = tycho_copy_S_tir__Enum(&_scope, tycho_arr_K31_get((((((*h_g)).f_m)).f_enums), tycho_mapM1_get((((*h_g)).f_eidx), h_nm, 0LL)));
-#line 11512 "compiler/driver/../llvm/llvm.ty"
+#line 11520 "compiler/driver/../llvm/llvm.ty"
                 {
                     TychoArrK30 _fc16923 = ((h_e).f_variants);
                     for (tycho_int _fi16924 = 0; _fi16924 < _fc16923.len; _fi16924 += 1) {
                         S_tir__Variant h_v = _fc16923.data[_fi16924];
-#line 11513 "compiler/driver/../llvm/llvm.ty"
+#line 11521 "compiler/driver/../llvm/llvm.ty"
                         {
                             TychoArrStr _fc16926 = ((h_v).f_payload);
                             for (tycho_int _fi16927 = 0; _fi16927 < _fc16926.len; _fi16927 += 1) {
                                 char *h_p = _fc16926.data[_fi16927];
-#line 11514 "compiler/driver/../llvm/llvm.ty"
+#line 11522 "compiler/driver/../llvm/llvm.ty"
                                 if ((!tycho_str_eq(h_p, TYCHO_LIT("void"))) && (!h_llvm___esc_supported_k(_parent, &((*h_g)), _ina_h_g, h_p, (h_depth + 1LL), h_allow_ptr))) {
-#line 11515 "compiler/driver/../llvm/llvm.ty"
+#line 11523 "compiler/driver/../llvm/llvm.ty"
                                     { int _ret = 0; arena_free(&_scope); return _ret; }
                                 }
                             }
                         }
                     }
                 }
-#line 11516 "compiler/driver/../llvm/llvm.ty"
+#line 11524 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 1; arena_free(&_scope); return _ret; }
             }
         }
-#line 11517 "compiler/driver/../llvm/llvm.ty"
+#line 11525 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11518 "compiler/driver/../llvm/llvm.ty"
+#line 11526 "compiler/driver/../llvm/llvm.ty"
     if ((tycho_str_len(h_t) > 0LL) && (((tycho_int)_ed16914[0LL]) == 64LL)) {
-#line 11519 "compiler/driver/../llvm/llvm.ty"
+#line 11527 "compiler/driver/../llvm/llvm.ty"
         char *h_nm = tycho_str_copy(&_scope, ({ const char *_ss16929 = h_t; tycho_str_substr(&_scope, _ss16929, 1LL, tycho_str_len(_ss16929)); }));
-#line 11520 "compiler/driver/../llvm/llvm.ty"
+#line 11528 "compiler/driver/../llvm/llvm.ty"
         if (tycho_mapM1_has((((*h_g)).f_sidx), h_nm)) {
-#line 11521 "compiler/driver/../llvm/llvm.ty"
+#line 11529 "compiler/driver/../llvm/llvm.ty"
             S_tir__Struct h_st = tycho_copy_S_tir__Struct(&_scope, tycho_arr_K28_get((((((*h_g)).f_m)).f_structs), tycho_mapM1_get((((*h_g)).f_sidx), h_nm, 0LL)));
-#line 11522 "compiler/driver/../llvm/llvm.ty"
+#line 11530 "compiler/driver/../llvm/llvm.ty"
             {
                 TychoArrK27 _fc16930 = ((h_st).f_fields);
                 for (tycho_int _fi16931 = 0; _fi16931 < _fc16930.len; _fi16931 += 1) {
                     S_tir__Field h_f = _fc16930.data[_fi16931];
-#line 11523 "compiler/driver/../llvm/llvm.ty"
+#line 11531 "compiler/driver/../llvm/llvm.ty"
                     if (!h_llvm___esc_supported_k(_parent, &((*h_g)), _ina_h_g, ((h_f).f_ty), (h_depth + 1LL), h_allow_ptr)) {
-#line 11524 "compiler/driver/../llvm/llvm.ty"
+#line 11532 "compiler/driver/../llvm/llvm.ty"
                         { int _ret = 0; arena_free(&_scope); return _ret; }
                     }
                 }
             }
-#line 11525 "compiler/driver/../llvm/llvm.ty"
+#line 11533 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 1; arena_free(&_scope); return _ret; }
         }
-#line 11526 "compiler/driver/../llvm/llvm.ty"
+#line 11534 "compiler/driver/../llvm/llvm.ty"
         if (tycho_mapM5_has((((*h_g)).f_newtypes), h_nm)) {
-#line 11527 "compiler/driver/../llvm/llvm.ty"
+#line 11535 "compiler/driver/../llvm/llvm.ty"
             { int _ret = h_llvm___esc_supported_k(_parent, &((*h_g)), _ina_h_g, tycho_str_copy(_parent, tycho_mapM5_get((((*h_g)).f_newtypes), h_nm, TYCHO_LIT(""))), (h_depth + 1LL), h_allow_ptr); arena_free(&_scope); return _ret; }
         }
     }
-#line 11528 "compiler/driver/../llvm/llvm.ty"
+#line 11536 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 0; arena_free(&_scope); return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___esc_supported(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_t0, tycho_int h_depth) {
-#line 11531 "compiler/driver/../llvm/llvm.ty"
+#line 11539 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_llvm___esc_supported_k(_parent, &((*h_g)), _ina_h_g, h_t0, h_depth, 0); return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___chan_esc_ok(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_t0, tycho_int h_depth) {
-#line 11534 "compiler/driver/../llvm/llvm.ty"
+#line 11542 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_llvm___esc_supported_k(_parent, &((*h_g)), _ina_h_g, h_t0, h_depth, 1); return _ret; }
 }
 
 static inline TYCHO_UNUSED char *h_llvm___esc_val(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_ty, char *h_v) {
-#line 11537 "compiler/driver/../llvm/llvm.ty"
+#line 11545 "compiler/driver/../llvm/llvm.ty"
     int h_old = (((*h_g)).f_esc_mode);
-#line 11538 "compiler/driver/../llvm/llvm.ty"
+#line 11546 "compiler/driver/../llvm/llvm.ty"
     int _ps16933 = 1;
     (((*h_g)).f_esc_mode) = _ps16933;
-#line 11539 "compiler/driver/../llvm/llvm.ty"
+#line 11547 "compiler/driver/../llvm/llvm.ty"
     char *h_cv = h_llvm___clone_val(_parent, &((*h_g)), _ina_h_g, h_ty, h_v);
-#line 11540 "compiler/driver/../llvm/llvm.ty"
+#line 11548 "compiler/driver/../llvm/llvm.ty"
     int _ps16934 = h_old;
     (((*h_g)).f_esc_mode) = _ps16934;
-#line 11541 "compiler/driver/../llvm/llvm.ty"
+#line 11549 "compiler/driver/../llvm/llvm.ty"
     { char *_ret = h_cv; return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___node_bare_send(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n, tycho_int h_depth) {
-#line 11544 "compiler/driver/../llvm/llvm.ty"
+#line 11552 "compiler/driver/../llvm/llvm.ty"
     if (h_depth > 200LL) {
-#line 11545 "compiler/driver/../llvm/llvm.ty"
+#line 11553 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 11546 "compiler/driver/../llvm/llvm.ty"
+#line 11554 "compiler/driver/../llvm/llvm.ty"
     if (((h_n).f_op) == 38LL) {
-#line 11547 "compiler/driver/../llvm/llvm.ty"
+#line 11555 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11548 "compiler/driver/../llvm/llvm.ty"
+#line 11556 "compiler/driver/../llvm/llvm.ty"
     if ((((h_n).f_op) == 9LL) && tycho_str_eq(((h_n).f_s), TYCHO_LIT("send"))) {
-#line 11549 "compiler/driver/../llvm/llvm.ty"
+#line 11557 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 11550 "compiler/driver/../llvm/llvm.ty"
+#line 11558 "compiler/driver/../llvm/llvm.ty"
     if ((((h_n).f_op) == 8LL) && tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
-#line 11551 "compiler/driver/../llvm/llvm.ty"
+#line 11559 "compiler/driver/../llvm/llvm.ty"
         if (h_llvm___fn_bare_send(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), (h_depth + 1LL))) {
-#line 11552 "compiler/driver/../llvm/llvm.ty"
+#line 11560 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 1; return _ret; }
         }
     }
-#line 11553 "compiler/driver/../llvm/llvm.ty"
+#line 11561 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrK25 _fc16935 = ((h_n).f_kids);
         for (tycho_int _fi16936 = 0; _fi16936 < _fc16935.len; _fi16936 += 1) {
             S_tir__Node h_k = _fc16935.data[_fi16936];
-#line 11554 "compiler/driver/../llvm/llvm.ty"
+#line 11562 "compiler/driver/../llvm/llvm.ty"
             if (h_llvm___node_bare_send(_parent, &((*h_g)), _ina_h_g, h_k, (h_depth + 1LL))) {
-#line 11555 "compiler/driver/../llvm/llvm.ty"
+#line 11563 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 1; return _ret; }
             }
         }
     }
-#line 11556 "compiler/driver/../llvm/llvm.ty"
+#line 11564 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 0; return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___fn_bare_send(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, tycho_int h_fi, tycho_int h_depth) {
-#line 11559 "compiler/driver/../llvm/llvm.ty"
+#line 11567 "compiler/driver/../llvm/llvm.ty"
     if (((h_depth > 40LL) || (h_fi < 0LL)) || (h_fi >= (((((((*h_g)).f_m)).f_funcs)).len))) {
-#line 11560 "compiler/driver/../llvm/llvm.ty"
+#line 11568 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 11561 "compiler/driver/../llvm/llvm.ty"
+#line 11569 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_llvm___node_bare_send(_parent, &((*h_g)), _ina_h_g, ((tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), h_fi)).f_body), h_depth); return _ret; }
 }
 
 static TYCHO_UNUSED int h_llvm___worker_safe_node(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n, TychoMapM9 h_locals, tycho_int h_depth) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___worker_safe_node";
-#line 11564 "compiler/driver/../llvm/llvm.ty"
-    if (h_depth > 200LL) {
-#line 11565 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 0; arena_free(&_scope); return _ret; }
-    }
-#line 11566 "compiler/driver/../llvm/llvm.ty"
-    tycho_int h_op = ((h_n).f_op);
-#line 11567 "compiler/driver/../llvm/llvm.ty"
-    if ((((((h_op == 41LL) || (h_op == 36LL)) || (h_op == 38LL)) || (h_op == 37LL)) || (h_op == 14LL)) || (h_op == 28LL)) {
-#line 11569 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 0; arena_free(&_scope); return _ret; }
-    }
-#line 11570 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 8LL) {
-#line 11571 "compiler/driver/../llvm/llvm.ty"
-        if (!tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
 #line 11572 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
+    if (h_depth > 200LL) {
 #line 11573 "compiler/driver/../llvm/llvm.ty"
-        if (h_llvm___fn_bare_send(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), 0LL)) {
+        { int _ret = 0; arena_free(&_scope); return _ret; }
+    }
 #line 11574 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
-    }
+    tycho_int h_op = ((h_n).f_op);
 #line 11575 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 23LL) && (((((h_n).f_kids)).len) >= 1LL)) {
-#line 11576 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
+    if ((((((h_op == 41LL) || (h_op == 36LL)) || (h_op == 38LL)) || (h_op == 37LL)) || (h_op == 14LL)) || (h_op == 28LL)) {
 #line 11577 "compiler/driver/../llvm/llvm.ty"
-        if (h_r < 0LL) {
+        { int _ret = 0; arena_free(&_scope); return _ret; }
+    }
 #line 11578 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
+    if (h_op == 8LL) {
 #line 11579 "compiler/driver/../llvm/llvm.ty"
-        if ((!tycho_mapM9_has(h_locals, h_r)) && h_llvm___root_owns_heap(_parent, &((*h_g)), _ina_h_g, h_r)) {
+        if (!tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
 #line 11580 "compiler/driver/../llvm/llvm.ty"
-            if (h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL) || h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], 0LL)) {
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
 #line 11581 "compiler/driver/../llvm/llvm.ty"
-                { int _ret = 0; arena_free(&_scope); return _ret; }
-            }
-        }
-    }
+        if (h_llvm___fn_bare_send(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), 0LL)) {
 #line 11582 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 34LL) && (((((h_n).f_kids)).len) >= 1LL)) {
-#line 11583 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
-#line 11584 "compiler/driver/../llvm/llvm.ty"
-        if ((h_r < 0LL) || (!tycho_mapM9_has(h_locals, h_r))) {
-#line 11585 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
     }
+#line 11583 "compiler/driver/../llvm/llvm.ty"
+    if ((h_op == 23LL) && (((((h_n).f_kids)).len) >= 1LL)) {
+#line 11584 "compiler/driver/../llvm/llvm.ty"
+        tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
+#line 11585 "compiler/driver/../llvm/llvm.ty"
+        if (h_r < 0LL) {
 #line 11586 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 9LL) {
-#line 11587 "compiler/driver/../llvm/llvm.ty"
-        char *h_nm = tycho_str_copy(&_scope, ((h_n).f_s));
-#line 11588 "compiler/driver/../llvm/llvm.ty"
-        if ((((tycho_str_eq(h_nm, TYCHO_LIT("channel")) || tycho_str_eq(h_nm, TYCHO_LIT("recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("try_recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("close"))) || tycho_str_eq(h_nm, TYCHO_LIT("wait"))) {
-#line 11590 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
-#line 11591 "compiler/driver/../llvm/llvm.ty"
-        if (tycho_str_eq(h_nm, TYCHO_LIT("send"))) {
-#line 11592 "compiler/driver/../llvm/llvm.ty"
-            if (((((h_n).f_kids)).len) < 2LL) {
-#line 11593 "compiler/driver/../llvm/llvm.ty"
-                { int _ret = 0; arena_free(&_scope); return _ret; }
-            }
-#line 11594 "compiler/driver/../llvm/llvm.ty"
-            char *h_et = h_llvm___chan_elt(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty));
-#line 11595 "compiler/driver/../llvm/llvm.ty"
-            if ((tycho_str_len(h_et) == 0LL) || (!h_llvm___chan_esc_ok(_parent, &((*h_g)), _ina_h_g, h_et, 0LL))) {
-#line 11596 "compiler/driver/../llvm/llvm.ty"
+#line 11587 "compiler/driver/../llvm/llvm.ty"
+        if ((!tycho_mapM9_has(h_locals, h_r)) && h_llvm___root_owns_heap(_parent, &((*h_g)), _ina_h_g, h_r)) {
+#line 11588 "compiler/driver/../llvm/llvm.ty"
+            if (h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL) || h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], 0LL)) {
+#line 11589 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 0; arena_free(&_scope); return _ret; }
             }
         }
-#line 11597 "compiler/driver/../llvm/llvm.ty"
-        if (((tycho_str_eq(h_nm, TYCHO_LIT("push")) || tycho_str_eq(h_nm, TYCHO_LIT("pop"))) || tycho_str_eq(h_nm, TYCHO_LIT("reserve"))) && (((((h_n).f_kids)).len) >= 1LL)) {
+    }
+#line 11590 "compiler/driver/../llvm/llvm.ty"
+    if ((h_op == 34LL) && (((((h_n).f_kids)).len) >= 1LL)) {
+#line 11591 "compiler/driver/../llvm/llvm.ty"
+        tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
+#line 11592 "compiler/driver/../llvm/llvm.ty"
+        if ((h_r < 0LL) || (!tycho_mapM9_has(h_locals, h_r))) {
+#line 11593 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
+    }
+#line 11594 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 9LL) {
+#line 11595 "compiler/driver/../llvm/llvm.ty"
+        char *h_nm = tycho_str_copy(&_scope, ((h_n).f_s));
+#line 11596 "compiler/driver/../llvm/llvm.ty"
+        if ((((tycho_str_eq(h_nm, TYCHO_LIT("channel")) || tycho_str_eq(h_nm, TYCHO_LIT("recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("try_recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("close"))) || tycho_str_eq(h_nm, TYCHO_LIT("wait"))) {
 #line 11598 "compiler/driver/../llvm/llvm.ty"
-            tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
 #line 11599 "compiler/driver/../llvm/llvm.ty"
-            if (h_r < 0LL) {
+        if (tycho_str_eq(h_nm, TYCHO_LIT("send"))) {
 #line 11600 "compiler/driver/../llvm/llvm.ty"
+            if (((((h_n).f_kids)).len) < 2LL) {
+#line 11601 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 0; arena_free(&_scope); return _ret; }
             }
-#line 11601 "compiler/driver/../llvm/llvm.ty"
-            if ((!tycho_mapM9_has(h_locals, h_r)) && h_llvm___root_owns_heap(_parent, &((*h_g)), _ina_h_g, h_r)) {
 #line 11602 "compiler/driver/../llvm/llvm.ty"
-                if (((!tycho_str_eq(h_nm, TYCHO_LIT("push"))) || (!h_llvm___push_esc_ok(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]))) || h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], 0LL)) {
+            char *h_et = h_llvm___chan_elt(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty));
+#line 11603 "compiler/driver/../llvm/llvm.ty"
+            if ((tycho_str_len(h_et) == 0LL) || (!h_llvm___chan_esc_ok(_parent, &((*h_g)), _ina_h_g, h_et, 0LL))) {
 #line 11604 "compiler/driver/../llvm/llvm.ty"
+                { int _ret = 0; arena_free(&_scope); return _ret; }
+            }
+        }
+#line 11605 "compiler/driver/../llvm/llvm.ty"
+        if (((tycho_str_eq(h_nm, TYCHO_LIT("push")) || tycho_str_eq(h_nm, TYCHO_LIT("pop"))) || tycho_str_eq(h_nm, TYCHO_LIT("reserve"))) && (((((h_n).f_kids)).len) >= 1LL)) {
+#line 11606 "compiler/driver/../llvm/llvm.ty"
+            tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
+#line 11607 "compiler/driver/../llvm/llvm.ty"
+            if (h_r < 0LL) {
+#line 11608 "compiler/driver/../llvm/llvm.ty"
+                { int _ret = 0; arena_free(&_scope); return _ret; }
+            }
+#line 11609 "compiler/driver/../llvm/llvm.ty"
+            if ((!tycho_mapM9_has(h_locals, h_r)) && h_llvm___root_owns_heap(_parent, &((*h_g)), _ina_h_g, h_r)) {
+#line 11610 "compiler/driver/../llvm/llvm.ty"
+                if (((!tycho_str_eq(h_nm, TYCHO_LIT("push"))) || (!h_llvm___push_esc_ok(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]))) || h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], 0LL)) {
+#line 11612 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; arena_free(&_scope); return _ret; }
                 }
             }
         }
     }
-#line 11605 "compiler/driver/../llvm/llvm.ty"
+#line 11613 "compiler/driver/../llvm/llvm.ty"
     {
         tycho_int h_i = 0LL;
         #if defined(__GNUC__) && !defined(__clang__)
@@ -164540,290 +164553,290 @@ static TYCHO_UNUSED int h_llvm___worker_safe_node(Arena *_parent, S_llvm__G *h_g
         #endif
         while (h_i < ((((h_n).f_kids)).len)) {
             {
-#line 11606 "compiler/driver/../llvm/llvm.ty"
+#line 11614 "compiler/driver/../llvm/llvm.ty"
                 if (!h_llvm___worker_safe_node(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[h_i], h_locals, (h_depth + 1LL))) {
-#line 11607 "compiler/driver/../llvm/llvm.ty"
+#line 11615 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; arena_free(&_scope); return _ret; }
                 }
             }
             h_i = (h_i + 1LL);
         }
     }
-#line 11608 "compiler/driver/../llvm/llvm.ty"
+#line 11616 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 1; arena_free(&_scope); return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___place_esc_ok(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n, tycho_int h_depth) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___place_esc_ok";
-#line 11611 "compiler/driver/../llvm/llvm.ty"
+#line 11619 "compiler/driver/../llvm/llvm.ty"
     if (h_depth > 64LL) {
-#line 11612 "compiler/driver/../llvm/llvm.ty"
+#line 11620 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11613 "compiler/driver/../llvm/llvm.ty"
+#line 11621 "compiler/driver/../llvm/llvm.ty"
     if (!h_llvm___esc_supported(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)) {
-#line 11614 "compiler/driver/../llvm/llvm.ty"
+#line 11622 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11615 "compiler/driver/../llvm/llvm.ty"
+#line 11623 "compiler/driver/../llvm/llvm.ty"
     if ((((h_n).f_op) == 11LL) && (((((h_n).f_kids)).len) >= 2LL)) {
-#line 11616 "compiler/driver/../llvm/llvm.ty"
+#line 11624 "compiler/driver/../llvm/llvm.ty"
         char *h_mt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL);
-#line 11617 "compiler/driver/../llvm/llvm.ty"
+#line 11625 "compiler/driver/../llvm/llvm.ty"
         if (tycho_str_eq(h_llvm___head(&_scope, h_mt), TYCHO_LIT("map"))) {
-#line 11618 "compiler/driver/../llvm/llvm.ty"
+#line 11626 "compiler/driver/../llvm/llvm.ty"
             {
                 TychoArrStr _fc16940 = h_llvm___targs(&_scope, h_mt);
                 for (tycho_int _fi16941 = 0; _fi16941 < _fc16940.len; _fi16941 += 1) {
                     char *h_a = _fc16940.data[_fi16941];
-#line 11619 "compiler/driver/../llvm/llvm.ty"
+#line 11627 "compiler/driver/../llvm/llvm.ty"
                     if (!h_llvm___esc_supported(_parent, &((*h_g)), _ina_h_g, h_a, 0LL)) {
-#line 11620 "compiler/driver/../llvm/llvm.ty"
+#line 11628 "compiler/driver/../llvm/llvm.ty"
                         { int _ret = 0; arena_free(&_scope); return _ret; }
                     }
                 }
             }
         }
-#line 11621 "compiler/driver/../llvm/llvm.ty"
+#line 11629 "compiler/driver/../llvm/llvm.ty"
         { int _ret = h_llvm___place_esc_ok(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], (h_depth + 1LL)); arena_free(&_scope); return _ret; }
     }
-#line 11622 "compiler/driver/../llvm/llvm.ty"
+#line 11630 "compiler/driver/../llvm/llvm.ty"
     if (((((h_n).f_op) == 10LL) || (((h_n).f_op) == 30LL)) && (((((h_n).f_kids)).len) >= 1LL)) {
-#line 11623 "compiler/driver/../llvm/llvm.ty"
+#line 11631 "compiler/driver/../llvm/llvm.ty"
         { int _ret = h_llvm___place_esc_ok(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], (h_depth + 1LL)); arena_free(&_scope); return _ret; }
     }
-#line 11624 "compiler/driver/../llvm/llvm.ty"
+#line 11632 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 1; arena_free(&_scope); return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___push_esc_ok(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_target) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___push_esc_ok";
-#line 11627 "compiler/driver/../llvm/llvm.ty"
-    char *h_bt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_target).f_ty), 0LL);
-#line 11628 "compiler/driver/../llvm/llvm.ty"
-    char *h_h = h_llvm___head(&_scope, h_bt);
-#line 11629 "compiler/driver/../llvm/llvm.ty"
-    if (tycho_str_eq(h_h, TYCHO_LIT("soa"))) {
-#line 11630 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 0; arena_free(&_scope); return _ret; }
-    }
-#line 11631 "compiler/driver/../llvm/llvm.ty"
-    if (((!tycho_str_eq(h_h, TYCHO_LIT("arr"))) && (!tycho_str_eq(h_h, TYCHO_LIT("fix")))) && (!tycho_str_eq(h_h, TYCHO_LIT("bnd")))) {
-#line 11632 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 0; arena_free(&_scope); return _ret; }
-    }
-#line 11633 "compiler/driver/../llvm/llvm.ty"
-    TychoArrStr h_args = h_llvm___targs(&_scope, h_bt);
-#line 11634 "compiler/driver/../llvm/llvm.ty"
-    char *h_et = TYCHO_LIT("");
 #line 11635 "compiler/driver/../llvm/llvm.ty"
-    if (tycho_str_eq(h_h, TYCHO_LIT("fix")) && (((h_args).len) >= 2LL)) {
+    char *h_bt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_target).f_ty), 0LL);
 #line 11636 "compiler/driver/../llvm/llvm.ty"
-        h_et = tycho_str_copy(&_scope, (h_args).data[1LL]);
-    } else if (tycho_str_eq(h_h, TYCHO_LIT("bnd")) && (((h_args).len) >= 2LL)) {
+    char *h_h = h_llvm___head(&_scope, h_bt);
+#line 11637 "compiler/driver/../llvm/llvm.ty"
+    if (tycho_str_eq(h_h, TYCHO_LIT("soa"))) {
 #line 11638 "compiler/driver/../llvm/llvm.ty"
-        h_et = tycho_str_copy(&_scope, tycho_arr_str_get(h_args, 1LL));
-    } else if (tycho_str_eq(h_h, TYCHO_LIT("arr")) && (((h_args).len) >= 1LL)) {
+        { int _ret = 0; arena_free(&_scope); return _ret; }
+    }
+#line 11639 "compiler/driver/../llvm/llvm.ty"
+    if (((!tycho_str_eq(h_h, TYCHO_LIT("arr"))) && (!tycho_str_eq(h_h, TYCHO_LIT("fix")))) && (!tycho_str_eq(h_h, TYCHO_LIT("bnd")))) {
 #line 11640 "compiler/driver/../llvm/llvm.ty"
-        h_et = tycho_str_copy(&_scope, tycho_arr_str_get(h_args, 0LL));
+        { int _ret = 0; arena_free(&_scope); return _ret; }
     }
 #line 11641 "compiler/driver/../llvm/llvm.ty"
-    if (tycho_str_len(h_et) == 0LL) {
+    TychoArrStr h_args = h_llvm___targs(&_scope, h_bt);
 #line 11642 "compiler/driver/../llvm/llvm.ty"
+    char *h_et = TYCHO_LIT("");
+#line 11643 "compiler/driver/../llvm/llvm.ty"
+    if (tycho_str_eq(h_h, TYCHO_LIT("fix")) && (((h_args).len) >= 2LL)) {
+#line 11644 "compiler/driver/../llvm/llvm.ty"
+        h_et = tycho_str_copy(&_scope, (h_args).data[1LL]);
+    } else if (tycho_str_eq(h_h, TYCHO_LIT("bnd")) && (((h_args).len) >= 2LL)) {
+#line 11646 "compiler/driver/../llvm/llvm.ty"
+        h_et = tycho_str_copy(&_scope, tycho_arr_str_get(h_args, 1LL));
+    } else if (tycho_str_eq(h_h, TYCHO_LIT("arr")) && (((h_args).len) >= 1LL)) {
+#line 11648 "compiler/driver/../llvm/llvm.ty"
+        h_et = tycho_str_copy(&_scope, tycho_arr_str_get(h_args, 0LL));
+    }
+#line 11649 "compiler/driver/../llvm/llvm.ty"
+    if (tycho_str_len(h_et) == 0LL) {
+#line 11650 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11643 "compiler/driver/../llvm/llvm.ty"
+#line 11651 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_llvm___esc_supported(_parent, &((*h_g)), _ina_h_g, h_et, 0LL); arena_free(&_scope); return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___promoted_place(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_lhs) {
-#line 11646 "compiler/driver/../llvm/llvm.ty"
+#line 11654 "compiler/driver/../llvm/llvm.ty"
     if (!(((*h_g)).f_in_reg)) {
-#line 11647 "compiler/driver/../llvm/llvm.ty"
+#line 11655 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11648 "compiler/driver/../llvm/llvm.ty"
+#line 11656 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_r = h_llvm___place_root(_parent, h_lhs);
-#line 11649 "compiler/driver/../llvm/llvm.ty"
+#line 11657 "compiler/driver/../llvm/llvm.ty"
     if ((h_r < 0LL) || tycho_mapM9_has((((*h_g)).f_reg_locals), h_r)) {
-#line 11650 "compiler/driver/../llvm/llvm.ty"
+#line 11658 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11651 "compiler/driver/../llvm/llvm.ty"
+#line 11659 "compiler/driver/../llvm/llvm.ty"
     if (h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, h_lhs, 0LL) || h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_lhs).f_ty), 0LL)) {
-#line 11652 "compiler/driver/../llvm/llvm.ty"
+#line 11660 "compiler/driver/../llvm/llvm.ty"
         { int _ret = h_llvm___place_esc_ok(_parent, &((*h_g)), _ina_h_g, h_lhs, 0LL); return _ret; }
     }
-#line 11653 "compiler/driver/../llvm/llvm.ty"
+#line 11661 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 0; return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___promoted_push(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_target) {
-#line 11656 "compiler/driver/../llvm/llvm.ty"
+#line 11664 "compiler/driver/../llvm/llvm.ty"
     if (!(((*h_g)).f_in_reg)) {
-#line 11657 "compiler/driver/../llvm/llvm.ty"
+#line 11665 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11658 "compiler/driver/../llvm/llvm.ty"
+#line 11666 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_r = h_llvm___place_root(_parent, h_target);
-#line 11659 "compiler/driver/../llvm/llvm.ty"
+#line 11667 "compiler/driver/../llvm/llvm.ty"
     if ((h_r < 0LL) || tycho_mapM9_has((((*h_g)).f_reg_locals), h_r)) {
-#line 11660 "compiler/driver/../llvm/llvm.ty"
+#line 11668 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11661 "compiler/driver/../llvm/llvm.ty"
+#line 11669 "compiler/driver/../llvm/llvm.ty"
     if (h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, h_target, 0LL)) {
-#line 11662 "compiler/driver/../llvm/llvm.ty"
+#line 11670 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11663 "compiler/driver/../llvm/llvm.ty"
+#line 11671 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_llvm___push_esc_ok(_parent, &((*h_g)), _ina_h_g, h_target); return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___place_has_map(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n, tycho_int h_depth) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___place_has_map";
-#line 11666 "compiler/driver/../llvm/llvm.ty"
+#line 11674 "compiler/driver/../llvm/llvm.ty"
     if (h_depth > 64LL) {
-#line 11667 "compiler/driver/../llvm/llvm.ty"
+#line 11675 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
-#line 11668 "compiler/driver/../llvm/llvm.ty"
+#line 11676 "compiler/driver/../llvm/llvm.ty"
     if ((((h_n).f_op) == 11LL) && (((((h_n).f_kids)).len) >= 1LL)) {
-#line 11669 "compiler/driver/../llvm/llvm.ty"
+#line 11677 "compiler/driver/../llvm/llvm.ty"
         if (tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL)), TYCHO_LIT("map"))) {
-#line 11670 "compiler/driver/../llvm/llvm.ty"
+#line 11678 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 1; arena_free(&_scope); return _ret; }
         }
-#line 11671 "compiler/driver/../llvm/llvm.ty"
+#line 11679 "compiler/driver/../llvm/llvm.ty"
         { int _ret = h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], (h_depth + 1LL)); arena_free(&_scope); return _ret; }
     }
-#line 11672 "compiler/driver/../llvm/llvm.ty"
+#line 11680 "compiler/driver/../llvm/llvm.ty"
     if ((((((h_n).f_op) == 10LL) || (((h_n).f_op) == 30LL)) || (((h_n).f_op) == 14LL)) && (((((h_n).f_kids)).len) >= 1LL)) {
-#line 11674 "compiler/driver/../llvm/llvm.ty"
+#line 11682 "compiler/driver/../llvm/llvm.ty"
         { int _ret = h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], (h_depth + 1LL)); arena_free(&_scope); return _ret; }
     }
-#line 11675 "compiler/driver/../llvm/llvm.ty"
+#line 11683 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 0; arena_free(&_scope); return _ret; }
 }
 
 static TYCHO_UNUSED int h_llvm___loop_safe_node(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n, TychoMapM9 h_locals, tycho_int h_depth) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___loop_safe_node";
-#line 11678 "compiler/driver/../llvm/llvm.ty"
-    if (h_depth > 200LL) {
-#line 11679 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 0; arena_free(&_scope); return _ret; }
-    }
-#line 11680 "compiler/driver/../llvm/llvm.ty"
-    tycho_int h_op = ((h_n).f_op);
-#line 11681 "compiler/driver/../llvm/llvm.ty"
-    if ((((h_op == 36LL) || (h_op == 38LL)) || (h_op == 37LL)) || (h_op == 14LL)) {
-#line 11683 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 0; arena_free(&_scope); return _ret; }
-    }
-#line 11684 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 41LL) {
-#line 11685 "compiler/driver/../llvm/llvm.ty"
-        if ((((((h_n).f_kids)).len) < 1LL) || (!h_llvm___closure_val_ok(_parent, &((*h_g)), _ina_h_g, (((*h_g)).f_cfi), (((h_n).f_kids)).data[0LL]))) {
 #line 11686 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
-    }
+    if (h_depth > 200LL) {
 #line 11687 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 40LL) {
+        { int _ret = 0; arena_free(&_scope); return _ret; }
+    }
 #line 11688 "compiler/driver/../llvm/llvm.ty"
-        if (!tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
+    tycho_int h_op = ((h_n).f_op);
 #line 11689 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
-#line 11690 "compiler/driver/../llvm/llvm.ty"
-        if (!h_llvm___region_lambda_ok(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), (h_depth + 1LL))) {
+    if ((((h_op == 36LL) || (h_op == 38LL)) || (h_op == 37LL)) || (h_op == 14LL)) {
 #line 11691 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 0; arena_free(&_scope); return _ret; }
-        }
+        { int _ret = 0; arena_free(&_scope); return _ret; }
     }
 #line 11692 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 28LL) {
+    if (h_op == 41LL) {
 #line 11693 "compiler/driver/../llvm/llvm.ty"
-        if ((((((h_n).f_kids)).len) > 0LL) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL)) {
+        if ((((((h_n).f_kids)).len) < 1LL) || (!h_llvm___closure_val_ok(_parent, &((*h_g)), _ina_h_g, (((*h_g)).f_cfi), (((h_n).f_kids)).data[0LL]))) {
 #line 11694 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
     }
 #line 11695 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 8LL) {
+    if (h_op == 40LL) {
 #line 11696 "compiler/driver/../llvm/llvm.ty"
         if (!tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
 #line 11697 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
 #line 11698 "compiler/driver/../llvm/llvm.ty"
-        TychoMapM9 h_vis = ({ TychoMapM9 _mp16944 = tycho_mapM9_with_cap(&_scope, 0); _mp16944; });
+        if (!h_llvm___region_lambda_ok(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), (h_depth + 1LL))) {
 #line 11699 "compiler/driver/../llvm/llvm.ty"
-        if (!h_llvm___fn_scratch_ok(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), &(h_vis), &_scope, 1, 0LL)) {
-#line 11700 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
     }
+#line 11700 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 28LL) {
 #line 11701 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 23LL) && (((((h_n).f_kids)).len) >= 1LL)) {
+        if ((((((h_n).f_kids)).len) > 0LL) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL)) {
 #line 11702 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
-#line 11703 "compiler/driver/../llvm/llvm.ty"
-        if (h_r < 0LL) {
-#line 11704 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
+    }
+#line 11703 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 8LL) {
+#line 11704 "compiler/driver/../llvm/llvm.ty"
+        if (!tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
 #line 11705 "compiler/driver/../llvm/llvm.ty"
-        if ((!tycho_mapM9_has(h_locals, h_r)) && h_llvm___root_owns_heap(_parent, &((*h_g)), _ina_h_g, h_r)) {
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
+#line 11706 "compiler/driver/../llvm/llvm.ty"
+        TychoMapM9 h_vis = ({ TychoMapM9 _mp16944 = tycho_mapM9_with_cap(&_scope, 0); _mp16944; });
+#line 11707 "compiler/driver/../llvm/llvm.ty"
+        if (!h_llvm___fn_scratch_ok(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), &(h_vis), &_scope, 1, 0LL)) {
+#line 11708 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
+    }
+#line 11709 "compiler/driver/../llvm/llvm.ty"
+    if ((h_op == 23LL) && (((((h_n).f_kids)).len) >= 1LL)) {
 #line 11710 "compiler/driver/../llvm/llvm.ty"
-            if (h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL) || h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], 0LL)) {
+        tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
 #line 11711 "compiler/driver/../llvm/llvm.ty"
-                if (!h_llvm___place_esc_ok(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], 0LL)) {
+        if (h_r < 0LL) {
 #line 11712 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 0; arena_free(&_scope); return _ret; }
+        }
+#line 11713 "compiler/driver/../llvm/llvm.ty"
+        if ((!tycho_mapM9_has(h_locals, h_r)) && h_llvm___root_owns_heap(_parent, &((*h_g)), _ina_h_g, h_r)) {
+#line 11718 "compiler/driver/../llvm/llvm.ty"
+            if (h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL) || h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], 0LL)) {
+#line 11719 "compiler/driver/../llvm/llvm.ty"
+                if (!h_llvm___place_esc_ok(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], 0LL)) {
+#line 11720 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; arena_free(&_scope); return _ret; }
                 }
             }
         }
     }
-#line 11713 "compiler/driver/../llvm/llvm.ty"
+#line 11721 "compiler/driver/../llvm/llvm.ty"
     if ((h_op == 34LL) && (((((h_n).f_kids)).len) >= 1LL)) {
-#line 11714 "compiler/driver/../llvm/llvm.ty"
+#line 11722 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
-#line 11715 "compiler/driver/../llvm/llvm.ty"
+#line 11723 "compiler/driver/../llvm/llvm.ty"
         if ((h_r < 0LL) || (!tycho_mapM9_has(h_locals, h_r))) {
-#line 11716 "compiler/driver/../llvm/llvm.ty"
+#line 11724 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
     }
-#line 11717 "compiler/driver/../llvm/llvm.ty"
+#line 11725 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 9LL) {
-#line 11718 "compiler/driver/../llvm/llvm.ty"
+#line 11726 "compiler/driver/../llvm/llvm.ty"
         char *h_nm = tycho_str_copy(&_scope, ((h_n).f_s));
-#line 11719 "compiler/driver/../llvm/llvm.ty"
+#line 11727 "compiler/driver/../llvm/llvm.ty"
         if (((((tycho_str_eq(h_nm, TYCHO_LIT("channel")) || tycho_str_eq(h_nm, TYCHO_LIT("send"))) || tycho_str_eq(h_nm, TYCHO_LIT("recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("try_recv"))) || tycho_str_eq(h_nm, TYCHO_LIT("close"))) || tycho_str_eq(h_nm, TYCHO_LIT("wait"))) {
-#line 11721 "compiler/driver/../llvm/llvm.ty"
+#line 11729 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }
-#line 11722 "compiler/driver/../llvm/llvm.ty"
+#line 11730 "compiler/driver/../llvm/llvm.ty"
         if (((tycho_str_eq(h_nm, TYCHO_LIT("push")) || tycho_str_eq(h_nm, TYCHO_LIT("pop"))) || tycho_str_eq(h_nm, TYCHO_LIT("reserve"))) && (((((h_n).f_kids)).len) >= 1LL)) {
-#line 11723 "compiler/driver/../llvm/llvm.ty"
+#line 11731 "compiler/driver/../llvm/llvm.ty"
             tycho_int h_r = h_llvm___place_root(_parent, (((h_n).f_kids)).data[0LL]);
-#line 11724 "compiler/driver/../llvm/llvm.ty"
+#line 11732 "compiler/driver/../llvm/llvm.ty"
             if (h_r < 0LL) {
-#line 11725 "compiler/driver/../llvm/llvm.ty"
+#line 11733 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 0; arena_free(&_scope); return _ret; }
             }
-#line 11726 "compiler/driver/../llvm/llvm.ty"
+#line 11734 "compiler/driver/../llvm/llvm.ty"
             if ((!tycho_mapM9_has(h_locals, h_r)) && h_llvm___root_owns_heap(_parent, &((*h_g)), _ina_h_g, h_r)) {
-#line 11727 "compiler/driver/../llvm/llvm.ty"
+#line 11735 "compiler/driver/../llvm/llvm.ty"
                 if (((!tycho_str_eq(h_nm, TYCHO_LIT("push"))) || (!h_llvm___push_esc_ok(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]))) || h_llvm___place_has_map(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], 0LL)) {
-#line 11729 "compiler/driver/../llvm/llvm.ty"
+#line 11737 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; arena_free(&_scope); return _ret; }
                 }
             }
         }
     }
-#line 11730 "compiler/driver/../llvm/llvm.ty"
+#line 11738 "compiler/driver/../llvm/llvm.ty"
     {
         tycho_int h_i = 0LL;
         #if defined(__GNUC__) && !defined(__clang__)
@@ -164831,203 +164844,203 @@ static TYCHO_UNUSED int h_llvm___loop_safe_node(Arena *_parent, S_llvm__G *h_g, 
         #endif
         while (h_i < ((((h_n).f_kids)).len)) {
             {
-#line 11731 "compiler/driver/../llvm/llvm.ty"
+#line 11739 "compiler/driver/../llvm/llvm.ty"
                 if (!h_llvm___loop_safe_node(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[h_i], h_locals, (h_depth + 1LL))) {
-#line 11732 "compiler/driver/../llvm/llvm.ty"
+#line 11740 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; arena_free(&_scope); return _ret; }
                 }
             }
             h_i = (h_i + 1LL);
         }
     }
-#line 11733 "compiler/driver/../llvm/llvm.ty"
+#line 11741 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 1; arena_free(&_scope); return _ret; }
 }
 
 static TYCHO_UNUSED int h_llvm___fn_alloc_ok(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, tycho_int h_fi, TychoMapM9 *h_visiting, Arena *_ina_h_visiting, int h_cache, tycho_int h_depth) {
-#line 11737 "compiler/driver/../llvm/llvm.ty"
+#line 11745 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_key = ((-1LL) - h_fi);
-#line 11738 "compiler/driver/../llvm/llvm.ty"
+#line 11746 "compiler/driver/../llvm/llvm.ty"
     if (tycho_mapM8_has((((*h_g)).f_scratchok), h_key)) {
-#line 11739 "compiler/driver/../llvm/llvm.ty"
+#line 11747 "compiler/driver/../llvm/llvm.ty"
         { int _ret = (tycho_mapM8_get((((*h_g)).f_scratchok), h_key, 0LL) == 1LL); return _ret; }
     }
-#line 11740 "compiler/driver/../llvm/llvm.ty"
+#line 11748 "compiler/driver/../llvm/llvm.ty"
     if (tycho_mapM9_has((*h_visiting), h_fi) && tycho_mapM9_get((*h_visiting), h_fi, 0LL)) {
-#line 11741 "compiler/driver/../llvm/llvm.ty"
+#line 11749 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11742 "compiler/driver/../llvm/llvm.ty"
+#line 11750 "compiler/driver/../llvm/llvm.ty"
     if (((h_depth > 120LL) || (h_fi < 0LL)) || (h_fi >= (((((((*h_g)).f_m)).f_funcs)).len))) {
-#line 11743 "compiler/driver/../llvm/llvm.ty"
+#line 11751 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 11744 "compiler/driver/../llvm/llvm.ty"
+#line 11752 "compiler/driver/../llvm/llvm.ty"
     if (((tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), h_fi)).f_ncaps) >= 0LL) {
-#line 11745 "compiler/driver/../llvm/llvm.ty"
+#line 11753 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11746 "compiler/driver/../llvm/llvm.ty"
+#line 11754 "compiler/driver/../llvm/llvm.ty"
     tycho_int h__mk16947 = h_fi;
     tycho_int _mk16947 = h__mk16947;
     int _mv16948 = 1;
     tycho_mapM9_put_fresh(_ina_h_visiting, &((*h_visiting)), _mk16947, _mv16948);
-#line 11747 "compiler/driver/../llvm/llvm.ty"
+#line 11755 "compiler/driver/../llvm/llvm.ty"
     int h_alloc = h_llvm___loop_alloc_node(_parent, &((*h_g)), _ina_h_g, ((tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), h_fi)).f_body), &((*h_visiting)), _ina_h_visiting, h_depth);
-#line 11748 "compiler/driver/../llvm/llvm.ty"
+#line 11756 "compiler/driver/../llvm/llvm.ty"
     tycho_int h__mk16950 = h_fi;
     tycho_int _mk16950 = h__mk16950;
     int _mv16951 = 0;
     tycho_mapM9_put_fresh(_ina_h_visiting, &((*h_visiting)), _mk16950, _mv16951);
-#line 11749 "compiler/driver/../llvm/llvm.ty"
+#line 11757 "compiler/driver/../llvm/llvm.ty"
     if (h_cache) {
-#line 11750 "compiler/driver/../llvm/llvm.ty"
+#line 11758 "compiler/driver/../llvm/llvm.ty"
         if (h_alloc) {
-#line 11751 "compiler/driver/../llvm/llvm.ty"
+#line 11759 "compiler/driver/../llvm/llvm.ty"
             tycho_int h__mk16953 = h_key;
             tycho_int _mk16953 = h__mk16953;
             tycho_int _mv16954 = 1LL;
             tycho_mapM8_put_fresh(_ina_h_g, &((((*h_g)).f_scratchok)), _mk16953, _mv16954);
         } else {
-#line 11753 "compiler/driver/../llvm/llvm.ty"
+#line 11761 "compiler/driver/../llvm/llvm.ty"
             tycho_int h__mk16956 = h_key;
             tycho_int _mk16956 = h__mk16956;
             tycho_int _mv16957 = 2LL;
             tycho_mapM8_put_fresh(_ina_h_g, &((((*h_g)).f_scratchok)), _mk16956, _mv16957);
         }
     }
-#line 11754 "compiler/driver/../llvm/llvm.ty"
+#line 11762 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_alloc; return _ret; }
 }
 
 static TYCHO_UNUSED int h_llvm___loop_alloc_node(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n, TychoMapM9 *h_visiting, Arena *_ina_h_visiting, tycho_int h_depth) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___loop_alloc_node";
-#line 11758 "compiler/driver/../llvm/llvm.ty"
-    if (h_depth > 200LL) {
-#line 11759 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
-#line 11760 "compiler/driver/../llvm/llvm.ty"
-    tycho_int h_op = ((h_n).f_op);
-#line 11761 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 8LL) {
-#line 11762 "compiler/driver/../llvm/llvm.ty"
-        if (!tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
-#line 11763 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 1; arena_free(&_scope); return _ret; }
-        }
-#line 11764 "compiler/driver/../llvm/llvm.ty"
-        if (h_llvm___fn_alloc_ok(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), &((*h_visiting)), _ina_h_visiting, 0, (h_depth + 1LL))) {
-#line 11765 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 1; arena_free(&_scope); return _ret; }
-        }
-    }
 #line 11766 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 19LL) {
+    if (h_depth > 200LL) {
 #line 11767 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
 #line 11768 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 6LL) {
+    tycho_int h_op = ((h_n).f_op);
 #line 11769 "compiler/driver/../llvm/llvm.ty"
-        if (tycho_str_eq(((h_n).f_s), TYCHO_LIT("+")) && (tycho_str_eq(h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL), TYCHO_LIT("string")) || tycho_str_eq(h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL), TYCHO_LIT("bytes")))) {
+    if (h_op == 8LL) {
 #line 11770 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 1; arena_free(&_scope); return _ret; }
-        }
+        if (!tycho_mapM1_has((((*h_g)).f_fmap), ((h_n).f_s))) {
 #line 11771 "compiler/driver/../llvm/llvm.ty"
-        if (((!tycho_str_eq(((h_n).f_s), TYCHO_LIT("in"))) && (!tycho_str_eq(((h_n).f_ty), TYCHO_LIT("bool")))) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)) {
+            { int _ret = 1; arena_free(&_scope); return _ret; }
+        }
 #line 11772 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 1; arena_free(&_scope); return _ret; }
-        }
-    }
+        if (h_llvm___fn_alloc_ok(_parent, &((*h_g)), _ina_h_g, tycho_mapM1_get((((*h_g)).f_fmap), ((h_n).f_s), 0LL), &((*h_visiting)), _ina_h_visiting, 0, (h_depth + 1LL))) {
 #line 11773 "compiler/driver/../llvm/llvm.ty"
-    if (((h_op == 31LL) || (h_op == 32LL)) || (h_op == 40LL)) {
-#line 11774 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
-#line 11775 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 12LL) && (!tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)), TYCHO_LIT("vec")))) {
-#line 11776 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
-#line 11777 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 13LL) {
-#line 11778 "compiler/driver/../llvm/llvm.ty"
-        if (h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty))) {
-#line 11779 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 1; arena_free(&_scope); return _ret; }
         }
     }
+#line 11774 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 19LL) {
+#line 11775 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; arena_free(&_scope); return _ret; }
+    }
+#line 11776 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 6LL) {
+#line 11777 "compiler/driver/../llvm/llvm.ty"
+        if (tycho_str_eq(((h_n).f_s), TYCHO_LIT("+")) && (tycho_str_eq(h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL), TYCHO_LIT("string")) || tycho_str_eq(h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL), TYCHO_LIT("bytes")))) {
+#line 11778 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 1; arena_free(&_scope); return _ret; }
+        }
+#line 11779 "compiler/driver/../llvm/llvm.ty"
+        if (((!tycho_str_eq(((h_n).f_s), TYCHO_LIT("in"))) && (!tycho_str_eq(((h_n).f_ty), TYCHO_LIT("bool")))) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)) {
 #line 11780 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 29LL) {
+            { int _ret = 1; arena_free(&_scope); return _ret; }
+        }
+    }
 #line 11781 "compiler/driver/../llvm/llvm.ty"
+    if (((h_op == 31LL) || (h_op == 32LL)) || (h_op == 40LL)) {
+#line 11782 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; arena_free(&_scope); return _ret; }
+    }
+#line 11783 "compiler/driver/../llvm/llvm.ty"
+    if ((h_op == 12LL) && (!tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)), TYCHO_LIT("vec")))) {
+#line 11784 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; arena_free(&_scope); return _ret; }
+    }
+#line 11785 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 13LL) {
+#line 11786 "compiler/driver/../llvm/llvm.ty"
+        if (h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty))) {
+#line 11787 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 1; arena_free(&_scope); return _ret; }
+        }
+    }
+#line 11788 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 29LL) {
+#line 11789 "compiler/driver/../llvm/llvm.ty"
         {
             TychoArrK25 _fc16958 = ((h_n).f_kids);
             for (tycho_int _fi16959 = 0; _fi16959 < _fc16958.len; _fi16959 += 1) {
                 S_tir__Node h_k = _fc16958.data[_fi16959];
-#line 11782 "compiler/driver/../llvm/llvm.ty"
+#line 11790 "compiler/driver/../llvm/llvm.ty"
                 if (h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, ((h_k).f_ty))) {
-#line 11783 "compiler/driver/../llvm/llvm.ty"
+#line 11791 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 1; arena_free(&_scope); return _ret; }
                 }
             }
         }
     }
-#line 11784 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 16LL) {
-#line 11785 "compiler/driver/../llvm/llvm.ty"
-        if (!h_llvm___enum_inline(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty))) {
-#line 11786 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 1; arena_free(&_scope); return _ret; }
-        }
-    }
-#line 11787 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 22LL) && h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty))) {
-#line 11788 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
-#line 11789 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 23LL) && (((((h_n).f_kids)).len) >= 1LL)) {
-#line 11790 "compiler/driver/../llvm/llvm.ty"
-        if (h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty))) {
-#line 11791 "compiler/driver/../llvm/llvm.ty"
-            { int _ret = 1; arena_free(&_scope); return _ret; }
-        }
-    }
 #line 11792 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 11LL) && (((((h_n).f_kids)).len) >= 1LL)) {
+    if (h_op == 16LL) {
 #line 11793 "compiler/driver/../llvm/llvm.ty"
-        if (tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL)), TYCHO_LIT("map")) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)) {
+        if (!h_llvm___enum_inline(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty))) {
 #line 11794 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 1; arena_free(&_scope); return _ret; }
         }
     }
 #line 11795 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 33LL) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)) {
+    if ((h_op == 22LL) && h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty))) {
 #line 11796 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; arena_free(&_scope); return _ret; }
     }
 #line 11797 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 18LL) && h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty))) {
+    if ((h_op == 23LL) && (((((h_n).f_kids)).len) >= 1LL)) {
 #line 11798 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; arena_free(&_scope); return _ret; }
-    }
+        if (h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty))) {
 #line 11799 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 9LL) {
+            { int _ret = 1; arena_free(&_scope); return _ret; }
+        }
+    }
 #line 11800 "compiler/driver/../llvm/llvm.ty"
-        char *h_nm = tycho_str_copy(&_scope, ((h_n).f_s));
+    if ((h_op == 11LL) && (((((h_n).f_kids)).len) >= 1LL)) {
 #line 11801 "compiler/driver/../llvm/llvm.ty"
-        if (tycho_str_eq(h_nm, TYCHO_LIT("push"))) {
+        if (tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL)), TYCHO_LIT("map")) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)) {
 #line 11802 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 1; arena_free(&_scope); return _ret; }
         }
+    }
 #line 11803 "compiler/driver/../llvm/llvm.ty"
-        if (h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)) {
+    if ((h_op == 33LL) && h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)) {
 #line 11804 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; arena_free(&_scope); return _ret; }
+    }
+#line 11805 "compiler/driver/../llvm/llvm.ty"
+    if ((h_op == 18LL) && h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty))) {
+#line 11806 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; arena_free(&_scope); return _ret; }
+    }
+#line 11807 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 9LL) {
+#line 11808 "compiler/driver/../llvm/llvm.ty"
+        char *h_nm = tycho_str_copy(&_scope, ((h_n).f_s));
+#line 11809 "compiler/driver/../llvm/llvm.ty"
+        if (tycho_str_eq(h_nm, TYCHO_LIT("push"))) {
+#line 11810 "compiler/driver/../llvm/llvm.ty"
+            { int _ret = 1; arena_free(&_scope); return _ret; }
+        }
+#line 11811 "compiler/driver/../llvm/llvm.ty"
+        if (h_llvm___owns_heap(_parent, &((*h_g)), _ina_h_g, ((h_n).f_ty), 0LL)) {
+#line 11812 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 1; arena_free(&_scope); return _ret; }
         }
     }
-#line 11805 "compiler/driver/../llvm/llvm.ty"
+#line 11813 "compiler/driver/../llvm/llvm.ty"
     {
         tycho_int h_i = 0LL;
         #if defined(__GNUC__) && !defined(__clang__)
@@ -165035,443 +165048,443 @@ static TYCHO_UNUSED int h_llvm___loop_alloc_node(Arena *_parent, S_llvm__G *h_g,
         #endif
         while (h_i < ((((h_n).f_kids)).len)) {
             {
-#line 11806 "compiler/driver/../llvm/llvm.ty"
+#line 11814 "compiler/driver/../llvm/llvm.ty"
                 if (h_llvm___loop_alloc_node(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[h_i], &((*h_visiting)), _ina_h_visiting, (h_depth + 1LL))) {
-#line 11807 "compiler/driver/../llvm/llvm.ty"
+#line 11815 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 1; arena_free(&_scope); return _ret; }
                 }
             }
             h_i = (h_i + 1LL);
         }
     }
-#line 11808 "compiler/driver/../llvm/llvm.ty"
+#line 11816 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 0; arena_free(&_scope); return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___parfor_has_ctrl(Arena *_parent, S_tir__Node h_n, tycho_int h_depth, int h_in_loop) {
-#line 11811 "compiler/driver/../llvm/llvm.ty"
+#line 11819 "compiler/driver/../llvm/llvm.ty"
     if (h_depth > 200LL) {
-#line 11812 "compiler/driver/../llvm/llvm.ty"
+#line 11820 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 11813 "compiler/driver/../llvm/llvm.ty"
+#line 11821 "compiler/driver/../llvm/llvm.ty"
     if (((h_n).f_op) == 28LL) {
-#line 11814 "compiler/driver/../llvm/llvm.ty"
+#line 11822 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 11815 "compiler/driver/../llvm/llvm.ty"
+#line 11823 "compiler/driver/../llvm/llvm.ty"
     if ((((h_n).f_op) == 26LL) || (((h_n).f_op) == 27LL)) {
-#line 11816 "compiler/driver/../llvm/llvm.ty"
+#line 11824 "compiler/driver/../llvm/llvm.ty"
         { int _ret = (!h_in_loop); return _ret; }
     }
-#line 11817 "compiler/driver/../llvm/llvm.ty"
+#line 11825 "compiler/driver/../llvm/llvm.ty"
     if (((h_n).f_op) == 25LL) {
-#line 11818 "compiler/driver/../llvm/llvm.ty"
+#line 11826 "compiler/driver/../llvm/llvm.ty"
         {
             TychoArrK25 _fc16962 = ((h_n).f_kids);
             for (tycho_int _fi16963 = 0; _fi16963 < _fc16962.len; _fi16963 += 1) {
                 S_tir__Node h_k = _fc16962.data[_fi16963];
-#line 11819 "compiler/driver/../llvm/llvm.ty"
+#line 11827 "compiler/driver/../llvm/llvm.ty"
                 if (h_llvm___parfor_has_ctrl(_parent, h_k, (h_depth + 1LL), 1)) {
-#line 11820 "compiler/driver/../llvm/llvm.ty"
+#line 11828 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 1; return _ret; }
                 }
             }
         }
-#line 11821 "compiler/driver/../llvm/llvm.ty"
+#line 11829 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 11822 "compiler/driver/../llvm/llvm.ty"
+#line 11830 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrK25 _fc16965 = ((h_n).f_kids);
         for (tycho_int _fi16966 = 0; _fi16966 < _fc16965.len; _fi16966 += 1) {
             S_tir__Node h_k = _fc16965.data[_fi16966];
-#line 11823 "compiler/driver/../llvm/llvm.ty"
+#line 11831 "compiler/driver/../llvm/llvm.ty"
             if (h_llvm___parfor_has_ctrl(_parent, h_k, (h_depth + 1LL), h_in_loop)) {
-#line 11824 "compiler/driver/../llvm/llvm.ty"
+#line 11832 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 1; return _ret; }
             }
         }
     }
-#line 11825 "compiler/driver/../llvm/llvm.ty"
+#line 11833 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 0; return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___parfor_worker_scratch(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_body) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___parfor_worker_scratch";
-#line 11828 "compiler/driver/../llvm/llvm.ty"
+#line 11836 "compiler/driver/../llvm/llvm.ty"
     if (h_llvm___parfor_has_ctrl(_parent, h_body, 0LL, 0)) {
-#line 11829 "compiler/driver/../llvm/llvm.ty"
+#line 11837 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11830 "compiler/driver/../llvm/llvm.ty"
+#line 11838 "compiler/driver/../llvm/llvm.ty"
     TychoMapM9 h_locals = ({ TychoMapM9 _mp16968 = tycho_mapM9_with_cap(&_scope, 0); _mp16968; });
-#line 11831 "compiler/driver/../llvm/llvm.ty"
+#line 11839 "compiler/driver/../llvm/llvm.ty"
     h_llvm___collect_loop_lets(_parent, h_body, &(h_locals), &_scope);
-#line 11832 "compiler/driver/../llvm/llvm.ty"
+#line 11840 "compiler/driver/../llvm/llvm.ty"
     if (!h_llvm___worker_safe_node(_parent, &((*h_g)), _ina_h_g, h_body, h_locals, 0LL)) {
-#line 11833 "compiler/driver/../llvm/llvm.ty"
+#line 11841 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11834 "compiler/driver/../llvm/llvm.ty"
+#line 11842 "compiler/driver/../llvm/llvm.ty"
     TychoMapM9 h_vis = ({ TychoMapM9 _mp16969 = tycho_mapM9_with_cap(&_scope, 0); _mp16969; });
-#line 11835 "compiler/driver/../llvm/llvm.ty"
+#line 11843 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_llvm___loop_alloc_node(_parent, &((*h_g)), _ina_h_g, h_body, &(h_vis), &_scope, 0LL); arena_free(&_scope); return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___loop_scratch(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___loop_scratch";
-#line 11838 "compiler/driver/../llvm/llvm.ty"
+#line 11846 "compiler/driver/../llvm/llvm.ty"
     if ((!(((h_n).f_op) == 25LL)) || (((((h_n).f_kids)).len) < 3LL)) {
-#line 11839 "compiler/driver/../llvm/llvm.ty"
+#line 11847 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 11840 "compiler/driver/../llvm/llvm.ty"
+#line 11848 "compiler/driver/../llvm/llvm.ty"
     TychoMapM9 h_locals = ({ TychoMapM9 _mp16970 = tycho_mapM9_with_cap(&_scope, 0); _mp16970; });
-#line 11841 "compiler/driver/../llvm/llvm.ty"
+#line 11849 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrK25 _fc16971 = ((h_n).f_kids);
         for (tycho_int _fi16972 = 0; _fi16972 < _fc16971.len; _fi16972 += 1) {
             S_tir__Node h_k = _fc16971.data[_fi16972];
-#line 11842 "compiler/driver/../llvm/llvm.ty"
+#line 11850 "compiler/driver/../llvm/llvm.ty"
             h_llvm___collect_loop_lets(_parent, h_k, &(h_locals), &_scope);
         }
     }
-#line 11843 "compiler/driver/../llvm/llvm.ty"
+#line 11851 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrK25 _fc16974 = ((h_n).f_kids);
         for (tycho_int _fi16975 = 0; _fi16975 < _fc16974.len; _fi16975 += 1) {
             S_tir__Node h_k = _fc16974.data[_fi16975];
-#line 11844 "compiler/driver/../llvm/llvm.ty"
+#line 11852 "compiler/driver/../llvm/llvm.ty"
             if (!h_llvm___loop_safe_node(_parent, &((*h_g)), _ina_h_g, h_k, h_locals, 0LL)) {
-#line 11845 "compiler/driver/../llvm/llvm.ty"
+#line 11853 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 0; arena_free(&_scope); return _ret; }
             }
         }
     }
-#line 11846 "compiler/driver/../llvm/llvm.ty"
+#line 11854 "compiler/driver/../llvm/llvm.ty"
     TychoMapM9 h_vis = ({ TychoMapM9 _mp16977 = tycho_mapM9_with_cap(&_scope, 0); _mp16977; });
-#line 11847 "compiler/driver/../llvm/llvm.ty"
+#line 11855 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrK25 _fc16978 = ((h_n).f_kids);
         for (tycho_int _fi16979 = 0; _fi16979 < _fc16978.len; _fi16979 += 1) {
             S_tir__Node h_k = _fc16978.data[_fi16979];
-#line 11848 "compiler/driver/../llvm/llvm.ty"
+#line 11856 "compiler/driver/../llvm/llvm.ty"
             if (h_llvm___loop_alloc_node(_parent, &((*h_g)), _ina_h_g, h_k, &(h_vis), &_scope, 0LL)) {
-#line 11849 "compiler/driver/../llvm/llvm.ty"
+#line 11857 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 1; arena_free(&_scope); return _ret; }
             }
         }
     }
-#line 11850 "compiler/driver/../llvm/llvm.ty"
+#line 11858 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 0; arena_free(&_scope); return _ret; }
 }
 
 static inline TYCHO_UNUSED void h_llvm___emit_block_body(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n) {
-#line 11853 "compiler/driver/../llvm/llvm.ty"
+#line 11861 "compiler/driver/../llvm/llvm.ty"
     tycho_arr_int_push(_ina_h_g, &((((*h_g)).f_bmarks)), (((((*h_g)).f_hs)).len));
-#line 11854 "compiler/driver/../llvm/llvm.ty"
+#line 11862 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrK25 _fc16981 = ((h_n).f_kids);
         for (tycho_int _fi16982 = 0; _fi16982 < _fc16981.len; _fi16982 += 1) {
             S_tir__Node h_k = _fc16981.data[_fi16982];
-#line 11855 "compiler/driver/../llvm/llvm.ty"
+#line 11863 "compiler/driver/../llvm/llvm.ty"
             h_llvm___stmt(_parent, &((*h_g)), _ina_h_g, h_k);
         }
     }
-#line 11856 "compiler/driver/../llvm/llvm.ty"
+#line 11864 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_bm = tycho_arr_int_get((((*h_g)).f_bmarks), ((((((*h_g)).f_bmarks)).len) - 1LL));
-#line 11857 "compiler/driver/../llvm/llvm.ty"
+#line 11865 "compiler/driver/../llvm/llvm.ty"
     tycho_arr_int_pop(_ina_h_g, &((((*h_g)).f_bmarks)));
-#line 11858 "compiler/driver/../llvm/llvm.ty"
+#line 11866 "compiler/driver/../llvm/llvm.ty"
     if (!(((*h_g)).f_term)) {
-#line 11859 "compiler/driver/../llvm/llvm.ty"
+#line 11867 "compiler/driver/../llvm/llvm.ty"
         h_llvm___handle_cleanup(_parent, &((*h_g)), _ina_h_g, h_bm);
     }
-#line 11860 "compiler/driver/../llvm/llvm.ty"
+#line 11868 "compiler/driver/../llvm/llvm.ty"
     TychoArrInt _ps16985 = tycho_arr_int_copy(_ina_h_g, ({ TychoArrInt _sv16984 = (((*h_g)).f_hs); tycho_int _lo16984 = 0LL, _hi16984 = h_bm; if (_lo16984 < 0 || _hi16984 > _sv16984.len || _lo16984 > _hi16984) { fprintf(stderr, "tycho: slice [%" TY_PRId ":%" TY_PRId "] out of bounds (len %" TY_PRId ")\n", _lo16984, _hi16984, _sv16984.len); TYCHO_EXIT_HERE(); } (TychoArrInt){ _sv16984.data + _lo16984, _hi16984 - _lo16984, 0 }; }));
     TychoArrInt _po16986 = (((*h_g)).f_hs);
     (((*h_g)).f_hs) = _ps16985;
     tycho_arr_int_recycle(_ina_h_g, _po16986);
-#line 11861 "compiler/driver/../llvm/llvm.ty"
+#line 11869 "compiler/driver/../llvm/llvm.ty"
     TychoArrStr _ps16988 = tycho_arr_str_copy(_ina_h_g, ({ TychoArrStr _sv16987 = (((*h_g)).f_hsk); tycho_int _lo16987 = 0LL, _hi16987 = h_bm; if (_lo16987 < 0 || _hi16987 > _sv16987.len || _lo16987 > _hi16987) { fprintf(stderr, "tycho: slice [%" TY_PRId ":%" TY_PRId "] out of bounds (len %" TY_PRId ")\n", _lo16987, _hi16987, _sv16987.len); TYCHO_EXIT_HERE(); } (TychoArrStr){ _sv16987.data + _lo16987, _hi16987 - _lo16987, 0 }; }));
     (((*h_g)).f_hsk) = _ps16988;
 }
 
 static TYCHO_UNUSED void h_llvm___stmt0(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___stmt0";
-#line 11864 "compiler/driver/../llvm/llvm.ty"
+#line 11872 "compiler/driver/../llvm/llvm.ty"
     tycho_int _ps16989 = ((h_n).f_line);
     (((*h_g)).f_line) = _ps16989;
-#line 11865 "compiler/driver/../llvm/llvm.ty"
+#line 11873 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_op = ((h_n).f_op);
-#line 11866 "compiler/driver/../llvm/llvm.ty"
+#line 11874 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 20LL) {
-#line 11867 "compiler/driver/../llvm/llvm.ty"
+#line 11875 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_oldscope = (((*h_g)).f_dbgscope);
-#line 11868 "compiler/driver/../llvm/llvm.ty"
+#line 11876 "compiler/driver/../llvm/llvm.ty"
         if (h_oldscope > 0LL) {
-#line 11869 "compiler/driver/../llvm/llvm.ty"
+#line 11877 "compiler/driver/../llvm/llvm.ty"
             tycho_int _ps16990 = h_llvm___dbg_block(_parent, &((*h_g)), _ina_h_g, h_oldscope, (((*h_g)).f_file), ((h_n).f_line));
             (((*h_g)).f_dbgscope) = _ps16990;
         }
-#line 11870 "compiler/driver/../llvm/llvm.ty"
+#line 11878 "compiler/driver/../llvm/llvm.ty"
         int h_use_breg = ((!(((*h_g)).f_in_reg)) && h_llvm___block_scratch_ok(_parent, &((*h_g)), _ina_h_g, h_n));
-#line 11871 "compiler/driver/../llvm/llvm.ty"
+#line 11879 "compiler/driver/../llvm/llvm.ty"
         if (h_use_breg) {
-#line 11872 "compiler/driver/../llvm/llvm.ty"
+#line 11880 "compiler/driver/../llvm/llvm.ty"
             h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_push()"));
         }
-#line 11873 "compiler/driver/../llvm/llvm.ty"
+#line 11881 "compiler/driver/../llvm/llvm.ty"
         h_llvm___emit_block_body(_parent, &((*h_g)), _ina_h_g, h_n);
-#line 11874 "compiler/driver/../llvm/llvm.ty"
+#line 11882 "compiler/driver/../llvm/llvm.ty"
         if (h_use_breg && (!(((*h_g)).f_term))) {
-#line 11875 "compiler/driver/../llvm/llvm.ty"
+#line 11883 "compiler/driver/../llvm/llvm.ty"
             h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_pop()"));
         }
-#line 11876 "compiler/driver/../llvm/llvm.ty"
+#line 11884 "compiler/driver/../llvm/llvm.ty"
         tycho_int _ps16991 = h_oldscope;
         (((*h_g)).f_dbgscope) = _ps16991;
-#line 11877 "compiler/driver/../llvm/llvm.ty"
+#line 11885 "compiler/driver/../llvm/llvm.ty"
         { arena_free(&_scope); return; }
     }
-#line 11878 "compiler/driver/../llvm/llvm.ty"
+#line 11886 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 21LL) {
-#line 11879 "compiler/driver/../llvm/llvm.ty"
+#line 11887 "compiler/driver/../llvm/llvm.ty"
         if (((((h_n).f_kids)).len) > 0LL) {
-#line 11880 "compiler/driver/../llvm/llvm.ty"
+#line 11888 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___expr(&_t, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]); arena_free(&_t); }
         }
-#line 11881 "compiler/driver/../llvm/llvm.ty"
+#line 11889 "compiler/driver/../llvm/llvm.ty"
         { arena_free(&_scope); return; }
     }
-#line 11882 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 34LL) {
-#line 11883 "compiler/driver/../llvm/llvm.ty"
-        if (((((h_n).f_kids)).len) < 2LL) {
-#line 11884 "compiler/driver/../llvm/llvm.ty"
-            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: mapdel without map/key ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 11885 "compiler/driver/../llvm/llvm.ty"
-            { arena_free(&_scope); return; }
-        }
-#line 11886 "compiler/driver/../llvm/llvm.ty"
-        char *h_mt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL);
-#line 11887 "compiler/driver/../llvm/llvm.ty"
-        if (!tycho_str_eq(h_llvm___head(&_scope, h_mt), TYCHO_LIT("map"))) {
-#line 11888 "compiler/driver/../llvm/llvm.ty"
-            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("llvm: delete on non-map '"), (((((h_n).f_kids)).data[0LL]).f_ty), TYCHO_LIT("' ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line))), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 11890 "compiler/driver/../llvm/llvm.ty"
-            { arena_free(&_scope); return; }
-        }
+    if (h_op == 34LL) {
 #line 11891 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_mi = h_llvm___map_reg(_parent, &((*h_g)), _ina_h_g, h_mt);
+        if (((((h_n).f_kids)).len) < 2LL) {
 #line 11892 "compiler/driver/../llvm/llvm.ty"
-        if (h_mi < 0LL) {
+            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: mapdel without map/key ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 11893 "compiler/driver/../llvm/llvm.ty"
             { arena_free(&_scope); return; }
         }
 #line 11894 "compiler/driver/../llvm/llvm.ty"
-        if (!h_llvm___is_place_op(_parent, (((((h_n).f_kids)).data[0LL]).f_op))) {
+        char *h_mt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_ty), 0LL);
 #line 11895 "compiler/driver/../llvm/llvm.ty"
-            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: delete target is not a map place ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 11897 "compiler/driver/../llvm/llvm.ty"
+        if (!tycho_str_eq(h_llvm___head(&_scope, h_mt), TYCHO_LIT("map"))) {
+#line 11896 "compiler/driver/../llvm/llvm.ty"
+            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("llvm: delete on non-map '"), (((((h_n).f_kids)).data[0LL]).f_ty), TYCHO_LIT("' ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line))), TYCHO_LIT(")"))); arena_free(&_t); }
+#line 11898 "compiler/driver/../llvm/llvm.ty"
             { arena_free(&_scope); return; }
         }
-#line 11898 "compiler/driver/../llvm/llvm.ty"
-        char *h_ap = h_llvm___addr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
 #line 11899 "compiler/driver/../llvm/llvm.ty"
+        tycho_int h_mi = h_llvm___map_reg(_parent, &((*h_g)), _ina_h_g, h_mt);
+#line 11900 "compiler/driver/../llvm/llvm.ty"
+        if (h_mi < 0LL) {
+#line 11901 "compiler/driver/../llvm/llvm.ty"
+            { arena_free(&_scope); return; }
+        }
+#line 11902 "compiler/driver/../llvm/llvm.ty"
+        if (!h_llvm___is_place_op(_parent, (((((h_n).f_kids)).data[0LL]).f_op))) {
+#line 11903 "compiler/driver/../llvm/llvm.ty"
+            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: delete target is not a map place ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
+#line 11905 "compiler/driver/../llvm/llvm.ty"
+            { arena_free(&_scope); return; }
+        }
+#line 11906 "compiler/driver/../llvm/llvm.ty"
+        char *h_ap = h_llvm___addr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
+#line 11907 "compiler/driver/../llvm/llvm.ty"
         char *h_k = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_mapk), h_mi));
         TychoStrAppend _append_h_k = {0};
-#line 11900 "compiler/driver/../llvm/llvm.ty"
+#line 11908 "compiler/driver/../llvm/llvm.ty"
         char *h_kll = h_llvm___map_key_ll(&_scope, &((*h_g)), _ina_h_g, h_k);
-#line 11901 "compiler/driver/../llvm/llvm.ty"
+#line 11909 "compiler/driver/../llvm/llvm.ty"
         char *h_kv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]);
-#line 11902 "compiler/driver/../llvm/llvm.ty"
+#line 11910 "compiler/driver/../llvm/llvm.ty"
         char *h_kk = h_llvm___map_key_in(&_scope, &((*h_g)), _ina_h_g, h_k, h_kv);
-#line 11903 "compiler/driver/../llvm/llvm.ty"
+#line 11911 "compiler/driver/../llvm/llvm.ty"
         { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, tycho_str_concat6(&_t, TYCHO_LIT("call void @map_"), tycho_int_to_str(&_t, h_mi), TYCHO_LIT("_del(ptr "), h_ap, TYCHO_LIT(", "), h_kll), TYCHO_LIT(" "), h_kk, TYCHO_LIT(")"))); arena_free(&_t); }
-#line 11905 "compiler/driver/../llvm/llvm.ty"
+#line 11913 "compiler/driver/../llvm/llvm.ty"
         { arena_free(&_scope); return; }
     }
-#line 11906 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 22LL) {
-#line 11907 "compiler/driver/../llvm/llvm.ty"
-        if (((((h_n).f_kids)).len) < 1LL) {
-#line 11908 "compiler/driver/../llvm/llvm.ty"
-            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: let without value ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 11909 "compiler/driver/../llvm/llvm.ty"
-            { arena_free(&_scope); return; }
-        }
-#line 11910 "compiler/driver/../llvm/llvm.ty"
-        if (tycho_str_eq(((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_ty), TYCHO_LIT("void"))) {
-#line 11911 "compiler/driver/../llvm/llvm.ty"
-            { Arena _t = arena_new(0); h_llvm___expr(&_t, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL)); arena_free(&_t); }
-#line 11912 "compiler/driver/../llvm/llvm.ty"
-            { arena_free(&_scope); return; }
-        }
-#line 11913 "compiler/driver/../llvm/llvm.ty"
-        char *h_v = TYCHO_LIT("");
 #line 11914 "compiler/driver/../llvm/llvm.ty"
-        int h_slice_view = 0;
+    if (h_op == 22LL) {
 #line 11915 "compiler/driver/../llvm/llvm.ty"
-        if ((((((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_op) == 31LL) && (!tycho_mapM9_has((((*h_g)).f_blocked), ((h_n).f_i)))) && (!tycho_mapM9_has((((*h_g)).f_escaped), ((h_n).f_i)))) && (((((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_kids)).len) > 0LL)) {
+        if (((((h_n).f_kids)).len) < 1LL) {
+#line 11916 "compiler/driver/../llvm/llvm.ty"
+            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: let without value ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 11917 "compiler/driver/../llvm/llvm.ty"
-            tycho_int h_sr = h_llvm___place_root(_parent, (((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_kids)).data[0LL]);
+            { arena_free(&_scope); return; }
+        }
 #line 11918 "compiler/driver/../llvm/llvm.ty"
-            if ((h_sr < 0LL) || ((!tycho_mapM9_has((((*h_g)).f_blocked), h_sr)) && (!tycho_mapM9_has((((*h_g)).f_escaped), h_sr)))) {
+        if (tycho_str_eq(((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_ty), TYCHO_LIT("void"))) {
 #line 11919 "compiler/driver/../llvm/llvm.ty"
+            { Arena _t = arena_new(0); h_llvm___expr(&_t, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL)); arena_free(&_t); }
+#line 11920 "compiler/driver/../llvm/llvm.ty"
+            { arena_free(&_scope); return; }
+        }
+#line 11921 "compiler/driver/../llvm/llvm.ty"
+        char *h_v = TYCHO_LIT("");
+#line 11922 "compiler/driver/../llvm/llvm.ty"
+        int h_slice_view = 0;
+#line 11923 "compiler/driver/../llvm/llvm.ty"
+        if ((((((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_op) == 31LL) && (!tycho_mapM9_has((((*h_g)).f_blocked), ((h_n).f_i)))) && (!tycho_mapM9_has((((*h_g)).f_escaped), ((h_n).f_i)))) && (((((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_kids)).len) > 0LL)) {
+#line 11925 "compiler/driver/../llvm/llvm.ty"
+            tycho_int h_sr = h_llvm___place_root(_parent, (((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_kids)).data[0LL]);
+#line 11926 "compiler/driver/../llvm/llvm.ty"
+            if ((h_sr < 0LL) || ((!tycho_mapM9_has((((*h_g)).f_blocked), h_sr)) && (!tycho_mapM9_has((((*h_g)).f_escaped), h_sr)))) {
+#line 11927 "compiler/driver/../llvm/llvm.ty"
                 h_slice_view = 1;
             }
         }
-#line 11920 "compiler/driver/../llvm/llvm.ty"
+#line 11928 "compiler/driver/../llvm/llvm.ty"
         if (h_slice_view) {
-#line 11921 "compiler/driver/../llvm/llvm.ty"
+#line 11929 "compiler/driver/../llvm/llvm.ty"
             h_v = h_llvm___slice(&_scope, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL), 1);
         } else {
-#line 11923 "compiler/driver/../llvm/llvm.ty"
+#line 11931 "compiler/driver/../llvm/llvm.ty"
             h_v = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL));
         }
-#line 11924 "compiler/driver/../llvm/llvm.ty"
+#line 11932 "compiler/driver/../llvm/llvm.ty"
         if ((!h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL))) && (!h_llvm___borrow_safe(_parent, &((*h_g)), _ina_h_g, h_n))) {
-#line 11925 "compiler/driver/../llvm/llvm.ty"
+#line 11933 "compiler/driver/../llvm/llvm.ty"
             char *h_snapped = h_llvm___snap_acc_str(&_scope, &((*h_g)), _ina_h_g, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_ty), 0LL), tycho_arr_K25_get(((h_n).f_kids), 0LL), h_v);
-#line 11926 "compiler/driver/../llvm/llvm.ty"
+#line 11934 "compiler/driver/../llvm/llvm.ty"
             if (tycho_str_eq(h_snapped, h_v)) {
-#line 11927 "compiler/driver/../llvm/llvm.ty"
+#line 11935 "compiler/driver/../llvm/llvm.ty"
                 h_v = h_llvm___clone_val__own2(&_scope, &((*h_g)), _ina_h_g, ((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_ty), h_v);
             } else {
-#line 11929 "compiler/driver/../llvm/llvm.ty"
+#line 11937 "compiler/driver/../llvm/llvm.ty"
                 h_v = tycho_str_copy(&_scope, h_snapped);
             }
         }
-#line 11930 "compiler/driver/../llvm/llvm.ty"
+#line 11938 "compiler/driver/../llvm/llvm.ty"
         char *h_lt = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, ((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_ty));
-#line 11931 "compiler/driver/../llvm/llvm.ty"
+#line 11939 "compiler/driver/../llvm/llvm.ty"
         char *h_addr = h_llvm___local_addr(&_scope, &((*h_g)), _ina_h_g, ((h_n).f_i));
-#line 11932 "compiler/driver/../llvm/llvm.ty"
+#line 11940 "compiler/driver/../llvm/llvm.ty"
         if (((((((((*h_g)).f_lmarks)).len) > 0LL) && tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_ty), 0LL)), TYCHO_LIT("map"))) && (!(((*h_g)).f_esc_mode))) && h_llvm___map_let_destroy_ok(_parent, &((*h_g)), _ina_h_g, (((*h_g)).f_cfi), ((h_n).f_i))) {
-#line 11934 "compiler/driver/../llvm/llvm.ty"
+#line 11942 "compiler/driver/../llvm/llvm.ty"
             h_llvm___map_slot_destroy(_parent, &((*h_g)), _ina_h_g, ((h_n).f_i), tycho_arr_K25_get(((h_n).f_kids), 0LL));
         }
-#line 11935 "compiler/driver/../llvm/llvm.ty"
+#line 11943 "compiler/driver/../llvm/llvm.ty"
         { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, tycho_str_concat6(&_t, TYCHO_LIT("store "), h_lt, TYCHO_LIT(" "), h_v, TYCHO_LIT(", ptr "), h_addr), TYCHO_LIT(", align "), tycho_int_to_str(&_t, h_llvm___local_align(_parent, &((*h_g)), _ina_h_g, ((h_n).f_i))), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, ((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_ty)))); arena_free(&_t); }
-#line 11937 "compiler/driver/../llvm/llvm.ty"
+#line 11945 "compiler/driver/../llvm/llvm.ty"
         h_llvm___dbg_val(_parent, &((*h_g)), _ina_h_g, ((h_n).f_i), ((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_ty), h_v);
-#line 11938 "compiler/driver/../llvm/llvm.ty"
+#line 11946 "compiler/driver/../llvm/llvm.ty"
         char *h_hk = h_llvm___handle_kind(&_scope, &((*h_g)), _ina_h_g, ((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_ty));
-#line 11939 "compiler/driver/../llvm/llvm.ty"
+#line 11947 "compiler/driver/../llvm/llvm.ty"
         if ((tycho_str_eq(h_hk, TYCHO_LIT("chan")) && (((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_op) == 9LL)) && tycho_str_eq(((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_s), TYCHO_LIT("channel"))) {
-#line 11940 "compiler/driver/../llvm/llvm.ty"
+#line 11948 "compiler/driver/../llvm/llvm.ty"
             tycho_arr_int_push(_ina_h_g, &((((*h_g)).f_hs)), ((h_n).f_i));
-#line 11941 "compiler/driver/../llvm/llvm.ty"
+#line 11949 "compiler/driver/../llvm/llvm.ty"
             tycho_arr_str_push(_ina_h_g, &((((*h_g)).f_hsk)), h_hk);
         } else if (tycho_str_eq(h_hk, TYCHO_LIT("task")) && (((tycho_arr_K25_get(((h_n).f_kids), 0LL)).f_op) == 36LL)) {
-#line 11943 "compiler/driver/../llvm/llvm.ty"
+#line 11951 "compiler/driver/../llvm/llvm.ty"
             tycho_arr_int_push(_ina_h_g, &((((*h_g)).f_hs)), ((h_n).f_i));
-#line 11944 "compiler/driver/../llvm/llvm.ty"
+#line 11952 "compiler/driver/../llvm/llvm.ty"
             tycho_arr_str_push(_ina_h_g, &((((*h_g)).f_hsk)), h_hk);
         } else if (tycho_str_eq(h_hk, TYCHO_LIT("handle"))) {
-#line 11946 "compiler/driver/../llvm/llvm.ty"
+#line 11954 "compiler/driver/../llvm/llvm.ty"
             tycho_arr_int_push(_ina_h_g, &((((*h_g)).f_hs)), ((h_n).f_i));
-#line 11947 "compiler/driver/../llvm/llvm.ty"
+#line 11955 "compiler/driver/../llvm/llvm.ty"
             tycho_arr_str_push(_ina_h_g, &((((*h_g)).f_hsk)), h_hk);
         }
-#line 11948 "compiler/driver/../llvm/llvm.ty"
+#line 11956 "compiler/driver/../llvm/llvm.ty"
         { arena_free(&_scope); return; }
     }
-#line 11949 "compiler/driver/../llvm/llvm.ty"
+#line 11957 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 23LL) {
-#line 11950 "compiler/driver/../llvm/llvm.ty"
+#line 11958 "compiler/driver/../llvm/llvm.ty"
         if (((((h_n).f_kids)).len) < 2LL) {
-#line 11951 "compiler/driver/../llvm/llvm.ty"
+#line 11959 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: set without place/value ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 11952 "compiler/driver/../llvm/llvm.ty"
+#line 11960 "compiler/driver/../llvm/llvm.ty"
             { arena_free(&_scope); return; }
         }
-#line 11953 "compiler/driver/../llvm/llvm.ty"
-        if (((((((((h_n).f_kids)).data[0LL]).f_op) == 5LL) && tycho_mapM9_has((((*h_g)).f_accslots), (((((h_n).f_kids)).data[0LL]).f_i))) && tycho_mapM5_has((((*h_g)).f_accstate), tycho_int_to_str(&_scope, (((((h_n).f_kids)).data[0LL]).f_i)))) && h_llvm___acc_self_shape(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL], (((((h_n).f_kids)).data[0LL]).f_i))) {
-#line 11956 "compiler/driver/../llvm/llvm.ty"
-            tycho_int h_slot = (((((h_n).f_kids)).data[0LL]).f_i);
-#line 11957 "compiler/driver/../llvm/llvm.ty"
-            char *h_addr = h_llvm___local_addr(&_scope, &((*h_g)), _ina_h_g, h_slot);
-#line 11958 "compiler/driver/../llvm/llvm.ty"
-            char *h_st = tycho_str_copy(&_scope, tycho_str_copy(&_scope, tycho_mapM5_get((((*h_g)).f_accstate), tycho_int_to_str(&_scope, h_slot), TYCHO_LIT(""))));
-#line 11959 "compiler/driver/../llvm/llvm.ty"
-            int h_apromo = ((((*h_g)).f_in_reg) && (!tycho_mapM9_has((((*h_g)).f_reg_locals), h_slot)));
-#line 11960 "compiler/driver/../llvm/llvm.ty"
-            int h_oldpromo = (((*h_g)).f_promo);
 #line 11961 "compiler/driver/../llvm/llvm.ty"
+        if (((((((((h_n).f_kids)).data[0LL]).f_op) == 5LL) && tycho_mapM9_has((((*h_g)).f_accslots), (((((h_n).f_kids)).data[0LL]).f_i))) && tycho_mapM5_has((((*h_g)).f_accstate), tycho_int_to_str(&_scope, (((((h_n).f_kids)).data[0LL]).f_i)))) && h_llvm___acc_self_shape(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL], (((((h_n).f_kids)).data[0LL]).f_i))) {
+#line 11964 "compiler/driver/../llvm/llvm.ty"
+            tycho_int h_slot = (((((h_n).f_kids)).data[0LL]).f_i);
+#line 11965 "compiler/driver/../llvm/llvm.ty"
+            char *h_addr = h_llvm___local_addr(&_scope, &((*h_g)), _ina_h_g, h_slot);
+#line 11966 "compiler/driver/../llvm/llvm.ty"
+            char *h_st = tycho_str_copy(&_scope, tycho_str_copy(&_scope, tycho_mapM5_get((((*h_g)).f_accstate), tycho_int_to_str(&_scope, h_slot), TYCHO_LIT(""))));
+#line 11967 "compiler/driver/../llvm/llvm.ty"
+            int h_apromo = ((((*h_g)).f_in_reg) && (!tycho_mapM9_has((((*h_g)).f_reg_locals), h_slot)));
+#line 11968 "compiler/driver/../llvm/llvm.ty"
+            int h_oldpromo = (((*h_g)).f_promo);
+#line 11969 "compiler/driver/../llvm/llvm.ty"
             if (h_apromo) {
-#line 11962 "compiler/driver/../llvm/llvm.ty"
+#line 11970 "compiler/driver/../llvm/llvm.ty"
                 int _ps16994 = 1;
                 (((*h_g)).f_promo) = _ps16994;
             }
-#line 11963 "compiler/driver/../llvm/llvm.ty"
+#line 11971 "compiler/driver/../llvm/llvm.ty"
             h_llvm___acc_emit(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL], h_addr, h_st, 0LL);
-#line 11964 "compiler/driver/../llvm/llvm.ty"
+#line 11972 "compiler/driver/../llvm/llvm.ty"
             int _ps16995 = h_oldpromo;
             (((*h_g)).f_promo) = _ps16995;
-#line 11965 "compiler/driver/../llvm/llvm.ty"
+#line 11973 "compiler/driver/../llvm/llvm.ty"
             if ((((*h_g)).f_dbgscope) > 0LL) {
-#line 11966 "compiler/driver/../llvm/llvm.ty"
+#line 11974 "compiler/driver/../llvm/llvm.ty"
                 char *h_ty = (((((h_n).f_kids)).data[0LL]).f_ty);
-#line 11967 "compiler/driver/../llvm/llvm.ty"
+#line 11975 "compiler/driver/../llvm/llvm.ty"
                 char *h_vv = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
-#line 11968 "compiler/driver/../llvm/llvm.ty"
+#line 11976 "compiler/driver/../llvm/llvm.ty"
                 { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat6(&_t, h_vv, TYCHO_LIT(" = load "), h_llvm___lty(&_t, &((*h_g)), _ina_h_g, h_ty), TYCHO_LIT(", ptr "), h_addr, TYCHO_LIT(", align 8"))); arena_free(&_t); }
-#line 11969 "compiler/driver/../llvm/llvm.ty"
+#line 11977 "compiler/driver/../llvm/llvm.ty"
                 h_llvm___dbg_val(_parent, &((*h_g)), _ina_h_g, h_slot, h_ty, h_vv);
             }
-#line 11970 "compiler/driver/../llvm/llvm.ty"
+#line 11978 "compiler/driver/../llvm/llvm.ty"
             { arena_free(&_scope); return; }
         }
-#line 11971 "compiler/driver/../llvm/llvm.ty"
-        if (((((((h_n).f_kids)).data[0LL]).f_op) == 11LL) && ((((((((h_n).f_kids)).data[0LL]).f_kids)).len) >= 2LL)) {
-#line 11972 "compiler/driver/../llvm/llvm.ty"
-            char *h_sbt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]).f_ty), 0LL);
-#line 11973 "compiler/driver/../llvm/llvm.ty"
-            if (tycho_str_eq(h_llvm___head(&_scope, h_sbt), TYCHO_LIT("soa"))) {
-#line 11974 "compiler/driver/../llvm/llvm.ty"
-                tycho_int h_si = h_llvm___soa_struct(_parent, &((*h_g)), _ina_h_g, h_sbt);
-#line 11975 "compiler/driver/../llvm/llvm.ty"
-                if (h_si < 0LL) {
-#line 11976 "compiler/driver/../llvm/llvm.ty"
-                    { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("llvm: soa scatter on unsupported type '"), ((((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]).f_ty), TYCHO_LIT("' ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line))), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 11978 "compiler/driver/../llvm/llvm.ty"
-                    { arena_free(&_scope); return; }
-                }
 #line 11979 "compiler/driver/../llvm/llvm.ty"
-                if (!h_llvm___is_place_op(_parent, ((((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]).f_op))) {
+        if (((((((h_n).f_kids)).data[0LL]).f_op) == 11LL) && ((((((((h_n).f_kids)).data[0LL]).f_kids)).len) >= 2LL)) {
 #line 11980 "compiler/driver/../llvm/llvm.ty"
-                    { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: soa scatter target is not a place ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
+            char *h_sbt = h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]).f_ty), 0LL);
 #line 11981 "compiler/driver/../llvm/llvm.ty"
+            if (tycho_str_eq(h_llvm___head(&_scope, h_sbt), TYCHO_LIT("soa"))) {
+#line 11982 "compiler/driver/../llvm/llvm.ty"
+                tycho_int h_si = h_llvm___soa_struct(_parent, &((*h_g)), _ina_h_g, h_sbt);
+#line 11983 "compiler/driver/../llvm/llvm.ty"
+                if (h_si < 0LL) {
+#line 11984 "compiler/driver/../llvm/llvm.ty"
+                    { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("llvm: soa scatter on unsupported type '"), ((((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]).f_ty), TYCHO_LIT("' ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line))), TYCHO_LIT(")"))); arena_free(&_t); }
+#line 11986 "compiler/driver/../llvm/llvm.ty"
                     { arena_free(&_scope); return; }
                 }
-#line 11982 "compiler/driver/../llvm/llvm.ty"
-                S_tir__Struct h_s = tycho_copy_S_tir__Struct(&_scope, tycho_arr_K28_get((((((*h_g)).f_m)).f_structs), h_si));
-#line 11983 "compiler/driver/../llvm/llvm.ty"
-                tycho_int h_nf = ((((h_s).f_fields)).len);
-#line 11984 "compiler/driver/../llvm/llvm.ty"
-                char *h_est = tycho_str_concat(&_scope, TYCHO_LIT("%S_"), tycho_int_to_str(&_scope, h_si));
-#line 11985 "compiler/driver/../llvm/llvm.ty"
-                char *h_sety = tycho_str_copy(&_scope, tycho_str_copy(&_scope, tycho_arr_str_get(h_llvm___targs(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]).f_ty), 0LL)), 0LL)));
-#line 11986 "compiler/driver/../llvm/llvm.ty"
-                char *h_desc = h_llvm___addr(&_scope, &((*h_g)), _ina_h_g, ((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]);
 #line 11987 "compiler/driver/../llvm/llvm.ty"
-                char *h_iv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, ((((((h_n).f_kids)).data[0LL]).f_kids)).data[1LL]);
+                if (!h_llvm___is_place_op(_parent, ((((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]).f_op))) {
 #line 11988 "compiler/driver/../llvm/llvm.ty"
-                char *h_v = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]);
+                    { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: soa scatter target is not a place ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 11989 "compiler/driver/../llvm/llvm.ty"
-                char *h_lenp = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+                    { arena_free(&_scope); return; }
+                }
 #line 11990 "compiler/driver/../llvm/llvm.ty"
-                { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_lenp, TYCHO_LIT(" = getelementptr inbounds i8, ptr "), h_desc, TYCHO_LIT(", i64 "), tycho_int_to_str(&_t, (h_nf * 8LL)))); arena_free(&_t); }
+                S_tir__Struct h_s = tycho_copy_S_tir__Struct(&_scope, tycho_arr_K28_get((((((*h_g)).f_m)).f_structs), h_si));
+#line 11991 "compiler/driver/../llvm/llvm.ty"
+                tycho_int h_nf = ((((h_s).f_fields)).len);
 #line 11992 "compiler/driver/../llvm/llvm.ty"
-                char *h_ln = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+                char *h_est = tycho_str_concat(&_scope, TYCHO_LIT("%S_"), tycho_int_to_str(&_scope, h_si));
 #line 11993 "compiler/driver/../llvm/llvm.ty"
-                { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_ln, TYCHO_LIT(" = load i64, ptr "), h_lenp, TYCHO_LIT(", align 8"))); arena_free(&_t); }
+                char *h_sety = tycho_str_copy(&_scope, tycho_str_copy(&_scope, tycho_arr_str_get(h_llvm___targs(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]).f_ty), 0LL)), 0LL)));
 #line 11994 "compiler/driver/../llvm/llvm.ty"
-                { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("call void @ty_ll_vec_oob(i64 "), h_iv, TYCHO_LIT(", i64 "), h_ln, TYCHO_LIT(")"))); arena_free(&_t); }
+                char *h_desc = h_llvm___addr(&_scope, &((*h_g)), _ina_h_g, ((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]);
 #line 11995 "compiler/driver/../llvm/llvm.ty"
+                char *h_iv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, ((((((h_n).f_kids)).data[0LL]).f_kids)).data[1LL]);
+#line 11996 "compiler/driver/../llvm/llvm.ty"
+                char *h_v = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]);
+#line 11997 "compiler/driver/../llvm/llvm.ty"
+                char *h_lenp = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+#line 11998 "compiler/driver/../llvm/llvm.ty"
+                { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, h_lenp, TYCHO_LIT(" = getelementptr inbounds i8, ptr "), h_desc, TYCHO_LIT(", i64 "), tycho_int_to_str(&_t, (h_nf * 8LL)))); arena_free(&_t); }
+#line 12000 "compiler/driver/../llvm/llvm.ty"
+                char *h_ln = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+#line 12001 "compiler/driver/../llvm/llvm.ty"
+                { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, h_ln, TYCHO_LIT(" = load i64, ptr "), h_lenp, TYCHO_LIT(", align 8"))); arena_free(&_t); }
+#line 12002 "compiler/driver/../llvm/llvm.ty"
+                { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("call void @ty_ll_vec_oob(i64 "), h_iv, TYCHO_LIT(", i64 "), h_ln, TYCHO_LIT(")"))); arena_free(&_t); }
+#line 12003 "compiler/driver/../llvm/llvm.ty"
                 {
                     tycho_int h_k = 0LL;
                     Arena _scr16996 = arena_child(&_scope); _scr16996.name = "llvm___stmt0:0";
@@ -165483,485 +165496,485 @@ static TYCHO_UNUSED void h_llvm___stmt0(Arena *_parent, S_llvm__G *h_g, Arena *_
                     while (h_k < h_nf) {
                         arena_reset(&_scr16996);
                         {
-#line 11996 "compiler/driver/../llvm/llvm.ty"
-                            char *h_ft = (((((h_s).f_fields)).data[h_k]).f_ty);
-#line 11997 "compiler/driver/../llvm/llvm.ty"
-                            tycho_int h_li = h_llvm___field_llidx(_parent, &((*h_g)), _ina_h_g, h_si, h_k);
-#line 11998 "compiler/driver/../llvm/llvm.ty"
-                            char *h_fv = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
-#line 11999 "compiler/driver/../llvm/llvm.ty"
-                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_scr16996, tycho_str_concat6(&_scr16996, h_fv, TYCHO_LIT(" = extractvalue "), h_est, TYCHO_LIT(" "), h_v, TYCHO_LIT(", ")), tycho_int_to_str(&_scr16996, h_li)));
-#line 12000 "compiler/driver/../llvm/llvm.ty"
-                            char *h_cv = h_llvm___clone_val(&_scr16996, &((*h_g)), _ina_h_g, h_ft, h_fv);
-#line 12001 "compiler/driver/../llvm/llvm.ty"
-                            char *h_bp = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
-#line 12002 "compiler/driver/../llvm/llvm.ty"
-                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_scr16996, h_bp, TYCHO_LIT(" = getelementptr inbounds i8, ptr "), h_desc, TYCHO_LIT(", i64 "), tycho_int_to_str(&_scr16996, (h_k * 8LL))));
 #line 12004 "compiler/driver/../llvm/llvm.ty"
-                            char *h_buf = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
+                            char *h_ft = (((((h_s).f_fields)).data[h_k]).f_ty);
 #line 12005 "compiler/driver/../llvm/llvm.ty"
-                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_scr16996, h_buf, TYCHO_LIT(" = load ptr, ptr "), h_bp, TYCHO_LIT(", align 8")));
+                            tycho_int h_li = h_llvm___field_llidx(_parent, &((*h_g)), _ina_h_g, h_si, h_k);
 #line 12006 "compiler/driver/../llvm/llvm.ty"
-                            char *h_off = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
+                            char *h_fv = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
 #line 12007 "compiler/driver/../llvm/llvm.ty"
-                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_scr16996, h_off, TYCHO_LIT(" = mul i64 "), h_iv, TYCHO_LIT(", "), tycho_int_to_str(&_scr16996, h_llvm___sizeof(_parent, &((*h_g)), _ina_h_g, h_ft))));
+                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_scr16996, tycho_str_concat6(&_scr16996, h_fv, TYCHO_LIT(" = extractvalue "), h_est, TYCHO_LIT(" "), h_v, TYCHO_LIT(", ")), tycho_int_to_str(&_scr16996, h_li)));
 #line 12008 "compiler/driver/../llvm/llvm.ty"
-                            char *h_p = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
+                            char *h_cv = h_llvm___clone_val(&_scr16996, &((*h_g)), _ina_h_g, h_ft, h_fv);
 #line 12009 "compiler/driver/../llvm/llvm.ty"
-                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_scr16996, h_p, TYCHO_LIT(" = getelementptr inbounds i8, ptr "), h_buf, TYCHO_LIT(", i64 "), h_off));
+                            char *h_bp = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
 #line 12010 "compiler/driver/../llvm/llvm.ty"
+                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_scr16996, h_bp, TYCHO_LIT(" = getelementptr inbounds i8, ptr "), h_desc, TYCHO_LIT(", i64 "), tycho_int_to_str(&_scr16996, (h_k * 8LL))));
+#line 12012 "compiler/driver/../llvm/llvm.ty"
+                            char *h_buf = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
+#line 12013 "compiler/driver/../llvm/llvm.ty"
+                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_scr16996, h_buf, TYCHO_LIT(" = load ptr, ptr "), h_bp, TYCHO_LIT(", align 8")));
+#line 12014 "compiler/driver/../llvm/llvm.ty"
+                            char *h_off = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
+#line 12015 "compiler/driver/../llvm/llvm.ty"
+                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_scr16996, h_off, TYCHO_LIT(" = mul i64 "), h_iv, TYCHO_LIT(", "), tycho_int_to_str(&_scr16996, h_llvm___sizeof(_parent, &((*h_g)), _ina_h_g, h_ft))));
+#line 12016 "compiler/driver/../llvm/llvm.ty"
+                            char *h_p = h_llvm___newtmp(&_scr16996, &((*h_g)), _ina_h_g);
+#line 12017 "compiler/driver/../llvm/llvm.ty"
+                            h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_scr16996, h_p, TYCHO_LIT(" = getelementptr inbounds i8, ptr "), h_buf, TYCHO_LIT(", i64 "), h_off));
+#line 12018 "compiler/driver/../llvm/llvm.ty"
                             h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat3(&_scr16996, tycho_str_concat6(&_scr16996, TYCHO_LIT("store "), h_llvm___lty(&_scr16996, &((*h_g)), _ina_h_g, h_ft), TYCHO_LIT(" "), h_cv, TYCHO_LIT(", ptr "), h_p), TYCHO_LIT(", align 1"), h_llvm___tbaa_spath(&_scr16996, &((*h_g)), _ina_h_g, h_sety, h_k, h_ft)));
                         }
                         h_k = (h_k + 1LL);
                     }
                     arena_free(&_scr16996);
                 }
-#line 12012 "compiler/driver/../llvm/llvm.ty"
+#line 12020 "compiler/driver/../llvm/llvm.ty"
                 { arena_free(&_scope); return; }
             }
         }
-#line 12013 "compiler/driver/../llvm/llvm.ty"
+#line 12021 "compiler/driver/../llvm/llvm.ty"
         int h_promo = h_llvm___promoted_place(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
-#line 12014 "compiler/driver/../llvm/llvm.ty"
+#line 12022 "compiler/driver/../llvm/llvm.ty"
         int h_oldesc = (((*h_g)).f_esc_mode);
-#line 12015 "compiler/driver/../llvm/llvm.ty"
+#line 12023 "compiler/driver/../llvm/llvm.ty"
         int h_oldpromo = (((*h_g)).f_promo);
-#line 12016 "compiler/driver/../llvm/llvm.ty"
+#line 12024 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_oldms = (((*h_g)).f_moveslot);
-#line 12017 "compiler/driver/../llvm/llvm.ty"
+#line 12025 "compiler/driver/../llvm/llvm.ty"
         int h_oldmu = (((*h_g)).f_moveused);
-#line 12018 "compiler/driver/../llvm/llvm.ty"
+#line 12026 "compiler/driver/../llvm/llvm.ty"
         if (((((((h_n).f_kids)).data[0LL]).f_op) == 5LL) && (!h_llvm___addr_mentions_slot(_parent, (((h_n).f_kids)).data[1LL], (((((h_n).f_kids)).data[0LL]).f_i), 0LL))) {
-#line 12019 "compiler/driver/../llvm/llvm.ty"
+#line 12027 "compiler/driver/../llvm/llvm.ty"
             tycho_int _ps16997 = (((((h_n).f_kids)).data[0LL]).f_i);
             (((*h_g)).f_moveslot) = _ps16997;
-#line 12020 "compiler/driver/../llvm/llvm.ty"
+#line 12028 "compiler/driver/../llvm/llvm.ty"
             int _ps16998 = 0;
             (((*h_g)).f_moveused) = _ps16998;
         }
-#line 12021 "compiler/driver/../llvm/llvm.ty"
+#line 12029 "compiler/driver/../llvm/llvm.ty"
         TychoArrStr h_ivs = ({ TychoArrStr _l16999 = tycho_arr_str_with_cap(&_scope, 0); _l16999.len = 0; _l16999; });
-#line 12022 "compiler/driver/../llvm/llvm.ty"
+#line 12030 "compiler/driver/../llvm/llvm.ty"
         h_llvm___place_indices(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], &(h_ivs), &_scope);
-#line 12023 "compiler/driver/../llvm/llvm.ty"
+#line 12031 "compiler/driver/../llvm/llvm.ty"
         char *h_v = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]);
-#line 12024 "compiler/driver/../llvm/llvm.ty"
+#line 12032 "compiler/driver/../llvm/llvm.ty"
         char *h_ty = tycho_str_copy(&_scope, (((((h_n).f_kids)).data[0LL]).f_ty));
-#line 12025 "compiler/driver/../llvm/llvm.ty"
+#line 12033 "compiler/driver/../llvm/llvm.ty"
         if (tycho_str_len(h_ty) == 0LL) {
-#line 12026 "compiler/driver/../llvm/llvm.ty"
+#line 12034 "compiler/driver/../llvm/llvm.ty"
             h_ty = tycho_str_copy(&_scope, (((((h_n).f_kids)).data[1LL]).f_ty));
         }
-#line 12027 "compiler/driver/../llvm/llvm.ty"
+#line 12035 "compiler/driver/../llvm/llvm.ty"
         if (h_promo) {
-#line 12028 "compiler/driver/../llvm/llvm.ty"
+#line 12036 "compiler/driver/../llvm/llvm.ty"
             h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_esc_begin()"));
-#line 12029 "compiler/driver/../llvm/llvm.ty"
+#line 12037 "compiler/driver/../llvm/llvm.ty"
             int _ps17000 = 1;
             (((*h_g)).f_esc_mode) = _ps17000;
-#line 12030 "compiler/driver/../llvm/llvm.ty"
+#line 12038 "compiler/driver/../llvm/llvm.ty"
             int _ps17001 = 1;
             (((*h_g)).f_promo) = _ps17001;
         }
-#line 12031 "compiler/driver/../llvm/llvm.ty"
+#line 12039 "compiler/driver/../llvm/llvm.ty"
         if (h_promo || ((!h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL])) && (!h_llvm___last_use_local(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL])))) {
-#line 12033 "compiler/driver/../llvm/llvm.ty"
+#line 12041 "compiler/driver/../llvm/llvm.ty"
             h_v = h_llvm___clone_val__own2(&_scope, &((*h_g)), _ina_h_g, h_ty, h_v);
         }
-#line 12034 "compiler/driver/../llvm/llvm.ty"
+#line 12042 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_pos = 0LL;
-#line 12035 "compiler/driver/../llvm/llvm.ty"
+#line 12043 "compiler/driver/../llvm/llvm.ty"
         char *h_p = h_llvm___late_addr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], h_ivs, &(h_pos));
-#line 12036 "compiler/driver/../llvm/llvm.ty"
+#line 12044 "compiler/driver/../llvm/llvm.ty"
         if (((((((((h_n).f_kids)).data[0LL]).f_op) == 5LL) && tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, h_ty, 0LL)), TYCHO_LIT("map"))) && (!h_promo)) && (!(((*h_g)).f_esc_mode))) {
-#line 12038 "compiler/driver/../llvm/llvm.ty"
+#line 12046 "compiler/driver/../llvm/llvm.ty"
             h_llvm___map_slot_destroy(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_i), (((h_n).f_kids)).data[1LL]);
         }
-#line 12039 "compiler/driver/../llvm/llvm.ty"
+#line 12047 "compiler/driver/../llvm/llvm.ty"
         char *h_lt = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, h_ty);
-#line 12040 "compiler/driver/../llvm/llvm.ty"
+#line 12048 "compiler/driver/../llvm/llvm.ty"
         char *h_lhs_h = TYCHO_LIT("");
-#line 12041 "compiler/driver/../llvm/llvm.ty"
+#line 12049 "compiler/driver/../llvm/llvm.ty"
         if (((((((h_n).f_kids)).data[0LL]).f_op) == 11LL) && ((((((((h_n).f_kids)).data[0LL]).f_kids)).len) >= 1LL)) {
-#line 12042 "compiler/driver/../llvm/llvm.ty"
+#line 12050 "compiler/driver/../llvm/llvm.ty"
             h_lhs_h = h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, ((((((((h_n).f_kids)).data[0LL]).f_kids)).data[0LL]).f_ty), 0LL));
         }
-#line 12043 "compiler/driver/../llvm/llvm.ty"
+#line 12051 "compiler/driver/../llvm/llvm.ty"
         int h_lhs_loc = ((((((h_n).f_kids)).data[0LL]).f_op) == 5LL);
-#line 12044 "compiler/driver/../llvm/llvm.ty"
+#line 12052 "compiler/driver/../llvm/llvm.ty"
         int h_lhs_fld = (((((((h_n).f_kids)).data[0LL]).f_op) == 10LL) || ((((((h_n).f_kids)).data[0LL]).f_op) == 30LL));
-#line 12045 "compiler/driver/../llvm/llvm.ty"
+#line 12053 "compiler/driver/../llvm/llvm.ty"
         int h_ov_new = h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]);
-#line 12046 "compiler/driver/../llvm/llvm.ty"
+#line 12054 "compiler/driver/../llvm/llvm.ty"
         if ((!h_ov_new) && ((((((h_n).f_kids)).data[1LL]).f_op) == 5LL)) {
-#line 12047 "compiler/driver/../llvm/llvm.ty"
+#line 12055 "compiler/driver/../llvm/llvm.ty"
             if (h_llvm___last_use_local(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]) && h_llvm___slot_fresh_let(_parent, &((*h_g)), _ina_h_g, (((*h_g)).f_cfi), (((((h_n).f_kids)).data[1LL]).f_i))) {
-#line 12048 "compiler/driver/../llvm/llvm.ty"
+#line 12056 "compiler/driver/../llvm/llvm.ty"
                 h_ov_new = 1;
             }
         }
-#line 12049 "compiler/driver/../llvm/llvm.ty"
-        int h_ov_al = (tycho_str_eq(h_lhs_h, TYCHO_LIT("map")) || tycho_str_eq(h_lhs_h, TYCHO_LIT("arr")));
-#line 12050 "compiler/driver/../llvm/llvm.ty"
-        int h_ov_clone; { Arena _t = arena_new(0); h_ov_clone = (((!h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL])) && (!h_llvm___last_use_local(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]))) && (tycho_str_eq(h_llvm___head(&_t, h_ty), TYCHO_LIT("fun")) || h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, h_ty))); arena_free(&_t); }
-#line 12053 "compiler/driver/../llvm/llvm.ty"
-        int h_ov_destroy = (h_ov_new || (h_ov_clone && ((h_ov_al || h_lhs_loc) || h_lhs_fld)));
-#line 12054 "compiler/driver/../llvm/llvm.ty"
-        if ((((((h_ov_al || h_lhs_loc) || h_lhs_fld) && (!h_promo)) && (!(((*h_g)).f_esc_mode))) && h_llvm___destroy_needed(_parent, &((*h_g)), _ina_h_g, h_ty, 0LL)) && h_ov_destroy) {
-#line 12056 "compiler/driver/../llvm/llvm.ty"
-            if ((h_ov_al || h_lhs_fld) || (!h_llvm___node_mentions(_parent, (((h_n).f_kids)).data[1LL], (((((h_n).f_kids)).data[0LL]).f_i), 0LL))) {
 #line 12057 "compiler/driver/../llvm/llvm.ty"
-                char *h_ov = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+        int h_ov_al = (tycho_str_eq(h_lhs_h, TYCHO_LIT("map")) || tycho_str_eq(h_lhs_h, TYCHO_LIT("arr")));
 #line 12058 "compiler/driver/../llvm/llvm.ty"
+        int h_ov_clone; { Arena _t = arena_new(0); h_ov_clone = (((!h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL])) && (!h_llvm___last_use_local(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]))) && (tycho_str_eq(h_llvm___head(&_t, h_ty), TYCHO_LIT("fun")) || h_llvm___needs_clone(_parent, &((*h_g)), _ina_h_g, h_ty))); arena_free(&_t); }
+#line 12061 "compiler/driver/../llvm/llvm.ty"
+        int h_ov_destroy = (h_ov_new || (h_ov_clone && ((h_ov_al || h_lhs_loc) || h_lhs_fld)));
+#line 12062 "compiler/driver/../llvm/llvm.ty"
+        if ((((((h_ov_al || h_lhs_loc) || h_lhs_fld) && (!h_promo)) && (!(((*h_g)).f_esc_mode))) && h_llvm___destroy_needed(_parent, &((*h_g)), _ina_h_g, h_ty, 0LL)) && h_ov_destroy) {
+#line 12064 "compiler/driver/../llvm/llvm.ty"
+            if ((h_ov_al || h_lhs_fld) || (!h_llvm___node_mentions(_parent, (((h_n).f_kids)).data[1LL], (((((h_n).f_kids)).data[0LL]).f_i), 0LL))) {
+#line 12065 "compiler/driver/../llvm/llvm.ty"
+                char *h_ov = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
+#line 12066 "compiler/driver/../llvm/llvm.ty"
                 { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, h_ov, TYCHO_LIT(" = load "), h_lt, TYCHO_LIT(", ptr "), h_p, TYCHO_LIT(", align 1")), h_llvm___tbaa(&_t, &((*h_g)), _ina_h_g, h_ty))); arena_free(&_t); }
-#line 12059 "compiler/driver/../llvm/llvm.ty"
+#line 12067 "compiler/driver/../llvm/llvm.ty"
                 h_llvm___destroy_val(_parent, &((*h_g)), _ina_h_g, h_ty, h_ov, 0LL);
             }
         }
-#line 12060 "compiler/driver/../llvm/llvm.ty"
+#line 12068 "compiler/driver/../llvm/llvm.ty"
         { Arena _t = arena_new(0); h_llvm___line(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, tycho_str_concat6(&_t, TYCHO_LIT("store "), h_lt, TYCHO_LIT(" "), h_v, TYCHO_LIT(", ptr "), h_p), TYCHO_LIT(", align "), tycho_int_to_str(&_t, h_llvm___place_align(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL])), h_llvm___tbaa_lhs(&_t, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL], h_ty))); arena_free(&_t); }
-#line 12062 "compiler/driver/../llvm/llvm.ty"
+#line 12070 "compiler/driver/../llvm/llvm.ty"
         if (h_promo) {
-#line 12063 "compiler/driver/../llvm/llvm.ty"
+#line 12071 "compiler/driver/../llvm/llvm.ty"
             int _ps17002 = h_oldpromo;
             (((*h_g)).f_promo) = _ps17002;
-#line 12064 "compiler/driver/../llvm/llvm.ty"
+#line 12072 "compiler/driver/../llvm/llvm.ty"
             int _ps17003 = h_oldesc;
             (((*h_g)).f_esc_mode) = _ps17003;
-#line 12065 "compiler/driver/../llvm/llvm.ty"
+#line 12073 "compiler/driver/../llvm/llvm.ty"
             h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_esc_end()"));
         }
-#line 12066 "compiler/driver/../llvm/llvm.ty"
+#line 12074 "compiler/driver/../llvm/llvm.ty"
         tycho_int _ps17004 = h_oldms;
         (((*h_g)).f_moveslot) = _ps17004;
-#line 12067 "compiler/driver/../llvm/llvm.ty"
+#line 12075 "compiler/driver/../llvm/llvm.ty"
         int _ps17005 = h_oldmu;
         (((*h_g)).f_moveused) = _ps17005;
-#line 12068 "compiler/driver/../llvm/llvm.ty"
+#line 12076 "compiler/driver/../llvm/llvm.ty"
         if ((((((h_n).f_kids)).data[0LL]).f_op) == 5LL) {
-#line 12069 "compiler/driver/../llvm/llvm.ty"
+#line 12077 "compiler/driver/../llvm/llvm.ty"
             h_llvm___dbg_val(_parent, &((*h_g)), _ina_h_g, (((((h_n).f_kids)).data[0LL]).f_i), h_ty, h_v);
         }
-#line 12070 "compiler/driver/../llvm/llvm.ty"
+#line 12078 "compiler/driver/../llvm/llvm.ty"
         { arena_free(&_scope); return; }
     }
-#line 12071 "compiler/driver/../llvm/llvm.ty"
+#line 12079 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 24LL) {
-#line 12072 "compiler/driver/../llvm/llvm.ty"
+#line 12080 "compiler/driver/../llvm/llvm.ty"
         if (((((h_n).f_kids)).len) < 2LL) {
-#line 12073 "compiler/driver/../llvm/llvm.ty"
+#line 12081 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: if without condition/body ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 12074 "compiler/driver/../llvm/llvm.ty"
+#line 12082 "compiler/driver/../llvm/llvm.ty"
             { arena_free(&_scope); return; }
         }
-#line 12075 "compiler/driver/../llvm/llvm.ty"
-        char *h_cv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
-#line 12076 "compiler/driver/../llvm/llvm.ty"
-        char *h_c = h_llvm___cond(&_scope, &((*h_g)), _ina_h_g, h_cv);
-#line 12077 "compiler/driver/../llvm/llvm.ty"
-        char *h_hint = h_llvm___prof_hint(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
-#line 12078 "compiler/driver/../llvm/llvm.ty"
-        char *h_tl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
-#line 12079 "compiler/driver/../llvm/llvm.ty"
-        char *h_el = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
-#line 12080 "compiler/driver/../llvm/llvm.ty"
-        char *h_xl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
-#line 12081 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("br i1 "), h_c, TYCHO_LIT(", label %"), h_tl, TYCHO_LIT(", label %"), h_el), h_hint)); arena_free(&_t); }
-#line 12082 "compiler/driver/../llvm/llvm.ty"
-        h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_tl);
 #line 12083 "compiler/driver/../llvm/llvm.ty"
-        h_llvm___stmt(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]);
+        char *h_cv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
 #line 12084 "compiler/driver/../llvm/llvm.ty"
-        if (!(((*h_g)).f_term)) {
+        char *h_c = h_llvm___cond(&_scope, &((*h_g)), _ina_h_g, h_cv);
 #line 12085 "compiler/driver/../llvm/llvm.ty"
+        char *h_hint = h_llvm___prof_hint(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
+#line 12086 "compiler/driver/../llvm/llvm.ty"
+        char *h_tl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
+#line 12087 "compiler/driver/../llvm/llvm.ty"
+        char *h_el = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
+#line 12088 "compiler/driver/../llvm/llvm.ty"
+        char *h_xl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
+#line 12089 "compiler/driver/../llvm/llvm.ty"
+        { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("br i1 "), h_c, TYCHO_LIT(", label %"), h_tl, TYCHO_LIT(", label %"), h_el), h_hint)); arena_free(&_t); }
+#line 12090 "compiler/driver/../llvm/llvm.ty"
+        h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_tl);
+#line 12091 "compiler/driver/../llvm/llvm.ty"
+        h_llvm___stmt(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[1LL]);
+#line 12092 "compiler/driver/../llvm/llvm.ty"
+        if (!(((*h_g)).f_term)) {
+#line 12093 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_xl)); arena_free(&_t); }
         }
-#line 12086 "compiler/driver/../llvm/llvm.ty"
+#line 12094 "compiler/driver/../llvm/llvm.ty"
         h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_el);
-#line 12087 "compiler/driver/../llvm/llvm.ty"
+#line 12095 "compiler/driver/../llvm/llvm.ty"
         if (((((h_n).f_kids)).len) > 2LL) {
-#line 12088 "compiler/driver/../llvm/llvm.ty"
+#line 12096 "compiler/driver/../llvm/llvm.ty"
             h_llvm___stmt(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[2LL]);
         }
-#line 12089 "compiler/driver/../llvm/llvm.ty"
+#line 12097 "compiler/driver/../llvm/llvm.ty"
         if (!(((*h_g)).f_term)) {
-#line 12090 "compiler/driver/../llvm/llvm.ty"
+#line 12098 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_xl)); arena_free(&_t); }
         }
-#line 12091 "compiler/driver/../llvm/llvm.ty"
+#line 12099 "compiler/driver/../llvm/llvm.ty"
         h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_xl);
-#line 12092 "compiler/driver/../llvm/llvm.ty"
+#line 12100 "compiler/driver/../llvm/llvm.ty"
         { arena_free(&_scope); return; }
     }
-#line 12093 "compiler/driver/../llvm/llvm.ty"
+#line 12101 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 25LL) {
-#line 12094 "compiler/driver/../llvm/llvm.ty"
+#line 12102 "compiler/driver/../llvm/llvm.ty"
         if (((((h_n).f_kids)).len) < 3LL) {
-#line 12095 "compiler/driver/../llvm/llvm.ty"
+#line 12103 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: loop without condition/body/post ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 12096 "compiler/driver/../llvm/llvm.ty"
+#line 12104 "compiler/driver/../llvm/llvm.ty"
             { arena_free(&_scope); return; }
         }
-#line 12097 "compiler/driver/../llvm/llvm.ty"
+#line 12105 "compiler/driver/../llvm/llvm.ty"
         tycho_arr_int_push(_ina_h_g, &((((*h_g)).f_lmarks)), (((((*h_g)).f_hs)).len));
-#line 12098 "compiler/driver/../llvm/llvm.ty"
+#line 12106 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_rl = h_llvm___push_loop(_parent, &((*h_g)), _ina_h_g, h_n);
-#line 12099 "compiler/driver/../llvm/llvm.ty"
+#line 12107 "compiler/driver/../llvm/llvm.ty"
         if (h_rl >= 0LL) {
-#line 12100 "compiler/driver/../llvm/llvm.ty"
+#line 12108 "compiler/driver/../llvm/llvm.ty"
             h_llvm___emit_loop_reserve(_parent, &((*h_g)), _ina_h_g, h_n, h_rl);
         }
-#line 12101 "compiler/driver/../llvm/llvm.ty"
+#line 12109 "compiler/driver/../llvm/llvm.ty"
         int h_use_reg = h_llvm___loop_scratch(_parent, &((*h_g)), _ina_h_g, h_n);
-#line 12102 "compiler/driver/../llvm/llvm.ty"
+#line 12110 "compiler/driver/../llvm/llvm.ty"
         int h_old_in_reg = (((*h_g)).f_in_reg);
-#line 12103 "compiler/driver/../llvm/llvm.ty"
+#line 12111 "compiler/driver/../llvm/llvm.ty"
         TychoMapM9 h_old_reg_locals = tycho_mapM9_copy(&_scope, (((*h_g)).f_reg_locals));
-#line 12104 "compiler/driver/../llvm/llvm.ty"
+#line 12112 "compiler/driver/../llvm/llvm.ty"
         if (h_use_reg) {
-#line 12105 "compiler/driver/../llvm/llvm.ty"
+#line 12113 "compiler/driver/../llvm/llvm.ty"
             TychoMapM9 h_rl2 = ({ TychoMapM9 _mp17007 = tycho_mapM9_with_cap(&_scope, 0); _mp17007; });
-#line 12106 "compiler/driver/../llvm/llvm.ty"
+#line 12114 "compiler/driver/../llvm/llvm.ty"
             {
                 TychoArrK25 _fc17008 = ((h_n).f_kids);
                 for (tycho_int _fi17009 = 0; _fi17009 < _fc17008.len; _fi17009 += 1) {
                     S_tir__Node h_k = _fc17008.data[_fi17009];
-#line 12107 "compiler/driver/../llvm/llvm.ty"
+#line 12115 "compiler/driver/../llvm/llvm.ty"
                     h_llvm___collect_loop_lets(_parent, h_k, &(h_rl2), &_scope);
                 }
             }
-#line 12108 "compiler/driver/../llvm/llvm.ty"
+#line 12116 "compiler/driver/../llvm/llvm.ty"
             TychoMapM9 _ps17011 = tycho_mapM9_copy(_ina_h_g, h_rl2);
             (((*h_g)).f_reg_locals) = _ps17011;
-#line 12109 "compiler/driver/../llvm/llvm.ty"
+#line 12117 "compiler/driver/../llvm/llvm.ty"
             int _ps17012 = 1;
             (((*h_g)).f_in_reg) = _ps17012;
         }
-#line 12110 "compiler/driver/../llvm/llvm.ty"
+#line 12118 "compiler/driver/../llvm/llvm.ty"
         TychoArrInt h_lmap = ({ TychoArrInt _l17013 = tycho_arr_int_with_cap(&_scope, 0); _l17013.len = 0; _l17013; });
-#line 12111 "compiler/driver/../llvm/llvm.ty"
+#line 12119 "compiler/driver/../llvm/llvm.ty"
         if (!h_use_reg) {
-#line 12112 "compiler/driver/../llvm/llvm.ty"
+#line 12120 "compiler/driver/../llvm/llvm.ty"
             h_llvm___collect_loop_map_lets(_parent, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 1LL), &(h_lmap), &_scope, 0LL);
         }
-#line 12113 "compiler/driver/../llvm/llvm.ty"
-        char *h_cl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
-#line 12114 "compiler/driver/../llvm/llvm.ty"
-        char *h_bl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
-#line 12115 "compiler/driver/../llvm/llvm.ty"
-        char *h_pl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
-#line 12116 "compiler/driver/../llvm/llvm.ty"
-        char *h_xl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
-#line 12117 "compiler/driver/../llvm/llvm.ty"
-        char *h_done = tycho_str_copy(&_scope, h_xl);
-#line 12118 "compiler/driver/../llvm/llvm.ty"
-        char *h_clean = TYCHO_LIT("");
-#line 12119 "compiler/driver/../llvm/llvm.ty"
-        if (h_use_reg) {
-#line 12120 "compiler/driver/../llvm/llvm.ty"
-            h_clean = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
 #line 12121 "compiler/driver/../llvm/llvm.ty"
-            h_done = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
+        char *h_cl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
 #line 12122 "compiler/driver/../llvm/llvm.ty"
+        char *h_bl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
+#line 12123 "compiler/driver/../llvm/llvm.ty"
+        char *h_pl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
+#line 12124 "compiler/driver/../llvm/llvm.ty"
+        char *h_xl = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
+#line 12125 "compiler/driver/../llvm/llvm.ty"
+        char *h_done = tycho_str_copy(&_scope, h_xl);
+#line 12126 "compiler/driver/../llvm/llvm.ty"
+        char *h_clean = TYCHO_LIT("");
+#line 12127 "compiler/driver/../llvm/llvm.ty"
+        if (h_use_reg) {
+#line 12128 "compiler/driver/../llvm/llvm.ty"
+            h_clean = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
+#line 12129 "compiler/driver/../llvm/llvm.ty"
+            h_done = h_llvm___newlbl(&_scope, &((*h_g)), _ina_h_g);
+#line 12130 "compiler/driver/../llvm/llvm.ty"
             h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_push()"));
         }
-#line 12123 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_cl)); arena_free(&_t); }
-#line 12124 "compiler/driver/../llvm/llvm.ty"
-        h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_cl);
-#line 12125 "compiler/driver/../llvm/llvm.ty"
-        char *h_cv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL));
-#line 12126 "compiler/driver/../llvm/llvm.ty"
-        char *h_c = h_llvm___cond(&_scope, &((*h_g)), _ina_h_g, h_cv);
-#line 12127 "compiler/driver/../llvm/llvm.ty"
-        char *h_hint = h_llvm___prof_hint(&_scope, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL));
-#line 12128 "compiler/driver/../llvm/llvm.ty"
-        if (h_use_reg) {
-#line 12129 "compiler/driver/../llvm/llvm.ty"
-            { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("br i1 "), h_c, TYCHO_LIT(", label %"), h_bl, TYCHO_LIT(", label %"), h_clean), h_hint)); arena_free(&_t); }
-#line 12130 "compiler/driver/../llvm/llvm.ty"
-            h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_clean);
 #line 12131 "compiler/driver/../llvm/llvm.ty"
-            h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_pop()"));
+        { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_cl)); arena_free(&_t); }
 #line 12132 "compiler/driver/../llvm/llvm.ty"
+        h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_cl);
+#line 12133 "compiler/driver/../llvm/llvm.ty"
+        char *h_cv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL));
+#line 12134 "compiler/driver/../llvm/llvm.ty"
+        char *h_c = h_llvm___cond(&_scope, &((*h_g)), _ina_h_g, h_cv);
+#line 12135 "compiler/driver/../llvm/llvm.ty"
+        char *h_hint = h_llvm___prof_hint(&_scope, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 0LL));
+#line 12136 "compiler/driver/../llvm/llvm.ty"
+        if (h_use_reg) {
+#line 12137 "compiler/driver/../llvm/llvm.ty"
+            { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("br i1 "), h_c, TYCHO_LIT(", label %"), h_bl, TYCHO_LIT(", label %"), h_clean), h_hint)); arena_free(&_t); }
+#line 12138 "compiler/driver/../llvm/llvm.ty"
+            h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_clean);
+#line 12139 "compiler/driver/../llvm/llvm.ty"
+            h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_pop()"));
+#line 12140 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_done)); arena_free(&_t); }
         } else {
-#line 12134 "compiler/driver/../llvm/llvm.ty"
+#line 12142 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("br i1 "), h_c, TYCHO_LIT(", label %"), h_bl, TYCHO_LIT(", label %"), h_xl), h_hint)); arena_free(&_t); }
         }
-#line 12135 "compiler/driver/../llvm/llvm.ty"
+#line 12143 "compiler/driver/../llvm/llvm.ty"
         tycho_arr_str_push(_ina_h_g, &((((*h_g)).f_brk)), h_done);
-#line 12136 "compiler/driver/../llvm/llvm.ty"
+#line 12144 "compiler/driver/../llvm/llvm.ty"
         tycho_arr_str_push(_ina_h_g, &((((*h_g)).f_cont)), h_pl);
-#line 12137 "compiler/driver/../llvm/llvm.ty"
+#line 12145 "compiler/driver/../llvm/llvm.ty"
         tycho_arr_K23_push(_ina_h_g, &((((*h_g)).f_lreg)), h_use_reg);
-#line 12138 "compiler/driver/../llvm/llvm.ty"
+#line 12146 "compiler/driver/../llvm/llvm.ty"
         h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_bl);
-#line 12139 "compiler/driver/../llvm/llvm.ty"
+#line 12147 "compiler/driver/../llvm/llvm.ty"
         if (h_use_reg) {
-#line 12140 "compiler/driver/../llvm/llvm.ty"
+#line 12148 "compiler/driver/../llvm/llvm.ty"
             h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_reset()"));
         }
-#line 12141 "compiler/driver/../llvm/llvm.ty"
+#line 12149 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_prev_resv = (((*h_g)).f_resv);
-#line 12142 "compiler/driver/../llvm/llvm.ty"
+#line 12150 "compiler/driver/../llvm/llvm.ty"
         if (h_rl >= 0LL) {
-#line 12143 "compiler/driver/../llvm/llvm.ty"
+#line 12151 "compiler/driver/../llvm/llvm.ty"
             tycho_int _ps17014 = h_rl;
             (((*h_g)).f_resv) = _ps17014;
         }
-#line 12144 "compiler/driver/../llvm/llvm.ty"
+#line 12152 "compiler/driver/../llvm/llvm.ty"
         h_llvm___stmt(_parent, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 1LL));
-#line 12145 "compiler/driver/../llvm/llvm.ty"
+#line 12153 "compiler/driver/../llvm/llvm.ty"
         tycho_int _ps17015 = h_prev_resv;
         (((*h_g)).f_resv) = _ps17015;
-#line 12146 "compiler/driver/../llvm/llvm.ty"
+#line 12154 "compiler/driver/../llvm/llvm.ty"
         if (!(((*h_g)).f_term)) {
-#line 12147 "compiler/driver/../llvm/llvm.ty"
+#line 12155 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_pl)); arena_free(&_t); }
         }
-#line 12148 "compiler/driver/../llvm/llvm.ty"
+#line 12156 "compiler/driver/../llvm/llvm.ty"
         h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_pl);
-#line 12149 "compiler/driver/../llvm/llvm.ty"
+#line 12157 "compiler/driver/../llvm/llvm.ty"
         if (!h_use_reg) {
-#line 12150 "compiler/driver/../llvm/llvm.ty"
+#line 12158 "compiler/driver/../llvm/llvm.ty"
             {
                 TychoArrInt _fc17016 = h_lmap;
                 for (tycho_int _fi17017 = 0; _fi17017 < _fc17016.len; _fi17017 += 1) {
                     tycho_int h_lslot = _fc17016.data[_fi17017];
-#line 12151 "compiler/driver/../llvm/llvm.ty"
+#line 12159 "compiler/driver/../llvm/llvm.ty"
                     h_llvm___owned_destroy_slot(_parent, &((*h_g)), _ina_h_g, h_lslot);
                 }
             }
         }
-#line 12152 "compiler/driver/../llvm/llvm.ty"
+#line 12160 "compiler/driver/../llvm/llvm.ty"
         h_llvm___stmt(_parent, &((*h_g)), _ina_h_g, tycho_arr_K25_get(((h_n).f_kids), 2LL));
-#line 12153 "compiler/driver/../llvm/llvm.ty"
+#line 12161 "compiler/driver/../llvm/llvm.ty"
         if (!(((*h_g)).f_term)) {
-#line 12154 "compiler/driver/../llvm/llvm.ty"
+#line 12162 "compiler/driver/../llvm/llvm.ty"
             if ((((h_n).f_i) < 0LL) || (((h_n).f_i) > 0LL)) {
-#line 12155 "compiler/driver/../llvm/llvm.ty"
+#line 12163 "compiler/driver/../llvm/llvm.ty"
                 { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat3(&_t, TYCHO_LIT("br label %"), h_cl, h_llvm___loop_md(&_t, &((*h_g)), _ina_h_g, ((h_n).f_i)))); arena_free(&_t); }
             } else if (h_llvm___loop_flat(_parent, tycho_arr_K25_get(((h_n).f_kids), 1LL)) && h_llvm___loop_flat(_parent, tycho_arr_K25_get(((h_n).f_kids), 2LL))) {
-#line 12157 "compiler/driver/../llvm/llvm.ty"
+#line 12165 "compiler/driver/../llvm/llvm.ty"
                 { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat3(&_t, TYCHO_LIT("br label %"), h_cl, TYCHO_LIT(", !llvm.loop !0"))); arena_free(&_t); }
             } else {
-#line 12159 "compiler/driver/../llvm/llvm.ty"
+#line 12167 "compiler/driver/../llvm/llvm.ty"
                 { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_cl)); arena_free(&_t); }
             }
-#line 12160 "compiler/driver/../llvm/llvm.ty"
+#line 12168 "compiler/driver/../llvm/llvm.ty"
             int _ps17019 = 1;
             (((*h_g)).f_used_loop) = _ps17019;
         }
-#line 12161 "compiler/driver/../llvm/llvm.ty"
+#line 12169 "compiler/driver/../llvm/llvm.ty"
         TychoArrStr _ps17021 = tycho_arr_str_copy(_ina_h_g, ({ TychoArrStr _sv17020 = (((*h_g)).f_brk); tycho_int _lo17020 = 0LL, _hi17020 = ((((((*h_g)).f_brk)).len) - 1LL); if (_lo17020 < 0 || _hi17020 > _sv17020.len || _lo17020 > _hi17020) { fprintf(stderr, "tycho: slice [%" TY_PRId ":%" TY_PRId "] out of bounds (len %" TY_PRId ")\n", _lo17020, _hi17020, _sv17020.len); TYCHO_EXIT_HERE(); } (TychoArrStr){ _sv17020.data + _lo17020, _hi17020 - _lo17020, 0 }; }));
         (((*h_g)).f_brk) = _ps17021;
-#line 12162 "compiler/driver/../llvm/llvm.ty"
+#line 12170 "compiler/driver/../llvm/llvm.ty"
         TychoArrStr _ps17023 = tycho_arr_str_copy(_ina_h_g, ({ TychoArrStr _sv17022 = (((*h_g)).f_cont); tycho_int _lo17022 = 0LL, _hi17022 = ((((((*h_g)).f_cont)).len) - 1LL); if (_lo17022 < 0 || _hi17022 > _sv17022.len || _lo17022 > _hi17022) { fprintf(stderr, "tycho: slice [%" TY_PRId ":%" TY_PRId "] out of bounds (len %" TY_PRId ")\n", _lo17022, _hi17022, _sv17022.len); TYCHO_EXIT_HERE(); } (TychoArrStr){ _sv17022.data + _lo17022, _hi17022 - _lo17022, 0 }; }));
         (((*h_g)).f_cont) = _ps17023;
-#line 12163 "compiler/driver/../llvm/llvm.ty"
+#line 12171 "compiler/driver/../llvm/llvm.ty"
         tycho_arr_K23_pop(_ina_h_g, &((((*h_g)).f_lreg)));
-#line 12164 "compiler/driver/../llvm/llvm.ty"
+#line 12172 "compiler/driver/../llvm/llvm.ty"
         tycho_arr_int_pop(_ina_h_g, &((((*h_g)).f_lmarks)));
-#line 12165 "compiler/driver/../llvm/llvm.ty"
+#line 12173 "compiler/driver/../llvm/llvm.ty"
         int _ps17024 = h_old_in_reg;
         (((*h_g)).f_in_reg) = _ps17024;
-#line 12166 "compiler/driver/../llvm/llvm.ty"
+#line 12174 "compiler/driver/../llvm/llvm.ty"
         TychoMapM9 _ps17025 = tycho_mapM9_copy(_ina_h_g, h_old_reg_locals);
         (((*h_g)).f_reg_locals) = _ps17025;
-#line 12167 "compiler/driver/../llvm/llvm.ty"
+#line 12175 "compiler/driver/../llvm/llvm.ty"
         h_llvm___start(_parent, &((*h_g)), _ina_h_g, h_done);
-#line 12168 "compiler/driver/../llvm/llvm.ty"
+#line 12176 "compiler/driver/../llvm/llvm.ty"
         if (!h_use_reg) {
-#line 12169 "compiler/driver/../llvm/llvm.ty"
+#line 12177 "compiler/driver/../llvm/llvm.ty"
             {
                 TychoArrInt _fc17026 = h_lmap;
                 for (tycho_int _fi17027 = 0; _fi17027 < _fc17026.len; _fi17027 += 1) {
                     tycho_int h_lslot = _fc17026.data[_fi17027];
-#line 12170 "compiler/driver/../llvm/llvm.ty"
+#line 12178 "compiler/driver/../llvm/llvm.ty"
                     h_llvm___owned_destroy_slot(_parent, &((*h_g)), _ina_h_g, h_lslot);
                 }
             }
         }
-#line 12171 "compiler/driver/../llvm/llvm.ty"
-        { arena_free(&_scope); return; }
-    }
-#line 12172 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 26LL) {
-#line 12173 "compiler/driver/../llvm/llvm.ty"
-        if ((((((*h_g)).f_brk)).len) == 0LL) {
-#line 12174 "compiler/driver/../llvm/llvm.ty"
-            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: break outside a loop ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 12175 "compiler/driver/../llvm/llvm.ty"
-            { arena_free(&_scope); return; }
-        }
-#line 12176 "compiler/driver/../llvm/llvm.ty"
-        char *h_tgt = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_brk), ((((((*h_g)).f_brk)).len) - 1LL)));
-#line 12177 "compiler/driver/../llvm/llvm.ty"
-        if ((((((*h_g)).f_lmarks)).len) > 0LL) {
-#line 12178 "compiler/driver/../llvm/llvm.ty"
-            h_llvm___handle_cleanup(_parent, &((*h_g)), _ina_h_g, tycho_arr_int_get((((*h_g)).f_lmarks), ((((((*h_g)).f_lmarks)).len) - 1LL)));
-        }
 #line 12179 "compiler/driver/../llvm/llvm.ty"
-        if (((((((*h_g)).f_lreg)).len) > 0LL) && ((((*h_g)).f_lreg)).data[((((((*h_g)).f_lreg)).len) - 1LL)]) {
-#line 12180 "compiler/driver/../llvm/llvm.ty"
-            h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_pop()"));
-        }
-#line 12181 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_tgt)); arena_free(&_t); }
-#line 12182 "compiler/driver/../llvm/llvm.ty"
         { arena_free(&_scope); return; }
     }
+#line 12180 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 26LL) {
+#line 12181 "compiler/driver/../llvm/llvm.ty"
+        if ((((((*h_g)).f_brk)).len) == 0LL) {
+#line 12182 "compiler/driver/../llvm/llvm.ty"
+            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: break outside a loop ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 12183 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 27LL) {
-#line 12184 "compiler/driver/../llvm/llvm.ty"
-        if ((((((*h_g)).f_cont)).len) == 0LL) {
-#line 12185 "compiler/driver/../llvm/llvm.ty"
-            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: continue outside a loop ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 12186 "compiler/driver/../llvm/llvm.ty"
             { arena_free(&_scope); return; }
+        }
+#line 12184 "compiler/driver/../llvm/llvm.ty"
+        char *h_tgt = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_brk), ((((((*h_g)).f_brk)).len) - 1LL)));
+#line 12185 "compiler/driver/../llvm/llvm.ty"
+        if ((((((*h_g)).f_lmarks)).len) > 0LL) {
+#line 12186 "compiler/driver/../llvm/llvm.ty"
+            h_llvm___handle_cleanup(_parent, &((*h_g)), _ina_h_g, tycho_arr_int_get((((*h_g)).f_lmarks), ((((((*h_g)).f_lmarks)).len) - 1LL)));
         }
 #line 12187 "compiler/driver/../llvm/llvm.ty"
-        char *h_tgt = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_cont), ((((((*h_g)).f_cont)).len) - 1LL)));
+        if (((((((*h_g)).f_lreg)).len) > 0LL) && ((((*h_g)).f_lreg)).data[((((((*h_g)).f_lreg)).len) - 1LL)]) {
 #line 12188 "compiler/driver/../llvm/llvm.ty"
-        if ((((((*h_g)).f_lmarks)).len) > 0LL) {
-#line 12189 "compiler/driver/../llvm/llvm.ty"
-            h_llvm___handle_cleanup(_parent, &((*h_g)), _ina_h_g, tycho_arr_int_get((((*h_g)).f_lmarks), ((((((*h_g)).f_lmarks)).len) - 1LL)));
+            h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_pop()"));
         }
-#line 12190 "compiler/driver/../llvm/llvm.ty"
+#line 12189 "compiler/driver/../llvm/llvm.ty"
         { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_tgt)); arena_free(&_t); }
-#line 12191 "compiler/driver/../llvm/llvm.ty"
+#line 12190 "compiler/driver/../llvm/llvm.ty"
         { arena_free(&_scope); return; }
     }
+#line 12191 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 27LL) {
 #line 12192 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 28LL) {
+        if ((((((*h_g)).f_cont)).len) == 0LL) {
 #line 12193 "compiler/driver/../llvm/llvm.ty"
-        if ((((((h_n).f_kids)).len) == 0LL) || tycho_str_eq((((*h_g)).f_ret), TYCHO_LIT("void"))) {
+            { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: continue outside a loop ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
 #line 12194 "compiler/driver/../llvm/llvm.ty"
-            if (((((h_n).f_kids)).len) > 0LL) {
+            { arena_free(&_scope); return; }
+        }
 #line 12195 "compiler/driver/../llvm/llvm.ty"
+        char *h_tgt = tycho_str_copy(&_scope, tycho_arr_str_get((((*h_g)).f_cont), ((((((*h_g)).f_cont)).len) - 1LL)));
+#line 12196 "compiler/driver/../llvm/llvm.ty"
+        if ((((((*h_g)).f_lmarks)).len) > 0LL) {
+#line 12197 "compiler/driver/../llvm/llvm.ty"
+            h_llvm___handle_cleanup(_parent, &((*h_g)), _ina_h_g, tycho_arr_int_get((((*h_g)).f_lmarks), ((((((*h_g)).f_lmarks)).len) - 1LL)));
+        }
+#line 12198 "compiler/driver/../llvm/llvm.ty"
+        { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, TYCHO_LIT("br label %"), h_tgt)); arena_free(&_t); }
+#line 12199 "compiler/driver/../llvm/llvm.ty"
+        { arena_free(&_scope); return; }
+    }
+#line 12200 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 28LL) {
+#line 12201 "compiler/driver/../llvm/llvm.ty"
+        if ((((((h_n).f_kids)).len) == 0LL) || tycho_str_eq((((*h_g)).f_ret), TYCHO_LIT("void"))) {
+#line 12202 "compiler/driver/../llvm/llvm.ty"
+            if (((((h_n).f_kids)).len) > 0LL) {
+#line 12203 "compiler/driver/../llvm/llvm.ty"
                 { Arena _t = arena_new(0); h_llvm___expr(&_t, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]); arena_free(&_t); }
             }
-#line 12196 "compiler/driver/../llvm/llvm.ty"
+#line 12204 "compiler/driver/../llvm/llvm.ty"
             h_llvm___emit_fn_map_cleanup(_parent, &((*h_g)), _ina_h_g, (((*h_g)).f_cfi));
-#line 12197 "compiler/driver/../llvm/llvm.ty"
+#line 12205 "compiler/driver/../llvm/llvm.ty"
             h_llvm___handle_cleanup(_parent, &((*h_g)), _ina_h_g, 0LL);
-#line 12198 "compiler/driver/../llvm/llvm.ty"
+#line 12206 "compiler/driver/../llvm/llvm.ty"
             tycho_int h_pops = 0LL;
-#line 12199 "compiler/driver/../llvm/llvm.ty"
+#line 12207 "compiler/driver/../llvm/llvm.ty"
             {
                 TychoArrK23 _fc17029 = (((*h_g)).f_lreg);
                 for (tycho_int _fi17030 = 0; _fi17030 < _fc17029.len; _fi17030 += 1) {
                     int h_b = _fc17029.data[_fi17030];
-#line 12200 "compiler/driver/../llvm/llvm.ty"
+#line 12208 "compiler/driver/../llvm/llvm.ty"
                     if (h_b) {
-#line 12201 "compiler/driver/../llvm/llvm.ty"
+#line 12209 "compiler/driver/../llvm/llvm.ty"
                         h_pops = (h_pops + 1LL);
                     }
                 }
             }
-#line 12202 "compiler/driver/../llvm/llvm.ty"
+#line 12210 "compiler/driver/../llvm/llvm.ty"
             {
                 tycho_int h_j = 0LL;
                 #if defined(__clang__)
@@ -165971,95 +165984,95 @@ static TYCHO_UNUSED void h_llvm___stmt0(Arena *_parent, S_llvm__G *h_g, Arena *_
                 #endif
                 while (h_j < h_pops) {
                     {
-#line 12203 "compiler/driver/../llvm/llvm.ty"
+#line 12211 "compiler/driver/../llvm/llvm.ty"
                         h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_pop()"));
                     }
                     h_j = (h_j + 1LL);
                 }
             }
-#line 12204 "compiler/driver/../llvm/llvm.ty"
+#line 12212 "compiler/driver/../llvm/llvm.ty"
             if (((*h_g)).f_strscope) {
-#line 12205 "compiler/driver/../llvm/llvm.ty"
+#line 12213 "compiler/driver/../llvm/llvm.ty"
                 h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_scope_end()"));
             }
-#line 12206 "compiler/driver/../llvm/llvm.ty"
+#line 12214 "compiler/driver/../llvm/llvm.ty"
             if (((*h_g)).f_fnreg) {
-#line 12207 "compiler/driver/../llvm/llvm.ty"
+#line 12215 "compiler/driver/../llvm/llvm.ty"
                 h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_fnreg_pop()"));
             }
-#line 12208 "compiler/driver/../llvm/llvm.ty"
+#line 12216 "compiler/driver/../llvm/llvm.ty"
             h_llvm___term(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("ret void"));
-#line 12209 "compiler/driver/../llvm/llvm.ty"
+#line 12217 "compiler/driver/../llvm/llvm.ty"
             { arena_free(&_scope); return; }
         }
-#line 12210 "compiler/driver/../llvm/llvm.ty"
+#line 12218 "compiler/driver/../llvm/llvm.ty"
         int h_oldret = (((*h_g)).f_retmove);
-#line 12211 "compiler/driver/../llvm/llvm.ty"
+#line 12219 "compiler/driver/../llvm/llvm.ty"
         TychoMapM9 h_oldused = tycho_mapM9_copy(&_scope, (((*h_g)).f_retmoved));
-#line 12212 "compiler/driver/../llvm/llvm.ty"
+#line 12220 "compiler/driver/../llvm/llvm.ty"
         int _ps17034 = 1;
         (((*h_g)).f_retmove) = _ps17034;
-#line 12213 "compiler/driver/../llvm/llvm.ty"
+#line 12221 "compiler/driver/../llvm/llvm.ty"
         TychoMapM9 _ps17036 = ({ TychoMapM9 _mp17035 = tycho_mapM9_with_cap(&_scope, 0); _mp17035; });
         (((*h_g)).f_retmoved) = _ps17036;
-#line 12214 "compiler/driver/../llvm/llvm.ty"
+#line 12222 "compiler/driver/../llvm/llvm.ty"
         char *h_v = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
-#line 12215 "compiler/driver/../llvm/llvm.ty"
+#line 12223 "compiler/driver/../llvm/llvm.ty"
         int _ps17037 = h_oldret;
         (((*h_g)).f_retmove) = _ps17037;
-#line 12216 "compiler/driver/../llvm/llvm.ty"
+#line 12224 "compiler/driver/../llvm/llvm.ty"
         TychoMapM9 _ps17038 = tycho_mapM9_copy(_ina_h_g, h_oldused);
         (((*h_g)).f_retmoved) = _ps17038;
-#line 12221 "compiler/driver/../llvm/llvm.ty"
+#line 12229 "compiler/driver/../llvm/llvm.ty"
         int h_move = h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, (((h_n).f_kids)).data[0LL]);
-#line 12222 "compiler/driver/../llvm/llvm.ty"
+#line 12230 "compiler/driver/../llvm/llvm.ty"
         if ((((((h_n).f_kids)).data[0LL]).f_op) == 5LL) {
-#line 12223 "compiler/driver/../llvm/llvm.ty"
+#line 12231 "compiler/driver/../llvm/llvm.ty"
             tycho_int h_li = (((((h_n).f_kids)).data[0LL]).f_i);
-#line 12224 "compiler/driver/../llvm/llvm.ty"
+#line 12232 "compiler/driver/../llvm/llvm.ty"
             if ((((((*h_g)).f_cfi) >= 0LL) && ((((*h_g)).f_cfi) < (((((((*h_g)).f_m)).f_funcs)).len))) && (h_li >= ((((((((*h_g)).f_m)).f_funcs)).data[(((*h_g)).f_cfi)]).f_nparams))) {
-#line 12225 "compiler/driver/../llvm/llvm.ty"
+#line 12233 "compiler/driver/../llvm/llvm.ty"
                 h_move = 1;
             }
         }
-#line 12226 "compiler/driver/../llvm/llvm.ty"
+#line 12234 "compiler/driver/../llvm/llvm.ty"
         if (!h_move) {
-#line 12227 "compiler/driver/../llvm/llvm.ty"
+#line 12235 "compiler/driver/../llvm/llvm.ty"
             h_v = h_llvm___clone_val__own2(&_scope, &((*h_g)), _ina_h_g, (((*h_g)).f_ret), h_v);
         }
-#line 12228 "compiler/driver/../llvm/llvm.ty"
+#line 12236 "compiler/driver/../llvm/llvm.ty"
         if (((*h_g)).f_fnreg_heap) {
-#line 12229 "compiler/driver/../llvm/llvm.ty"
+#line 12237 "compiler/driver/../llvm/llvm.ty"
             h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_esc_begin()"));
-#line 12230 "compiler/driver/../llvm/llvm.ty"
+#line 12238 "compiler/driver/../llvm/llvm.ty"
             h_v = h_llvm___esc_val__own2(&_scope, &((*h_g)), _ina_h_g, (((*h_g)).f_ret), h_v);
-#line 12231 "compiler/driver/../llvm/llvm.ty"
+#line 12239 "compiler/driver/../llvm/llvm.ty"
             h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_esc_end()"));
         } else if (((*h_g)).f_strscope) {
-#line 12233 "compiler/driver/../llvm/llvm.ty"
+#line 12241 "compiler/driver/../llvm/llvm.ty"
             h_llvm___pin_emit(_parent, &((*h_g)), _ina_h_g, (((*h_g)).f_ret), h_v, 0LL);
         }
-#line 12234 "compiler/driver/../llvm/llvm.ty"
+#line 12242 "compiler/driver/../llvm/llvm.ty"
         h_llvm___emit_fn_map_cleanup(_parent, &((*h_g)), _ina_h_g, (((*h_g)).f_cfi));
-#line 12235 "compiler/driver/../llvm/llvm.ty"
+#line 12243 "compiler/driver/../llvm/llvm.ty"
         char *h_lt = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, (((*h_g)).f_ret));
-#line 12236 "compiler/driver/../llvm/llvm.ty"
+#line 12244 "compiler/driver/../llvm/llvm.ty"
         h_llvm___handle_cleanup(_parent, &((*h_g)), _ina_h_g, 0LL);
-#line 12237 "compiler/driver/../llvm/llvm.ty"
+#line 12245 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_pops = 0LL;
-#line 12238 "compiler/driver/../llvm/llvm.ty"
+#line 12246 "compiler/driver/../llvm/llvm.ty"
         {
             TychoArrK23 _fc17039 = (((*h_g)).f_lreg);
             for (tycho_int _fi17040 = 0; _fi17040 < _fc17039.len; _fi17040 += 1) {
                 int h_b = _fc17039.data[_fi17040];
-#line 12239 "compiler/driver/../llvm/llvm.ty"
+#line 12247 "compiler/driver/../llvm/llvm.ty"
                 if (h_b) {
-#line 12240 "compiler/driver/../llvm/llvm.ty"
+#line 12248 "compiler/driver/../llvm/llvm.ty"
                     h_pops = (h_pops + 1LL);
                 }
             }
         }
-#line 12241 "compiler/driver/../llvm/llvm.ty"
+#line 12249 "compiler/driver/../llvm/llvm.ty"
         {
             tycho_int h_j = 0LL;
             #if defined(__clang__)
@@ -166069,134 +166082,134 @@ static TYCHO_UNUSED void h_llvm___stmt0(Arena *_parent, S_llvm__G *h_g, Arena *_
             #endif
             while (h_j < h_pops) {
                 {
-#line 12242 "compiler/driver/../llvm/llvm.ty"
+#line 12250 "compiler/driver/../llvm/llvm.ty"
                     h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_reg_pop()"));
                 }
                 h_j = (h_j + 1LL);
             }
         }
-#line 12243 "compiler/driver/../llvm/llvm.ty"
+#line 12251 "compiler/driver/../llvm/llvm.ty"
         if (((*h_g)).f_strscope) {
-#line 12244 "compiler/driver/../llvm/llvm.ty"
+#line 12252 "compiler/driver/../llvm/llvm.ty"
             h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_scope_end()"));
         }
-#line 12245 "compiler/driver/../llvm/llvm.ty"
+#line 12253 "compiler/driver/../llvm/llvm.ty"
         if (((*h_g)).f_fnreg) {
-#line 12246 "compiler/driver/../llvm/llvm.ty"
+#line 12254 "compiler/driver/../llvm/llvm.ty"
             if (((*h_g)).f_fnreg_heap) {
-#line 12247 "compiler/driver/../llvm/llvm.ty"
+#line 12255 "compiler/driver/../llvm/llvm.ty"
                 h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_fnreg_pop_keep()"));
             } else {
-#line 12249 "compiler/driver/../llvm/llvm.ty"
+#line 12257 "compiler/driver/../llvm/llvm.ty"
                 h_llvm___line(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("call void @ty_ll_fnreg_pop()"));
             }
         }
-#line 12250 "compiler/driver/../llvm/llvm.ty"
-        { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, TYCHO_LIT("ret "), h_lt, TYCHO_LIT(" "), h_v)); arena_free(&_t); }
-#line 12251 "compiler/driver/../llvm/llvm.ty"
-        { arena_free(&_scope); return; }
-    }
-#line 12252 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 37LL) {
-#line 12253 "compiler/driver/../llvm/llvm.ty"
-        h_llvm___select_stmt(_parent, &((*h_g)), _ina_h_g, h_n);
-#line 12254 "compiler/driver/../llvm/llvm.ty"
-        { arena_free(&_scope); return; }
-    }
-#line 12255 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 38LL) {
-#line 12256 "compiler/driver/../llvm/llvm.ty"
-        h_llvm___parfor_stmt(_parent, &((*h_g)), _ina_h_g, h_n);
-#line 12257 "compiler/driver/../llvm/llvm.ty"
-        { arena_free(&_scope); return; }
-    }
 #line 12258 "compiler/driver/../llvm/llvm.ty"
+        { Arena _t = arena_new(0); h_llvm___term(_parent, &((*h_g)), _ina_h_g, tycho_str_concat4(&_t, TYCHO_LIT("ret "), h_lt, TYCHO_LIT(" "), h_v)); arena_free(&_t); }
+#line 12259 "compiler/driver/../llvm/llvm.ty"
+        { arena_free(&_scope); return; }
+    }
+#line 12260 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 37LL) {
+#line 12261 "compiler/driver/../llvm/llvm.ty"
+        h_llvm___select_stmt(_parent, &((*h_g)), _ina_h_g, h_n);
+#line 12262 "compiler/driver/../llvm/llvm.ty"
+        { arena_free(&_scope); return; }
+    }
+#line 12263 "compiler/driver/../llvm/llvm.ty"
+    if (h_op == 38LL) {
+#line 12264 "compiler/driver/../llvm/llvm.ty"
+        h_llvm___parfor_stmt(_parent, &((*h_g)), _ina_h_g, h_n);
+#line 12265 "compiler/driver/../llvm/llvm.ty"
+        { arena_free(&_scope); return; }
+    }
+#line 12266 "compiler/driver/../llvm/llvm.ty"
     { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat(&_t, tycho_str_concat6(&_t, TYCHO_LIT("llvm: TIR statement '"), h_tir__op_name(&_t, h_op), TYCHO_LIT("' is not in the LLVM backend subset ("), (((*h_g)).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_n).f_line))), TYCHO_LIT(")"))); arena_free(&_t); }
     arena_free(&_scope);
 }
 
 static inline TYCHO_UNUSED char *h_llvm___expr(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n) {
-#line 12262 "compiler/driver/../llvm/llvm.ty"
+#line 12270 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_ol = (((*h_g)).f_line);
-#line 12263 "compiler/driver/../llvm/llvm.ty"
+#line 12271 "compiler/driver/../llvm/llvm.ty"
     tycho_int _ps17043 = ((h_n).f_line);
     (((*h_g)).f_line) = _ps17043;
-#line 12264 "compiler/driver/../llvm/llvm.ty"
+#line 12272 "compiler/driver/../llvm/llvm.ty"
     char *h_v = h_llvm___expr0(_parent, &((*h_g)), _ina_h_g, h_n);
-#line 12265 "compiler/driver/../llvm/llvm.ty"
+#line 12273 "compiler/driver/../llvm/llvm.ty"
     tycho_int _ps17044 = h_ol;
     (((*h_g)).f_line) = _ps17044;
-#line 12266 "compiler/driver/../llvm/llvm.ty"
+#line 12274 "compiler/driver/../llvm/llvm.ty"
     { char *_ret = h_v; return _ret; }
 }
 
 static inline TYCHO_UNUSED void h_llvm___stmt(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, S_tir__Node h_n) {
-#line 12269 "compiler/driver/../llvm/llvm.ty"
+#line 12277 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_ol = (((*h_g)).f_line);
-#line 12270 "compiler/driver/../llvm/llvm.ty"
+#line 12278 "compiler/driver/../llvm/llvm.ty"
     tycho_int _ps17045 = ((h_n).f_line);
     (((*h_g)).f_line) = _ps17045;
-#line 12271 "compiler/driver/../llvm/llvm.ty"
+#line 12279 "compiler/driver/../llvm/llvm.ty"
     h_llvm___stmt0(_parent, &((*h_g)), _ina_h_g, h_n);
-#line 12272 "compiler/driver/../llvm/llvm.ty"
+#line 12280 "compiler/driver/../llvm/llvm.ty"
     tycho_int _ps17046 = h_ol;
     (((*h_g)).f_line) = _ps17046;
 }
 
 static TYCHO_UNUSED char *h_llvm___main_wrapper(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, tycho_int h_mi) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___main_wrapper";
-#line 12275 "compiler/driver/../llvm/llvm.ty"
+#line 12283 "compiler/driver/../llvm/llvm.ty"
     TychoMapM9 _ps17048 = ({ TychoMapM9 _mp17047 = tycho_mapM9_with_cap(&_scope, 0); _mp17047; });
     (((*h_g)).f_accslots) = _ps17048;
-#line 12276 "compiler/driver/../llvm/llvm.ty"
+#line 12284 "compiler/driver/../llvm/llvm.ty"
     TychoMapM5 _ps17050 = ({ TychoMapM5 _mp17049 = tycho_mapM5_with_cap(&_scope, 0); _mp17049; });
     (((*h_g)).f_accstate) = _ps17050;
-#line 12277 "compiler/driver/../llvm/llvm.ty"
+#line 12285 "compiler/driver/../llvm/llvm.ty"
     S_tir__Func h_f = tycho_copy_S_tir__Func(&_scope, tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), h_mi));
-#line 12278 "compiler/driver/../llvm/llvm.ty"
+#line 12286 "compiler/driver/../llvm/llvm.ty"
     tycho_int _ps17051 = ((h_f).f_line);
     (((*h_g)).f_line) = _ps17051;
-#line 12279 "compiler/driver/../llvm/llvm.ty"
+#line 12287 "compiler/driver/../llvm/llvm.ty"
     tycho_int _ps17052 = h_llvm___dbg_helper(_parent, &((*h_g)), _ina_h_g, TYCHO_LIT("main"), (((*h_g)).f_line));
     (((*h_g)).f_dbgscope) = _ps17052;
-#line 12280 "compiler/driver/../llvm/llvm.ty"
+#line 12288 "compiler/driver/../llvm/llvm.ty"
     if (((h_f).f_nparams) > 0LL) {
-#line 12281 "compiler/driver/../llvm/llvm.ty"
+#line 12289 "compiler/driver/../llvm/llvm.ty"
         { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat5(&_t, TYCHO_LIT("llvm: main with parameters is not in the LLVM backend subset ("), ((h_f).f_file), TYCHO_LIT(":"), tycho_int_to_str(&_t, ((h_f).f_line)), TYCHO_LIT(")"))); arena_free(&_t); }
-#line 12283 "compiler/driver/../llvm/llvm.ty"
+#line 12291 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = TYCHO_LIT(""); arena_free(&_scope); return _ret; }
     }
-#line 12284 "compiler/driver/../llvm/llvm.ty"
+#line 12292 "compiler/driver/../llvm/llvm.ty"
     char *h_mdbg = TYCHO_LIT("");
-#line 12285 "compiler/driver/../llvm/llvm.ty"
+#line 12293 "compiler/driver/../llvm/llvm.ty"
     if ((((*h_g)).f_dbgscope) > 0LL) {
-#line 12286 "compiler/driver/../llvm/llvm.ty"
+#line 12294 "compiler/driver/../llvm/llvm.ty"
         h_mdbg = tycho_str_concat(&_scope, TYCHO_LIT(" !dbg !"), tycho_int_to_str(&_scope, (((*h_g)).f_dbgscope)));
     }
-#line 12287 "compiler/driver/../llvm/llvm.ty"
+#line 12295 "compiler/driver/../llvm/llvm.ty"
     char *h_mloc = h_llvm___dbg_loc(&_scope, &((*h_g)), _ina_h_g);
-#line 12288 "compiler/driver/../llvm/llvm.ty"
+#line 12296 "compiler/driver/../llvm/llvm.ty"
     char *h_out = tycho_str_concat4(_parent, TYCHO_LIT("define i32 @main(i32 %argc, ptr %argv)"), h_llvm___tgt_attr(_parent, &((*h_g)), _ina_h_g), h_mdbg, TYCHO_LIT(" {\nentry:\n"));
     TychoStrAppend _append_h_out = {0};
-#line 12289 "compiler/driver/../llvm/llvm.ty"
+#line 12297 "compiler/driver/../llvm/llvm.ty"
     if (tycho_str_eq(((h_f).f_ret), TYCHO_LIT("void"))) {
-#line 12290 "compiler/driver/../llvm/llvm.ty"
+#line 12298 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = tycho_str_concat3(_parent, tycho_str_concat6(_parent, h_out, TYCHO_LIT("  call void @fn_"), tycho_int_to_str(_parent, h_mi), TYCHO_LIT("()"), h_mloc, TYCHO_LIT("\n  ret i32 0")), h_mloc, TYCHO_LIT("\n}\n")); arena_free(&_scope); return _ret; }
     }
-#line 12291 "compiler/driver/../llvm/llvm.ty"
+#line 12299 "compiler/driver/../llvm/llvm.ty"
     if (tycho_str_eq(h_llvm___head(&_scope, ((h_f).f_ret)), TYCHO_LIT("res"))) {
-#line 12292 "compiler/driver/../llvm/llvm.ty"
+#line 12300 "compiler/driver/../llvm/llvm.ty"
         TychoArrStr h_okp = h_llvm___enum_pays(&_scope, &((*h_g)), _ina_h_g, ((h_f).f_ret), 0LL);
-#line 12293 "compiler/driver/../llvm/llvm.ty"
+#line 12301 "compiler/driver/../llvm/llvm.ty"
         TychoArrStr h_ep = h_llvm___enum_pays(&_scope, &((*h_g)), _ina_h_g, ((h_f).f_ret), 1LL);
-#line 12294 "compiler/driver/../llvm/llvm.ty"
+#line 12302 "compiler/driver/../llvm/llvm.ty"
         if (((!(((h_okp).len) == 0LL)) || (!(((h_ep).len) == 1LL))) || (!tycho_str_eq(h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, (h_ep).data[0LL], 0LL), TYCHO_LIT("string")))) {
-#line 12295 "compiler/driver/../llvm/llvm.ty"
+#line 12303 "compiler/driver/../llvm/llvm.ty"
             { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat3(&_t, TYCHO_LIT("llvm: main return type '"), ((h_f).f_ret), TYCHO_LIT("' is not in the LLVM backend subset (only Result(void, string) is)"))); arena_free(&_t); }
-#line 12297 "compiler/driver/../llvm/llvm.ty"
+#line 12305 "compiler/driver/../llvm/llvm.ty"
             { char *_ret = TYCHO_LIT(""); arena_free(&_scope); return _ret; }
         }
-#line 12298 "compiler/driver/../llvm/llvm.ty"
+#line 12306 "compiler/driver/../llvm/llvm.ty"
         char* _ap17053 = TYCHO_LIT("  %r = call ptr @fn_");
         char* _ap17054 = tycho_int_to_str(_parent, h_mi);
         char* _ap17055 = TYCHO_LIT("()");
@@ -166265,14 +166278,14 @@ static TYCHO_UNUSED char *h_llvm___main_wrapper(Arena *_parent, S_llvm__G *h_g, 
         tycho_str_append(_parent, &h_out, &_append_h_out, _ap17084);
         tycho_str_append(_parent, &h_out, &_append_h_out, _ap17085);
         tycho_str_append(_parent, &h_out, &_append_h_out, _ap17086);
-#line 12310 "compiler/driver/../llvm/llvm.ty"
+#line 12318 "compiler/driver/../llvm/llvm.ty"
         { char *_ret = h_out; arena_free(&_scope); return _ret; }
     }
-#line 12311 "compiler/driver/../llvm/llvm.ty"
+#line 12319 "compiler/driver/../llvm/llvm.ty"
     if ((tycho_str_eq(((h_f).f_ret), TYCHO_LIT("int")) || tycho_str_eq(((h_f).f_ret), TYCHO_LIT("i64"))) || tycho_str_eq(((h_f).f_ret), TYCHO_LIT("i32"))) {
-#line 12312 "compiler/driver/../llvm/llvm.ty"
+#line 12320 "compiler/driver/../llvm/llvm.ty"
         char *h_lt = h_llvm___lty(&_scope, &((*h_g)), _ina_h_g, ((h_f).f_ret));
-#line 12313 "compiler/driver/../llvm/llvm.ty"
+#line 12321 "compiler/driver/../llvm/llvm.ty"
         char* _ap17087 = TYCHO_LIT("  %r = call ");
         char* _ap17088 = h_lt;
         char* _ap17089 = TYCHO_LIT(" @fn_");
@@ -166287,9 +166300,9 @@ static TYCHO_UNUSED char *h_llvm___main_wrapper(Arena *_parent, S_llvm__G *h_g, 
         tycho_str_append(_parent, &h_out, &_append_h_out, _ap17091);
         tycho_str_append(_parent, &h_out, &_append_h_out, _ap17092);
         tycho_str_append(_parent, &h_out, &_append_h_out, _ap17093);
-#line 12314 "compiler/driver/../llvm/llvm.ty"
+#line 12322 "compiler/driver/../llvm/llvm.ty"
         if (tycho_str_eq(h_lt, TYCHO_LIT("i64"))) {
-#line 12315 "compiler/driver/../llvm/llvm.ty"
+#line 12323 "compiler/driver/../llvm/llvm.ty"
             char* _ap17094 = TYCHO_LIT("  %r32 = trunc i64 %r to i32");
             char* _ap17095 = h_mloc;
             char* _ap17096 = TYCHO_LIT("\n  ret i32 %r32");
@@ -166300,48 +166313,48 @@ static TYCHO_UNUSED char *h_llvm___main_wrapper(Arena *_parent, S_llvm__G *h_g, 
             tycho_str_append(_parent, &h_out, &_append_h_out, _ap17096);
             tycho_str_append(_parent, &h_out, &_append_h_out, _ap17097);
             tycho_str_append(_parent, &h_out, &_append_h_out, _ap17098);
-#line 12316 "compiler/driver/../llvm/llvm.ty"
+#line 12324 "compiler/driver/../llvm/llvm.ty"
             { char *_ret = h_out; arena_free(&_scope); return _ret; }
         }
-#line 12317 "compiler/driver/../llvm/llvm.ty"
+#line 12325 "compiler/driver/../llvm/llvm.ty"
         if (tycho_str_eq(h_lt, TYCHO_LIT("i32"))) {
-#line 12318 "compiler/driver/../llvm/llvm.ty"
+#line 12326 "compiler/driver/../llvm/llvm.ty"
             char* _ap17099 = TYCHO_LIT("  ret i32 %r");
             char* _ap17100 = h_mloc;
             char* _ap17101 = TYCHO_LIT("\n}\n");
             tycho_str_append(_parent, &h_out, &_append_h_out, _ap17099);
             tycho_str_append(_parent, &h_out, &_append_h_out, _ap17100);
             tycho_str_append(_parent, &h_out, &_append_h_out, _ap17101);
-#line 12319 "compiler/driver/../llvm/llvm.ty"
+#line 12327 "compiler/driver/../llvm/llvm.ty"
             { char *_ret = h_out; arena_free(&_scope); return _ret; }
         }
     }
-#line 12320 "compiler/driver/../llvm/llvm.ty"
+#line 12328 "compiler/driver/../llvm/llvm.ty"
     { Arena _t = arena_new(0); h_llvm___err(_parent, &((*h_g)), _ina_h_g, tycho_str_concat3(&_t, TYCHO_LIT("llvm: main return type '"), ((h_f).f_ret), TYCHO_LIT("' is not in the LLVM backend subset"))); arena_free(&_t); }
-#line 12321 "compiler/driver/../llvm/llvm.ty"
+#line 12329 "compiler/driver/../llvm/llvm.ty"
     { char *_ret = TYCHO_LIT(""); arena_free(&_scope); return _ret; }
 }
 
 static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, char *h_target, char *h_cpu, char *h_feat) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm__emit";
-#line 12324 "compiler/driver/../llvm/llvm.ty"
+#line 12332 "compiler/driver/../llvm/llvm.ty"
     S_llvm__G h_g = h_llvm___newg(&_scope, h_m);
-#line 12325 "compiler/driver/../llvm/llvm.ty"
+#line 12333 "compiler/driver/../llvm/llvm.ty"
     int _ps17102 = h_llvm___is_arm64_darwin(_parent, h_target);
     ((h_g).f_arm64_darwin) = _ps17102;
-#line 12326 "compiler/driver/../llvm/llvm.ty"
+#line 12334 "compiler/driver/../llvm/llvm.ty"
     char * _ps17103 = tycho_str_copy(&_scope, h_cpu);
     ((h_g).f_tgtcpu) = _ps17103;
-#line 12327 "compiler/driver/../llvm/llvm.ty"
+#line 12335 "compiler/driver/../llvm/llvm.ty"
     char * _ps17104 = tycho_str_copy(&_scope, h_feat);
     ((h_g).f_tgtfeat) = _ps17104;
-#line 12328 "compiler/driver/../llvm/llvm.ty"
+#line 12336 "compiler/driver/../llvm/llvm.ty"
     h_llvm___prep(_parent, &(h_g), &_scope);
-#line 12329 "compiler/driver/../llvm/llvm.ty"
+#line 12337 "compiler/driver/../llvm/llvm.ty"
     char *h_types = h_llvm___emit_structs(&_scope, &(h_g), &_scope);
-#line 12330 "compiler/driver/../llvm/llvm.ty"
+#line 12338 "compiler/driver/../llvm/llvm.ty"
     TychoArrStr h_defparts = ({ TychoArrStr _l17105 = tycho_arr_str_with_cap(&_scope, 0); _l17105.len = 0; _l17105; });
-#line 12331 "compiler/driver/../llvm/llvm.ty"
+#line 12339 "compiler/driver/../llvm/llvm.ty"
     {
         tycho_int h_fi = 0LL;
         Arena _scr17106 = arena_child(&_scope); _scr17106.name = "llvm__emit:0";
@@ -166352,7 +166365,7 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
         while (h_fi < ((((h_m).f_funcs)).len)) {
             arena_reset(&_scr17106);
             {
-#line 12332 "compiler/driver/../llvm/llvm.ty"
+#line 12340 "compiler/driver/../llvm/llvm.ty"
                 ({ if (_fd17107l == _fd17107c) tycho_arr_str_grow(&_scope, &_fd17107, &_fd17107c, _fd17107l); _fd17107[_fd17107l++] = tycho_str_copy(&_scope, h_llvm___emit_fn(&_scr17106, &(h_g), &_scope, h_fi)); });
             }
             h_fi = (h_fi + 1LL);
@@ -166360,7 +166373,7 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
         h_defparts.data = _fd17107; h_defparts.len = _fd17107l; h_defparts.cap = _fd17107c;
         arena_free(&_scr17106);
     }
-#line 12333 "compiler/driver/../llvm/llvm.ty"
+#line 12341 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrStr _fc17108 = tycho_arr_str_copy(&_scope, ((h_g).f_fnrefs));
         Arena _scr17110 = arena_child(&_scope);
@@ -166368,18 +166381,18 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
         for (tycho_int _fi17109 = 0; _fi17109 < _fc17108.len; _fi17109 += 1) {
             arena_reset(&_scr17110);
             char *h_nm = _fc17108.data[_fi17109];
-#line 12334 "compiler/driver/../llvm/llvm.ty"
+#line 12342 "compiler/driver/../llvm/llvm.ty"
             if (tycho_mapM1_has(((h_g).f_fmap), h_nm)) {
-#line 12335 "compiler/driver/../llvm/llvm.ty"
+#line 12343 "compiler/driver/../llvm/llvm.ty"
                 ({ if (_fd17111l == _fd17111c) tycho_arr_str_grow(&_scope, &_fd17111, &_fd17111c, _fd17111l); _fd17111[_fd17111l++] = tycho_str_copy(&_scope, h_llvm___emit_fnref(&_scr17110, &(h_g), &_scope, tycho_mapM1_get(((h_g).f_fmap), h_nm, 0LL))); });
             }
         }
         h_defparts.data = _fd17111; h_defparts.len = _fd17111l; h_defparts.cap = _fd17111c;
         arena_free(&_scr17110);
     }
-#line 12336 "compiler/driver/../llvm/llvm.ty"
+#line 12344 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_mi = (-1LL);
-#line 12337 "compiler/driver/../llvm/llvm.ty"
+#line 12345 "compiler/driver/../llvm/llvm.ty"
     {
         tycho_int h_i = 0LL;
         #if defined(__GNUC__) && !defined(__clang__)
@@ -166387,36 +166400,36 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
         #endif
         while (h_i < ((((h_m).f_funcs)).len)) {
             {
-#line 12338 "compiler/driver/../llvm/llvm.ty"
+#line 12346 "compiler/driver/../llvm/llvm.ty"
                 if (tycho_str_eq((((((h_m).f_funcs)).data[h_i]).f_name), TYCHO_LIT("main"))) {
-#line 12339 "compiler/driver/../llvm/llvm.ty"
+#line 12347 "compiler/driver/../llvm/llvm.ty"
                     h_mi = h_i;
                 }
             }
             h_i = (h_i + 1LL);
         }
     }
-#line 12340 "compiler/driver/../llvm/llvm.ty"
+#line 12348 "compiler/driver/../llvm/llvm.ty"
     if (h_mi < 0LL) {
-#line 12341 "compiler/driver/../llvm/llvm.ty"
+#line 12349 "compiler/driver/../llvm/llvm.ty"
         h_llvm___err(_parent, &(h_g), &_scope, TYCHO_LIT("llvm: no main function"));
     } else {
-#line 12343 "compiler/driver/../llvm/llvm.ty"
+#line 12351 "compiler/driver/../llvm/llvm.ty"
         tycho_arr_str_push_move(&_scope, &(h_defparts), h_llvm___main_wrapper(&_scope, &(h_g), &_scope, h_mi));
     }
-#line 12344 "compiler/driver/../llvm/llvm.ty"
+#line 12352 "compiler/driver/../llvm/llvm.ty"
     int h_changed = 1;
-#line 12345 "compiler/driver/../llvm/llvm.ty"
+#line 12353 "compiler/driver/../llvm/llvm.ty"
     {
         Arena _scr17113 = arena_child(&_scope); _scr17113.name = "llvm__emit:2";
         char * *_fd17114 = h_defparts.data; tycho_int _fd17114l = h_defparts.len, _fd17114c = h_defparts.cap;
         while (h_changed) {
             arena_reset(&_scr17113);
-#line 12346 "compiler/driver/../llvm/llvm.ty"
+#line 12354 "compiler/driver/../llvm/llvm.ty"
             h_changed = 0;
-#line 12347 "compiler/driver/../llvm/llvm.ty"
+#line 12355 "compiler/driver/../llvm/llvm.ty"
             tycho_int h_ci = 0LL;
-#line 12348 "compiler/driver/../llvm/llvm.ty"
+#line 12356 "compiler/driver/../llvm/llvm.ty"
             {
                 Arena _scr17115 = arena_child(&_scr17113); _scr17115.name = "llvm__emit:3";
                 #if defined(__GNUC__) && !defined(__clang__)
@@ -166424,28 +166437,28 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
                 #endif
                 while (h_ci < ((((h_g).f_cltypes)).len)) {
                     arena_reset(&_scr17115);
-#line 12349 "compiler/driver/../llvm/llvm.ty"
+#line 12357 "compiler/driver/../llvm/llvm.ty"
                     char *h_t = tycho_str_copy(&_scr17115, tycho_arr_str_get(((h_g).f_cltypes), h_ci));
-#line 12350 "compiler/driver/../llvm/llvm.ty"
+#line 12358 "compiler/driver/../llvm/llvm.ty"
                     if (!tycho_mapM1_has(((h_g).f_cldone), h_t)) {
-#line 12351 "compiler/driver/../llvm/llvm.ty"
+#line 12359 "compiler/driver/../llvm/llvm.ty"
                         char *h__mk17117 = h_t;
                         char * _mk17117 = h__mk17117;
                         tycho_int _mv17118 = 1LL;
                         tycho_mapM1_put_fresh(&_scope, &(((h_g).f_cldone)), _mk17117, _mv17118);
-#line 12352 "compiler/driver/../llvm/llvm.ty"
+#line 12360 "compiler/driver/../llvm/llvm.ty"
                         ({ if (_fd17114l == _fd17114c) tycho_arr_str_grow(&_scope, &_fd17114, &_fd17114c, _fd17114l); _fd17114[_fd17114l++] = tycho_str_copy(&_scope, h_llvm___emit_clone_helper(&_scr17115, &(h_g), &_scope, h_ci, h_t)); });
-#line 12353 "compiler/driver/../llvm/llvm.ty"
+#line 12361 "compiler/driver/../llvm/llvm.ty"
                         h_changed = 1;
                     }
-#line 12354 "compiler/driver/../llvm/llvm.ty"
+#line 12362 "compiler/driver/../llvm/llvm.ty"
                     h_ci = (h_ci + 1LL);
                 }
                 arena_free(&_scr17115);
             }
-#line 12355 "compiler/driver/../llvm/llvm.ty"
+#line 12363 "compiler/driver/../llvm/llvm.ty"
             tycho_int h_ei = 0LL;
-#line 12356 "compiler/driver/../llvm/llvm.ty"
+#line 12364 "compiler/driver/../llvm/llvm.ty"
             {
                 Arena _scr17119 = arena_child(&_scr17113); _scr17119.name = "llvm__emit:4";
                 #if defined(__GNUC__) && !defined(__clang__)
@@ -166453,34 +166466,34 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
                 #endif
                 while (h_ei < ((((h_g).f_esctypes)).len)) {
                     arena_reset(&_scr17119);
-#line 12357 "compiler/driver/../llvm/llvm.ty"
+#line 12365 "compiler/driver/../llvm/llvm.ty"
                     char *h_t = tycho_str_copy(&_scr17119, tycho_arr_str_get(((h_g).f_esctypes), h_ei));
-#line 12358 "compiler/driver/../llvm/llvm.ty"
+#line 12366 "compiler/driver/../llvm/llvm.ty"
                     if (!tycho_mapM1_has(((h_g).f_escdone), h_t)) {
-#line 12359 "compiler/driver/../llvm/llvm.ty"
+#line 12367 "compiler/driver/../llvm/llvm.ty"
                         char *h__mk17121 = h_t;
                         char * _mk17121 = h__mk17121;
                         tycho_int _mv17122 = 1LL;
                         tycho_mapM1_put_fresh(&_scope, &(((h_g).f_escdone)), _mk17121, _mv17122);
-#line 12360 "compiler/driver/../llvm/llvm.ty"
+#line 12368 "compiler/driver/../llvm/llvm.ty"
                         int _ps17123 = 1;
                         ((h_g).f_esc_mode) = _ps17123;
-#line 12361 "compiler/driver/../llvm/llvm.ty"
+#line 12369 "compiler/driver/../llvm/llvm.ty"
                         ({ if (_fd17114l == _fd17114c) tycho_arr_str_grow(&_scope, &_fd17114, &_fd17114c, _fd17114l); _fd17114[_fd17114l++] = tycho_str_copy(&_scope, h_llvm___emit_clone_helper(&_scr17119, &(h_g), &_scope, h_ei, h_t)); });
-#line 12362 "compiler/driver/../llvm/llvm.ty"
+#line 12370 "compiler/driver/../llvm/llvm.ty"
                         int _ps17124 = 0;
                         ((h_g).f_esc_mode) = _ps17124;
-#line 12363 "compiler/driver/../llvm/llvm.ty"
+#line 12371 "compiler/driver/../llvm/llvm.ty"
                         h_changed = 1;
                     }
-#line 12364 "compiler/driver/../llvm/llvm.ty"
+#line 12372 "compiler/driver/../llvm/llvm.ty"
                     h_ei = (h_ei + 1LL);
                 }
                 arena_free(&_scr17119);
             }
-#line 12365 "compiler/driver/../llvm/llvm.ty"
+#line 12373 "compiler/driver/../llvm/llvm.ty"
             h_ei = 0LL;
-#line 12366 "compiler/driver/../llvm/llvm.ty"
+#line 12374 "compiler/driver/../llvm/llvm.ty"
             {
                 Arena _scr17125 = arena_child(&_scr17113); _scr17125.name = "llvm__emit:5";
                 #if defined(__GNUC__) && !defined(__clang__)
@@ -166488,28 +166501,28 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
                 #endif
                 while (h_ei < ((((h_g).f_eqtypes)).len)) {
                     arena_reset(&_scr17125);
-#line 12367 "compiler/driver/../llvm/llvm.ty"
+#line 12375 "compiler/driver/../llvm/llvm.ty"
                     char *h_t = tycho_str_copy(&_scr17125, tycho_arr_str_get(((h_g).f_eqtypes), h_ei));
-#line 12368 "compiler/driver/../llvm/llvm.ty"
+#line 12376 "compiler/driver/../llvm/llvm.ty"
                     if (tycho_mapM1_has(((h_g).f_eqused), h_t) && (!tycho_mapM1_has(((h_g).f_eqdone), h_t))) {
-#line 12369 "compiler/driver/../llvm/llvm.ty"
+#line 12377 "compiler/driver/../llvm/llvm.ty"
                         char *h__mk17127 = h_t;
                         char * _mk17127 = h__mk17127;
                         tycho_int _mv17128 = 1LL;
                         tycho_mapM1_put_fresh(&_scope, &(((h_g).f_eqdone)), _mk17127, _mv17128);
-#line 12370 "compiler/driver/../llvm/llvm.ty"
+#line 12378 "compiler/driver/../llvm/llvm.ty"
                         ({ if (_fd17114l == _fd17114c) tycho_arr_str_grow(&_scope, &_fd17114, &_fd17114c, _fd17114l); _fd17114[_fd17114l++] = tycho_str_copy(&_scope, h_llvm___emit_eq_enum(&_scr17125, &(h_g), &_scope, h_ei, h_t)); });
-#line 12371 "compiler/driver/../llvm/llvm.ty"
+#line 12379 "compiler/driver/../llvm/llvm.ty"
                         h_changed = 1;
                     }
-#line 12372 "compiler/driver/../llvm/llvm.ty"
+#line 12380 "compiler/driver/../llvm/llvm.ty"
                     h_ei = (h_ei + 1LL);
                 }
                 arena_free(&_scr17125);
             }
-#line 12373 "compiler/driver/../llvm/llvm.ty"
+#line 12381 "compiler/driver/../llvm/llvm.ty"
             tycho_int h_si = 0LL;
-#line 12374 "compiler/driver/../llvm/llvm.ty"
+#line 12382 "compiler/driver/../llvm/llvm.ty"
             {
                 Arena _scr17129 = arena_child(&_scr17113); _scr17129.name = "llvm__emit:6";
                 #if defined(__GNUC__) && !defined(__clang__)
@@ -166517,28 +166530,28 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
                 #endif
                 while (h_si < ((((h_g).f_strtypes)).len)) {
                     arena_reset(&_scr17129);
-#line 12375 "compiler/driver/../llvm/llvm.ty"
+#line 12383 "compiler/driver/../llvm/llvm.ty"
                     char *h_t = tycho_str_copy(&_scr17129, tycho_arr_str_get(((h_g).f_strtypes), h_si));
-#line 12376 "compiler/driver/../llvm/llvm.ty"
+#line 12384 "compiler/driver/../llvm/llvm.ty"
                     if (!tycho_mapM1_has(((h_g).f_strdone), h_t)) {
-#line 12377 "compiler/driver/../llvm/llvm.ty"
+#line 12385 "compiler/driver/../llvm/llvm.ty"
                         char *h__mk17131 = h_t;
                         char * _mk17131 = h__mk17131;
                         tycho_int _mv17132 = 1LL;
                         tycho_mapM1_put_fresh(&_scope, &(((h_g).f_strdone)), _mk17131, _mv17132);
-#line 12378 "compiler/driver/../llvm/llvm.ty"
+#line 12386 "compiler/driver/../llvm/llvm.ty"
                         ({ if (_fd17114l == _fd17114c) tycho_arr_str_grow(&_scope, &_fd17114, &_fd17114c, _fd17114l); _fd17114[_fd17114l++] = tycho_str_copy(&_scope, h_llvm___emit_str_helper(&_scr17129, &(h_g), &_scope, h_si, h_t)); });
-#line 12379 "compiler/driver/../llvm/llvm.ty"
+#line 12387 "compiler/driver/../llvm/llvm.ty"
                         h_changed = 1;
                     }
-#line 12380 "compiler/driver/../llvm/llvm.ty"
+#line 12388 "compiler/driver/../llvm/llvm.ty"
                     h_si = (h_si + 1LL);
                 }
                 arena_free(&_scr17129);
             }
-#line 12381 "compiler/driver/../llvm/llvm.ty"
+#line 12389 "compiler/driver/../llvm/llvm.ty"
             tycho_int h_mi = 0LL;
-#line 12382 "compiler/driver/../llvm/llvm.ty"
+#line 12390 "compiler/driver/../llvm/llvm.ty"
             {
                 Arena _scr17133 = arena_child(&_scr17113); _scr17133.name = "llvm__emit:7";
                 #if defined(__GNUC__) && !defined(__clang__)
@@ -166546,72 +166559,72 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
                 #endif
                 while (h_mi < ((((h_g).f_maptys)).len)) {
                     arena_reset(&_scr17133);
-#line 12383 "compiler/driver/../llvm/llvm.ty"
+#line 12391 "compiler/driver/../llvm/llvm.ty"
                     char *h_t = tycho_str_copy(&_scr17133, tycho_arr_str_get(((h_g).f_maptys), h_mi));
-#line 12384 "compiler/driver/../llvm/llvm.ty"
+#line 12392 "compiler/driver/../llvm/llvm.ty"
                     tycho_int h_bits = 0LL;
-#line 12385 "compiler/driver/../llvm/llvm.ty"
+#line 12393 "compiler/driver/../llvm/llvm.ty"
                     if (tycho_mapM1_has(((h_g).f_mapemit), h_t)) {
-#line 12386 "compiler/driver/../llvm/llvm.ty"
+#line 12394 "compiler/driver/../llvm/llvm.ty"
                         h_bits = tycho_mapM1_get(((h_g).f_mapemit), h_t, 0LL);
                     }
-#line 12387 "compiler/driver/../llvm/llvm.ty"
+#line 12395 "compiler/driver/../llvm/llvm.ty"
                     tycho_int h_used = 0LL;
-#line 12388 "compiler/driver/../llvm/llvm.ty"
+#line 12396 "compiler/driver/../llvm/llvm.ty"
                     if (tycho_mapM1_has(((h_g).f_mapused), h_t)) {
-#line 12389 "compiler/driver/../llvm/llvm.ty"
+#line 12397 "compiler/driver/../llvm/llvm.ty"
                         h_used = tycho_mapM1_get(((h_g).f_mapused), h_t, 0LL);
                     }
-#line 12390 "compiler/driver/../llvm/llvm.ty"
+#line 12398 "compiler/driver/../llvm/llvm.ty"
                     if ((h_bits & 1LL) == 0LL) {
-#line 12391 "compiler/driver/../llvm/llvm.ty"
+#line 12399 "compiler/driver/../llvm/llvm.ty"
                         char *h__mk17135 = h_t;
                         char * _mk17135 = h__mk17135;
                         tycho_int _mv17136 = (h_bits | 1LL);
                         tycho_mapM1_put_fresh(&_scope, &(((h_g).f_mapemit)), _mk17135, _mv17136);
-#line 12392 "compiler/driver/../llvm/llvm.ty"
+#line 12400 "compiler/driver/../llvm/llvm.ty"
                         h_bits = (h_bits | 1LL);
-#line 12393 "compiler/driver/../llvm/llvm.ty"
+#line 12401 "compiler/driver/../llvm/llvm.ty"
                         ({ if (_fd17114l == _fd17114c) tycho_arr_str_grow(&_scope, &_fd17114, &_fd17114c, _fd17114l); _fd17114[_fd17114l++] = tycho_str_copy(&_scope, h_llvm___emit_map_core(&_scr17133, &(h_g), &_scope, h_mi, h_t)); });
-#line 12394 "compiler/driver/../llvm/llvm.ty"
+#line 12402 "compiler/driver/../llvm/llvm.ty"
                         h_changed = 1;
                     }
-#line 12395 "compiler/driver/../llvm/llvm.ty"
+#line 12403 "compiler/driver/../llvm/llvm.ty"
                     if (((h_bits & 2LL) == 0LL) && (!((h_used & 1LL) == 0LL))) {
-#line 12396 "compiler/driver/../llvm/llvm.ty"
+#line 12404 "compiler/driver/../llvm/llvm.ty"
                         char *h__mk17138 = h_t;
                         char * _mk17138 = h__mk17138;
                         tycho_int _mv17139 = (h_bits | 2LL);
                         tycho_mapM1_put_fresh(&_scope, &(((h_g).f_mapemit)), _mk17138, _mv17139);
-#line 12397 "compiler/driver/../llvm/llvm.ty"
+#line 12405 "compiler/driver/../llvm/llvm.ty"
                         h_bits = (h_bits | 2LL);
-#line 12398 "compiler/driver/../llvm/llvm.ty"
+#line 12406 "compiler/driver/../llvm/llvm.ty"
                         ({ if (_fd17114l == _fd17114c) tycho_arr_str_grow(&_scope, &_fd17114, &_fd17114c, _fd17114l); _fd17114[_fd17114l++] = tycho_str_copy(&_scope, h_llvm___emit_map_eq(&_scr17133, &(h_g), &_scope, h_mi, h_t)); });
-#line 12399 "compiler/driver/../llvm/llvm.ty"
+#line 12407 "compiler/driver/../llvm/llvm.ty"
                         h_changed = 1;
                     }
-#line 12400 "compiler/driver/../llvm/llvm.ty"
+#line 12408 "compiler/driver/../llvm/llvm.ty"
                     if (((h_bits & 4LL) == 0LL) && (!((h_used & 2LL) == 0LL))) {
-#line 12401 "compiler/driver/../llvm/llvm.ty"
+#line 12409 "compiler/driver/../llvm/llvm.ty"
                         char *h__mk17141 = h_t;
                         char * _mk17141 = h__mk17141;
                         tycho_int _mv17142 = (h_bits | 4LL);
                         tycho_mapM1_put_fresh(&_scope, &(((h_g).f_mapemit)), _mk17141, _mv17142);
-#line 12402 "compiler/driver/../llvm/llvm.ty"
+#line 12410 "compiler/driver/../llvm/llvm.ty"
                         h_bits = (h_bits | 4LL);
-#line 12403 "compiler/driver/../llvm/llvm.ty"
+#line 12411 "compiler/driver/../llvm/llvm.ty"
                         ({ if (_fd17114l == _fd17114c) tycho_arr_str_grow(&_scope, &_fd17114, &_fd17114c, _fd17114l); _fd17114[_fd17114l++] = tycho_str_copy(&_scope, h_llvm___emit_map_str(&_scr17133, &(h_g), &_scope, h_mi, h_t)); });
-#line 12404 "compiler/driver/../llvm/llvm.ty"
+#line 12412 "compiler/driver/../llvm/llvm.ty"
                         h_changed = 1;
                     }
-#line 12405 "compiler/driver/../llvm/llvm.ty"
+#line 12413 "compiler/driver/../llvm/llvm.ty"
                     h_mi = (h_mi + 1LL);
                 }
                 arena_free(&_scr17133);
             }
-#line 12406 "compiler/driver/../llvm/llvm.ty"
+#line 12414 "compiler/driver/../llvm/llvm.ty"
             tycho_int h_di = 0LL;
-#line 12407 "compiler/driver/../llvm/llvm.ty"
+#line 12415 "compiler/driver/../llvm/llvm.ty"
             {
                 Arena _scr17143 = arena_child(&_scr17113); _scr17143.name = "llvm__emit:8";
                 #if defined(__GNUC__) && !defined(__clang__)
@@ -166619,28 +166632,28 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
                 #endif
                 while (h_di < ((((h_g).f_dsttypes)).len)) {
                     arena_reset(&_scr17143);
-#line 12408 "compiler/driver/../llvm/llvm.ty"
+#line 12416 "compiler/driver/../llvm/llvm.ty"
                     char *h_t = tycho_str_copy(&_scr17143, tycho_arr_str_get(((h_g).f_dsttypes), h_di));
-#line 12409 "compiler/driver/../llvm/llvm.ty"
+#line 12417 "compiler/driver/../llvm/llvm.ty"
                     if (!tycho_mapM1_has(((h_g).f_dstdone), h_t)) {
-#line 12410 "compiler/driver/../llvm/llvm.ty"
+#line 12418 "compiler/driver/../llvm/llvm.ty"
                         char *h__mk17145 = h_t;
                         char * _mk17145 = h__mk17145;
                         tycho_int _mv17146 = 1LL;
                         tycho_mapM1_put_fresh(&_scope, &(((h_g).f_dstdone)), _mk17145, _mv17146);
-#line 12411 "compiler/driver/../llvm/llvm.ty"
+#line 12419 "compiler/driver/../llvm/llvm.ty"
                         ({ if (_fd17114l == _fd17114c) tycho_arr_str_grow(&_scope, &_fd17114, &_fd17114c, _fd17114l); _fd17114[_fd17114l++] = tycho_str_copy(&_scope, h_llvm___emit_destroy_fn(&_scr17143, &(h_g), &_scope, h_di, h_t)); });
-#line 12412 "compiler/driver/../llvm/llvm.ty"
+#line 12420 "compiler/driver/../llvm/llvm.ty"
                         h_changed = 1;
                     }
-#line 12413 "compiler/driver/../llvm/llvm.ty"
+#line 12421 "compiler/driver/../llvm/llvm.ty"
                     h_di = (h_di + 1LL);
                 }
                 arena_free(&_scr17143);
             }
-#line 12414 "compiler/driver/../llvm/llvm.ty"
+#line 12422 "compiler/driver/../llvm/llvm.ty"
             tycho_int h_efi = 0LL;
-#line 12415 "compiler/driver/../llvm/llvm.ty"
+#line 12423 "compiler/driver/../llvm/llvm.ty"
             {
                 Arena _scr17147 = arena_child(&_scr17113); _scr17147.name = "llvm__emit:9";
                 #if defined(__GNUC__) && !defined(__clang__)
@@ -166648,21 +166661,21 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
                 #endif
                 while (h_efi < ((((h_m).f_funcs)).len)) {
                     arena_reset(&_scr17147);
-#line 12416 "compiler/driver/../llvm/llvm.ty"
+#line 12424 "compiler/driver/../llvm/llvm.ty"
                     S_tir__Func h_f = (((h_m).f_funcs)).data[h_efi];
-#line 12417 "compiler/driver/../llvm/llvm.ty"
+#line 12425 "compiler/driver/../llvm/llvm.ty"
                     if ((((h_f).f_ncaps) > 0LL) && (!tycho_mapM9_has(((h_g).f_envdone), h_efi))) {
-#line 12418 "compiler/driver/../llvm/llvm.ty"
+#line 12426 "compiler/driver/../llvm/llvm.ty"
                         tycho_int h__mk17149 = h_efi;
                         tycho_int _mk17149 = h__mk17149;
                         int _mv17150 = 1;
                         tycho_mapM9_put_fresh(&_scope, &(((h_g).f_envdone)), _mk17149, _mv17150);
-#line 12419 "compiler/driver/../llvm/llvm.ty"
+#line 12427 "compiler/driver/../llvm/llvm.ty"
                         ({ if (_fd17114l == _fd17114c) tycho_arr_str_grow(&_scope, &_fd17114, &_fd17114c, _fd17114l); _fd17114[_fd17114l++] = tycho_str_copy(&_scope, h_llvm___emit_env_destroy_fn(&_scr17147, &(h_g), &_scope, h_efi)); });
-#line 12420 "compiler/driver/../llvm/llvm.ty"
+#line 12428 "compiler/driver/../llvm/llvm.ty"
                         h_changed = 1;
                     }
-#line 12421 "compiler/driver/../llvm/llvm.ty"
+#line 12429 "compiler/driver/../llvm/llvm.ty"
                     h_efi = (h_efi + 1LL);
                 }
                 arena_free(&_scr17147);
@@ -166671,14 +166684,14 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
         h_defparts.data = _fd17114; h_defparts.len = _fd17114l; h_defparts.cap = _fd17114c;
         arena_free(&_scr17113);
     }
-#line 12422 "compiler/driver/../llvm/llvm.ty"
+#line 12430 "compiler/driver/../llvm/llvm.ty"
     if (((((h_g).f_errs)).len) > 0LL) {
-#line 12423 "compiler/driver/../llvm/llvm.ty"
+#line 12431 "compiler/driver/../llvm/llvm.ty"
         { TychoTup61 _ret = ({ TychoTup61 _tp17151; _tp17151.f0 = TYCHO_LIT(""); _tp17151.f1 = tycho_arr_str_copy(_parent, ((h_g).f_errs)); _tp17151; }); arena_free(&_scope); return _ret; }
     }
-#line 12424 "compiler/driver/../llvm/llvm.ty"
+#line 12432 "compiler/driver/../llvm/llvm.ty"
     TychoArrStr h_xparts = ({ TychoArrStr _l17152 = tycho_arr_str_with_cap(&_scope, 0); _l17152.len = 0; _l17152; });
-#line 12425 "compiler/driver/../llvm/llvm.ty"
+#line 12433 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrK29 _fc17153 = tycho_arr_K29_copy(&_scope, ((((h_g).f_m)).f_externs));
         Arena _scr17155 = arena_child(&_scope);
@@ -166686,22 +166699,22 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
         for (tycho_int _fi17154 = 0; _fi17154 < _fc17153.len; _fi17154 += 1) {
             arena_reset(&_scr17155);
             S_tir__Extern h_x = _fc17153.data[_fi17154];
-#line 12426 "compiler/driver/../llvm/llvm.ty"
+#line 12434 "compiler/driver/../llvm/llvm.ty"
             ({ if (_fd17156l == _fd17156c) tycho_arr_str_grow(&_scope, &_fd17156, &_fd17156c, _fd17156l); _fd17156[_fd17156l++] = tycho_str_copy(&_scope, h_llvm___emit_extern_decl(&_scr17155, &(h_g), &_scope, h_x)); });
         }
         h_xparts.data = _fd17156; h_xparts.len = _fd17156l; h_xparts.cap = _fd17156c;
         arena_free(&_scr17155);
     }
-#line 12427 "compiler/driver/../llvm/llvm.ty"
+#line 12435 "compiler/driver/../llvm/llvm.ty"
     char *h_xdecls = h_llvm___join_parts(&_scope, h_xparts);
-#line 12428 "compiler/driver/../llvm/llvm.ty"
+#line 12436 "compiler/driver/../llvm/llvm.ty"
     if (((((h_g).f_errs)).len) > 0LL) {
-#line 12429 "compiler/driver/../llvm/llvm.ty"
+#line 12437 "compiler/driver/../llvm/llvm.ty"
         { TychoTup61 _ret = ({ TychoTup61 _tp17157; _tp17157.f0 = TYCHO_LIT(""); _tp17157.f1 = tycho_arr_str_copy(_parent, ((h_g).f_errs)); _tp17157; }); arena_free(&_scope); return _ret; }
     }
-#line 12430 "compiler/driver/../llvm/llvm.ty"
+#line 12438 "compiler/driver/../llvm/llvm.ty"
     TychoArrStr h_gparts = ({ TychoArrStr _l17158 = tycho_arr_str_with_cap(&_scope, 0); _l17158.len = 0; _l17158; });
-#line 12431 "compiler/driver/../llvm/llvm.ty"
+#line 12439 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrStr _fc17159 = ((h_g).f_globs);
         Arena _scr17161 = arena_child(&_scope);
@@ -166709,24 +166722,24 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
         for (tycho_int _fi17160 = 0; _fi17160 < _fc17159.len; _fi17160 += 1) {
             arena_reset(&_scr17161);
             char *h_gl = _fc17159.data[_fi17160];
-#line 12432 "compiler/driver/../llvm/llvm.ty"
+#line 12440 "compiler/driver/../llvm/llvm.ty"
             ({ if (_fd17162l == _fd17162c) tycho_arr_str_grow(&_scope, &_fd17162, &_fd17162c, _fd17162l); _fd17162[_fd17162l++] = tycho_str_copy(&_scope, tycho_str_concat(&_scr17161, h_gl, TYCHO_LIT("\n"))); });
         }
         h_gparts.data = _fd17162; h_gparts.len = _fd17162l; h_gparts.cap = _fd17162c;
         arena_free(&_scr17161);
     }
-#line 12433 "compiler/driver/../llvm/llvm.ty"
+#line 12441 "compiler/driver/../llvm/llvm.ty"
     char *h_globs = h_llvm___join_parts(&_scope, h_gparts);
-#line 12434 "compiler/driver/../llvm/llvm.ty"
+#line 12442 "compiler/driver/../llvm/llvm.ty"
     TychoArrStr h_mparts = ({ TychoArrStr _l17163 = tycho_arr_str_with_cap(&_scope, 0); _l17163.len = 0; _l17163; });
-#line 12435 "compiler/driver/../llvm/llvm.ty"
+#line 12443 "compiler/driver/../llvm/llvm.ty"
     tycho_arr_str_push_move(&_scope, &(h_mparts), tycho_str_concat(&_scope, TYCHO_LIT("!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.unroll.count\", i32 4}\n"), TYCHO_LIT("!2 = !{i32 0, i32 2}\n")));
-#line 12437 "compiler/driver/../llvm/llvm.ty"
+#line 12445 "compiler/driver/../llvm/llvm.ty"
     if (((h_g).f_dbgcu) > 0LL) {
-#line 12438 "compiler/driver/../llvm/llvm.ty"
+#line 12446 "compiler/driver/../llvm/llvm.ty"
         tycho_arr_str_push_move(&_scope, &(h_mparts), tycho_str_concat3(&_scope, tycho_str_concat6(&_scope, TYCHO_LIT("!llvm.dbg.cu = !{!"), tycho_int_to_str(&_scope, ((h_g).f_dbgcu)), TYCHO_LIT("}\n"), TYCHO_LIT("!llvm.module.flags = !{!"), tycho_int_to_str(&_scope, ((h_g).f_dbgmf1)), TYCHO_LIT(", !")), tycho_int_to_str(&_scope, ((h_g).f_dbgmf2)), TYCHO_LIT("}\n")));
     }
-#line 12440 "compiler/driver/../llvm/llvm.ty"
+#line 12448 "compiler/driver/../llvm/llvm.ty"
     {
         TychoArrStr _fc17164 = ((h_g).f_dbgnodes);
         Arena _scr17166 = arena_child(&_scope);
@@ -166734,49 +166747,49 @@ static TYCHO_UNUSED TychoTup61 h_llvm__emit(Arena *_parent, S_tir__Module h_m, c
         for (tycho_int _fi17165 = 0; _fi17165 < _fc17164.len; _fi17165 += 1) {
             arena_reset(&_scr17166);
             char *h_nd = _fc17164.data[_fi17165];
-#line 12441 "compiler/driver/../llvm/llvm.ty"
+#line 12449 "compiler/driver/../llvm/llvm.ty"
             ({ if (_fd17167l == _fd17167c) tycho_arr_str_grow(&_scope, &_fd17167, &_fd17167c, _fd17167l); _fd17167[_fd17167l++] = tycho_str_copy(&_scope, tycho_str_concat(&_scr17166, h_nd, TYCHO_LIT("\n"))); });
         }
         h_mparts.data = _fd17167; h_mparts.len = _fd17167l; h_mparts.cap = _fd17167c;
         arena_free(&_scr17166);
     }
-#line 12442 "compiler/driver/../llvm/llvm.ty"
+#line 12450 "compiler/driver/../llvm/llvm.ty"
     char *h_meta = h_llvm___join_parts(&_scope, h_mparts);
-#line 12443 "compiler/driver/../llvm/llvm.ty"
+#line 12451 "compiler/driver/../llvm/llvm.ty"
     char *h_attrs = TYCHO_LIT("");
-#line 12444 "compiler/driver/../llvm/llvm.ty"
+#line 12452 "compiler/driver/../llvm/llvm.ty"
     if ((tycho_str_len(((h_g).f_tgtcpu)) > 0LL) || (tycho_str_len(((h_g).f_tgtfeat)) > 0LL)) {
-#line 12445 "compiler/driver/../llvm/llvm.ty"
+#line 12453 "compiler/driver/../llvm/llvm.ty"
         h_attrs = TYCHO_LIT("attributes #0 = {");
-#line 12446 "compiler/driver/../llvm/llvm.ty"
+#line 12454 "compiler/driver/../llvm/llvm.ty"
         if (tycho_str_len(((h_g).f_tgtcpu)) > 0LL) {
-#line 12447 "compiler/driver/../llvm/llvm.ty"
+#line 12455 "compiler/driver/../llvm/llvm.ty"
             h_attrs = tycho_str_concat4(&_scope, h_attrs, TYCHO_LIT(" \"target-cpu\"=\""), h_llvm___mstr(&_scope, ((h_g).f_tgtcpu)), TYCHO_LIT("\""));
         }
-#line 12448 "compiler/driver/../llvm/llvm.ty"
+#line 12456 "compiler/driver/../llvm/llvm.ty"
         if (tycho_str_len(((h_g).f_tgtfeat)) > 0LL) {
-#line 12449 "compiler/driver/../llvm/llvm.ty"
+#line 12457 "compiler/driver/../llvm/llvm.ty"
             h_attrs = tycho_str_concat4(&_scope, h_attrs, TYCHO_LIT(" \"target-features\"=\""), h_llvm___mstr(&_scope, ((h_g).f_tgtfeat)), TYCHO_LIT("\""));
         }
-#line 12450 "compiler/driver/../llvm/llvm.ty"
+#line 12458 "compiler/driver/../llvm/llvm.ty"
         h_attrs = tycho_str_concat(&_scope, h_attrs, TYCHO_LIT(" }\n"));
     }
-#line 12451 "compiler/driver/../llvm/llvm.ty"
+#line 12459 "compiler/driver/../llvm/llvm.ty"
     char *h_dl = TYCHO_LIT("e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128");
-#line 12452 "compiler/driver/../llvm/llvm.ty"
+#line 12460 "compiler/driver/../llvm/llvm.ty"
     char *h_tr = TYCHO_LIT("x86_64-unknown-linux-gnu");
-#line 12453 "compiler/driver/../llvm/llvm.ty"
+#line 12461 "compiler/driver/../llvm/llvm.ty"
     if ((h_g).f_arm64_darwin) {
-#line 12454 "compiler/driver/../llvm/llvm.ty"
+#line 12462 "compiler/driver/../llvm/llvm.ty"
         h_dl = TYCHO_LIT("e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128");
-#line 12455 "compiler/driver/../llvm/llvm.ty"
+#line 12463 "compiler/driver/../llvm/llvm.ty"
         h_tr = TYCHO_LIT("arm64-apple-darwin");
     }
-#line 12456 "compiler/driver/../llvm/llvm.ty"
+#line 12464 "compiler/driver/../llvm/llvm.ty"
     char *h_head = tycho_str_concat5(&_scope, TYCHO_LIT("target datalayout = \""), h_dl, TYCHO_LIT("\"\ntarget triple = \""), h_tr, TYCHO_LIT("\"\n\n"));
-#line 12457 "compiler/driver/../llvm/llvm.ty"
+#line 12465 "compiler/driver/../llvm/llvm.ty"
     char *h_out = tycho_str_concat3(_parent, tycho_str_concat6(_parent, tycho_str_concat6(_parent, h_head, h_types, TYCHO_LIT("\n"), h_llvm___runtime_decls(_parent), h_xdecls, TYCHO_LIT("\n")), h_globs, TYCHO_LIT("\n"), h_llvm___join_parts(_parent, ((h_g).f_defs)), h_llvm___join_parts(_parent, h_defparts), TYCHO_LIT("\n")), h_meta, h_attrs);
-#line 12459 "compiler/driver/../llvm/llvm.ty"
+#line 12467 "compiler/driver/../llvm/llvm.ty"
     { TychoTup61 _ret = ({ TychoTup61 _tp17169; _tp17169.f0 = h_out; _tp17169.f1 = ({ TychoArrStr _l17168 = tycho_arr_str_with_cap(_parent, 0); _l17168.len = 0; _l17168; }); _tp17169; }); arena_free(&_scope); return _ret; }
 }
 
@@ -176959,17 +176972,17 @@ static inline TYCHO_UNUSED char *h_llvm___hash_fold__own1(Arena *_parent, S_llvm
 }
 
 static inline TYCHO_UNUSED char *h_llvm___esc_val__own2(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, char *h_ty, char *h_v) {
-#line 11537 "compiler/driver/../llvm/llvm.ty"
+#line 11545 "compiler/driver/../llvm/llvm.ty"
     int h_old = (((*h_g)).f_esc_mode);
-#line 11538 "compiler/driver/../llvm/llvm.ty"
+#line 11546 "compiler/driver/../llvm/llvm.ty"
     int _ps18711 = 1;
     (((*h_g)).f_esc_mode) = _ps18711;
-#line 11539 "compiler/driver/../llvm/llvm.ty"
+#line 11547 "compiler/driver/../llvm/llvm.ty"
     char *h_cv = h_llvm___clone_val(_parent, &((*h_g)), _ina_h_g, h_ty, h_v);
-#line 11540 "compiler/driver/../llvm/llvm.ty"
+#line 11548 "compiler/driver/../llvm/llvm.ty"
     int _ps18712 = h_old;
     (((*h_g)).f_esc_mode) = _ps18712;
-#line 11541 "compiler/driver/../llvm/llvm.ty"
+#line 11549 "compiler/driver/../llvm/llvm.ty"
     { char *_ret = h_cv; return _ret; }
 }
 
