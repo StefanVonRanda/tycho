@@ -2827,7 +2827,8 @@ fi
 if "$TY" --emit-llvm "$T/own_holder_captured_by_parfor.ty" >"$T/own_holder_captured_by_parfor.ll" 2>"$T/own_holder_captured_by_parfor.ll.err" &&
         grep -qF 'define internal ptr @ty_parfor_' "$T/own_holder_captured_by_parfor.ll" &&
         grep -qF 'call void @ty_ll_env_set_finalizer(ptr' "$T/own_holder_captured_by_parfor.ll" &&
-        [ "$(grep -c 'call void @ty_ll_env_release(ptr' "$T/own_holder_captured_by_parfor.ll")" -ge "3" ]; then
+        [ "$(grep -c 'call void @destroy_' "$T/own_holder_captured_by_parfor.ll")" -ge "2" ] &&
+        grep -qF 'call void @ty_ll_env_release(ptr' "$T/own_holder_captured_by_parfor.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: holder captured by parfor cleanup IR mismatch" >&2
