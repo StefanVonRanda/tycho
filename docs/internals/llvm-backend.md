@@ -570,7 +570,11 @@ Emitted by this backend from TIR/layout information:
   packed fixed-array element loads/stores, array arithmetic element
   loads/stores, `Option` payload stores, enum equality/str payload loads, and
   `str` helper struct/tuple field scalar loads also carry scalar/path tags
-  when the value is scalar (`tbaa_helper_extra`). SoA field-buffer scalar
+  when the value is scalar (`tbaa_helper_extra`); slice element copy loops,
+  array `pop` temp loads, channel send/receive/select temp slots, PARFOR
+  channel loop-variable stores, map slot zero-value temps and `%tycho_map`
+  i32 length-field stores now carry scalar tags too (`tbaa_helper_more`;
+  whole array/map copies stay untagged). SoA field-buffer scalar
   loads/stores (gather/scatter, push/pop, equality, field stores) carry the
   field type's tag; scalar enum payload loads/stores carry their payload
   type's tag (aggregate payloads stay untagged). Aggregate copies, byte/string

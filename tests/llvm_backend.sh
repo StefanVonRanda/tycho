@@ -3059,6 +3059,26 @@ fn main():
     println(str(total))
 TY
 
+mk tbaa_helper_more <<'TY'
+fn main():
+    m := [0: 11, 1: 22]
+    m[2] = 33
+    v0 := m.get(0, -1)
+    delete m[1]
+    a := [1, 2, 3]
+    p := pop(a)
+    ss := ["ab", "cd"]
+    sl := ss[0:1]
+    ch := channel(int, 1)
+    send(ch, 42)
+    close(ch)
+    r := 0
+    match recv(ch):
+        Some(x): r = x
+        None: r = -1
+    println(str(v0) + " " + str(p) + " " + str(sl) + " " + str(r) + " " + str(len(m)))
+TY
+
 mk helper_dbg <<'TY'
 struct P:
     a: [3]int
@@ -3085,7 +3105,7 @@ fn main():
     println(str(q) + " " + str(m[1]) + " " + str(apply(g, 2)) + " " + str(total) + " " + str(r))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes parfor_hold parfor_own keys_own spawn_own helper_dbg branch_weights tbaa_struct tbaa_tuple tbaa_soa tbaa_struct_load tbaa_struct_nested_load tbaa_array_struct_load tbaa_helper_scalar tbaa_helper_extra; do
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes parfor_hold parfor_own keys_own spawn_own helper_dbg branch_weights tbaa_struct tbaa_tuple tbaa_soa tbaa_struct_load tbaa_struct_nested_load tbaa_array_struct_load tbaa_helper_scalar tbaa_helper_extra tbaa_helper_more; do
     if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -4369,6 +4389,19 @@ if "$TY" --emit-llvm "$T/tbaa_helper_extra.ty" >"$T/tbaa_helper_extra.ll" 2>"$T/
 else
     echo "FAIL llvm-backend: extra helper scalar TBAA metadata missing or aggregate element tagged" >&2
     cat "$T/tbaa_helper_extra.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/tbaa_helper_more.ty" >"$T/tbaa_helper_more.ll" 2>"$T/tbaa_helper_more.err" &&
+        grep -qE 'define ptr @map_[0-9]+_slot\(' "$T/tbaa_helper_more.ll" &&
+        [ "$(grep -cE 'store i32 .*align 4, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "2" ] &&
+        [ "$(grep -cE 'store i64 .*align 8, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "2" ] &&
+        [ "$(grep -cE 'load i64, ptr .*align 1, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "1" ] &&
+        [ "$(grep -cE 'store ptr .*align 1, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "1" ] &&
+        ! grep -qE '(load|store) %tycho_(arr|map)[ ,].*!tbaa !' "$T/tbaa_helper_more.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-backend: extra map/channel/slice scalar TBAA missing or aggregate copy tagged" >&2
+    cat "$T/tbaa_helper_more.err" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/helper_dbg.ty" >"$T/helper_dbg.ll" 2>"$T/helper_dbg.err" &&

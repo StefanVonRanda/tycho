@@ -6268,7 +6268,8 @@ fn _select_stmt(g: inout G, n: tir.Node):
             cv = _chan_copy_out(&g, et, chv[i], cell, false)
         else:
             raw := _newtmp(&g)
-            _line(&g, raw + " = load " + lt + ", ptr " + dst + ", align 1" + _bool_rng(&g, et))
+            _line(&g, raw + " = load " + lt + ", ptr " + dst + ", align 1" + _bool_rng(&g, et) +
+                _tbaa(&g, et))
             cv = _clone_val(&g, et, raw)
         slot := n.kids[3 * i + 1].i
         addr := _local_addr(&g, slot)
@@ -6533,7 +6534,8 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         if escok:
             cv := _chan_copy_out(&g, et, chp, cell, false)
             lt := _lty(&g, et)
-            _line(&g, "store " + lt + " " + cv + ", ptr " + ivaddr + ", align 8")
+            _line(&g, "store " + lt + " " + cv + ", ptr " + ivaddr + ", align 8" +
+                _tbaa(&g, et))
         elif use_reg:
             _line(&g, "call void @ty_ll_reg_reset()")
         sw0 := g.scratch_worker
@@ -6915,7 +6917,8 @@ fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
     if escok:
         cv := _chan_copy_out(&g, et, chv, cell, false)
         lt := _lty(&g, et)
-        _line(&g, "store " + lt + " " + cv + ", ptr " + ivaddr + ", align 8")
+        _line(&g, "store " + lt + " " + cv + ", ptr " + ivaddr + ", align 8" +
+            _tbaa(&g, et))
     elif use_reg:
         _line(&g, "call void @ty_ll_reg_reset()")
     sw0 := g.scratch_worker
@@ -7834,7 +7837,8 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         zv := _zero_ll(&g, v)
         zp := _newtmp(&g)
         _alloca(&g, zp + " = alloca " + vll + ", align 8")
-        _line(&g, "store " + vll + " " + zv + ", ptr " + zp + ", align 8")
+        _line(&g, "store " + vll + " " + zv + ", ptr " + zp + ", align 8" +
+            _tbaa(&g, v))
         p := _newtmp(&g)
         _line(&g, p + " = call ptr @ty_ll_map_slot_i(ptr %mvp, i64 %k, i64 8, i64 " +
             str(vsz) + ", ptr " + zp + ")")
@@ -7846,7 +7850,8 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         zv := _zero_ll(&g, v)
         zp := _newtmp(&g)
         _alloca(&g, zp + " = alloca " + vll + ", align 8")
-        _line(&g, "store " + vll + " " + zv + ", ptr " + zp + ", align 8")
+        _line(&g, "store " + vll + " " + zv + ", ptr " + zp + ", align 8" +
+            _tbaa(&g, v))
         p := _newtmp(&g)
         _line(&g, p + " = call ptr @ty_ll_map_slot_s(ptr %mvp, ptr %k, i64 8, i64 " +
             str(vsz) + ", ptr " + zp + ")")
@@ -7903,7 +7908,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _line(&g, nl32 + " = trunc i64 " + nl + " to i32")
     lp := _newtmp(&g)
     _line(&g, lp + " = getelementptr inbounds %tycho_map, ptr %mvp, i32 0, i32 1")
-    _line(&g, "store i32 " + nl32 + ", ptr " + lp + ", align 4")
+    _line(&g, "store i32 " + nl32 + ", ptr " + lp + ", align 4" + _tbaa(&g, "i32"))
     _term(&g, "ret ptr " + vp)
     return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
 
@@ -7993,7 +7998,7 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _line(&g, ln32 + " = trunc i64 " + ln + " to i32")
     lp := _newtmp(&g)
     _line(&g, lp + " = getelementptr inbounds %tycho_map, ptr %mvp, i32 0, i32 1")
-    _line(&g, "store i32 " + ln32 + ", ptr " + lp + ", align 4")
+    _line(&g, "store i32 " + ln32 + ", ptr " + lp + ", align 4" + _tbaa(&g, "i32"))
     _term(&g, "br label %" + ldone)
     _start(&g, ldone)
     _term(&g, "ret void")
@@ -10150,7 +10155,8 @@ fn _chan_copy_out(g: inout G, et: string, ch: string, cell: string, deep: bool) 
     vp := _newtmp(&g)
     _line(&g, vp + " = call ptr @ty_ll_chan_cell_val(ptr " + cell + ")")
     raw := _newtmp(&g)
-    _line(&g, raw + " = load " + lt + ", ptr " + vp + ", align 1" + _bool_rng(&g, et))
+    _line(&g, raw + " = load " + lt + ", ptr " + vp + ", align 1" + _bool_rng(&g, et) +
+        _tbaa(&g, et))
     cv := ""
     if deep:
         cv = _esc_val(&g, et, raw)
@@ -10209,7 +10215,8 @@ fn _chan_recv_opt(g: inout G, ch: string, et: string, nty: string, is_try: bool)
         _term(&g, "br i1 " + cond + ", label %" + lsome + ", label %" + lnone)
         _start(&g, lsome)
         raw := _newtmp(&g)
-        _line(&g, raw + " = load " + lt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et))
+        _line(&g, raw + " = load " + lt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et) +
+            _tbaa(&g, et))
         cv := _clone_val(&g, et, raw)
         oc := _mk_opt(&g, nty, 1, cv)
         _line(&g, "store ptr " + oc + ", ptr " + res + ", align 8")
@@ -10249,7 +10256,8 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         _alloca(&g, slot + " = alloca " + lt + ", align 8")
         if _chan_esc_ok(&g, et, 0):
             if not g.scratch_worker and _fresh_expr(&g, n.kids[1]):
-                _line(&g, "store " + lt + " " + v + ", ptr " + slot + ", align 8")
+                _line(&g, "store " + lt + " " + v + ", ptr " + slot + ", align 8" +
+                    _tbaa(&g, et))
                 _line(&g, "call void @ty_ll_chan_send(ptr " + ch + ", ptr " + slot +
                     ", i64 " + str(_sizeof(&g, et)) + ")")
                 return ""
@@ -10262,7 +10270,8 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 cv = _esc_val(&g, et, v)
             else:
                 cv = _clone_val(&g, et, v)
-            _line(&g, "store " + lt + " " + cv + ", ptr " + slot + ", align 8")
+            _line(&g, "store " + lt + " " + cv + ", ptr " + slot + ", align 8" +
+                _tbaa(&g, et))
             _line(&g, "call void @ty_ll_chan_send_commit(ptr " + ch + ", ptr " + cell +
                 ", ptr " + slot + ", i64 " + str(_sizeof(&g, et)) + ")")
             return ""
@@ -10273,7 +10282,8 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, "call void @ty_ll_esc_end()")
         elif not _fresh_expr(&g, n.kids[1]):
             cv = _clone_val(&g, et, v)
-        _line(&g, "store " + lt + " " + cv + ", ptr " + slot + ", align 8")
+        _line(&g, "store " + lt + " " + cv + ", ptr " + slot + ", align 8" +
+            _tbaa(&g, et))
         _line(&g, "call void @ty_ll_chan_send(ptr " + ch + ", ptr " + slot + ", i64 " +
             str(_sizeof(&g, et)) + ")")
         return ""
@@ -10508,7 +10518,8 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         _line(&g, "call void @ty_ll_arr_pop(ptr " + ap + ", ptr " + tmp +
             ", i64 " + str(_sizeof(&g, et)) + ", ptr " + fp + ", i64 " + str(n.line) + ")")
         r := _newtmp(&g)
-        _line(&g, r + " = load " + elt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et))
+        _line(&g, r + " = load " + elt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et) +
+            _tbaa(&g, et))
         return r
     if nm == "die" and len(n.kids) == 1:
         kid := n.kids[0]
@@ -11007,9 +11018,11 @@ fn _slice(g: inout G, n: tir.Node, view: bool) -> string:
             _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + ddata +
                 ", i64 " + iv)
             ev := _newtmp(&g)
-            _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1")
+            _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1" +
+                _bool_rng(&g, et) + _tbaa(&g, et))
             cv := _clone_val(&g, et, ev)
-            _line(&g, "store " + elt + " " + cv + ", ptr " + ep + ", align 1")
+            _line(&g, "store " + elt + " " + cv + ", ptr " + ep + ", align 1" +
+                _tbaa(&g, et))
             ni := _newtmp(&g)
             _line(&g, ni + " = add i64 " + iv + ", 1")
             _line(&g, "store i64 " + ni + ", ptr " + ip + ", align 8")
