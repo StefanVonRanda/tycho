@@ -1398,7 +1398,20 @@ matchval fixture (300k loop iterations binding match-expression closure and
 array locals from `Some(mk(...))` payloads) holds **~3.8 MiB** vs >64 MiB
 before (C 2.0 MiB, limit C+64 MiB); `own_match_expr_value_cleanup` checks
 destroy/buffer/env release/finalizer IR plus parity and `matchval_own` covers
-the differential.
+the differential. Struct/tuple/enum holder locals containing maps or arrays
+(no captured closure) are now cleanup-eligible: `_owned_let_eligible` requires
+`_holder_ok` and `_destroy_needed` rather than `_holder_has_fun`, so ineligible
+functions destroy holder map fields at scope exit; borrowed holders
+(`_borrow_safe`) and holders moved out by a `return` constructor
+(`_map_ret_bad` on `RETURN` for holder/closure scanners) stay un-cleaned so
+shallow return moves never destroy the moved value, and function-exit cleanup
+collection skips block scratch regions (`_block_scratch_ok`) whose bump storage
+is reclaimed at block pop. New `llvm-mem` holdermap
+fixture (30k inout-param calls each building a 100-entry map inside a Box,
+tuple and enum) holds **~3.7 MiB** vs **~130 MiB** before (C 2.0 MiB, limit
+C+64 MiB); `own_holder_nofun_map_cleanup` checks struct/tuple/enum destroy and
+map-destroy IR plus parity and `own_holder_return_move` covers returned Box/
+tuple Result payloads.
 Parallel-for channel workers now own each received channel element and destroy
 the channel loop variable at iteration end (`lcln` block, plus idempotent
 cleanup at loop exit for break paths), in both worker and sequential channel

@@ -5061,3 +5061,52 @@ if [ "$LMV_KB" -gt "$MVLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Non-closure struct/tuple/enum holder locals containing maps: holder cleanup is
+# eligible whenever the holder is fully coverable and destroy-needed, without
+# requiring a captured closure. An ineligible function (inout param) building
+# a Box, tuple and enum from a 100-entry map per call 30k times holds ~3.7 MiB
+# vs ~130 MiB before (C 2.0 MiB, limit C+64 MiB).
+cat > "$T/wdir/holdermap.ty" <<'TY'
+struct Box:
+    m: [int: int]
+    t: int
+enum E:
+    A([int: int])
+    B
+fn work(i: int, z: inout int) -> int:
+    m := []int: int
+    for j in 0..<100:
+        m[j] = i + j
+    b := Box(m, i)
+    t := (m, i + 1)
+    e := A(m)
+    z += b.t + t.1
+    match e:
+        A(x): z += len(x)
+        B: pass
+    return len(b.m) + len(t.0)
+fn main():
+    total := 0
+    for i in 0..<30000:
+        total += work(i, &total)
+    println(str(total % 1000003))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/holdermap.ty" -o "$T/hmc" >"$T/hmc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/holdermap.ty" -o "$T/hmll" >"$T/hmll.build" 2>&1; then
+    echo "FAIL llvm-mem: holdermap fixture build failed" >&2
+    cat "$T/hmc.build" "$T/hmll.build" >&2
+    exit 1
+fi
+CHM_KB=$(rss_kb "$T/hmc" hmc)
+LHM_KB=$(rss_kb "$T/hmll" hmll)
+if ! cmp -s "$T/hmc.out" "$T/hmll.out"; then
+    echo "FAIL llvm-mem: holdermap output parity mismatch" >&2
+    exit 1
+fi
+HMLIMIT_KB=$((CHM_KB + 65536))
+echo "llvm-mem: holdermap peak RSS C ${CHM_KB} KiB vs LLVM ${LHM_KB} KiB (limit ${HMLIMIT_KB} KiB)"
+if [ "$LHM_KB" -gt "$HMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM holdermap peak RSS ${LHM_KB} KiB exceeds limit ${HMLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

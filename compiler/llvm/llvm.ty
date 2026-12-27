@@ -2982,6 +2982,13 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
     op := n.op
     if op == tir.LOCAL and n.i == slot:
         return false
+    if op == tir.RETURN:
+        if _map_ret_bad(n, slot, 0):
+            return false
+        for c in n.kids:
+            if not _clos_let_uses_ok(&g, fi, c, slot, depth + 1):
+                return false
+        return true
     if op == tir.MAPGET and len(n.kids) >= 3:
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
@@ -3218,6 +3225,13 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
     op := n.op
     if op == tir.LOCAL and n.i == slot:
         return false
+    if op == tir.RETURN:
+        if _map_ret_bad(n, slot, 0):
+            return false
+        for c in n.kids:
+            if not _holder_let_uses_ok(&g, fi, c, slot, depth + 1):
+                return false
+        return true
     if op == tir.MAPGET and len(n.kids) >= 3:
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
@@ -3408,7 +3422,8 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
             return _clos_let_destroy_ok(&g, fi, k.i)
     if _is_enum_t(&g, _base_ty(&g, k.kids[0].ty, 0)):
         bt := _base_ty(&g, k.kids[0].ty, 0)
-        if not _holder_ok(&g, bt, 0, "") or not _holder_has_fun(&g, bt, 0, ""):
+        if not _holder_ok(&g, bt, 0, "") or not _destroy_needed(&g, bt, 0) or
+                _borrow_safe(&g, k):
             return false
         if k.kids[0].op != tir.VARIANT and k.kids[0].op != tir.CALL and
                 not (k.kids[0].op == tir.BUILTIN and
@@ -3420,7 +3435,8 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
             _base_ty(&g, k.kids[0].ty, 0)[0] == 64 and
             _base_ty(&g, k.kids[0].ty, 0)[1:] in g.sidx):
         bt := _base_ty(&g, k.kids[0].ty, 0)
-        if not _holder_ok(&g, bt, 0, "") or not _holder_has_fun(&g, bt, 0, ""):
+        if not _holder_ok(&g, bt, 0, "") or not _destroy_needed(&g, bt, 0) or
+                _borrow_safe(&g, k):
             return false
         rk := k.kids[0].op
         if rk != tir.NEW and rk != tir.TUPLE and rk != tir.CALL and
@@ -3569,6 +3585,8 @@ fn _collect_fn_map_exits_rec(g: inout G, fi: int, n: tir.Node,
     if n.op == tir.LOOP:
         if _loop_scratch(&g, n):
             return
+    if n.op == tir.BLOCK and _block_scratch_ok(&g, n):
+        return
     if _owned_let_eligible(&g, fi, n):
         push(out, n.i)
     _collect_select_slots(&g, fi, n, &out)
