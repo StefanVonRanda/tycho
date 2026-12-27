@@ -5194,3 +5194,41 @@ if [ "$LSH_KB" -gt "$SHLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Arrays of non-closure holder elements (maps/arrays/structs): array element
+# cleanup no longer requires a captured closure, so an ineligible function
+# returning len of a 20-map array literal frees every element map and the
+# array buffer. 20000 calls hold ~3.8 MiB vs ~176 MiB before (C 1.7 MiB,
+# limit C+64 MiB).
+cat > "$T/wdir/arrmap.ty" <<'TY'
+fn work(z: inout int) -> int:
+    a := [[0: 1], [1: 2], [2: 3], [3: 4], [4: 5], [5: 6], [6: 7], [7: 8], [8: 9], [9: 10],
+          [10: 11], [11: 12], [12: 13], [13: 14], [14: 15], [15: 16], [16: 17], [17: 18],
+          [18: 19], [19: 20]]
+    z += 1
+    return len(a)
+fn main():
+    z := 0
+    total := 0
+    for i in 0..<20000:
+        total += work(&z)
+    println(str(total) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/arrmap.ty" -o "$T/amc" >"$T/amc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrmap.ty" -o "$T/amll" >"$T/amll.build" 2>&1; then
+    echo "FAIL llvm-mem: arrmap fixture build failed" >&2
+    cat "$T/amc.build" "$T/amll.build" >&2
+    exit 1
+fi
+CAM_KB=$(rss_kb "$T/amc" amc)
+LAM_KB=$(rss_kb "$T/amll" amll)
+if ! cmp -s "$T/amc.out" "$T/amll.out"; then
+    echo "FAIL llvm-mem: arrmap output parity mismatch" >&2
+    exit 1
+fi
+AMLIMIT_KB=$((CAM_KB + 65536))
+echo "llvm-mem: arrmap peak RSS C ${CAM_KB} KiB vs LLVM ${LAM_KB} KiB (limit ${AMLIMIT_KB} KiB)"
+if [ "$LAM_KB" -gt "$AMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrmap peak RSS ${LAM_KB} KiB exceeds limit ${AMLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

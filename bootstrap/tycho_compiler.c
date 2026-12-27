@@ -145013,7 +145013,7 @@ static TYCHO_UNUSED int h_llvm___owned_let_eligible(Arena *_parent, S_llvm__G *h
             }
         }
 #line 3419 "compiler/driver/../llvm/llvm.ty"
-        if ((((tycho_str_len(h_et) > 0LL) && h_llvm___destroy_needed(_parent, &((*h_g)), _ina_h_g, h_et, 0LL)) && (!tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, h_et, 0LL)), TYCHO_LIT("fun")))) && (!(h_llvm___holder_ok(_parent, &((*h_g)), _ina_h_g, h_et, 0LL, TYCHO_LIT("")) && h_llvm___holder_has_fun(_parent, &((*h_g)), _ina_h_g, h_et, 0LL, TYCHO_LIT(""))))) {
+        if ((((tycho_str_len(h_et) > 0LL) && h_llvm___destroy_needed(_parent, &((*h_g)), _ina_h_g, h_et, 0LL)) && (!tycho_str_eq(h_llvm___head(&_scope, h_llvm___base_ty(&_scope, &((*h_g)), _ina_h_g, h_et, 0LL)), TYCHO_LIT("fun")))) && (!h_llvm___holder_ok(_parent, &((*h_g)), _ina_h_g, h_et, 0LL, TYCHO_LIT("")))) {
 #line 3422 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; arena_free(&_scope); return _ret; }
         }

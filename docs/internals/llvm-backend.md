@@ -1429,7 +1429,14 @@ are cleanup-eligible and release their SoA buffers at scope exit. New
 `llvm-mem` soaholder fixture (5000 inout calls pushing 1000 `P` entries through
 a `Box.xs` SoA) holds **~3.7 MiB** vs **~84 MiB** before (C 2.0 MiB, limit
 C+64 MiB); `own_soa_holder_cleanup` checks destroy/buffer-release IR plus
-parity.
+parity. Arrays of non-closure holder elements (maps, arrays, SoA, structs,
+tuples, enums) no longer need a captured closure for element cleanup
+(`_owned_let_eligible` accepts any `_holder_ok` + destroy-needed element), so
+array cleanup destroys every element map/buffer and releases the array buffer.
+New `llvm-mem` arrmap fixture (20000 inout calls each building a 20-map array
+literal) holds **~3.8 MiB** vs **~176 MiB** before (C 1.7 MiB, limit C+64 MiB);
+`own_array_holder_map_cleanup` checks map-destroy/buffer-release/zero-store IR
+plus parity.
 Parallel-for channel workers now own each received channel element and destroy
 the channel loop variable at iteration end (`lcln` block, plus idempotent
 cleanup at loop exit for break paths), in both worker and sequential channel
