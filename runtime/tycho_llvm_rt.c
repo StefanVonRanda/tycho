@@ -653,7 +653,7 @@ typedef struct {
     uint64_t magic;
     uint64_t bytes;
     void *own;
-    uint64_t pad;
+    _Atomic uint64_t pad;
 } TyBufHdr;
 #define TY_BUF_HDR ((size_t)sizeof(TyBufHdr))
 
@@ -754,7 +754,7 @@ static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
                          size_t copylen) {
     TyBufHdr *h = NULL;
     int is_b = 0;
-    if (old && !ty_cell_arena) {
+    if (old && !ty_cell_arena && (((uintptr_t)old & 15u) == 0)) {
         h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
         if (h->magic == TY_BUF_MAGIC_M) {
             TyOwnRec *r = (TyOwnRec *)h->own;
@@ -801,33 +801,44 @@ void *ty_ll_alloc_env(long long n) {
     h->magic = TY_BUF_MAGIC_M;
     h->bytes = (uint64_t)n;
     h->own = NULL;
-    h->pad = 1;
+    atomic_init(&h->pad, 1);
     void *d = (char *)h + TY_BUF_HDR;
     memset(d, 0, (size_t)n);
     return d;
 }
 
 /* Closure environment reference counting: env blocks allocated by
- * ty_ll_alloc_env (MAGIC_M) store refs in TyBufHdr.pad. Scratch/raw bump
- * env blocks have no M header and retain/release are no-ops (region owns). */
+ * ty_ll_alloc_env (MAGIC_M) store atomic refs in TyBufHdr.pad. Scratch/raw
+ * bump env blocks have no M header and retain/release are no-ops. */
 void ty_ll_env_retain(void *p) {
-    if (!p) return;
+    if (!p || ((uintptr_t)p & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    if (h->magic == TY_BUF_MAGIC_M) h->pad++;
+    if (h->magic != TY_BUF_MAGIC_M) return;
+    if (!ty_bump_is_mt()) {
+        uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+        atomic_store_explicit(&h->pad, c + 1, memory_order_relaxed);
+        return;
+    }
+    atomic_fetch_add_explicit(&h->pad, 1, memory_order_relaxed);
 }
 
 void ty_ll_env_set_finalizer(void *p, void *fin) {
-    if (!p) return;
+    if (!p || ((uintptr_t)p & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
     if (h->magic == TY_BUF_MAGIC_M) h->own = fin;
 }
 
 void ty_ll_env_release(void *p) {
-    if (!p) return;
+    if (!p || ((uintptr_t)p & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
     if (h->magic != TY_BUF_MAGIC_M) return;
-    if (h->pad > 1) {
-        h->pad--;
+    if (!ty_bump_is_mt()) {
+        uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+        if (c > 1) {
+            atomic_store_explicit(&h->pad, c - 1, memory_order_relaxed);
+            return;
+        }
+    } else if (atomic_fetch_sub_explicit(&h->pad, 1, memory_order_acq_rel) > 1) {
         return;
     }
     void *fin = h->own;
@@ -845,7 +856,7 @@ void ty_ll_env_release(void *p) {
  * buffer is tracked by a function scope, detach the scope record so the
  * scope cannot free it a second time (scope_end tolerates NULL base). */
 void ty_ll_buf_release(void *data) {
-    if (!data) return;
+    if (!data || ((uintptr_t)data & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)data - TY_BUF_HDR);
     if (h->magic != TY_BUF_MAGIC_M) return;
     if (h->own) {
@@ -1938,7 +1949,7 @@ void *ty_ll_buf_grow(const void *old, long long len, long long nc,
     if (esz < 1) esz = 1;
     size_t oldbytes = len > 0 ? (size_t)len * (size_t)esz : 0;
     size_t newbytes = (size_t)nc * (size_t)esz;
-    if (old && !ty_cell_arena) {
+    if (old && !ty_cell_arena && (((uintptr_t)old & 15u) == 0)) {
         TyBufHdr *h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
         if (h->magic == TY_BUF_MAGIC_M) {
             return ty_buf_grow((void *)old, oldbytes, newbytes, oldbytes);
@@ -2003,7 +2014,7 @@ typedef struct {
     int hb_bump;
     int keys_heap;
     int vals_heap;
-    long long refs;
+    _Atomic long long refs;
     int desc_heap;
 } TyMapData;
 
@@ -2049,14 +2060,14 @@ void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
         h->magic = TY_BUF_MAGIC_M;
         h->bytes = (uint64_t)sizeof(TyMapData);
         h->own = NULL;
-        h->pad = 1;
+        atomic_init(&h->pad, 1);
         m = (TyMapData *)((char *)h + TY_BUF_HDR);
         desc_heap = 1;
     } else {
         m = (TyMapData *)ty_bump(sizeof(TyMapData));
     }
     memset(m, 0, sizeof(TyMapData));
-    m->refs = 1;
+    atomic_init(&m->refs, 1);
     m->desc_heap = desc_heap;
     if (cap > 0) {
         size_t kb = (size_t)cap * (size_t)ksz;
@@ -2082,34 +2093,58 @@ void ty_ll_map_set_len(void *p, long long n) {
 }
 
 void ty_ll_map_retain(void *p) {
-    if (p) ((TyMapData *)p)->refs++;
+    if (!p) return;
+    TyMapData *m = (TyMapData *)p;
+    if (!ty_bump_is_mt()) {
+        long long c = atomic_load_explicit(&m->refs, memory_order_relaxed);
+        atomic_store_explicit(&m->refs, c + 1, memory_order_relaxed);
+        return;
+    }
+    atomic_fetch_add_explicit(&m->refs, 1, memory_order_relaxed);
 }
 
 int ty_ll_map_shared(void *p) {
-    return p && ((TyMapData *)p)->refs > 1;
+    if (!p) return 0;
+    TyMapData *m = (TyMapData *)p;
+    if (!ty_bump_is_mt()) {
+        return atomic_load_explicit(&m->refs, memory_order_relaxed) > 1;
+    }
+    return atomic_load_explicit(&m->refs, memory_order_acquire) > 1;
 }
 
 void ty_ll_map_drop(void *p) {
     if (!p) return;
     TyMapData *m = (TyMapData *)p;
-    if (m->refs > 0) m->refs--;
+    if (!ty_bump_is_mt()) {
+        long long c = atomic_load_explicit(&m->refs, memory_order_relaxed);
+        if (c > 0) atomic_store_explicit(&m->refs, c - 1, memory_order_relaxed);
+        return;
+    }
+    long long cur = atomic_load_explicit(&m->refs, memory_order_relaxed);
+    while (cur > 0 && !atomic_compare_exchange_weak_explicit(
+            &m->refs, &cur, cur - 1, memory_order_acq_rel, memory_order_relaxed)) {}
 }
 
 int ty_ll_map_begin_destroy(void *p) {
     if (!p) return 0;
     TyMapData *m = (TyMapData *)p;
-    if (m->refs > 1) {
-        m->refs--;
-        return 0;
+    if (!ty_bump_is_mt()) {
+        long long c = atomic_load_explicit(&m->refs, memory_order_relaxed);
+        if (c > 1) {
+            atomic_store_explicit(&m->refs, c - 1, memory_order_relaxed);
+            return 0;
+        }
+        return 1;
     }
+    if (atomic_fetch_sub_explicit(&m->refs, 1, memory_order_acq_rel) > 1) return 0;
     return 1;
 }
 
 void ty_ll_map_destroy(void *p) {
     if (!p) return;
     TyMapData *m = (TyMapData *)p;
-    if (m->keys_heap && m->keys) free((char *)m->keys - TY_BUF_HDR);
-    if (m->vals_heap && m->vals) free((char *)m->vals - TY_BUF_HDR);
+    if (m->keys_heap && m->keys) ty_ll_buf_release(m->keys);
+    if (m->vals_heap && m->vals) ty_ll_buf_release(m->vals);
     ty_map_idx_free(m->idx, m->idx_bump);
     ty_map_idx_free(m->sidx, m->sidx_bump);
     ty_map_idx_free(m->hbucket, m->hb_bump);
@@ -2128,10 +2163,10 @@ void ty_ll_map_destroy(void *p) {
     m->idx_bump = 0;
     m->sidx_bump = 0;
     m->hb_bump = 0;
-    m->refs = 0;
+    atomic_store_explicit(&m->refs, 0, memory_order_relaxed);
     if (m->desc_heap) {
         m->desc_heap = 0;
-        free((char *)m - TY_BUF_HDR);
+        ty_ll_buf_release(m);
     }
 }
 
