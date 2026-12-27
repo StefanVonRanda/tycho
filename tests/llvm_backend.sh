@@ -4854,7 +4854,7 @@ fn main():
         inc
     else:
         inc
-    println(str(f(2)) + " " + str(g(4)))
+    println(str(f(2)) + " " + str(g(4)) + " " + str(len(xs)))
 TY
 if ! "$TY" --emit-llvm "$T/fnmeta.ty" >"$T/fnmeta.ll" 2>"$T/fnmeta.err"; then
     echo "FAIL llvm-backend: --emit-llvm closure IR failed" >&2

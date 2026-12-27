@@ -703,7 +703,11 @@ array rather than copying every element. A single-use local (one
 loop nesting path is also moved without cloning when consumed by `push`
 (non-promoted targets), a `SET` place write, array/struct/tuple/enum
 constructors or map-literal values, via `_last_use_local`; locals declared
-outside a loop still copy inside it. Read-only match payload bindings that
+outside a loop still copy inside it. Closure captures also move without cloning
+when the capture is a fresh expression or a last-use owned local whose LET is
+owned (`_slot_fresh_let`); the source slot is zeroed after the env store so
+scope cleanup cannot double-destroy it, while borrowed/non-owned captures
+still deep-clone (`own_closure_capture_lastuse_move`). Read-only match payload bindings that
 only flow into scalar expressions or borrowed call arguments remain borrowed
 from the subject (`_ret_mentions` distinguishes a returned value from a local
 read inside a returned expression); mutating, address-taking, capturing or

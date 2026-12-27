@@ -9209,15 +9209,35 @@ fn _closure(g: inout G, n: tir.Node) -> string:
     _line(&g, env + " = call noalias ptr @ty_ll_alloc_env(i64 ptrtoint (ptr getelementptr (%Env_" +
         str(fi) + ", ptr null, i32 1) to i64))")
     _line(&g, "call void @ty_ll_env_set_finalizer(ptr " + env + ", ptr @env_destroy_" + str(fi) + ")")
+    moved := []int
     for i := 0; i < f.ncaps; i += 1:
         l := f.locals[i]
-        v := _expr(&g, n.kids[i])
+        kid := n.kids[i]
+        v := _expr(&g, kid)
         lt := _lty(&g, l.ty)
-        cv := _clone_val(&g, l.ty, v)
+        cv := v
+        mv := false
+        if _destroy_needed(&g, l.ty, 0):
+            if not _fresh_expr(&g, kid):
+                if kid.op == tir.LOCAL and g.cfi >= 0 and
+                        _last_use_local(&g, kid) and _slot_fresh_let(&g, g.cfi, kid.i):
+                    mv = true
+                else:
+                    cv = _clone_val(&g, l.ty, v)
+        else:
+            cv = _clone_val(&g, l.ty, v)
         ep := _newtmp(&g)
         _line(&g, ep + " = getelementptr inbounds %Env_" + str(fi) + ", ptr " + env +
             ", i32 0, i32 " + str(i))
         _line(&g, "store " + lt + " " + cv + ", ptr " + ep + ", align 1" + _tbaa(&g, l.ty))
+        if mv:
+            push(moved, kid.i)
+    for ms in moved:
+        if g.cfi >= 0 and ms < len(g.m.funcs[g.cfi].locals):
+            mty := g.m.funcs[g.cfi].locals[ms].ty
+            maddr := _local_addr(&g, ms)
+            _line(&g, "store " + _lty(&g, mty) + " zeroinitializer, ptr " + maddr +
+                ", align 8" + _tbaa(&g, mty))
     t1 := _newtmp(&g)
     _line(&g, t1 + " = insertvalue %tycho_fn zeroinitializer, ptr @fn_" + str(fi) + ", 0")
     ei := _newtmp(&g)
