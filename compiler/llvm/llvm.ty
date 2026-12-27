@@ -3732,6 +3732,15 @@ fn _param_holder_read_ok(g: inout G, n: tir.Node, slot: int, depth: int) -> bool
             if not _param_holder_read_ok(&g, c, slot, depth + 1):
                 return false
         return true
+    if (op == tir.INDEX or op == tir.MAPGET) and len(n.kids) > 0 and
+            n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+        for i := 1; i < len(n.kids); i += 1:
+            if not _param_holder_read_ok(&g, n.kids[i], slot, depth + 1):
+                return false
+        return true
+    if op == tir.BUILTIN and (n.s == "len" or n.s == "keys") and
+            len(n.kids) == 1 and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+        return true
     if op == tir.CALLVAL and len(n.kids) > 0 and
             (n.kids[0].op == tir.FIELD or n.kids[0].op == tir.TUPIDX) and
             len(n.kids[0].kids) > 0 and n.kids[0].kids[0].op == tir.LOCAL and
@@ -3746,7 +3755,14 @@ fn _param_holder_read_ok(g: inout G, n: tir.Node, slot: int, depth: int) -> bool
             if not _param_holder_read_ok(&g, n.kids[i], slot, depth + 1):
                 return false
         return true
-    if op == tir.CALL or op == tir.EXTERN or op == tir.CLOSURE or op == tir.CALLVAL or
+    if op == tir.CALLVAL and len(n.kids) > 0:
+        if not _param_holder_read_ok(&g, n.kids[0], slot, depth + 1):
+            return false
+        for i := 1; i < len(n.kids); i += 1:
+            if not _param_holder_read_ok(&g, n.kids[i], slot, depth + 1):
+                return false
+        return true
+    if op == tir.CALL or op == tir.EXTERN or op == tir.CLOSURE or
             op == tir.SPAWN or op == tir.PARFOR:
         return not _map_slot_mentioned(n, slot, 0)
     if op == tir.SET:
@@ -11255,6 +11271,8 @@ fn _slice(g: inout G, n: tir.Node, view: bool) -> string:
             _line(&g, "store i64 " + ni + ", ptr " + ip + ", align 8")
             _term(&g, "br label %" + lp)
             _start(&g, dn)
+        if not view and _fresh_expr(&g, subj):
+            _destroy_val(&g, bt, sv, 0)
         return t
     _err(&g, "llvm: slice of '" + subj.ty + "' is not in the LLVM backend subset (" +
         g.file + ":" + str(n.line) + ")")

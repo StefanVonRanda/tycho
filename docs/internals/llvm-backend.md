@@ -1346,7 +1346,20 @@ destroying the temporary tuple. New `llvm-mem` freshtup fixture (200k fresh
 tuple map/array field bindings and chained field calls) holds **~4.1 MiB** vs
 **~339 MiB** before (C 1.9 MiB, limit C+64 MiB);
 `own_fresh_tuple_field_cleanup` checks destroy/buffer/env release/map destroy
-IR plus parity and `freshtup_own` covers the differential. Closure locals
+IR plus parity and `freshtup_own` covers the differential. Read-only
+borrowed-parameter verification (`_param_holder_read_ok`) now recurses through
+INDEX/MAPGET container reads, `len`/`keys`, and arbitrary CALLVAL callees, so
+`_call` destroys fresh map/array/closure-holder temporaries passed to such
+parameters. New `llvm-mem` temparg fixture (200k `usem(mkbox(i).m)`,
+`usea(mkbox(i).a)`, `useb(mkbox(i))`) holds **~3.7 MiB** vs **~339 MiB**
+before (C 30 MiB, limit C+64 MiB); `own_temp_fresh_arg_cleanup` checks
+destroy/buffer/env release/map destroy IR plus parity and `temparg_own` covers
+the differential. Non-view slices of fresh source arrays now destroy the
+source array after building the copied result (`_slice`); new `llvm-mem`
+freshslice fixture (200k closure slices of fresh array literals) holds
+**~4.1 MiB** vs **~89 MiB** before (C 1.9 MiB, limit C+64 MiB);
+`own_fresh_slice_source_cleanup` checks arr_slice/buffer/env release IR plus
+parity and `freshslice_own` covers the differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body
