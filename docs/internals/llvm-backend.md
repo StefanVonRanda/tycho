@@ -1261,7 +1261,19 @@ calls to `outer(n)` returning `fn(x): x + m[0](1)` / `x + a[0](1)`, 16-capture
 closure) hold **4.2 MiB** / **3.8 MiB** vs **~369.7 MiB** / **~141.0 MiB**
 before (C 2.0 MiB, limit C+64 MiB); `own_map_captured_by_returned_closure` and
 `own_array_captured_by_returned_closure` check clone/env/destroy/
-buffer-release IR plus parity. Closure-bearing pointer enum cells
+buffer-release IR plus parity. Spawn argument/result ownership now balances:
+`_spawn_expr` moves fresh argument expressions into the task arg buffer and
+clones non-fresh locals, caller scanners accept direct `LOCAL` spawn args
+(`_spawn_args_ok`), and the generated `ty_spawn_<n>` thunk destroys every
+owned argument value after the callee returns except sink parameters moved
+into the callee (`_sink_can_move`); `wait` adopts the task result value
+instead of cloning it (`_fresh_expr` includes `wait`), and loop/function
+cleanup admits closure/map/array/holder/enum locals bound from `wait`. New
+`llvm-mem` spawnown/spawnret fixtures (200k closure+map spawn args, 500k
+spawn-returned closure calls) hold **~4.2 MiB** / **~4.0 MiB** vs **~155.5
+MiB** / **~84.5 MiB** before (C 2.0/2.2 MiB, limit C+64 MiB);
+`own_spawn_arg_cleanup` and `own_spawn_result_cleanup` check the thunk
+release, wait adoption and local cleanup IR plus parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the

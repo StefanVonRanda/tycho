@@ -4029,3 +4029,103 @@ if [ "$LCA_KB" -gt "$CALIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Spawn argument ownership: _spawn_expr moves fresh expressions into the task
+# arg buffer (no clone) and clones non-fresh locals; the generated
+# ty_spawn_<n> thunk destroys every owned argument value after the callee
+# returns, except sink params whose callee takes ownership (_sink_can_move),
+# and caller local scanners allow direct LOCAL spawn args. Loop over closure
+# and map locals passed to spawn 200k times: ~4.2 MiB vs ~155.5 MiB before
+# (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn run(f: fn(int) -> int, x: int) -> int:\n    return f(x)\n'
+    printf 'fn usem(m: [int: fn(int) -> int]) -> int:\n    return m[0](1)\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<200000:\n'
+    printf '        f := mk(i)\n        t := spawn run(f, 1)\n        total += wait(t)\n'
+    printf '        m := [0: mk(i)]\n        t2 := spawn usem(m)\n        total += wait(t2)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/spawnown.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/spawnown.ty" -o "$T/spc" >"$T/spc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/spawnown.ty" -o "$T/spall" >"$T/spall.build" 2>&1; then
+    echo "FAIL llvm-mem: spawnown fixture build failed" >&2
+    cat "$T/spc.build" "$T/spall.build" >&2
+    exit 1
+fi
+CSP_KB=$(rss_kb "$T/spc" spc)
+LSP_KB=$(rss_kb "$T/spall" spall)
+if ! cmp -s "$T/spc.out" "$T/spall.out"; then
+    echo "FAIL llvm-mem: spawnown output parity mismatch" >&2
+    exit 1
+fi
+SPLIMIT_KB=$((CSP_KB + 65536))
+echo "llvm-mem: spawnown peak RSS C ${CSP_KB} KiB vs LLVM ${LSP_KB} KiB (limit ${SPLIMIT_KB} KiB)"
+if [ "$LSP_KB" -gt "$SPLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM spawnown peak RSS ${LSP_KB} KiB exceeds limit ${SPLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Spawn result ownership: wait adopts the task result buffer's value (no
+# clone) while task_release frees only the buffer; wait is a fresh expression
+# and a closure local bound from wait is cleanup-eligible. Loop spawning mk(i)
+# and calling the waited closure 500k times: ~4.0 MiB vs ~84.5 MiB before
+# (C 2.2 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<500000:\n        t := spawn mk(i)\n        g := wait(t)\n        total += g(1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/spawnret.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/spawnret.ty" -o "$T/src" >"$T/src.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/spawnret.ty" -o "$T/srll" >"$T/srll.build" 2>&1; then
+    echo "FAIL llvm-mem: spawnret fixture build failed" >&2
+    cat "$T/src.build" "$T/srll.build" >&2
+    exit 1
+fi
+CSR_KB=$(rss_kb "$T/src" src)
+LSR_KB=$(rss_kb "$T/srll" srll)
+if ! cmp -s "$T/src.out" "$T/srll.out"; then
+    echo "FAIL llvm-mem: spawnret output parity mismatch" >&2
+    exit 1
+fi
+SRLIMIT_KB=$((CSR_KB + 65536))
+echo "llvm-mem: spawnret peak RSS C ${CSR_KB} KiB vs LLVM ${LSR_KB} KiB (limit ${SRLIMIT_KB} KiB)"
+if [ "$LSR_KB" -gt "$SRLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM spawnret peak RSS ${LSR_KB} KiB exceeds limit ${SRLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

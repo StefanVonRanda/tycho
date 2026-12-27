@@ -2591,6 +2591,22 @@ fn _map_ret_bad(n: tir.Node, slot: int, depth: int) -> bool:
             return true
     return false
 
+fn _spawn_args_ok(g: inout G, n: tir.Node, slot: int) -> bool:
+    if not (n.s in g.fmap):
+        return not _map_slot_mentioned(n, slot, 0)
+    ci := g.fmap[n.s]
+    cf := g.m.funcs[ci]
+    if len(n.kids) != cf.nparams:
+        return not _map_slot_mentioned(n, slot, 0)
+    for i := 0; i < len(n.kids); i += 1:
+        k := n.kids[i]
+        if _map_slot_mentioned(k, slot, 0):
+            if k.op != tir.LOCAL or k.i != slot:
+                return false
+            if cf.locals[i].by_ref:
+                return false
+    return true
+
 fn _map_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> bool:
     if depth > 300:
         return false
@@ -2626,6 +2642,8 @@ fn _map_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
             if not _map_let_uses_ok(&g, fi, c, slot, depth + 1):
                 return false
         return true
+    if op == tir.SPAWN:
+        return _spawn_args_ok(&g, n, slot)
     if op == tir.MAPGET:
         start := 0
         if len(n.kids) > 0 and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
@@ -2708,6 +2726,8 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
     op := n.op
     if op == tir.LOCAL and n.i == slot:
         return false
+    if op == tir.SPAWN:
+        return _spawn_args_ok(&g, n, slot)
     if op == tir.MAPGET and len(n.kids) >= 3:
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
@@ -2883,7 +2903,9 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
             elif not _clos_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
         return true
-    if op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR:
+    if op == tir.SPAWN:
+        return _spawn_args_ok(&g, n, slot)
+    if op == tir.EXTERN or op == tir.PARFOR:
         return not _map_slot_mentioned(n, slot, 0)
     if op == tir.SET:
         if len(n.kids) < 2:
@@ -3124,7 +3146,9 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
             if not _holder_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
         return true
-    if op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR:
+    if op == tir.SPAWN:
+        return _spawn_args_ok(&g, n, slot)
+    if op == tir.EXTERN or op == tir.PARFOR:
         return not _map_slot_mentioned(n, slot, 0)
     if op == tir.ADDR:
         return not _map_slot_mentioned(n, slot, 0)
@@ -3151,6 +3175,7 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         return _map_let_destroy_ok(&g, fi, k.i)
     if (h == "arr" or h == "fix" or h == "bnd") and
             (k.kids[0].op == tir.ARRAY or k.kids[0].op == tir.CALL or
+                (k.kids[0].op == tir.BUILTIN and k.kids[0].s == "wait") or
                 ((k.kids[0].op == tir.MAPGET or k.kids[0].op == tir.FIELD or
                     k.kids[0].op == tir.TUPIDX or k.kids[0].op == tir.INDEX or
                     k.kids[0].op == tir.LOCAL) and _arr_fun_elt(&g, k.kids[0].ty))):
@@ -3177,14 +3202,16 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
                 k.kids[0].op == tir.PAYLOAD or k.kids[0].op == tir.INDEX or
                 k.kids[0].op == tir.FIELD or k.kids[0].op == tir.TUPIDX or
                 k.kids[0].op == tir.MAPGET or
-                (k.kids[0].op == tir.BUILTIN and k.kids[0].s == "pop"):
+                (k.kids[0].op == tir.BUILTIN and
+                    (k.kids[0].s == "pop" or k.kids[0].s == "wait")):
             return _clos_let_destroy_ok(&g, fi, k.i)
     if _is_enum_t(&g, _base_ty(&g, k.kids[0].ty, 0)):
         bt := _base_ty(&g, k.kids[0].ty, 0)
         if not _holder_ok(&g, bt, 0, "") or not _holder_has_fun(&g, bt, 0, ""):
             return false
         if k.kids[0].op != tir.VARIANT and k.kids[0].op != tir.CALL and
-                not (k.kids[0].op == tir.BUILTIN and k.kids[0].s == "pop"):
+                not (k.kids[0].op == tir.BUILTIN and
+                    (k.kids[0].s == "pop" or k.kids[0].s == "wait")):
             return false
         return _holder_let_destroy_ok(&g, fi, k.i)
     if h == "tup" or (len(_base_ty(&g, k.kids[0].ty, 0)) > 0 and
@@ -3197,7 +3224,8 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         if rk != tir.NEW and rk != tir.TUPLE and rk != tir.CALL and
                 rk != tir.MAPGET and rk != tir.INDEX and rk != tir.FIELD and
                 rk != tir.TUPIDX and rk != tir.LOCAL and rk != tir.PAYLOAD and
-                not (rk == tir.BUILTIN and k.kids[0].s == "pop"):
+                not (rk == tir.BUILTIN and
+                    (k.kids[0].s == "pop" or k.kids[0].s == "wait")):
             return false
         return _holder_let_destroy_ok(&g, fi, k.i)
     return false
@@ -5975,6 +6003,8 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
     t := _newtmp(&g)
     _line(&g, t + " = load ptr, ptr %arg0, align 8")
     args := ""
+    avals := []string
+    atys := []string
     for i := 0; i < len(offs); i += 1:
         l := f.locals[i]
         p := _newtmp(&g)
@@ -5983,6 +6013,8 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
         v := _newtmp(&g)
         _line(&g, v + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, l.ty) +
             _tbaa(&g, l.ty))
+        push(avals, v)
+        push(atys, l.ty)
         if len(args) > 0:
             args = args + ", "
         args = args + lt + " " + v
@@ -5996,6 +6028,9 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
         _line(&g, rp + " = call ptr @ty_ll_task_set_ret(ptr " + t + ", i64 " +
             str(_sizeof(&g, f.ret)) + ")")
         _line(&g, "store " + rt + " " + r + ", ptr " + rp + ", align 1" + _tbaa(&g, f.ret))
+    for i := 0; i < len(avals); i += 1:
+        if not (f.locals[i].sink and _sink_can_move(&g, fi, i)):
+            _destroy_val(&g, atys[i], avals[i], 0)
     _term(&g, "ret ptr null")
     body := _fncode(&g)
     th := _tag_def(&g, "define internal ptr @ty_spawn_" + spid + "(ptr %arg0) {\n" + body + "}\n")
@@ -6070,7 +6105,9 @@ fn _spawn_expr(g: inout G, n: tir.Node) -> string:
     for i := 0; i < len(offs); i += 1:
         l := f.locals[i]
         v := _expr(&g, n.kids[i])
-        cv := _clone_val(&g, l.ty, v)
+        cv := v
+        if not _fresh_expr(&g, n.kids[i]):
+            cv = _clone_val(&g, l.ty, v)
         p := _newtmp(&g)
         _line(&g, p + " = getelementptr inbounds i8, ptr " + ap + ", i64 " + str(offs[i]))
         _line(&g, "store " + _lty(&g, l.ty) + " " + cv + ", ptr " + p + ", align 1" +
@@ -6943,6 +6980,8 @@ fn _needs_clone(g: inout G, t0: string) -> bool:
 fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
     op := n.op
     if op == tir.BUILTIN and n.s == "pop":
+        return true
+    if op == tir.BUILTIN and n.s == "wait":
         return true
     return op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or
         op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
@@ -10225,7 +10264,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             raw := _newtmp(&g)
             _line(&g, raw + " = load " + _lty(&g, rt) + ", ptr " + rp + ", align 1" +
                 _bool_rng(&g, rt) + _tbaa(&g, rt))
-            val = _clone_val(&g, rt, raw)
+            val = raw
         if kid.op == tir.LOCAL:
             _line(&g, "call void @ty_ll_task_release(ptr " + tv + ")")
         else:
