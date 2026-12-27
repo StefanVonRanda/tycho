@@ -3346,6 +3346,8 @@ fn main():
     delete m[1]
     a := [1, 2, 3]
     p := pop(a)
+    push(a, p)
+    ci := "abc"[1]
     ss := ["ab", "cd"]
     sl := ss[0:1]
     ch := channel(int, 1)
@@ -3355,7 +3357,7 @@ fn main():
     match recv(ch):
         Some(x): r = x
         None: r = -1
-    println(str(v0) + " " + str(p) + " " + str(sl) + " " + str(r) + " " + str(len(m)))
+    println(str(v0) + " " + str(p) + " " + str(sl) + " " + str(r) + " " + str(len(m)) + " " + str(ci))
 TY
 
 mk helper_dbg <<'TY'
@@ -4607,7 +4609,8 @@ if "$TY" --emit-llvm "$T/tbaa_soa.ty" >"$T/tbaa_soa.ll" 2>"$T/tbaa_soa.err" &&
         grep -qE '!\{![0-9]+, ![0-9]+, i64 8\}' "$T/tbaa_soa.ll" &&
         grep -qE '!\{![0-9]+, ![0-9]+, i64 16\}' "$T/tbaa_soa.ll" &&
         [ "$(grep -cE 'load i64, ptr .*align 8, !tbaa !' "$T/tbaa_soa.ll")" -ge "5" ] &&
-        [ "$(grep -cE 'store i64 .*align 8, !tbaa !' "$T/tbaa_soa.ll")" -ge "2" ]; then
+        [ "$(grep -cE 'store i64 .*align 8, !tbaa !' "$T/tbaa_soa.ll")" -ge "2" ] &&
+        [ "$(grep -cE 'load ptr, ptr .*align 8, !tbaa !' "$T/tbaa_soa.ll")" -ge "2" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-backend: SoA struct-path TBAA metadata missing" >&2
@@ -4678,6 +4681,8 @@ if "$TY" --emit-llvm "$T/tbaa_helper_more.ty" >"$T/tbaa_helper_more.ll" 2>"$T/tb
         [ "$(grep -cE 'store i64 .*align 8, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "2" ] &&
         [ "$(grep -cE 'load i64, ptr .*align 1, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "1" ] &&
         [ "$(grep -cE 'store ptr .*align 1, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "1" ] &&
+        [ "$(grep -cE 'load i8, ptr .*align 1, !tbaa !' "$T/tbaa_helper_more.ll")" -ge "1" ] &&
+        grep -qE 'load ptr, ptr %mvp, align 8, !tbaa !' "$T/tbaa_helper_more.ll" &&
         ! grep -qE '(load|store) %tycho_(arr|map)[ ,].*!tbaa !' "$T/tbaa_helper_more.ll"; then
     pass=$((pass + 1))
 else

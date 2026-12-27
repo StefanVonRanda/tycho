@@ -576,7 +576,11 @@ Emitted by this backend from TIR/layout information:
   i32 length-field stores now carry scalar tags too (`tbaa_helper_more`;
   whole array/map copies stay untagged). SoA/vector descriptor length and
   capacity i64 header fields also carry scalar i64 tags across index/push/pop/
-  slice (multiple equals `tbaa_soa` assertions); SoA field-buffer scalar
+  slice, and descriptor buffer-pointer fields carry scalar ptr tags
+  (`tbaa_soa` assertions); `%tycho_map` field-0 pointer loads/stores,
+  `_push_builtin` temporary element stores, string-index i8 loads, and
+  `_pin_emit` array-element/i64 loop-counter accesses are scalar-tagged too
+  (`tbaa_helper_more`); SoA field-buffer scalar
   loads/stores (gather/scatter, push/pop, equality, field stores) carry the
   field type's tag; scalar enum payload loads/stores carry their payload
   type's tag (aggregate payloads stay untagged). Aggregate copies, byte/string

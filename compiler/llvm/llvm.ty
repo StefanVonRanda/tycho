@@ -1989,7 +1989,7 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
                 _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
                     ", i64 " + str(n.i * 8))
                 buf := _newtmp(&g)
-                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8" + _tbaa(&g, "ptr"))
                 off := _newtmp(&g)
                 _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, s.fields[n.i].ty)))
                 p := _newtmp(&g)
@@ -2147,7 +2147,7 @@ fn _late_addr(g: inout G, n: tir.Node, ivs: [string], pos: inout int) -> string:
                 _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
                     ", i64 " + str(n.i * 8))
                 buf := _newtmp(&g)
-                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8" + _tbaa(&g, "ptr"))
                 off := _newtmp(&g)
                 _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, s.fields[n.i].ty)))
                 p := _newtmp(&g)
@@ -2263,7 +2263,7 @@ fn _emit_str_index(g: inout G, sp: string, ip: string, line: int) -> string:
     p := _newtmp(&g)
     _line(&g, p + " = getelementptr inbounds i8, ptr " + sp + ", i64 " + ip)
     b := _newtmp(&g)
-    _line(&g, b + " = load i8, ptr " + p + ", align 1")
+    _line(&g, b + " = load i8, ptr " + p + ", align 1" + _tbaa(&g, "i8"))
     r := _newtmp(&g)
     _line(&g, r + " = zext i8 " + b + " to i64")
     return r
@@ -3997,14 +3997,14 @@ fn _pin_emit(g: inout G, ty: string, v: string, depth: int):
         _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
         ip := _newtmp(&g)
         _alloca(&g, ip + " = alloca i64, align 8")
-        _line(&g, "store i64 0, ptr " + ip + ", align 8")
+        _line(&g, "store i64 0, ptr " + ip + ", align 8" + _tbaa(&g, "i64"))
         lc := _newlbl(&g)
         lb := _newlbl(&g)
         ld := _newlbl(&g)
         _term(&g, "br label %" + lc)
         _start(&g, lc)
         i := _newtmp(&g)
-        _line(&g, i + " = load i64, ptr " + ip + ", align 8")
+        _line(&g, i + " = load i64, ptr " + ip + ", align 8" + _tbaa(&g, "i64"))
         cmp := _newtmp(&g)
         _line(&g, cmp + " = icmp slt i64 " + i + ", " + ln)
         _term(&g, "br i1 " + cmp + ", label %" + lb + ", label %" + ld)
@@ -4013,11 +4013,11 @@ fn _pin_emit(g: inout G, ty: string, v: string, depth: int):
         _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
             ", i64 " + i)
         ev := _newtmp(&g)
-        _line(&g, ev + " = load " + elt + ", ptr " + p + ", align 1")
+        _line(&g, ev + " = load " + elt + ", ptr " + p + ", align 1" + _tbaa(&g, et))
         _pin_emit(&g, et, ev, depth + 1)
         i2 := _newtmp(&g)
         _line(&g, i2 + " = add i64 " + i + ", 1")
-        _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8")
+        _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8" + _tbaa(&g, "i64"))
         _term(&g, "br label %" + lc)
         _start(&g, ld)
         return
@@ -6010,7 +6010,7 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
             _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
                 ", i64 " + str(k * 8))
             buf := _newtmp(&g)
-            _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+            _line(&g, buf + " = load ptr, ptr " + bp + ", align 8" + _tbaa(&g, "ptr"))
             off := _newtmp(&g)
             _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, ft)))
             p := _newtmp(&g)
@@ -8124,7 +8124,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _map_beg(&g, "map_" + str(mi) + "_slot", mi)
     _line(&g, "call void @map_" + str(mi) + "_ensure(ptr %mvp)")
     d0 := _newtmp(&g)
-    _line(&g, d0 + " = load ptr, ptr %mvp, align 8")
+    _line(&g, d0 + " = load ptr, ptr %mvp, align 8" + _tbaa(&g, "ptr"))
     nul := _newtmp(&g)
     _line(&g, nul + " = icmp eq ptr " + d0 + ", null")
     lmk := _newlbl(&g)
@@ -8133,7 +8133,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _start(&g, lmk)
     nd := _newtmp(&g)
     _line(&g, nd + " = call noalias ptr @ty_ll_map_new(i64 0, i64 " + str(ksz) + ", i64 " + str(vsz) + ")")
-    _line(&g, "store ptr " + nd + ", ptr %mvp, align 8")
+    _line(&g, "store ptr " + nd + ", ptr %mvp, align 8" + _tbaa(&g, "ptr"))
     _term(&g, "br label %" + lcont)
     _start(&g, lcont)
     d := _newtmp(&g)
@@ -8233,7 +8233,7 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _map_beg(&g, "map_" + str(mi) + "_del", mi)
     _line(&g, "call void @map_" + str(mi) + "_ensure(ptr %mvp)")
     d := _newtmp(&g)
-    _line(&g, d + " = load ptr, ptr %mvp, align 8")
+    _line(&g, d + " = load ptr, ptr %mvp, align 8" + _tbaa(&g, "ptr"))
     idx := _newtmp(&g)
     _line(&g, idx + " = call i64 @map_" + str(mi) + "_find(ptr " + d + ", " + kll + " %k)")
     yes := _newtmp(&g)
@@ -10289,11 +10289,11 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, bp + " = getelementptr inbounds i8, ptr " + ap +
                 ", i64 " + str(k * 8))
             old := _newtmp(&g)
-            _line(&g, old + " = load ptr, ptr " + bp + ", align 8")
+            _line(&g, old + " = load ptr, ptr " + bp + ", align 8" + _tbaa(&g, "ptr"))
             nbuf := _newtmp(&g)
             _line(&g, nbuf + " = call ptr @ty_ll_buf_grow(ptr " + old + ", i64 " +
                 ln + ", i64 " + nc + ", i64 " + str(_sizeof(&g, s.fields[k].ty)) + ")")
-            _line(&g, "store ptr " + nbuf + ", ptr " + bp + ", align 8")
+            _line(&g, "store ptr " + nbuf + ", ptr " + bp + ", align 8" + _tbaa(&g, "ptr"))
         _term(&g, "br label %" + lstore)
         _start(&g, lstore)
         for k := 0; k < nf; k += 1:
@@ -10305,7 +10305,7 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, bp + " = getelementptr inbounds i8, ptr " + ap +
                 ", i64 " + str(k * 8))
             buf := _newtmp(&g)
-            _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+            _line(&g, buf + " = load ptr, ptr " + bp + ", align 8" + _tbaa(&g, "ptr"))
             off := _newtmp(&g)
             _line(&g, off + " = mul i64 " + ln + ", " + str(_sizeof(&g, ft)))
             p := _newtmp(&g)
@@ -10399,7 +10399,7 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
     elt := _lty(&g, et)
     tmp := _newtmp(&g)
     _alloca(&g, tmp + " = alloca " + elt + ", align 8")
-    _line(&g, "store " + elt + " " + v + ", ptr " + tmp + ", align 1")
+    _line(&g, "store " + elt + " " + v + ", ptr " + tmp + ", align 1" + _tbaa(&g, et))
     if is_bnd:
         fp := _fileptr(&g)
         _line(&g, "call void @ty_ll_bnd_push(ptr " + ap + ", ptr " + tmp +
@@ -10747,7 +10747,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 _line(&g, bp + " = getelementptr inbounds i8, ptr " + ap +
                     ", i64 " + str(k * 8))
                 buf := _newtmp(&g)
-                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+                _line(&g, buf + " = load ptr, ptr " + bp + ", align 8" + _tbaa(&g, "ptr"))
                 off := _newtmp(&g)
                 _line(&g, off + " = mul i64 " + nl + ", " + str(_sizeof(&g, ft)))
                 p := _newtmp(&g)
@@ -11197,7 +11197,7 @@ fn _slice(g: inout G, n: tir.Node, view: bool) -> string:
             _line(&g, bp + " = getelementptr inbounds i8, ptr " + slot +
                 ", i64 " + str(k * 8))
             sp := _newtmp(&g)
-            _line(&g, sp + " = load ptr, ptr " + bp + ", align 8")
+            _line(&g, sp + " = load ptr, ptr " + bp + ", align 8" + _tbaa(&g, "ptr"))
             np := _newtmp(&g)
             _line(&g, np + " = call ptr @ty_ll_buf_slice(ptr " + sp + ", i64 " + lo +
                 ", i64 " + cnt + ", i64 " + str(_sizeof(&g, s.fields[k].ty)) + ")")
@@ -12700,7 +12700,7 @@ fn _stmt0(g: inout G, n: tir.Node):
                     _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
                         ", i64 " + str(k * 8))
                     buf := _newtmp(&g)
-                    _line(&g, buf + " = load ptr, ptr " + bp + ", align 8")
+                    _line(&g, buf + " = load ptr, ptr " + bp + ", align 8" + _tbaa(&g, "ptr"))
                     off := _newtmp(&g)
                     _line(&g, off + " = mul i64 " + iv + ", " + str(_sizeof(&g, ft)))
                     p := _newtmp(&g)
