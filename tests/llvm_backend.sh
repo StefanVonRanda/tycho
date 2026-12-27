@@ -2832,9 +2832,10 @@ struct S:
 fn main():
     s := soa []S
     push(s, S(1, 2, 3.0))
+    sl := s[:]
     x := s[0]
     y := pop(s)
-    println(str(x.a) + " " + str(x.b) + " " + str(x.c) + " " + str(y.a))
+    println(str(x.a) + " " + str(x.b) + " " + str(x.c) + " " + str(y.a) + " " + str(len(sl)))
 TY
 
 mk tbaa_struct_load <<'TY'
@@ -4326,7 +4327,9 @@ if "$TY" --emit-llvm "$T/tbaa_soa.ty" >"$T/tbaa_soa.ll" 2>"$T/tbaa_soa.err" &&
         grep -qE '!\{!"S:@S", ![0-9]+, i64 0, ![0-9]+, i64 8, ![0-9]+, i64 16\}' "$T/tbaa_soa.ll" &&
         grep -qE '!\{![0-9]+, ![0-9]+, i64 0\}' "$T/tbaa_soa.ll" &&
         grep -qE '!\{![0-9]+, ![0-9]+, i64 8\}' "$T/tbaa_soa.ll" &&
-        grep -qE '!\{![0-9]+, ![0-9]+, i64 16\}' "$T/tbaa_soa.ll"; then
+        grep -qE '!\{![0-9]+, ![0-9]+, i64 16\}' "$T/tbaa_soa.ll" &&
+        [ "$(grep -cE 'load i64, ptr .*align 8, !tbaa !' "$T/tbaa_soa.ll")" -ge "5" ] &&
+        [ "$(grep -cE 'store i64 .*align 8, !tbaa !' "$T/tbaa_soa.ll")" -ge "2" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-backend: SoA struct-path TBAA metadata missing" >&2

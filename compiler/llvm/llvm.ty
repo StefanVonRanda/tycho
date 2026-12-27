@@ -1983,7 +1983,7 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
                 _line(&g, lenp + " = getelementptr inbounds i8, ptr " + desc +
                     ", i64 " + str(nf * 8))
                 ln := _newtmp(&g)
-                _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+                _line(&g, ln + " = load i64, ptr " + lenp + ", align 8" + _tbaa(&g, "i64"))
                 _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " + ln + ")")
                 bp := _newtmp(&g)
                 _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
@@ -2141,7 +2141,7 @@ fn _late_addr(g: inout G, n: tir.Node, ivs: [string], pos: inout int) -> string:
                 _line(&g, lenp + " = getelementptr inbounds i8, ptr " + desc +
                     ", i64 " + str(nf * 8))
                 ln := _newtmp(&g)
-                _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+                _line(&g, ln + " = load i64, ptr " + lenp + ", align 8" + _tbaa(&g, "i64"))
                 _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " + ln + ")")
                 bp := _newtmp(&g)
                 _line(&g, bp + " = getelementptr inbounds i8, ptr " + desc +
@@ -5814,7 +5814,7 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         _line(&g, lenp + " = getelementptr inbounds i8, ptr " + desc +
             ", i64 " + str(nf * 8))
         ln := _newtmp(&g)
-        _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+        _line(&g, ln + " = load i64, ptr " + lenp + ", align 8" + _tbaa(&g, "i64"))
         _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " + ln + ")")
         cur := "zeroinitializer"
         for k := 0; k < nf; k += 1:
@@ -10001,12 +10001,12 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
         _line(&g, lenp + " = getelementptr inbounds i8, ptr " + ap +
             ", i64 " + str(nf * 8))
         ln := _newtmp(&g)
-        _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+        _line(&g, ln + " = load i64, ptr " + lenp + ", align 8" + _tbaa(&g, "i64"))
         capp := _newtmp(&g)
         _line(&g, capp + " = getelementptr inbounds i8, ptr " + ap +
             ", i64 " + str((nf + 1) * 8))
         cp := _newtmp(&g)
-        _line(&g, cp + " = load i64, ptr " + capp + ", align 8")
+        _line(&g, cp + " = load i64, ptr " + capp + ", align 8" + _tbaa(&g, "i64"))
         need := _newtmp(&g)
         _line(&g, need + " = icmp eq i64 " + ln + ", " + cp)
         lslow := _newlbl(&g)
@@ -10019,7 +10019,7 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
         _line(&g, dbl + " = mul i64 " + cp + ", 2")
         nc := _newtmp(&g)
         _line(&g, nc + " = select i1 " + z + ", i64 4, i64 " + dbl)
-        _line(&g, "store i64 " + nc + ", ptr " + capp + ", align 8")
+        _line(&g, "store i64 " + nc + ", ptr " + capp + ", align 8" + _tbaa(&g, "i64"))
         for k := 0; k < nf; k += 1:
             bp := _newtmp(&g)
             _line(&g, bp + " = getelementptr inbounds i8, ptr " + ap +
@@ -10050,7 +10050,7 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
                 _tbaa_spath(&g, sety, k, ft))
         ln2 := _newtmp(&g)
         _line(&g, ln2 + " = add i64 " + ln + ", 1")
-        _line(&g, "store i64 " + ln2 + ", ptr " + lenp + ", align 8")
+        _line(&g, "store i64 " + ln2 + ", ptr " + lenp + ", align 8" + _tbaa(&g, "i64"))
         return ""
     args := _targs(bt)
     et := ""
@@ -10465,7 +10465,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             _line(&g, lenp + " = getelementptr inbounds i8, ptr " + ap +
                 ", i64 " + str(nf * 8))
             ln := _newtmp(&g)
-            _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+            _line(&g, ln + " = load i64, ptr " + lenp + ", align 8" + _tbaa(&g, "i64"))
             z := _newtmp(&g)
             _line(&g, z + " = icmp eq i64 " + ln + ", 0")
             lbad := _newlbl(&g)
@@ -10477,7 +10477,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             _start(&g, lgood)
             nl := _newtmp(&g)
             _line(&g, nl + " = sub i64 " + ln + ", 1")
-            _line(&g, "store i64 " + nl + ", ptr " + lenp + ", align 8")
+            _line(&g, "store i64 " + nl + ", ptr " + lenp + ", align 8" + _tbaa(&g, "i64"))
             cur := "zeroinitializer"
             for k := 0; k < nf; k += 1:
                 ft := s.fields[k].ty
@@ -10917,7 +10917,7 @@ fn _slice(g: inout G, n: tir.Node, view: bool) -> string:
         _line(&g, lenp + " = getelementptr inbounds i8, ptr " + slot +
             ", i64 " + str(nf * 8))
         ln := _newtmp(&g)
-        _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+        _line(&g, ln + " = load i64, ptr " + lenp + ", align 8" + _tbaa(&g, "i64"))
         lo := spos
         if has_s == 0:
             lo = "0"
@@ -12404,7 +12404,7 @@ fn _stmt0(g: inout G, n: tir.Node):
                 _line(&g, lenp + " = getelementptr inbounds i8, ptr " + desc +
                     ", i64 " + str(nf * 8))
                 ln := _newtmp(&g)
-                _line(&g, ln + " = load i64, ptr " + lenp + ", align 8")
+                _line(&g, ln + " = load i64, ptr " + lenp + ", align 8" + _tbaa(&g, "i64"))
                 _line(&g, "call void @ty_ll_vec_oob(i64 " + iv + ", i64 " + ln + ")")
                 for k := 0; k < nf; k += 1:
                     ft := s.fields[k].ty
