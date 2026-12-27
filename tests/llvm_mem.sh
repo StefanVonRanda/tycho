@@ -3577,4 +3577,52 @@ if [ "$LSH_KB" -gt "$SHLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Sink parameters own their argument (moved or cloned at entry), so function
+# exit/return cleanup now destroys sink params of owning types alongside
+# eligible locals. Loop consume(mk(i)) with a sink fun parameter and complex
+# 16-capture lambda, 600k iterations: ~3.7 MiB vs ~103.6 MiB before (C 1.9
+# MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn consume(f: sink fn(int) -> int) -> int:\n    return f(1) + f(2)\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        total += consume(mk(i))\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/sinkfun.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/sinkfun.ty" -o "$T/snfc" >"$T/snfc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/sinkfun.ty" -o "$T/snfll" >"$T/snfll.build" 2>&1; then
+    echo "FAIL llvm-mem: sinkfun fixture build failed" >&2
+    cat "$T/snfc.build" "$T/snfll.build" >&2
+    exit 1
+fi
+CSNF_KB=$(rss_kb "$T/snfc" snfc)
+LSNF_KB=$(rss_kb "$T/snfll" snfll)
+if ! cmp -s "$T/snfc.out" "$T/snfll.out"; then
+    echo "FAIL llvm-mem: sinkfun output parity mismatch" >&2
+    exit 1
+fi
+SNFLIMIT_KB=$((CSNF_KB + 65536))
+echo "llvm-mem: sinkfun peak RSS C ${CSNF_KB} KiB vs LLVM ${LSNF_KB} KiB (limit ${SNFLIMIT_KB} KiB)"
+if [ "$LSNF_KB" -gt "$SNFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM sinkfun peak RSS ${LSNF_KB} KiB exceeds limit ${SNFLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

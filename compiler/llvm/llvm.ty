@@ -3172,6 +3172,11 @@ fn _collect_fn_map_exits(g: inout G, fi: int, out: inout [int]):
 
 fn _emit_fn_map_cleanup(g: inout G, fi: int):
     slots := []int
+    if fi >= 0 and fi < len(g.m.funcs):
+        f := g.m.funcs[fi]
+        for pi := 0; pi < f.nparams; pi += 1:
+            if f.locals[pi].sink and not f.locals[pi].by_ref:
+                push(slots, pi)
     _collect_fn_map_exits(&g, fi, &slots)
     for s in slots:
         _owned_destroy_slot(&g, s)

@@ -1192,7 +1192,14 @@ non-last-use cloned holder; field updates like `h.f = ...` keep the prior
 recursion. New `llvm-mem` setholder fixture (loop `h := mk(0); h = mk(i)`,
 600k iterations) holds **3.7 MiB** vs **~103.7 MiB** before (C 1.9 MiB,
 limit C+64 MiB); `own_holder_local_assign_cleanup` checks finalizer/destroy/
-release IR plus parity. Closure-bearing pointer enum cells
+release IR plus parity. Sink parameters (by-value, non-by_ref) own their
+argument (moved when possible or cloned at entry), so function-exit/return
+cleanup now destroys sink params of owning types alongside eligible locals.
+New `llvm-mem` sinkfun fixture (loop `consume(mk(i))` with a sink `fn`
+parameter, complex 16-capture lambda, 600k iterations) holds **3.7 MiB** vs
+**~103.6 MiB** before (C 1.9 MiB, limit C+64 MiB);
+`own_sink_fun_param_cleanup` checks finalizer/release IR plus parity.
+Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the
