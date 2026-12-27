@@ -4445,3 +4445,51 @@ if [ "$LAB_KB" -gt "$ABLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Nested map indexing ownership: a map-typed INDEX result is a fresh clone
+# (_fresh_expr includes map-typed INDEX), and _expr_index destroys a fresh
+# base map after cloning the lookup result (cloning closure results before
+# destroying the base, and _callval's existing fresh-base path destroys the
+# intermediate map after the call). Loop over a nested closure map read
+# 200k times: ~3.6 MiB vs ~125 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<200000:\n        m := [0: [1: mk(i)]]\n        total += m[0][1](1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/mapmap.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/mapmap.ty" -o "$T/mmc" >"$T/mmc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapmap.ty" -o "$T/mmll" >"$T/mmll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapmap fixture build failed" >&2
+    cat "$T/mmc.build" "$T/mmll.build" >&2
+    exit 1
+fi
+CMM_KB=$(rss_kb "$T/mmc" mmc)
+LMM_KB=$(rss_kb "$T/mmll" mmll)
+if ! cmp -s "$T/mmc.out" "$T/mmll.out"; then
+    echo "FAIL llvm-mem: mapmap output parity mismatch" >&2
+    exit 1
+fi
+MMLIMIT_KB=$((CMM_KB + 65536))
+echo "llvm-mem: mapmap peak RSS C ${CMM_KB} KiB vs LLVM ${LMM_KB} KiB (limit ${MMLIMIT_KB} KiB)"
+if [ "$LMM_KB" -gt "$MMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapmap peak RSS ${LMM_KB} KiB exceeds limit ${MMLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

@@ -1305,7 +1305,15 @@ Channel handle cleanup drains any unconsumed cells with `try_recv` and calls
 holder elements. New `llvm-mem` chanaband fixture (200k abandoned closure and
 holder channels) holds **~4.1 MiB** vs **~76 MiB** combined before (C 2.0 MiB,
 limit C+64 MiB); `own_chan_abandon_cleanup` checks try_recv/free/release/
-destroy IR plus parity and `chan_abandon` covers the differential. Closure locals
+destroy IR plus parity and `chan_abandon` covers the differential. Nested map indexing now drops intermediate fresh map clones:
+`_fresh_expr` treats map-typed `INDEX` results as fresh, `_expr_index`
+destroys a fresh base map after cloning the lookup result (cloning closure
+results before destroying the base, and `_callval`'s fresh-base lookup path
+destroys the intermediate map after the call). New `llvm-mem` mapmap fixture
+(200k nested closure map reads) holds **~3.6 MiB** vs **~125 MiB** before
+(C 2.0 MiB, limit C+64 MiB); `own_nested_map_index_cleanup` checks
+map get/destroy/release IR plus parity and `mapmap_own` covers the
+differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body
