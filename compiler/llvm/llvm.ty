@@ -2968,19 +2968,30 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
         if not _holder_let_uses_ok(&g, fi, g.m.funcs[fi].body, n.i, depth + 1):
             return false
         return true
-    if op == tir.SET and len(n.kids) >= 2 and n.kids[0].op == tir.LOCAL and
-            n.kids[0].i == slot:
-        if fi < 0 or fi >= len(g.m.funcs) or slot >= len(g.m.funcs[fi].locals):
+    if op == tir.SET:
+        if len(n.kids) < 2:
             return false
-        st := g.m.funcs[fi].locals[slot].ty
-        if not _holder_ok(&g, st, 0, "") or not _holder_has_fun(&g, st, 0, ""):
+        if n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+            if fi < 0 or fi >= len(g.m.funcs) or slot >= len(g.m.funcs[fi].locals):
+                return false
+            st := g.m.funcs[fi].locals[slot].ty
+            if not _holder_ok(&g, st, 0, "") or not _holder_has_fun(&g, st, 0, ""):
+                return false
+            rhs := n.kids[1]
+            if _map_slot_mentioned(rhs, slot, 0):
+                return false
+            if not _fresh_expr(&g, rhs) and _last_use_local(&g, rhs):
+                return false
+            return true
+        if not _holder_let_uses_ok(&g, fi, n.kids[0], slot, depth + 1):
             return false
         rhs := n.kids[1]
-        if _map_slot_mentioned(rhs, slot, 0):
-            return false
-        if not _fresh_expr(&g, rhs) and _last_use_local(&g, rhs):
-            return false
-        return true
+        if not _map_slot_mentioned(n.kids[0], slot, 0) and
+                rhs.op == tir.LOCAL and rhs.i == slot:
+            if _sink_last_use_arg(&g, fi, rhs):
+                return false
+            return true
+        return _holder_let_uses_ok(&g, fi, rhs, slot, depth + 1)
     if op == tir.CALL:
         if not (n.s in g.fmap):
             return not _map_slot_mentioned(n, slot, 0)
@@ -3001,8 +3012,33 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
             elif not _holder_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
         return true
-    if op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR or
-            op == tir.CLOSURE:
+    if op == tir.BUILTIN and n.s == "push" and len(n.kids) == 2:
+        if _map_slot_mentioned(n.kids[0], slot, 0):
+            return false
+        k := n.kids[1]
+        if k.op == tir.LOCAL and k.i == slot:
+            if _sink_last_use_arg(&g, fi, k):
+                return false
+            return true
+        return _holder_let_uses_ok(&g, fi, k, slot, depth + 1)
+    if op == tir.ARRAY or op == tir.NEW or op == tir.TUPLE or op == tir.VARIANT or
+            op == tir.MAPLIT:
+        for k in n.kids:
+            if k.op == tir.LOCAL and k.i == slot:
+                if _sink_last_use_arg(&g, fi, k):
+                    return false
+                continue
+            if not _holder_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
+    if op == tir.CLOSURE:
+        for k in n.kids:
+            if k.op == tir.LOCAL and k.i == slot:
+                continue
+            if not _holder_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
+    if op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR:
         return not _map_slot_mentioned(n, slot, 0)
     if op == tir.ADDR:
         return not _map_slot_mentioned(n, slot, 0)

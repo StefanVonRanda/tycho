@@ -1206,7 +1206,25 @@ caller's env ref after the use. New `llvm-mem` passholder fixture (loop
 `h := mk(i); use(h)`, complex 16-capture holder closure, 600k iterations)
 holds **4.1 MiB** vs **~104.3 MiB** before (C 2.2 MiB, limit C+64 MiB);
 `own_holder_passed_to_readonly_param` checks finalizer/release IR plus
-parity. Closure-bearing pointer enum cells
+parity. Closure-holder locals captured by an inner closure are also
+cleanup-eligible: `_holder_let_uses_ok` splits `CLOSURE` from
+`EXTERN`/`SPAWN`/`PARFOR` and allows a direct `LOCAL` capture child (the inner
+closure clones/retains captures via `_clone_val`, so the outer local and inner
+env refs balance), matching the closure-local rule. New `llvm-mem` capholder
+fixture (loop `h := mk(i); g := fn ... h.f(1)+h.f(2)`, complex 16-capture
+holder, 600k iterations) holds **3.7 MiB** vs **~104.3 MiB** before (C 2.0 MiB,
+limit C+64 MiB); `own_holder_captured_by_closure` checks finalizer/retain/
+release/destroy IR plus parity. Non-last-use closure-holder locals stored into
+containers while still used later are cleanup-eligible too:
+`_holder_let_uses_ok` accepts a direct SET RHS, builtin `push` value and
+`ARRAY`/`NEW`/`TUPLE`/`VARIANT`/`MAPLIT` constructor children when
+`_sink_last_use_arg` is false (those stores clone/retain the holder); field
+updates like `h.f = ...` and the direct `h = ...` safe branch keep their prior
+behavior. New `llvm-mem` maphstore fixture (loop `h := mk(i); m[0] = h`,
+complex 16-capture holder, 600k iterations) holds **3.7 MiB** vs **~104.3 MiB**
+before (C 2.0 MiB, limit C+64 MiB); `own_holder_stored_in_container` checks
+finalizer/retain/release/destroy/buffer-release/map-destroy IR plus parity.
+Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the

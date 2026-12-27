@@ -3677,4 +3677,105 @@ if [ "$LPH_KB" -gt "$PHLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Holder local captured by an inner closure: _holder_let_uses_ok now mirrors
+# closure local CLOSURE-capture handling (direct LOCAL slot captures allowed
+# since _closure clones/retains captures), so the outer holder local releases
+# its env ref and the inner env finalizer releases its retained copy. Loop
+# h := mk(i); g := fn ... h.f(1)+h.f(2), complex 16-capture holder, 600k
+# iterations: ~3.7 MiB vs ~104.3 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        h := mk(i)\n'
+    printf '        g := fn(x: int) -> int: x + h.f(1) + h.f(2)\n'
+    printf '        total += g(1)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/capholder.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/capholder.ty" -o "$T/chc" >"$T/chc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/capholder.ty" -o "$T/chll" >"$T/chll.build" 2>&1; then
+    echo "FAIL llvm-mem: capholder fixture build failed" >&2
+    cat "$T/chc.build" "$T/chll.build" >&2
+    exit 1
+fi
+CCH_KB=$(rss_kb "$T/chc" chc)
+LCH_KB=$(rss_kb "$T/chll" chll)
+if ! cmp -s "$T/chc.out" "$T/chll.out"; then
+    echo "FAIL llvm-mem: capholder output parity mismatch" >&2
+    exit 1
+fi
+CHLIMIT_KB=$((CCH_KB + 65536))
+echo "llvm-mem: capholder peak RSS C ${CCH_KB} KiB vs LLVM ${LCH_KB} KiB (limit ${CHLIMIT_KB} KiB)"
+if [ "$LCH_KB" -gt "$CHLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM capholder peak RSS ${LCH_KB} KiB exceeds limit ${CHLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Holder local stored into a map while still used later: _holder_let_uses_ok
+# accepts a non-last-use direct SET RHS (the SET clones/retains the holder),
+# matching the closure-local container store rules. Loop h := mk(i);
+# m[0] = h; call h.f/m[0].f, complex 16-capture holder, 600k iterations:
+# ~3.7 MiB vs ~104.3 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    m := []int: Holder\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        h := mk(i)\n'
+    printf '        m[0] = h\n        total += h.f(1) + m[0].f(2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/maphstore.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/maphstore.ty" -o "$T/mhsc" >"$T/mhsc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maphstore.ty" -o "$T/mhsll" >"$T/mhsll.build" 2>&1; then
+    echo "FAIL llvm-mem: maphstore fixture build failed" >&2
+    cat "$T/mhsc.build" "$T/mhsll.build" >&2
+    exit 1
+fi
+CMHS_KB=$(rss_kb "$T/mhsc" mhsc)
+LMHS_KB=$(rss_kb "$T/mhsll" mhsll)
+if ! cmp -s "$T/mhsc.out" "$T/mhsll.out"; then
+    echo "FAIL llvm-mem: maphstore output parity mismatch" >&2
+    exit 1
+fi
+MHSLIMIT_KB=$((CMHS_KB + 65536))
+echo "llvm-mem: maphstore peak RSS C ${CMHS_KB} KiB vs LLVM ${LMHS_KB} KiB (limit ${MHSLIMIT_KB} KiB)"
+if [ "$LMHS_KB" -gt "$MHSLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM maphstore peak RSS ${LMHS_KB} KiB exceeds limit ${MHSLIMIT_KB} KiB" >&2
+    exit 1
+fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
