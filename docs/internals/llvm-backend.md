@@ -1326,7 +1326,13 @@ the binding moves that owned result instead of cloning twice. New `llvm-mem`
 mapbind fixture (400k nested map closure bindings) holds **3.7 MiB** vs **~76
 MiB** before (C 2.0 MiB, limit C+64 MiB); `own_map_index_fresh_fun_binding`
 checks map get/destroy/release IR plus parity and `mapbind_own` covers the
-differential. Closure locals
+differential. Array-index results from fresh base arrays are fresh too
+(`_fresh_expr`), and `_expr_index` clones heap-bearing elements before
+destroying the fresh base array; new `llvm-mem` arrbind fixture (200k closure
+and map bindings from fresh array literals) holds **~4.0 MiB** vs **~175 MiB**
+combined before (C 2.0 MiB, limit C+64 MiB); `own_fresh_array_index_cleanup`
+checks buffer/env release and map destroy IR plus parity and `arrbind_own`
+covers the differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body
