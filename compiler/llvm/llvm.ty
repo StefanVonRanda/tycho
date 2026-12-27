@@ -2801,7 +2801,31 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
         if len(n.kids) > 0 and _map_slot_mentioned(n.kids[0], slot, 0):
             return false
         for i := 1; i < len(n.kids); i += 1:
-            if not _clos_let_uses_ok(&g, fi, n.kids[i], slot, depth + 1):
+            k := n.kids[i]
+            if k.op == tir.LOCAL and k.i == slot:
+                if _sink_last_use_arg(&g, fi, k):
+                    return false
+                continue
+            if not _clos_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
+    if op == tir.BUILTIN and n.s == "push" and len(n.kids) == 2:
+        if _map_slot_mentioned(n.kids[0], slot, 0):
+            return false
+        k := n.kids[1]
+        if k.op == tir.LOCAL and k.i == slot:
+            if _sink_last_use_arg(&g, fi, k):
+                return false
+            return true
+        return _clos_let_uses_ok(&g, fi, k, slot, depth + 1)
+    if op == tir.ARRAY or op == tir.NEW or op == tir.TUPLE or op == tir.VARIANT or
+            op == tir.MAPLIT:
+        for k in n.kids:
+            if k.op == tir.LOCAL and k.i == slot:
+                if _sink_last_use_arg(&g, fi, k):
+                    return false
+                continue
+            if not _clos_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
         return true
     if op == tir.ADDR:

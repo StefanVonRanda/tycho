@@ -1152,6 +1152,13 @@ New `llvm-mem` passfun fixture holds **3.7 MiB** vs **~103.8 MiB** before
 and capfun fixture holds **3.7 MiB** vs **~103.5 MiB** before (C 1.9 MiB,
 limit C+64 MiB); `own_closure_passed_to_readonly_param` and
 `own_closure_captured_by_closure` check finalizer/retain/release IR plus
+parity. Closure locals stored into a map (`m[0] = f`), pushed into an array,
+or placed in constructor/array-literal operands while still used later are
+also cleanup-eligible: those non-last-use stores clone/retain the closure
+env, so the outer local can release its own ref. New `llvm-mem` mapfunset
+fixture holds **3.7 MiB** vs **~104.4 MiB** before and arrlitfun fixture
+holds **3.7 MiB** vs **~104.1 MiB** before (C 2.0/1.9 MiB, limit C+64 MiB);
+`own_closure_stored_in_container` checks finalizer/retain/release IR plus
 parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via

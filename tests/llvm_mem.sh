@@ -3283,4 +3283,101 @@ if [ "$LCF_KB" -gt "$CFLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Closure local stored into map/array while still used later: _clos_let_uses_ok
+# accepts direct SET RHS, push value and constructor arguments when they are
+# not last-use copies (so the store clones/retains and the local owns its own
+# ref). Loop f := mk(i); m[0] = f; call f/m[0], 600k iterations: ~3.7 MiB
+# vs ~104.4 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    m := []int: fn(int) -> int\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        f := mk(i)\n'
+    printf '        m[0] = f\n        total += f(1) + m[0](2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/mapfunset.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/mapfunset.ty" -o "$T/mfsc" >"$T/mfsc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapfunset.ty" -o "$T/mfsll" >"$T/mfsll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapfunset fixture build failed" >&2
+    cat "$T/mfsc.build" "$T/mfsll.build" >&2
+    exit 1
+fi
+CMFS_KB=$(rss_kb "$T/mfsc" mfsc)
+LMFS_KB=$(rss_kb "$T/mfsll" mfsll)
+if ! cmp -s "$T/mfsc.out" "$T/mfsll.out"; then
+    echo "FAIL llvm-mem: mapfunset output parity mismatch" >&2
+    exit 1
+fi
+MFSLIMIT_KB=$((CMFS_KB + 65536))
+echo "llvm-mem: mapfunset peak RSS C ${CMFS_KB} KiB vs LLVM ${LMFS_KB} KiB (limit ${MFSLIMIT_KB} KiB)"
+if [ "$LMFS_KB" -gt "$MFSLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapfunset peak RSS ${LMFS_KB} KiB exceeds limit ${MFSLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Array literal constructor closure copy: xs := [f] with f still used later
+# clones/retains the closure env; f local is cleanup-eligible. Loop
+# f := mk(i); xs := [f]; call f/xs, 600k iterations: ~3.7 MiB vs ~104.1 MiB
+# before (C 1.9 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        f := mk(i)\n'
+    printf '        xs := [f]\n        total += f(1) + xs[0](2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/arrlitfun.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/arrlitfun.ty" -o "$T/alfc" >"$T/alfc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrlitfun.ty" -o "$T/alfll" >"$T/alfll.build" 2>&1; then
+    echo "FAIL llvm-mem: arrlitfun fixture build failed" >&2
+    cat "$T/alfc.build" "$T/alfll.build" >&2
+    exit 1
+fi
+CALF_KB=$(rss_kb "$T/alfc" alfc)
+LALF_KB=$(rss_kb "$T/alfll" alfll)
+if ! cmp -s "$T/alfc.out" "$T/alfll.out"; then
+    echo "FAIL llvm-mem: arrlitfun output parity mismatch" >&2
+    exit 1
+fi
+ALFLIMIT_KB=$((CALF_KB + 65536))
+echo "llvm-mem: arrlitfun peak RSS C ${CALF_KB} KiB vs LLVM ${LALF_KB} KiB (limit ${ALFLIMIT_KB} KiB)"
+if [ "$LALF_KB" -gt "$ALFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrlitfun peak RSS ${LALF_KB} KiB exceeds limit ${ALFLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
