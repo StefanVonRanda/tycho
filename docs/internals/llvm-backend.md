@@ -1298,7 +1298,14 @@ cleanup safe across break/return). New `llvm-mem` selclo fixture (400k
 iterations of closure and holder select recvs) holds **~4.0 MiB** vs **~76
 MiB** closure select alone before (C 2.0 MiB, limit C+64 MiB);
 `own_select_closure_cleanup` checks try_recv/finalizer/destroy/release IR plus
-parity and `select_own` covers the differential including break cleanup. Closure locals
+parity and `select_own` covers the differential including break cleanup.
+Channel handle cleanup drains any unconsumed cells with `try_recv` and calls
+`_destroy_val` on payloads whose element type needs destruction before
+`ty_ll_chan_free`, so abandoned/closed-sender channels do not leak closure or
+holder elements. New `llvm-mem` chanaband fixture (200k abandoned closure and
+holder channels) holds **~4.1 MiB** vs **~76 MiB** combined before (C 2.0 MiB,
+limit C+64 MiB); `own_chan_abandon_cleanup` checks try_recv/free/release/
+destroy IR plus parity and `chan_abandon` covers the differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body

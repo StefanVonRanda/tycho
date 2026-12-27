@@ -4393,3 +4393,55 @@ if [ "$LSL_KB" -gt "$SLLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Abandoned channel ownership: a channel freed while owned values remain in
+# its cells drains them with try_recv and destroys each payload before
+# ty_ll_chan_free (only when the element type needs destruction). Loop over
+# closure and holder channels that are sent, closed and left unconsumed 200k
+# times: ~4.1 MiB vs ~76 MiB combined before (closure-only abandon measured
+# ~38 MiB at 200k; C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<200000:\n'
+    printf '        ch := channel(fn(int) -> int, 1)\n        send(ch, mk(i))\n        close(ch)\n'
+    printf '        chh := channel(Holder, 1)\n        send(chh, Holder(mk(i), i))\n        close(chh)\n'
+    printf '        total += 1\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/chanaband.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/chanaband.ty" -o "$T/cac" >"$T/cac.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/chanaband.ty" -o "$T/call" >"$T/call.build" 2>&1; then
+    echo "FAIL llvm-mem: chanaband fixture build failed" >&2
+    cat "$T/cac.build" "$T/call.build" >&2
+    exit 1
+fi
+CAB_KB=$(rss_kb "$T/cac" cac)
+LAB_KB=$(rss_kb "$T/call" call)
+if ! cmp -s "$T/cac.out" "$T/call.out"; then
+    echo "FAIL llvm-mem: chanaband output parity mismatch" >&2
+    exit 1
+fi
+ABLIMIT_KB=$((CAB_KB + 65536))
+echo "llvm-mem: chanaband peak RSS C ${CAB_KB} KiB vs LLVM ${LAB_KB} KiB (limit ${ABLIMIT_KB} KiB)"
+if [ "$LAB_KB" -gt "$ABLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM chanaband peak RSS ${LAB_KB} KiB exceeds limit ${ABLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

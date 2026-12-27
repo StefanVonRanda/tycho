@@ -6165,7 +6165,43 @@ fn _handle_cleanup(g: inout G, from: int):
         v := _newtmp(&g)
         _line(&g, v + " = load ptr, ptr " + addr + ", align 8")
         if kind == "chan":
-            _line(&g, "call void @ty_ll_chan_free(ptr " + v + ")")
+            hty := ""
+            if g.cfi >= 0 and g.cfi < len(g.m.funcs) and slot >= 0 and
+                    slot < len(g.m.funcs[g.cfi].locals):
+                hty = g.m.funcs[g.cfi].locals[slot].ty
+            et := _chan_elt(&g, hty)
+            if len(et) > 0 and _destroy_needed(&g, et, 0):
+                cond := _newtmp(&g)
+                _line(&g, cond + " = icmp ne ptr " + v + ", null")
+                ldo := _newlbl(&g)
+                lskip := _newlbl(&g)
+                _term(&g, "br i1 " + cond + ", label %" + ldo + ", label %" + lskip)
+                _start(&g, ldo)
+                tmp := _newtmp(&g)
+                _alloca(&g, tmp + " = alloca " + _lty(&g, et) + ", align 8")
+                lp := _newlbl(&g)
+                lbody := _newlbl(&g)
+                ldone := _newlbl(&g)
+                _term(&g, "br label %" + lp)
+                _start(&g, lp)
+                rc := _newtmp(&g)
+                _line(&g, rc + " = call i32 @ty_ll_chan_try_recv(ptr " + v + ", ptr " +
+                    tmp + ", i64 " + str(_sizeof(&g, et)) + ")")
+                one := _newtmp(&g)
+                _line(&g, one + " = icmp eq i32 " + rc + ", 1")
+                _term(&g, "br i1 " + one + ", label %" + lbody + ", label %" + ldone)
+                _start(&g, lbody)
+                raw := _newtmp(&g)
+                _line(&g, raw + " = load " + _lty(&g, et) + ", ptr " + tmp + ", align 1" +
+                    _bool_rng(&g, et) + _tbaa(&g, et))
+                _destroy_val(&g, et, raw, 0)
+                _term(&g, "br label %" + lp)
+                _start(&g, ldone)
+                _line(&g, "call void @ty_ll_chan_free(ptr " + v + ")")
+                _term(&g, "br label %" + lskip)
+                _start(&g, lskip)
+            else:
+                _line(&g, "call void @ty_ll_chan_free(ptr " + v + ")")
         elif kind == "task":
             _line(&g, "call void @ty_ll_task_finish(ptr " + v + ")")
         else:
