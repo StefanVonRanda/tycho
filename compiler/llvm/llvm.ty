@@ -6043,6 +6043,64 @@ fn _map_index_field_load(g: inout G, n: tir.Node, bt: string, si: int) -> string
         _destroy_val(&g, mb, mv, 0)
     return res
 
+fn _map_index_tup_load(g: inout G, n: tir.Node, bt: string, ti: int) -> string:
+    if n.op != tir.TUPIDX or len(n.kids) < 1:
+        return ""
+    idxn := n.kids[0]
+    if idxn.op != tir.INDEX or len(idxn.kids) < 2:
+        return ""
+    mb := _base_ty(&g, idxn.kids[0].ty, 0)
+    if _head(mb) != "map":
+        return ""
+    args := _targs(bt)
+    if n.i < 0 or n.i >= len(args):
+        return ""
+    fty := args[n.i]
+    if len(_tbaa(&g, fty)) == 0 or _destroy_needed(&g, fty, 0):
+        return ""
+    mi := _map_reg(&g, mb)
+    if mi < 0:
+        return ""
+    k := g.mapk[mi]
+    kll := _map_key_ll(&g, k)
+    mv := _expr(&g, idxn.kids[0])
+    kv := _expr(&g, idxn.kids[1])
+    kk := _map_key_in(&g, k, kv)
+    dd := _newtmp(&g)
+    _line(&g, dd + " = extractvalue %tycho_map " + mv + ", 0")
+    slot := _newtmp(&g)
+    _line(&g, slot + " = call i64 @map_" + str(mi) + "_find(ptr " + dd + ", " +
+        kll + " " + kk + ")")
+    ok := _newtmp(&g)
+    _line(&g, ok + " = icmp sge i64 " + slot + ", 0")
+    lf := _newlbl(&g)
+    lm := _newlbl(&g)
+    lj := _newlbl(&g)
+    _term(&g, "br i1 " + ok + ", label %" + lf + ", label %" + lm)
+    _start(&g, lm)
+    missv := _zero_ll(&g, fty)
+    _term(&g, "br label %" + lj)
+    _start(&g, lf)
+    vp := _newtmp(&g)
+    _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr " + dd + ", i64 " + slot +
+        ", i64 " + str(_sizeof(&g, g.mapv[mi])) + ")")
+    li := _tuple_field_llidx(&g, bt, n.i)
+    fp := _newtmp(&g)
+    _line(&g, fp + " = getelementptr inbounds %T_" + str(ti) + ", ptr " + vp +
+        ", i32 0, i32 " + str(li))
+    lt := _lty(&g, fty)
+    fv := _newtmp(&g)
+    _line(&g, fv + " = load " + lt + ", ptr " + fp + ", align 1" + _bool_rng(&g, fty) +
+        _tbaa_tup(&g, n))
+    _term(&g, "br label %" + lj)
+    _start(&g, lj)
+    res := _newtmp(&g)
+    _line(&g, res + " = phi " + lt + " [ " + missv + ", %" + lm + " ], [ " + fv +
+        ", %" + lf + " ]")
+    if _fresh_expr(&g, idxn.kids[0]) and _destroy_needed(&g, mb, 0):
+        _destroy_val(&g, mb, mv, 0)
+    return res
+
 fn _expr_index(g: inout G, n: tir.Node) -> string:
     if len(n.kids) < 2:
         _err(&g, "llvm: index without subject/index (" + g.file + ":" + str(n.line) + ")")
@@ -12087,6 +12145,12 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         return _expr_tuple(&g, n)
     if op == tir.TUPIDX:
         bt := _base_ty(&g, n.kids[0].ty, 0)
+        if _head(bt) == "tup":
+            ti := _tup_idx(&g, bt)
+            if ti >= 0:
+                mt := _map_index_tup_load(&g, n, bt, ti)
+                if len(mt) > 0:
+                    return mt
         if _head(bt) == "tup" and len(n.kids) > 0 and
                 _fresh_expr(&g, n.kids[0]):
             ti := _tup_idx(&g, bt)

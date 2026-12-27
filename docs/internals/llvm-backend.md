@@ -614,8 +614,10 @@ Emitted by this backend from TIR/layout information:
   from map values (`m[k].a`) now emit a direct `map_<n>_find` +
   `ty_ll_map_valptr` field address load with the struct-path tag (missing keys
   phi the scalar zero) instead of `map_<n>_get` returning the whole untagged
-  struct (`map_struct_field`); whole-struct copies and non-scalar
-  map/aggregate bases stay untagged.
+  struct (`map_struct_field`); tuple fields from map tuple values (`m[k].0`) use
+  the same direct `map_<n>_find` + `ty_ll_map_valptr` path with tuple-path tags
+  (`map_tuple_field`), while whole-struct copies and non-scalar map/aggregate
+  bases stay untagged.
 
 `likely(cond)`/`unlikely(cond)` attach cached `!prof !{!"branch_weights", i32
 2000, i32 1}` / `!{!"branch_weights", i32 1, i32 2000}` metadata to the
