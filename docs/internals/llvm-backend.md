@@ -564,7 +564,9 @@ Emitted by this backend from TIR/layout information:
   hash) helpers tag their typed scalar element loads, and clone helpers tag
   scalar element and enum-payload loads/stores with the element/payload type's
   tag (aggregate elements/payloads and whole-buffer/whole-aggregate copies
-  stay untagged). SoA field-buffer scalar
+  stay untagged). Capture env loads/stores, spawn-thunk argument loads, array
+  arithmetic element loads/stores, and `Option` payload stores also carry
+  scalar tags when the value is scalar (`tbaa_helper_extra`). SoA field-buffer scalar
   loads/stores (gather/scatter, push/pop, equality, field stores) carry the
   field type's tag; scalar enum payload loads/stores carry their payload
   type's tag (aggregate payloads stay untagged). Aggregate copies, byte/string

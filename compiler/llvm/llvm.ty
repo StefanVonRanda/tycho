@@ -3730,7 +3730,8 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             _line(&g, ep + " = getelementptr inbounds %Env_" + str(fi) + ", ptr %env, i32 0, i32 " +
                 str(i))
             cv := _newtmp(&g)
-            _line(&g, cv + " = load " + lt + ", ptr " + ep + ", align 1" + _bool_rng(&g, l.ty))
+            _line(&g, cv + " = load " + lt + ", ptr " + ep + ", align 1" + _bool_rng(&g, l.ty) +
+                _tbaa(&g, l.ty))
             _line(&g, "store " + lt + " " + cv + ", ptr " + an + ", align 8" + _tbaa(&g, l.ty))
             push(g.addrs, an)
             push(g.addral, 8)
@@ -4200,17 +4201,19 @@ fn _arr_bin(g: inout G, n: tir.Node) -> string:
         lp := _newtmp(&g)
         _line(&g, lp + " = getelementptr inbounds " + elt + ", ptr " + ad0 + ", i64 " + cur)
         lv = _newtmp(&g)
-        _line(&g, lv + " = load " + elt + ", ptr " + lp + ", align 1" + _bool_rng(&g, et))
+        _line(&g, lv + " = load " + elt + ", ptr " + lp + ", align 1" + _bool_rng(&g, et) +
+            _tbaa(&g, et))
     rv := av1
     if is1:
         rp := _newtmp(&g)
         _line(&g, rp + " = getelementptr inbounds " + elt + ", ptr " + ad1 + ", i64 " + cur)
         rv = _newtmp(&g)
-        _line(&g, rv + " = load " + elt + ", ptr " + rp + ", align 1" + _bool_rng(&g, et))
+        _line(&g, rv + " = load " + elt + ", ptr " + rp + ", align 1" + _bool_rng(&g, et) +
+            _tbaa(&g, et))
     res := _arr_elem_bin(&g, op, lv, rv, et, n.line)
     dp := _newtmp(&g)
     _line(&g, dp + " = getelementptr inbounds " + elt + ", ptr " + rd + ", i64 " + cur)
-    _line(&g, "store " + elt + " " + res + ", ptr " + dp + ", align 1")
+    _line(&g, "store " + elt + " " + res + ", ptr " + dp + ", align 1" + _tbaa(&g, et))
     nx := _newtmp(&g)
     _line(&g, nx + " = add i64 " + cur + ", 1")
     _line(&g, "store i64 " + nx + ", ptr " + ip + ", align 8")
@@ -5814,7 +5817,8 @@ fn _mk_opt(g: inout G, ot: string, tag: int, val: string) -> string:
             p := _newtmp(&g)
             _line(&g, p + " = getelementptr inbounds i8, ptr " + cell + ", i64 " +
                 str(boff + offs[0]))
-            _line(&g, "store " + _lty(&g, pays[0]) + " " + val + ", ptr " + p + ", align 1")
+            _line(&g, "store " + _lty(&g, pays[0]) + " " + val + ", ptr " + p + ", align 1" +
+                _tbaa(&g, pays[0]))
     return cell
 
 fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
@@ -5852,7 +5856,8 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
         _line(&g, p + " = getelementptr inbounds i8, ptr %arg0, i64 " + str(offs[i]))
         lt := _lty(&g, l.ty)
         v := _newtmp(&g)
-        _line(&g, v + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, l.ty))
+        _line(&g, v + " = load " + lt + ", ptr " + p + ", align 1" + _bool_rng(&g, l.ty) +
+            _tbaa(&g, l.ty))
         if len(args) > 0:
             args = args + ", "
         args = args + lt + " " + v
@@ -8025,7 +8030,7 @@ fn _emit_env_destroy_fn(g: inout G, fi: int) -> string:
         gp := _newtmp(&g)
         _line(&g, gp + " = getelementptr inbounds %Env_" + str(fi) + ", ptr %env, i32 0, i32 " + str(i))
         cv := _newtmp(&g)
-        _line(&g, cv + " = load " + lt + ", ptr " + gp + ", align 1")
+        _line(&g, cv + " = load " + lt + ", ptr " + gp + ", align 1" + _tbaa(&g, l.ty))
         _destroy_val(&g, l.ty, cv, 0)
     _term(&g, "ret void")
     return _tag_def(&g, "define void @env_destroy_" + str(fi) + "(ptr %env) {\n" + _fncode(&g) + "}\n")
@@ -8665,7 +8670,7 @@ fn _closure(g: inout G, n: tir.Node) -> string:
         ep := _newtmp(&g)
         _line(&g, ep + " = getelementptr inbounds %Env_" + str(fi) + ", ptr " + env +
             ", i32 0, i32 " + str(i))
-        _line(&g, "store " + lt + " " + cv + ", ptr " + ep + ", align 1")
+        _line(&g, "store " + lt + " " + cv + ", ptr " + ep + ", align 1" + _tbaa(&g, l.ty))
     t1 := _newtmp(&g)
     _line(&g, t1 + " = insertvalue %tycho_fn zeroinitializer, ptr @fn_" + str(fi) + ", 0")
     ei := _newtmp(&g)
