@@ -1199,7 +1199,14 @@ New `llvm-mem` sinkfun fixture (loop `consume(mk(i))` with a sink `fn`
 parameter, complex 16-capture lambda, 600k iterations) holds **3.7 MiB** vs
 **~103.6 MiB** before (C 1.9 MiB, limit C+64 MiB);
 `own_sink_fun_param_cleanup` checks finalizer/release IR plus parity.
-Closure-bearing pointer enum cells
+Closure-holder locals passed by value to a non-by_ref, non-sink callee
+parameter are cleanup-eligible when the callee only reads fields/calls the
+param (`_param_holder_read_ok`), so `h := mk(i); use(h)` releases the
+caller's env ref after the use. New `llvm-mem` passholder fixture (loop
+`h := mk(i); use(h)`, complex 16-capture holder closure, 600k iterations)
+holds **4.1 MiB** vs **~104.3 MiB** before (C 2.2 MiB, limit C+64 MiB);
+`own_holder_passed_to_readonly_param` checks finalizer/release IR plus
+parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the
