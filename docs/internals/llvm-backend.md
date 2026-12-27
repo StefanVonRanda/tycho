@@ -1178,7 +1178,14 @@ and retain element envs; enum/Option element arrays stay on the prior path); new
 `a := m.get(0, [mk(i)])`, 600k iterations) holds **3.7 MiB** vs **~104.0 MiB**
 before (C 2.2 MiB, limit C+64 MiB); `own_closure_array_from_container` checks
 finalizer/retain/release IR plus parity for `Box.xs` field and map.get array
-sources. Closure-bearing pointer enum cells
+sources. Fun-element array locals assigned via `SET` are cleanup-eligible when
+the slot type satisfies `_arr_fun_elt` and each assignment stores a fresh or
+non-last-use cloned copy (old array destroyed per assignment and final array
+released at scope exit); last-use copies stay non-eligible. New `llvm-mem`
+setarrloop fixture (loop `arr := [mk(0)]; arr = [mk(i)]`, 600k iterations)
+holds **3.7 MiB** vs **~104.4 MiB** before (C 1.9 MiB, limit C+64 MiB);
+`own_closure_array_assign_cleanup` checks finalizer/release/buffer-release
+IR plus parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the

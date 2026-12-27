@@ -3478,4 +3478,53 @@ if [ "$LMAF_KB" -gt "$MAFLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Array-of-closure local assigned via SET: fun-element array locals are
+# cleanup-eligible when each SET stores a fresh or non-last-use cloned copy
+# (old array destroyed per SET and final array destroyed at loop exit). Loop
+# arr := [mk(0)]; arr = [mk(i)]; call arr[0], 600k iterations: ~3.7 MiB vs
+# ~104.4 MiB before (C 1.9 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        arr := [mk(0)]\n'
+    printf '        arr = [mk(i)]\n        total += arr[0](1) + arr[0](2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/setarrloop.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/setarrloop.ty" -o "$T/salc" >"$T/salc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/setarrloop.ty" -o "$T/salll" >"$T/salll.build" 2>&1; then
+    echo "FAIL llvm-mem: setarrloop fixture build failed" >&2
+    cat "$T/salc.build" "$T/salll.build" >&2
+    exit 1
+fi
+CSAL_KB=$(rss_kb "$T/salc" salc)
+LSAL_KB=$(rss_kb "$T/salll" salll)
+if ! cmp -s "$T/salc.out" "$T/salll.out"; then
+    echo "FAIL llvm-mem: setarrloop output parity mismatch" >&2
+    exit 1
+fi
+SALLIMIT_KB=$((CSAL_KB + 65536))
+echo "llvm-mem: setarrloop peak RSS C ${CSAL_KB} KiB vs LLVM ${LSAL_KB} KiB (limit ${SALLIMIT_KB} KiB)"
+if [ "$LSAL_KB" -gt "$SALLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM setarrloop peak RSS ${LSAL_KB} KiB exceeds limit ${SALLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

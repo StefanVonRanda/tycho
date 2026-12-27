@@ -2705,17 +2705,26 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
                 return false
         return true
     if op == tir.SET:
-        for i := 0; i < len(n.kids); i += 1:
-            k := n.kids[i]
-            if i == 0 and k.op == tir.LOCAL and k.i == slot:
+        if len(n.kids) < 2:
+            return false
+        if n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+            if fi < 0 or fi >= len(g.m.funcs) or slot >= len(g.m.funcs[fi].locals) or
+                    not _arr_fun_elt(&g, g.m.funcs[fi].locals[slot].ty):
                 return false
-            if i == 1 and k.op == tir.LOCAL and k.i == slot:
-                if _sink_last_use_arg(&g, fi, k):
-                    return false
-                continue
-            if not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
+            rhs := n.kids[1]
+            if _map_slot_mentioned(rhs, slot, 0):
                 return false
-        return true
+            if not _fresh_expr(&g, rhs) and _last_use_local(&g, rhs):
+                return false
+            return true
+        if _map_slot_mentioned(n.kids[0], slot, 0):
+            return false
+        rhs := n.kids[1]
+        if rhs.op == tir.LOCAL and rhs.i == slot:
+            if _sink_last_use_arg(&g, fi, rhs):
+                return false
+            return true
+        return _arr_let_uses_ok(&g, fi, rhs, slot, depth + 1)
     if op == tir.ARRAY or op == tir.NEW or op == tir.TUPLE or op == tir.VARIANT or
             op == tir.MAPLIT:
         for k in n.kids:
