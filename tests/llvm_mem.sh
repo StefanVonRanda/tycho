@@ -4692,3 +4692,56 @@ if [ "$LFF_KB" -gt "$FFLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Fresh tuple field extraction ownership: a TUPIDX read whose base tuple value
+# is a fresh expression clones the selected field and destroys the temporary
+# tuple, releasing its map/array/closure fields and sibling fields. Loop over
+# fresh tuple map/array bindings and direct tuple field chained calls 200k
+# times: ~4.1 MiB vs ~339 MiB before (C 1.9 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn mkpair(n: int) -> ([int: fn(int) -> int], [fn(int) -> int], int):\n'
+    printf '    return ([0: mk(n)], [mk(n)], n)\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<200000:\n'
+    printf '        m := mkpair(i).0\n        total += m[0](1)\n'
+    printf '        a := mkpair(i).1\n        total += a[0](1)\n'
+    printf '        total += mkpair(i).2\n'
+    printf '        total += mkpair(i).0[0](1) + mkpair(i).1[0](1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/freshtup.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/freshtup.ty" -o "$T/ftc" >"$T/ftc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/freshtup.ty" -o "$T/ftll" >"$T/ftll.build" 2>&1; then
+    echo "FAIL llvm-mem: freshtup fixture build failed" >&2
+    cat "$T/ftc.build" "$T/ftll.build" >&2
+    exit 1
+fi
+CFT_KB=$(rss_kb "$T/ftc" ftc)
+LFT_KB=$(rss_kb "$T/ftll" ftll)
+if ! cmp -s "$T/ftc.out" "$T/ftll.out"; then
+    echo "FAIL llvm-mem: freshtup output parity mismatch" >&2
+    exit 1
+fi
+FTLIMIT_KB=$((CFT_KB + 65536))
+echo "llvm-mem: freshtup peak RSS C ${CFT_KB} KiB vs LLVM ${LFT_KB} KiB (limit ${FTLIMIT_KB} KiB)"
+if [ "$LFT_KB" -gt "$FTLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM freshtup peak RSS ${LFT_KB} KiB exceeds limit ${FTLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

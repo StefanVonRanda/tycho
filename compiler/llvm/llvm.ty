@@ -7273,6 +7273,8 @@ fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
         return true
     if op == tir.FIELD and len(n.kids) > 0 and _fresh_expr(&g, n.kids[0]):
         return true
+    if op == tir.TUPIDX and len(n.kids) > 0 and _fresh_expr(&g, n.kids[0]):
+        return true
     if op == tir.INDEX and len(n.kids) > 0:
         bh := _head(_base_ty(&g, n.kids[0].ty, 0))
         if bh == "map":
@@ -11890,6 +11892,18 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
     if op == tir.TUPLE:
         return _expr_tuple(&g, n)
     if op == tir.TUPIDX:
+        bt := _base_ty(&g, n.kids[0].ty, 0)
+        if _head(bt) == "tup" and len(n.kids) > 0 and
+                _fresh_expr(&g, n.kids[0]):
+            ti := _tup_idx(&g, bt)
+            if ti >= 0:
+                sv := _expr(&g, n.kids[0])
+                li := _tuple_field_llidx(&g, bt, n.i)
+                t := _newtmp(&g)
+                _line(&g, t + " = extractvalue %T_" + str(ti) + " " + sv + ", " + str(li))
+                owned := _clone_val(&g, n.ty, t)
+                _destroy_val(&g, bt, sv, 0)
+                return owned
         p := _addr(&g, n)
         lt := _lty(&g, n.ty)
         al := _place_align(&g, n)

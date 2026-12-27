@@ -1340,7 +1340,13 @@ freshfield fixture (200k fresh `Box` map/array field bindings and chained
 field calls) holds **~3.7 MiB** vs **~339 MiB** before (C 2.0 MiB, limit
 C+64 MiB); `own_fresh_struct_field_cleanup` checks destroy/buffer/env
 release/map destroy IR plus parity and `freshfield_own` covers the
-differential. Closure locals
+differential. Tuple `TUPIDX` reads from fresh base tuples behave the same:
+`_fresh_expr` marks them fresh and `_expr0 TUPIDX` clones the field before
+destroying the temporary tuple. New `llvm-mem` freshtup fixture (200k fresh
+tuple map/array field bindings and chained field calls) holds **~4.1 MiB** vs
+**~339 MiB** before (C 1.9 MiB, limit C+64 MiB);
+`own_fresh_tuple_field_cleanup` checks destroy/buffer/env release/map destroy
+IR plus parity and `freshtup_own` covers the differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body
