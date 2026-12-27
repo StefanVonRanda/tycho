@@ -6742,6 +6742,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         et := f.locals[ivslot].ty
         escok := _chan_esc_ok(&g, et, 0)
         esz := _sizeof(&g, et)
+        lcln := _newlbl(&g)
         _term(&g, "br label %" + lcond)
         _start(&g, lcond)
         chad := _local_addr(&g, chan_slot)
@@ -6764,7 +6765,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
             _line(&g, rc + " = icmp ne i32 " + rv + ", 0")
             _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
         push(g.brk, lexit)
-        push(g.cont, lcond)
+        push(g.cont, lcln)
         _start(&g, lbody)
         if escok:
             cv := _chan_copy_out(&g, et, chp, cell, false)
@@ -6779,10 +6780,16 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         _stmt(&g, body)
         g.scratch_worker = sw0
         if not g.term:
-            _term(&g, "br label %" + lcond)
+            _term(&g, "br label %" + lcln)
         pop(g.brk)
         pop(g.cont)
+        _start(&g, lcln)
+        if _destroy_needed(&g, et, 0):
+            _owned_destroy_slot(&g, ivslot)
+        _term(&g, "br label %" + lcond)
         _start(&g, lexit)
+        if _destroy_needed(&g, et, 0):
+            _owned_destroy_slot(&g, ivslot)
         if use_reg:
             _line(&g, "call void @ty_ll_reg_pop()")
     else:
@@ -7124,6 +7131,7 @@ fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
     esz := _sizeof(&g, et)
     lcond := _newlbl(&g)
     lbody := _newlbl(&g)
+    lcln := _newlbl(&g)
     lexit := _newlbl(&g)
     use_reg := _parfor_worker_scratch(&g, body)
     if use_reg:
@@ -7147,7 +7155,7 @@ fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
         _line(&g, rc + " = icmp ne i32 " + rv + ", 0")
         _term(&g, "br i1 " + rc + ", label %" + lbody + ", label %" + lexit)
     push(g.brk, lexit)
-    push(g.cont, lcond)
+    push(g.cont, lcln)
     _start(&g, lbody)
     if escok:
         cv := _chan_copy_out(&g, et, chv, cell, false)
@@ -7162,10 +7170,16 @@ fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
     _stmt(&g, body)
     g.scratch_worker = sw0
     if not g.term:
-        _term(&g, "br label %" + lcond)
+        _term(&g, "br label %" + lcln)
     pop(g.brk)
     pop(g.cont)
+    _start(&g, lcln)
+    if _destroy_needed(&g, et, 0):
+        _owned_destroy_slot(&g, ivslot)
+    _term(&g, "br label %" + lcond)
     _start(&g, lexit)
+    if _destroy_needed(&g, et, 0):
+        _owned_destroy_slot(&g, ivslot)
     if use_reg:
         _line(&g, "call void @ty_ll_reg_pop()")
 

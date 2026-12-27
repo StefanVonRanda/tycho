@@ -1368,7 +1368,15 @@ view borrowing for non-fresh sources without temp-destroying the view, and
 sliceview fixture (400k fresh closure-slice and scalar array/map args) holds
 **~4.1 MiB** vs **>64 MiB** before (C 2.0 MiB, limit C+64 MiB);
 `own_slice_view_arg_cleanup` checks arr_slice/no-view/buffer-release/env
-release/map destroy IR plus parity and `sliceview_own` covers the differential. Closure locals
+release/map destroy IR plus parity and `sliceview_own` covers the differential.
+Parallel-for channel workers now own each received channel element and destroy
+the channel loop variable at iteration end (`lcln` block, plus idempotent
+cleanup at loop exit for break paths), in both worker and sequential channel
+parfor paths. New `llvm-mem` parchan fixture (a spawned producer sending 500k
+closure messages consumed by `parallel for f in ch`) holds **~4.0 MiB** vs
+**~90 MiB** before (C 2.0 MiB, limit C+64 MiB);
+`own_parfor_channel_closure_cleanup` checks chan_recv/finalizer/release/chan
+free IR plus parity and `parchan_own` covers the differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body

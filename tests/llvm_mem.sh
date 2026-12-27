@@ -4902,3 +4902,54 @@ if [ "$LSV_KB" -gt "$SVLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Parallel-for channel loop variable cleanup: each claimed/direct-received
+# channel element owns its transferred closure env; the channel loop destroys
+# the loop variable on iteration end (and idempotently at break/exit), so
+# consumer workers release each received closure. Spawn producer sending 500k
+# closure messages through a channel consumed with parallel for: ~4.0 MiB vs
+# ~90 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn produce(ch: Channel(fn(int) -> int), n: int) -> int:\n'
+    printf '    for i in 0..<n:\n        send(ch, mk(i))\n    close(ch)\n    return n\n'
+    printf 'fn main():\n    ch := channel(fn(int) -> int, 4)\n'
+    printf '    t := spawn produce(ch, 500000)\n    total := 0\n'
+    printf '    parallel for f in ch:\n        total += f(1)\n'
+    printf '    println(str(total %% 1000003) + " " + str(wait(t)))\n'
+} > "$T/wdir/parchan.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/parchan.ty" -o "$T/pcc" >"$T/pcc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/parchan.ty" -o "$T/pcll" >"$T/pcll.build" 2>&1; then
+    echo "FAIL llvm-mem: parchan fixture build failed" >&2
+    cat "$T/pcc.build" "$T/pcll.build" >&2
+    exit 1
+fi
+CPC2_KB=$(rss_kb "$T/pcc" pcc)
+LPC2_KB=$(rss_kb "$T/pcll" pcll)
+if ! cmp -s "$T/pcc.out" "$T/pcll.out"; then
+    echo "FAIL llvm-mem: parchan output parity mismatch" >&2
+    exit 1
+fi
+PCLIMIT2_KB=$((CPC2_KB + 65536))
+echo "llvm-mem: parchan peak RSS C ${CPC2_KB} KiB vs LLVM ${LPC2_KB} KiB (limit ${PCLIMIT2_KB} KiB)"
+if [ "$LPC2_KB" -gt "$PCLIMIT2_KB" ]; then
+    echo "FAIL llvm-mem: LLVM parchan peak RSS ${LPC2_KB} KiB exceeds limit ${PCLIMIT2_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
