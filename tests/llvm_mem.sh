@@ -3932,3 +3932,100 @@ if [ "$LPM_KB" -gt "$PMLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Maps/arrays captured by a returned closure are cloned into the env (clone_<n>
+# deep-copies entries and retains closure values), so the enclosing local keeps
+# its own copy and must still be destroyed at function exit. _map_ret_bad no
+# longer treats a CLOSURE capture as an escaping move and _map_let_uses_ok
+# accepts direct LOCAL captures; outer(n) returning fn(x): x + m[0](1) now
+# releases the map/array and its closure envs. 600k loop calls: ~4.2 MiB map /
+# ~3.8 MiB array vs ~369.7 MiB / ~141.0 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn outer(n: int) -> fn(int) -> int:\n'
+    printf '    m := [0: mk(n)]\n'
+    printf '    return fn(x: int) -> int: x + m[0](1)\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        g := outer(i)\n        total += g(1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/capmap.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/capmap.ty" -o "$T/cmc" >"$T/cmc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/capmap.ty" -o "$T/cmll" >"$T/cmll.build" 2>&1; then
+    echo "FAIL llvm-mem: capmap fixture build failed" >&2
+    cat "$T/cmc.build" "$T/cmll.build" >&2
+    exit 1
+fi
+CCM_KB=$(rss_kb "$T/cmc" cmc)
+LCM_KB=$(rss_kb "$T/cmll" cmll)
+if ! cmp -s "$T/cmc.out" "$T/cmll.out"; then
+    echo "FAIL llvm-mem: capmap output parity mismatch" >&2
+    exit 1
+fi
+CMLIMIT_KB=$((CCM_KB + 65536))
+echo "llvm-mem: capmap peak RSS C ${CCM_KB} KiB vs LLVM ${LCM_KB} KiB (limit ${CMLIMIT_KB} KiB)"
+if [ "$LCM_KB" -gt "$CMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM capmap peak RSS ${LCM_KB} KiB exceeds limit ${CMLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn outer(n: int) -> fn(int) -> int:\n'
+    printf '    a := [mk(n)]\n'
+    printf '    return fn(x: int) -> int: x + a[0](1)\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        g := outer(i)\n        total += g(1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/caparr.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/caparr.ty" -o "$T/cac" >"$T/cac.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/caparr.ty" -o "$T/call" >"$T/call.build" 2>&1; then
+    echo "FAIL llvm-mem: caparr fixture build failed" >&2
+    cat "$T/cac.build" "$T/call.build" >&2
+    exit 1
+fi
+CCA_KB=$(rss_kb "$T/cac" cac)
+LCA_KB=$(rss_kb "$T/call" call)
+if ! cmp -s "$T/cac.out" "$T/call.out"; then
+    echo "FAIL llvm-mem: caparr output parity mismatch" >&2
+    exit 1
+fi
+CALIMIT_KB=$((CCA_KB + 65536))
+echo "llvm-mem: caparr peak RSS C ${CCA_KB} KiB vs LLVM ${LCA_KB} KiB (limit ${CALIMIT_KB} KiB)"
+if [ "$LCA_KB" -gt "$CALIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM caparr peak RSS ${LCA_KB} KiB exceeds limit ${CALIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

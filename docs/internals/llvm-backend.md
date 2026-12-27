@@ -564,9 +564,13 @@ Emitted by this backend from TIR/layout information:
   hash) helpers tag their typed scalar element loads, and clone helpers tag
   scalar element and enum-payload loads/stores with the element/payload type's
   tag (aggregate elements/payloads and whole-buffer/whole-aggregate copies
-  stay untagged). Capture env loads/stores, spawn-thunk argument loads, array
-  arithmetic element loads/stores, and `Option` payload stores also carry
-  scalar tags when the value is scalar (`tbaa_helper_extra`). SoA field-buffer scalar
+  stay untagged). Capture env loads/stores, spawn-thunk argument loads, spawn
+  argument/result stores, wait task-result loads, parfor capture/reduction
+  loads/stores, select-local stores, array literal/repeat element stores,
+  packed fixed-array element loads/stores, array arithmetic element
+  loads/stores, `Option` payload stores, enum equality/str payload loads, and
+  `str` helper struct/tuple field scalar loads also carry scalar/path tags
+  when the value is scalar (`tbaa_helper_extra`). SoA field-buffer scalar
   loads/stores (gather/scatter, push/pop, equality, field stores) carry the
   field type's tag; scalar enum payload loads/stores carry their payload
   type's tag (aggregate payloads stay untagged). Aggregate copies, byte/string
@@ -1249,7 +1253,15 @@ only indexes/reads keys/values/calls element values; new `llvm-mem` passmap
 fixture (loop `m := [0: mk(i)]; use(m)`, 16-capture closure, 600k iterations)
 holds **3.7 MiB** vs **~369.8 MiB** before (C 2.0 MiB, limit C+64 MiB);
 `own_map_passed_to_readonly_param` checks finalizer/release/map-destroy IR plus
-parity. Closure-bearing pointer enum cells
+parity. Maps/arrays captured by a returned closure are cloned into the env, so
+the enclosing local still owns its copy and is cleanup-eligible: `_map_ret_bad`
+no longer treats a `CLOSURE` capture as an escaping move and `_map_let_uses_ok`
+accepts direct `LOCAL` captures; new `llvm-mem` capmap/caparr fixtures (600k
+calls to `outer(n)` returning `fn(x): x + m[0](1)` / `x + a[0](1)`, 16-capture
+closure) hold **4.2 MiB** / **3.8 MiB** vs **~369.7 MiB** / **~141.0 MiB**
+before (C 2.0 MiB, limit C+64 MiB); `own_map_captured_by_returned_closure` and
+`own_array_captured_by_returned_closure` check clone/env/destroy/
+buffer-release IR plus parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the

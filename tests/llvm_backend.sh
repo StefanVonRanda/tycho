@@ -2911,22 +2911,50 @@ fn main():
 TY
 
 mk tbaa_helper_extra <<'TY'
+struct SS:
+    a: int
+    b: float
+enum EE:
+    EA(int)
+    EB(string)
+    EC(SS)
+packed struct PK:
+    xs: [2]int
 fn capture(n: int) -> int:
     k := n + 1
     f := fn(x: int) -> int: x + k
     return f(2)
+fn worker(n: int) -> int:
+    return n + 1
 fn main():
     xs := [1, 2, 3]
     ys := [4, 5, 6]
     zs := xs + ys
+    fs: [4]int = [7; 4]
+    tup := (7, 8)
+    e1: EE = EA(5)
+    e2: EE = EA(6)
+    s1: EE = EC(SS(1, 2.0))
+    pk := PK([9, 10])
+    pkb := to_bytes(pk)
+    pk2 := from_bytes$(PK)(pkb)
+    t := spawn worker(4)
+    r := wait(t)
+    acc := 0
+    parallel for i in 0..<4:
+        acc += i
     ch := channel(int, 1)
     send(ch, 9)
     close(ch)
-    total := len(zs)
+    total := len(zs) + fs[0] + pk2.xs[1]
+    if e1 == e2:
+        total += 100
+    else:
+        total += 1
     match recv(ch):
         Some(v): total += v
         None: total += 0
-    println(str(total) + " " + str(capture(4)))
+    println(str(total) + " " + str(capture(4)) + " " + str(tup) + " " + str(e1) + " " + str(s1) + " " + str(r) + " " + str(acc))
 TY
 
 mk helper_dbg <<'TY'
@@ -4228,11 +4256,16 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/tbaa_helper_extra.ty" >"$T/tbaa_helper_extra.ll" 2>"$T/tbaa_helper_extra.err" &&
-        [ "$(grep -cE 'load i64, ptr .*align 1, !tbaa !' "$T/tbaa_helper_extra.ll")" -ge "5" ] &&
-        [ "$(grep -cE 'store i64 .*align 1, !tbaa !' "$T/tbaa_helper_extra.ll")" -ge "4" ]; then
+        grep -qE '^define i1 @eqE_' "$T/tbaa_helper_extra.ll" &&
+        grep -qE 'define internal ptr @ty_spawn_' "$T/tbaa_helper_extra.ll" &&
+        grep -qE 'define internal ptr @ty_parfor_' "$T/tbaa_helper_extra.ll" &&
+        [ "$(grep -cE 'load i64, ptr .*align 1, !tbaa !' "$T/tbaa_helper_extra.ll")" -ge "10" ] &&
+        [ "$(grep -cE 'store i64 .*align 1, !tbaa !' "$T/tbaa_helper_extra.ll")" -ge "8" ] &&
+        [ "$(grep -cE 'load double, ptr .*align 1, !tbaa !' "$T/tbaa_helper_extra.ll")" -ge "1" ] &&
+        ! grep -qE '(load|store) %S_[0-9]+[ ,].*!tbaa !' "$T/tbaa_helper_extra.ll"; then
     pass=$((pass + 1))
 else
-    echo "FAIL llvm-backend: extra helper scalar TBAA metadata missing" >&2
+    echo "FAIL llvm-backend: extra helper scalar TBAA metadata missing or aggregate element tagged" >&2
     cat "$T/tbaa_helper_extra.err" >&2
     bad=1
 fi
