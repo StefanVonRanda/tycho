@@ -1359,7 +1359,16 @@ source array after building the copied result (`_slice`); new `llvm-mem`
 freshslice fixture (200k closure slices of fresh array literals) holds
 **~4.1 MiB** vs **~89 MiB** before (C 1.9 MiB, limit C+64 MiB);
 `own_fresh_slice_source_cleanup` checks arr_slice/buffer/env release IR plus
-parity and `freshslice_own` covers the differential. Closure locals
+parity and `freshslice_own` covers the differential. Slice arguments to
+read-only borrowed parameters now materialize as owned copied slices when the
+source is fresh (avoiding a view temporary and destroying the source), keep
+view borrowing for non-fresh sources without temp-destroying the view, and
+`_call` temp cleanup destroys any fresh `_destroy_needed` argument type
+(map/array/closure-holder), not only closure holders. New `llvm-mem`
+sliceview fixture (400k fresh closure-slice and scalar array/map args) holds
+**~4.1 MiB** vs **>64 MiB** before (C 2.0 MiB, limit C+64 MiB);
+`own_slice_view_arg_cleanup` checks arr_slice/no-view/buffer-release/env
+release/map destroy IR plus parity and `sliceview_own` covers the differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body

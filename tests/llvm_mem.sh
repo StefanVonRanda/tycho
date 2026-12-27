@@ -4847,3 +4847,58 @@ if [ "$LFS_KB" -gt "$FSLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Slice-argument / fresh temp ownership: a slice argument whose source is
+# fresh is materialized as an owned copied slice (source destroyed) instead of
+# a view, while a view of a non-fresh source is borrowed and not destroyed;
+# call temp cleanup destroys any fresh destroy-needed argument (map/array/
+# holder/closure) passed to a read-only borrowed parameter. Loop over
+# usea([mk(i), mk(i+1)][0:1]) plus fresh scalar array/map args 400k times:
+# ~4.1 MiB vs >64 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn usea(a: [fn(int) -> int]) -> int:\n    return a[0](1)\n'
+    printf 'fn usei(a: [int]) -> int:\n    return a[0]\n'
+    printf 'fn usem(m: [int: int]) -> int:\n    return m[0]\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<400000:\n'
+    printf '        total += usea([mk(i), mk(i + 1)][0:1])\n'
+    printf '        total += usei([i, i + 1])\n'
+    printf '        total += usem([0: i])\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/sliceview.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/sliceview.ty" -o "$T/svc" >"$T/svc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/sliceview.ty" -o "$T/svll" >"$T/svll.build" 2>&1; then
+    echo "FAIL llvm-mem: sliceview fixture build failed" >&2
+    cat "$T/svc.build" "$T/svll.build" >&2
+    exit 1
+fi
+CSV_KB=$(rss_kb "$T/svc" svc)
+LSV_KB=$(rss_kb "$T/svll" svll)
+if ! cmp -s "$T/svc.out" "$T/svll.out"; then
+    echo "FAIL llvm-mem: sliceview output parity mismatch" >&2
+    exit 1
+fi
+SVLIMIT_KB=$((CSV_KB + 65536))
+echo "llvm-mem: sliceview peak RSS C ${CSV_KB} KiB vs LLVM ${LSV_KB} KiB (limit ${SVLIMIT_KB} KiB)"
+if [ "$LSV_KB" -gt "$SVLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM sliceview peak RSS ${LSV_KB} KiB exceeds limit ${SVLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

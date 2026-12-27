@@ -6105,14 +6105,19 @@ fn _call(g: inout G, n: tir.Node) -> string:
             args = args + "ptr " + ap
         else:
             v := ""
+            view_borrow := false
             if n.kids[i].op == tir.SLICE and not l.sink:
-                v = _slice(&g, n.kids[i], true)
+                if len(n.kids[i].kids) > 0 and _fresh_expr(&g, n.kids[i].kids[0]):
+                    v = _slice(&g, n.kids[i], false)
+                else:
+                    v = _slice(&g, n.kids[i], true)
+                    view_borrow = true
             else:
                 v = _expr(&g, n.kids[i])
             args = args + _lty(&g, l.ty) + " " + v
-            if not l.sink and _fresh_expr(&g, n.kids[i]) and
-                    _holder_ok(&g, l.ty, 0, "") and
-                    _holder_has_fun(&g, l.ty, 0, "") and
+            if not l.sink and not view_borrow and
+                    _fresh_expr(&g, n.kids[i]) and
+                    _destroy_needed(&g, l.ty, 0) and
                     _ret_arg_safe(&g, f.ret) and
                     _param_holder_read_ok(&g, f.body, i, 0):
                 push(t_tys, l.ty)
