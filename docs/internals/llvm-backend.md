@@ -1282,6 +1282,14 @@ synchronous worker join (`_parfor_clos_uses_ok`/`_parfor_clos_body_ok`); new
 parallel) holds **~4.0 MiB** vs **~105 MiB** before (C 2.2 MiB, limit C+64
 MiB); `own_closure_captured_by_parfor` checks finalizer/release/`ty_parfor_`
 IR plus parity and `parfor_own` covers closure/map parallel-for captures.
+Holder/tuple locals captured read-only by a `parallel for` worker are likewise
+cleanup-eligible after the synchronous join (`_parfor_holder_uses_ok` keeps
+header bounds/width free of the slot and reuses the holder read-only scanner
+on the body); new `llvm-mem` parhold fixture (400k iterations, 16-capture
+holder fields/calls read in parallel) holds **~4.0 MiB** vs **~72 MiB**
+before (C 2.2 MiB, limit C+64 MiB); `own_holder_captured_by_parfor` checks
+finalizer/release/`ty_parfor_` IR plus parity and `parfor_hold` covers
+parallel-for holder captures.
 Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via

@@ -4179,3 +4179,54 @@ if [ "$LPC_KB" -gt "$PCLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# PARFOR capture holder ownership: a holder containing a closure, captured by
+# a parallel-for worker and only read through fields/calls, is cleanup-eligible
+# after the synchronous join (_parfor_holder_uses_ok checks the header is free
+# of the slot and reuses the holder read-only scanner on the body). Loop over
+# a 16-capture holder read in parallel for 400k iterations: ~4.0 MiB vs ~72
+# MiB before (C 2.2 MiB, limit C+64 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<400000:\n        h := Holder(mk(i), i)\n        acc := 0\n'
+    printf '        parallel for j in 0..<4:\n            acc += h.f(j) + h.tag\n'
+    printf '        total += acc\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/parhold.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/parhold.ty" -o "$T/phc" >"$T/phc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/parhold.ty" -o "$T/phll" >"$T/phll.build" 2>&1; then
+    echo "FAIL llvm-mem: parhold fixture build failed" >&2
+    cat "$T/phc.build" "$T/phll.build" >&2
+    exit 1
+fi
+CPH_KB=$(rss_kb "$T/phc" phc)
+LPH_KB=$(rss_kb "$T/phll" phll)
+if ! cmp -s "$T/phc.out" "$T/phll.out"; then
+    echo "FAIL llvm-mem: parhold output parity mismatch" >&2
+    exit 1
+fi
+PHLIMIT_KB=$((CPH_KB + 65536))
+echo "llvm-mem: parhold peak RSS C ${CPH_KB} KiB vs LLVM ${LPH_KB} KiB (limit ${PHLIMIT_KB} KiB)"
+if [ "$LPH_KB" -gt "$PHLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM parhold peak RSS ${LPH_KB} KiB exceeds limit ${PHLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
