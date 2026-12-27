@@ -4907,7 +4907,9 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 # the loop variable on iteration end (and idempotently at break/exit), so
 # consumer workers release each received closure. Spawn producer sending 500k
 # closure messages through a channel consumed with parallel for: ~4.0 MiB vs
-# ~90 MiB before (C 2.0 MiB, limit C+64 MiB).
+# ~90 MiB before. The C oracle itself keeps channel closure envs in its arena
+# across the loop (~70-90 MiB), so this fixture uses an absolute 64 MiB limit
+# (matching mapdestroy) to reject the LLVM leak.
 {
     printf 'fn mk(n: int) -> fn(int) -> int:\n'
     j=0
@@ -4946,8 +4948,8 @@ if ! cmp -s "$T/pcc.out" "$T/pcll.out"; then
     echo "FAIL llvm-mem: parchan output parity mismatch" >&2
     exit 1
 fi
-PCLIMIT2_KB=$((CPC2_KB + 65536))
-echo "llvm-mem: parchan peak RSS C ${CPC2_KB} KiB vs LLVM ${LPC2_KB} KiB (limit ${PCLIMIT2_KB} KiB)"
+PCLIMIT2_KB=65536
+echo "llvm-mem: parchan peak RSS C ${CPC2_KB} KiB vs LLVM ${LPC2_KB} KiB (absolute limit ${PCLIMIT2_KB} KiB)"
 if [ "$LPC2_KB" -gt "$PCLIMIT2_KB" ]; then
     echo "FAIL llvm-mem: LLVM parchan peak RSS ${LPC2_KB} KiB exceeds limit ${PCLIMIT2_KB} KiB" >&2
     exit 1
