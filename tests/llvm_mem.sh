@@ -3429,4 +3429,53 @@ if [ "$LSFL_KB" -gt "$SFLLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Array-of-closure locals from map.get/field/index containers: array LETs
+# whose RHS is MAPGET/FIELD/TUPIDX/INDEX with fun/holder elements are
+# eligible; LET clones the array (retaining element envs) and frees it.
+# Loop a := m.get(0, [mk(i)]) with 16-capture lambda, 600k iterations:
+# ~3.7 MiB vs ~104.0 MiB before (C 2.2 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n    m := []int: [fn(int) -> int]\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n'
+    printf '        a := m.get(0, [mk(i)])\n        total += a[0](1) + a[0](2)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/maparrfun.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/maparrfun.ty" -o "$T/mafc" >"$T/mafc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maparrfun.ty" -o "$T/mafll" >"$T/mafll.build" 2>&1; then
+    echo "FAIL llvm-mem: maparrfun fixture build failed" >&2
+    cat "$T/mafc.build" "$T/mafll.build" >&2
+    exit 1
+fi
+CMAF_KB=$(rss_kb "$T/mafc" mafc)
+LMAF_KB=$(rss_kb "$T/mafll" mafll)
+if ! cmp -s "$T/mafc.out" "$T/mafll.out"; then
+    echo "FAIL llvm-mem: maparrfun output parity mismatch" >&2
+    exit 1
+fi
+MAFLIMIT_KB=$((CMAF_KB + 65536))
+echo "llvm-mem: maparrfun peak RSS C ${CMAF_KB} KiB vs LLVM ${LMAF_KB} KiB (limit ${MAFLIMIT_KB} KiB)"
+if [ "$LMAF_KB" -gt "$MAFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM maparrfun peak RSS ${LMAF_KB} KiB exceeds limit ${MAFLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

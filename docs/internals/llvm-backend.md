@@ -1172,7 +1172,13 @@ distinct refs); last-use local copies stay non-eligible. New `llvm-mem`
 setfunloop fixture (loop `f := mk(0); f = mk(i)`, 600k iterations) holds
 **3.7 MiB** vs **~104.1 MiB** before (C 2.0 MiB, limit C+64 MiB);
 `own_closure_local_assign_cleanup` checks finalizer/release IR plus parity.
-Closure-bearing pointer enum cells
+Fun/holder-element array locals whose LET RHS is `MAPGET`/`FIELD`/`TUPIDX`/
+`INDEX` are also cleanup-eligible because copies clone and retain element
+envs; new `llvm-mem` maparrfun fixture (loop
+`a := m.get(0, [mk(i)])`, 600k iterations) holds **3.7 MiB** vs **~104.0 MiB**
+before (C 2.2 MiB, limit C+64 MiB); `own_closure_array_from_container` checks
+finalizer/retain/release IR plus parity for `Box.xs` field and map.get array
+sources. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the
