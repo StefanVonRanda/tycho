@@ -3365,6 +3365,7 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         return _map_let_destroy_ok(&g, fi, k.i)
     if (h == "arr" or h == "fix" or h == "bnd") and
             (k.kids[0].op == tir.ARRAY or k.kids[0].op == tir.CALL or
+                k.kids[0].op == tir.PAYLOAD or
                 (k.kids[0].op == tir.BUILTIN and
                     (k.kids[0].s == "wait" or k.kids[0].s == "keys")) or
                 ((k.kids[0].op == tir.MAPGET or k.kids[0].op == tir.FIELD or

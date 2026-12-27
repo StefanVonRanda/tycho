@@ -1374,6 +1374,13 @@ sliceview fixture (400k fresh closure-slice and scalar array/map args) holds
 **~4.1 MiB** vs **>64 MiB** before (C 2.0 MiB, limit C+64 MiB);
 `own_slice_view_arg_cleanup` checks arr_slice/no-view/buffer-release/env
 release/map destroy IR plus parity and `sliceview_own` covers the differential.
+Array locals bound from enum `PAYLOAD` extracts are now cleanup-eligible like
+`ARRAY`/`CALL` (`_owned_let_eligible` admits `PAYLOAD`), so match-bound
+Option/Result payload arrays release the payload clone's buffer and element
+closures. New `llvm-mem` optarr fixture (400k `Some([mk(i)])` matches into an
+array local) holds **~4.1 MiB** vs **~76 MiB** before (C 2.0 MiB, limit
+C+64 MiB); `own_option_payload_array_cleanup` checks destroy/buffer/env
+release/finalizer IR plus parity and `optarr_own` covers the differential.
 Parallel-for channel workers now own each received channel element and destroy
 the channel loop variable at iteration end (`lcln` block, plus idempotent
 cleanup at loop exit for break paths), in both worker and sequential channel
