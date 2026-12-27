@@ -579,7 +579,9 @@ Emitted by this backend from TIR/layout information:
   `"S:<ty>"` field offsets. Reading a scalar field from a local or parameter
   struct place now emits a direct field-address load with the same path tag
   instead of loading the whole struct and extracting (`tbaa_struct_load`);
-  whole-struct copies and non-local aggregate bases stay untagged.
+  nested `FIELD`/`TUPIDX` chains rooted at a local also take the direct path
+  (`tbaa_struct_nested_load`). Whole-struct copies and non-local aggregate
+  bases stay untagged.
 
 `likely(cond)`/`unlikely(cond)` attach cached `!prof !{!"branch_weights", i32
 2000, i32 1}` / `!{!"branch_weights", i32 1, i32 2000}` metadata to the
