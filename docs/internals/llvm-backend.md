@@ -581,7 +581,10 @@ Emitted by this backend from TIR/layout information:
   `_push_builtin` temporary element stores, string-index i8 loads, and
   `_pin_emit` array-element/i64 loop-counter accesses are scalar-tagged too
   (`tbaa_helper_more`); internal i64 loop-index/temp slots in array/map/clone/
-  hash/parfor/extern-helper loops also carry scalar i64 tags; SoA field-buffer scalar
+  hash/parfor/extern-helper loops also carry scalar i64 tags; remaining
+  pointer temp/task-header/bytes-mutable scalar stores and task-header pointer
+  loads carry scalar ptr tags (`tbaa_helper_more` store assertion);
+  SoA field-buffer scalar
   loads/stores (gather/scatter, push/pop, equality, field stores) carry the
   field type's tag; scalar enum payload loads/stores carry their payload
   type's tag (aggregate payloads stay untagged). Aggregate copies, byte/string

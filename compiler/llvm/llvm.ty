@@ -6308,7 +6308,7 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
     g.accslots = []int: bool
     g.accstate = []string: string
     t := _newtmp(&g)
-    _line(&g, t + " = load ptr, ptr %arg0, align 8")
+    _line(&g, t + " = load ptr, ptr %arg0, align 8" + _tbaa(&g, "ptr"))
     args := ""
     avals := []string
     atys := []string
@@ -6408,7 +6408,7 @@ fn _spawn_expr(g: inout G, n: tir.Node) -> string:
     _line(&g, tk + " = call ptr @ty_ll_task_new()")
     ap := _newtmp(&g)
     _line(&g, ap + " = call ptr @ty_ll_task_arg(ptr " + tk + ", i64 " + str(cur) + ")")
-    _line(&g, "store ptr " + tk + ", ptr " + ap + ", align 8")
+    _line(&g, "store ptr " + tk + ", ptr " + ap + ", align 8" + _tbaa(&g, "ptr"))
     for i := 0; i < len(offs); i += 1:
         l := f.locals[i]
         v := _expr(&g, n.kids[i])
@@ -6472,7 +6472,7 @@ fn _select_stmt(g: inout G, n: tir.Node):
         if escok:
             cellp = _newtmp(&g)
             _alloca(&g, cellp + " = alloca ptr, align 8")
-            _line(&g, "store ptr null, ptr " + cellp + ", align 8")
+            _line(&g, "store ptr null, ptr " + cellp + ", align 8" + _tbaa(&g, "ptr"))
         else:
             _alloca(&g, dst + " = alloca " + lt + ", align 8")
         st := _newtmp(&g)
@@ -6698,7 +6698,7 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         g.addrs[i] = an
         g.addral[i] = 8
     tptr := _newtmp(&g)
-    _line(&g, tptr + " = load ptr, ptr %arg0, align 8")
+    _line(&g, tptr + " = load ptr, ptr %arg0, align 8" + _tbaa(&g, "ptr"))
     lop := _newtmp(&g)
     _line(&g, lop + " = getelementptr inbounds i8, ptr %arg0, i64 8")
     lov := _newtmp(&g)
@@ -6990,7 +6990,7 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
     _line(&g, tk + " = call ptr @ty_ll_task_new()")
     ap := _newtmp(&g)
     _line(&g, ap + " = call ptr @ty_ll_task_arg(ptr " + tk + ", i64 " + str(argsz) + ")")
-    _line(&g, "store ptr " + tk + ", ptr " + ap + ", align 8")
+    _line(&g, "store ptr " + tk + ", ptr " + ap + ", align 8" + _tbaa(&g, "ptr"))
     lop := _newtmp(&g)
     _line(&g, lop + " = getelementptr inbounds i8, ptr " + ap + ", i64 8")
     _line(&g, "store i64 " + cl + ", ptr " + lop + ", align 8" + _tbaa(&g, "i64"))
@@ -7013,7 +7013,7 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
         ", ptr " + ap + ")")
     tp := _newtmp(&g)
     _line(&g, tp + " = getelementptr [64 x ptr], ptr " + tarr + ", i64 0, i64 " + pcv)
-    _line(&g, "store ptr " + tk + ", ptr " + tp + ", align 8")
+    _line(&g, "store ptr " + tk + ", ptr " + tp + ", align 8" + _tbaa(&g, "ptr"))
     pn := _newtmp(&g)
     _line(&g, pn + " = add i64 " + pcv + ", 1")
     _line(&g, "store i64 " + pn + ", ptr " + pcp + ", align 8" + _tbaa(&g, "i64"))
@@ -8059,7 +8059,7 @@ fn _map_find_fn(g: inout G, mi: int, k: string) -> string:
     h := _hash_val(&g, k, "%k")
     ip := _newtmp(&g)
     _alloca(&g, ip + " = alloca i64, align 8")
-    _line(&g, "store i64 -1, ptr " + ip + ", align 8")
+    _line(&g, "store i64 -1, ptr " + ip + ", align 8" + _tbaa(&g, "i64"))
     lcond := _newlbl(&g)
     _term(&g, "br label %" + lcond)
     _start(&g, lcond)
@@ -8789,7 +8789,7 @@ fn _emit_map_str(g: inout G, mi: int, t: string) -> string:
     _line(&g, "store i64 0, ptr " + ip + ", align 8" + _tbaa(&g, "i64"))
     ap := _newtmp(&g)
     _alloca(&g, ap + " = alloca ptr, align 8")
-    _line(&g, "store ptr " + start_s + ", ptr " + ap + ", align 8")
+    _line(&g, "store ptr " + start_s + ", ptr " + ap + ", align 8" + _tbaa(&g, "ptr"))
     fp := _newtmp(&g)
     _alloca(&g, fp + " = alloca i1, align 8")
     _line(&g, "store i1 true, ptr " + fp + ", align 8")
@@ -8829,7 +8829,7 @@ fn _emit_map_str(g: inout G, mi: int, t: string) -> string:
     vs := _to_str(&g, vv, v, g.line)
     acc4 := _newtmp(&g)
     _line(&g, acc4 + " = call ptr @ty_ll_str_concat(ptr " + acc3 + ", ptr " + vs + ")")
-    _line(&g, "store ptr " + acc4 + ", ptr " + ap + ", align 8")
+    _line(&g, "store ptr " + acc4 + ", ptr " + ap + ", align 8" + _tbaa(&g, "ptr"))
     _line(&g, "store i1 false, ptr " + fp + ", align 8")
     i2 := _newtmp(&g)
     _line(&g, i2 + " = add i64 " + i + ", 1")
@@ -10432,14 +10432,14 @@ fn _chan_recv_opt(g: inout G, ch: string, et: string, nty: string, is_try: bool)
     lt := _lty(&g, et)
     res := _newtmp(&g)
     _alloca(&g, res + " = alloca ptr, align 8")
-    _line(&g, "store ptr null, ptr " + res + ", align 8")
+    _line(&g, "store ptr null, ptr " + res + ", align 8" + _tbaa(&g, "ptr"))
     lsome := _newlbl(&g)
     lnone := _newlbl(&g)
     ldone := _newlbl(&g)
     if _chan_esc_ok(&g, et, 0):
         cellp := _newtmp(&g)
         _alloca(&g, cellp + " = alloca ptr, align 8")
-        _line(&g, "store ptr null, ptr " + cellp + ", align 8")
+        _line(&g, "store ptr null, ptr " + cellp + ", align 8" + _tbaa(&g, "ptr"))
         cond := ""
         if is_try:
             st := _newtmp(&g)
@@ -10449,7 +10449,7 @@ fn _chan_recv_opt(g: inout G, ch: string, et: string, nty: string, is_try: bool)
         else:
             cell0 := _newtmp(&g)
             _line(&g, cell0 + " = call ptr @ty_ll_chan_recv_claim(ptr " + ch + ")")
-            _line(&g, "store ptr " + cell0 + ", ptr " + cellp + ", align 8")
+            _line(&g, "store ptr " + cell0 + ", ptr " + cellp + ", align 8" + _tbaa(&g, "ptr"))
             cond = _newtmp(&g)
             _line(&g, cond + " = icmp ne ptr " + cell0 + ", null")
         _term(&g, "br i1 " + cond + ", label %" + lsome + ", label %" + lnone)
@@ -10458,7 +10458,7 @@ fn _chan_recv_opt(g: inout G, ch: string, et: string, nty: string, is_try: bool)
         _line(&g, cell + " = load ptr, ptr " + cellp + ", align 8")
         cv := _chan_copy_out(&g, et, ch, cell, false)
         oc := _mk_opt(&g, nty, 1, cv)
-        _line(&g, "store ptr " + oc + ", ptr " + res + ", align 8")
+        _line(&g, "store ptr " + oc + ", ptr " + res + ", align 8" + _tbaa(&g, "ptr"))
         _term(&g, "br label %" + ldone)
     else:
         tmp := _newtmp(&g)
@@ -10482,11 +10482,11 @@ fn _chan_recv_opt(g: inout G, ch: string, et: string, nty: string, is_try: bool)
             _tbaa(&g, et))
         cv := raw
         oc := _mk_opt(&g, nty, 1, cv)
-        _line(&g, "store ptr " + oc + ", ptr " + res + ", align 8")
+        _line(&g, "store ptr " + oc + ", ptr " + res + ", align 8" + _tbaa(&g, "ptr"))
         _term(&g, "br label %" + ldone)
     _start(&g, lnone)
     nc := _mk_opt(&g, nty, 0, "")
-    _line(&g, "store ptr " + nc + ", ptr " + res + ", align 8")
+    _line(&g, "store ptr " + nc + ", ptr " + res + ", align 8" + _tbaa(&g, "ptr"))
     _term(&g, "br label %" + ldone)
     _start(&g, ldone)
     rv := _newtmp(&g)
@@ -10589,7 +10589,7 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             _term(&g, "br i1 " + cond + ", label %" + ldo + ", label %" + lskip)
             _start(&g, ldo)
             _emit_handle_free(&g, n.kids[0].ty, hv)
-            _line(&g, "store ptr null, ptr " + addr + ", align 8")
+            _line(&g, "store ptr null, ptr " + addr + ", align 8" + _tbaa(&g, "ptr"))
             _term(&g, "br label %" + lskip)
             _start(&g, lskip)
             return ""
@@ -11423,7 +11423,7 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
                 _line(&g, old + " = load ptr, ptr " + sp + ", align 1")
                 mut := _newtmp(&g)
                 _line(&g, mut + " = call ptr @ty_ll_bytes_mutable(ptr " + old + ")")
-                _line(&g, "store ptr " + mut + ", ptr " + sp + ", align 1")
+                _line(&g, "store ptr " + mut + ", ptr " + sp + ", align 1" + _tbaa(&g, "ptr"))
                 olen := _newtmp(&g)
                 _line(&g, olen + " = call i64 @ty_ll_str_len(ptr " + mut + ")")
                 ls := _newtmp(&g)
@@ -11570,7 +11570,7 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
     if rb == "bytes":
         op := _newtmp(&g)
         _alloca(&g, op + " = alloca ptr, align 8")
-        _line(&g, "store ptr null, ptr " + op + ", align 8")
+        _line(&g, "store ptr null, ptr " + op + ", align 8" + _tbaa(&g, "ptr"))
         ol := _newtmp(&g)
         _alloca(&g, ol + " = alloca i64, align 8")
         _line(&g, "store i64 0, ptr " + ol + ", align 8" + _tbaa(&g, "i64"))
@@ -11588,7 +11588,7 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
     if ael == "int" or ael == "float":
         op := _newtmp(&g)
         _alloca(&g, op + " = alloca ptr, align 8")
-        _line(&g, "store ptr null, ptr " + op + ", align 8")
+        _line(&g, "store ptr null, ptr " + op + ", align 8" + _tbaa(&g, "ptr"))
         ol := _newtmp(&g)
         _alloca(&g, ol + " = alloca i64, align 8")
         _line(&g, "store i64 0, ptr " + ol + ", align 8" + _tbaa(&g, "i64"))
