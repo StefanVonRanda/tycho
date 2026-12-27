@@ -5232,3 +5232,44 @@ if [ "$LAM_KB" -gt "$AMLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Scalar by-ref function regions: a function with a scalar inout parameter is
+# still fnreg-eligible, so promoted-loop escape blocks are released at function
+# exit. Pushing 100 maps (100 entries each) into an array inside work(100) and
+# calling it 1000 times holds ~6 MiB vs ~755 MiB before (C 2.5 MiB, limit
+# C+64 MiB).
+cat > "$T/wdir/arrmap_push.ty" <<'TY'
+fn work(n: int, z: inout int) -> int:
+    a: [[int: int]] = []
+    for i in 0..<n:
+        m := []int: int
+        for j in 0..<100:
+            m[j] = i + j
+        push(a, m)
+    z += 1
+    return len(a)
+fn main():
+    z := 0
+    total := 0
+    for i in 0..<1000:
+        total += work(100, &z)
+    println(str(total) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/arrmap_push.ty" -o "$T/ampc" >"$T/ampc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrmap_push.ty" -o "$T/amppll" >"$T/amppll.build" 2>&1; then
+    echo "FAIL llvm-mem: arrmap_push fixture build failed" >&2
+    cat "$T/ampc.build" "$T/amppll.build" >&2
+    exit 1
+fi
+CAMP_KB=$(rss_kb "$T/ampc" ampc)
+LAMP_KB=$(rss_kb "$T/amppll" amppll)
+if ! cmp -s "$T/ampc.out" "$T/amppll.out"; then
+    echo "FAIL llvm-mem: arrmap_push output parity mismatch" >&2
+    exit 1
+fi
+AMPLIMIT_KB=$((CAMP_KB + 65536))
+echo "llvm-mem: arrmappush peak RSS C ${CAMP_KB} KiB vs LLVM ${LAMP_KB} KiB (limit ${AMPLIMIT_KB} KiB)"
+if [ "$LAMP_KB" -gt "$AMPLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM arrmappush peak RSS ${LAMP_KB} KiB exceeds limit ${AMPLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

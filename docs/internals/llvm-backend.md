@@ -1647,9 +1647,14 @@ reclaims every small bump allocation made during the call (including arrays
 returned from helper calls such as a local `make(...)` whose result is
 consumed before the scalar return) and returns the blocks to the per-thread
 pool, while large malloc-backed scope records are still freed by the scope;
-`main`, heap-returning, `by_ref`-parameter, and functions that use externs,
-channels/tasks, spawn/parallel/select or unsafe closures keep the previous
-lifetime. A separate closure-aware scan admits scalar-returning functions whose
+`main`, heap-returning, `by_ref` parameters of heap-bearing types (scalar
+`int`/`bool`/`float`/`f32` by-ref params stay eligible because they cannot
+carry heap escapes), and functions that use externs, channels/tasks,
+spawn/parallel/select or unsafe closures keep the previous lifetime. New
+`llvm-mem` arrmap_push fixture (1000 calls to a scalar-inout `work(100)` pushing
+100 maps into a local array) holds **~6 MiB** vs **~755 MiB** before (C 2.5 MiB,
+limit C+64 MiB); `own_fnreg_scalar_inout` checks `ty_ll_fnreg_push`/`pop` IR
+plus parity. A separate closure-aware scan admits scalar-returning functions whose
 only closures are local non-escaping lambdas: no `fun`-typed parameters or
 captures are called, each `CALLVAL` targets a direct `CLOSURE` or a local slot
 whose every assignment is a closure or another such local, called functions
