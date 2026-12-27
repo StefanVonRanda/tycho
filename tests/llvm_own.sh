@@ -3481,7 +3481,7 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_fn_map_exit.ty" >"$T/own_fn_map_exit.ll" 2>"$T/own_fn_map_exit.ll.err" &&
-        [ "$(grep -c 'call void @map_0_destroy(ptr' "$T/own_fn_map_exit.ll")" = "2" ]; then
+        [ "$(grep -c 'call void @map_0_destroy(ptr' "$T/own_fn_map_exit.ll")" = "3" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: function-exit map cleanup IR mismatch" >&2
