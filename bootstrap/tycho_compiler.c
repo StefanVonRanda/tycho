@@ -159269,7 +159269,7 @@ static TYCHO_UNUSED char *h_llvm___callval(Arena *_parent, S_llvm__G *h_g, Arena
         h_fv = h_llvm___expr(&_scope, &((*h_g)), _ina_h_g, h_callee);
     }
 #line 9213 "compiler/driver/../llvm/llvm.ty"
-    int h_fresh = h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, h_callee);
+    int h_fresh = (h_llvm___fresh_expr(_parent, &((*h_g)), _ina_h_g, h_callee) && (!h_temp_own));
 #line 9214 "compiler/driver/../llvm/llvm.ty"
     char *h_callp = h_llvm___newtmp(&_scope, &((*h_g)), _ina_h_g);
 #line 9215 "compiler/driver/../llvm/llvm.ty"

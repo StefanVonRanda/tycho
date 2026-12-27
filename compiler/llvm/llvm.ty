@@ -9210,7 +9210,7 @@ fn _callval(g: inout G, n: tir.Node) -> string:
             temp_v = av
     if not temp_own:
         fv = _expr(&g, callee)
-    fresh := _fresh_expr(&g, callee)
+    fresh := _fresh_expr(&g, callee) and not temp_own
     callp := _newtmp(&g)
     _line(&g, callp + " = extractvalue %tycho_fn " + fv + ", 0")
     c0 := _newtmp(&g)
