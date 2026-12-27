@@ -3039,7 +3039,7 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
             return _clos_let_destroy_ok(&g, fi, k.i)
     if _is_enum_t(&g, _base_ty(&g, k.kids[0].ty, 0)):
         bt := _base_ty(&g, k.kids[0].ty, 0)
-        if not _holder_ok(&g, bt, 0, "") or not _holder_has_fun(&g, bt, 0, ""):
+        if not _holder_ok(&g, bt, 0, ""):
             return false
         if k.kids[0].op != tir.VARIANT and k.kids[0].op != tir.CALL and
                 not (k.kids[0].op == tir.BUILTIN and k.kids[0].s == "pop"):
@@ -7706,6 +7706,8 @@ fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
     if depth > 16:
         return false
     t := _base_ty(&g, ty, 0)
+    if _enum_cell_owned(&g, t):
+        return true
     h := _head(t)
     if h == "map":
         return true
@@ -7747,29 +7749,9 @@ fn _destroy_call(g: inout G, t: string, v: string):
         lt := _lty(&g, t)
         _line(&g, "call void @destroy_" + str(i) + "(" + lt + " " + v + ")")
 
-fn _enum_cell_owned_rec(g: inout G, t0: string, depth: int, path: string) -> bool:
-    if depth > 16:
-        return false
-    t := _base_ty(&g, t0, 0)
-    if not _is_enum_t(&g, t) or _enum_inline(&g, t):
-        return false
-    key := "\u{1}" + t + "\u{1}"
-    if _contains(path, key):
-        return false
-    p2 := path + key
-    vn := _enum_vnames(&g, t)
-    for vi := 0; vi < len(vn); vi += 1:
-        for py in _enum_pays(&g, t, vi):
-            pbt := _base_ty(&g, py, 0)
-            if _is_enum_t(&g, pbt):
-                if _enum_cell_owned_rec(&g, pbt, depth + 1, p2):
-                    return true
-            elif _destroy_needed(&g, py, 0):
-                return true
-    return false
-
 fn _enum_cell_owned(g: inout G, t0: string) -> bool:
-    return _enum_cell_owned_rec(&g, t0, 0, "")
+    t := _base_ty(&g, t0, 0)
+    return _is_enum_t(&g, t) and not _enum_inline(&g, t)
 
 fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
     if depth > 16:
@@ -7812,6 +7794,8 @@ fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
                 if _destroy_needed(&g, py, 0):
                     any = true
         if not any:
+            if _enum_cell_owned(&g, t):
+                _line(&g, "call void @ty_ll_buf_release(ptr " + v + ")")
             return
         isnul := _newtmp(&g)
         _line(&g, isnul + " = icmp eq ptr " + v + ", null")
