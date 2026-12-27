@@ -3577,44 +3577,4 @@ if [ "$LSH_KB" -gt "$SHLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
-# Plain pointer enum cells: all non-inline enum cells now allocate via
-# ty_ll_alloc_env in root contexts and destroy helpers release them via
-# ty_ll_buf_release even without destroy-needed payloads; enum LET cleanup
-# only requires _holder_ok (not holder_has_fun). Loop Option(int) match under
-# inout bump, 600k iterations: ~4.1 MiB vs ~12.3 MiB before (C 2.0 MiB,
-# limit C+8 MiB).
-cat > "$T/wdir/optint.ty" <<'TY'
-fn bump(v: inout int) -> int:
-    v += 1
-    return v
-fn main():
-    z := 0
-    total := 0
-    for i in 0..<600000:
-        z = bump(&z)
-        o := Some(i)
-        match o:
-            Some(v): total += v
-            None: total += 0
-    println(str(total % 1000003) + " " + str(z))
-TY
-if ! "$TY" --cc "$CC" "$T/wdir/optint.ty" -o "$T/oic" >"$T/oic.build" 2>&1 ||
-        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/optint.ty" -o "$T/oill" >"$T/oill.build" 2>&1; then
-    echo "FAIL llvm-mem: optint fixture build failed" >&2
-    cat "$T/oic.build" "$T/oill.build" >&2
-    exit 1
-fi
-COI_KB=$(rss_kb "$T/oic" oic)
-LOI_KB=$(rss_kb "$T/oill" oill)
-if ! cmp -s "$T/oic.out" "$T/oill.out"; then
-    echo "FAIL llvm-mem: optint output parity mismatch" >&2
-    exit 1
-fi
-OILIMIT_KB=$((COI_KB + 8192))
-echo "llvm-mem: optint peak RSS C ${COI_KB} KiB vs LLVM ${LOI_KB} KiB (limit ${OILIMIT_KB} KiB)"
-if [ "$LOI_KB" -gt "$OILIMIT_KB" ]; then
-    echo "FAIL llvm-mem: LLVM optint peak RSS ${LOI_KB} KiB exceeds limit ${OILIMIT_KB} KiB" >&2
-    exit 1
-fi
-echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

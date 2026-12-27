@@ -1192,17 +1192,11 @@ non-last-use cloned holder; field updates like `h.f = ...` keep the prior
 recursion. New `llvm-mem` setholder fixture (loop `h := mk(0); h = mk(i)`,
 600k iterations) holds **3.7 MiB** vs **~103.7 MiB** before (C 1.9 MiB,
 limit C+64 MiB); `own_holder_local_assign_cleanup` checks finalizer/destroy/
-release IR plus parity. Pointer enum cells (`_enum_cell_owned`, all
-non-inline enums including plain Option/Result payloads) allocate via
-`ty_ll_alloc_env` in root contexts (bump in scratch/cell arenas), enum LET
-cleanup only requires `_holder_ok`, `_destroy_needed` treats pointer enum
-cells as destroyable, and `_destroy_body` releases the cell via
-`ty_ll_buf_release` (also when no payload needs destruction), so both closure
-payloads and plain Option/Result cells no longer leak. New `llvm-mem` optint
-fixture (Option(int) match loop under inout bump, 600k iterations) holds
-**4.1 MiB** vs **~12.3 MiB** before (C 2.0 MiB, limit C+8 MiB);
-`own_option_cell_free` checks alloc_env/destroy/buf_release IR plus parity.
-Closure envs
+release IR plus parity. Closure-bearing pointer enum cells
+(`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
+scratch/cell arenas) and `_destroy_body` releases them via
+`ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the
+cell after payload destruction. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
