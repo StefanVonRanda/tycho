@@ -1313,7 +1313,13 @@ destroys the intermediate map after the call). New `llvm-mem` mapmap fixture
 (200k nested closure map reads) holds **~3.6 MiB** vs **~125 MiB** before
 (C 2.0 MiB, limit C+64 MiB); `own_nested_map_index_cleanup` checks
 map get/destroy/release IR plus parity and `mapmap_own` covers the
-differential. Closure locals
+differential. Map-typed `INDEX` results of any non-`fun`/non-closure-holder
+type (arrays, maps, scalars) are fresh clones too, so the callval fresh-base
+array path destroys an intermediate map-of-array copy after calling its
+element closure. New `llvm-mem` maparr fixture (400k map-of-array closure
+calls) holds **~4.0 MiB** vs **~96 MiB** before (C 2.0 MiB, limit C+64 MiB);
+`own_map_array_index_cleanup` checks map get/clone/buffer-release/env-release
+IR plus parity and `maparr_own` covers the differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body

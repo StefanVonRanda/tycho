@@ -4493,3 +4493,50 @@ if [ "$LMM_KB" -gt "$MMLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Map-of-array indexing ownership: map-typed INDEX results of any non-fun
+# value type (arrays, maps, scalars) are fresh clones, so the callval
+# fresh-base array path destroys the intermediate array clone after calling an
+# element closure. Loop over a map of array-of-closure read/call 400k times:
+# ~4.0 MiB vs ~96 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<400000:\n        m := [0: [mk(i)]]\n        total += m[0][0](1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/maparr.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/maparr.ty" -o "$T/mac" >"$T/mac.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maparr.ty" -o "$T/mall" >"$T/mall.build" 2>&1; then
+    echo "FAIL llvm-mem: maparr fixture build failed" >&2
+    cat "$T/mac.build" "$T/mall.build" >&2
+    exit 1
+fi
+CMA_KB=$(rss_kb "$T/mac" mac)
+LMA_KB=$(rss_kb "$T/mall" mall)
+if ! cmp -s "$T/mac.out" "$T/mall.out"; then
+    echo "FAIL llvm-mem: maparr output parity mismatch" >&2
+    exit 1
+fi
+MALIMIT_KB=$((CMA_KB + 65536))
+echo "llvm-mem: maparr peak RSS C ${CMA_KB} KiB vs LLVM ${LMA_KB} KiB (limit ${MALIMIT_KB} KiB)"
+if [ "$LMA_KB" -gt "$MALIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM maparr peak RSS ${LMA_KB} KiB exceeds limit ${MALIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

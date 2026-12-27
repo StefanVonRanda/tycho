@@ -7266,7 +7266,8 @@ fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
         return true
     if op == tir.INDEX and len(n.kids) > 0 and
             _head(_base_ty(&g, n.kids[0].ty, 0)) == "map" and
-            _head(_base_ty(&g, n.ty, 0)) == "map":
+            _head(_base_ty(&g, n.ty, 0)) != "fun" and
+            not _fun_env_ty(&g, n.ty):
         return true
     return op == tir.ARRAY or op == tir.MAPLIT or op == tir.TUPLE or
         op == tir.NEW or op == tir.VARIANT or op == tir.SLICE or
