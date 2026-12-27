@@ -1584,8 +1584,9 @@ fi
 # least one fun) are cleanup-eligible; uses are restricted to tag/payload
 # reads, and match-lowered copies are followed. Destroying the enum releases
 # the payload closure env. Factory returns Option(fn) with a complex
-# 16-capture lambda matched and called twice, 600k iterations: ~21.8 MiB vs
-# ~121.9 MiB before (C 1.9 MiB, limit 65.9 MiB).
+# 16-capture lambda matched and called twice, 600k iterations: ~3.7 MiB cell-
+# freed (~21.8 MiB with bump enum cells, ~121.9 MiB before payload cleanup;
+# C 1.9 MiB, limit C+8 MiB).
 {
     printf 'fn mk(n: int) -> Option(fn(int) -> int):\n'
     j=0
@@ -1625,7 +1626,7 @@ if ! cmp -s "$T/enc.out" "$T/enll.out"; then
     echo "FAIL llvm-mem: enumenv output parity mismatch" >&2
     exit 1
 fi
-ENLIMIT_KB=$((CEN_KB + 65536))
+ENLIMIT_KB=$((CEN_KB + 8192))
 echo "llvm-mem: enumenv peak RSS C ${CEN_KB} KiB vs LLVM ${LEN_KB} KiB (limit ${ENLIMIT_KB} KiB)"
 if [ "$LEN_KB" -gt "$ENLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM enumenv peak RSS ${LEN_KB} KiB exceeds limit ${ENLIMIT_KB} KiB" >&2
@@ -3133,9 +3134,10 @@ fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 # Enum payload holder locals: holder LETs whose RHS is PAYLOAD are
 # cleanup-eligible (match-lowered payload binding clones once via _clone_val
-# and owns its env ref). Enum cells remain bump-allocated, so the loop is
-# bounded by cell storage (~30 MiB) rather than ~132 MiB env leak; relative
-# limit C+64 MiB.
+# and owns its env ref), and closure-bearing enum cells are allocated with
+# ty_ll_alloc_env and released in destroy helpers. Loop holds ~3.7 MiB vs
+# ~30.1 MiB with bump enum cells and ~132.7 MiB before payload cleanup; limit
+# C+8 MiB.
 {
     printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
     printf 'enum Box:\n    H(Holder)\n    N\n'
@@ -3175,7 +3177,7 @@ if ! cmp -s "$T/ehc.out" "$T/ehll.out"; then
     echo "FAIL llvm-mem: enumhold output parity mismatch" >&2
     exit 1
 fi
-EHLIMIT_KB=$((CEH_KB + 65536))
+EHLIMIT_KB=$((CEH_KB + 8192))
 echo "llvm-mem: enumhold peak RSS C ${CEH_KB} KiB vs LLVM ${LEH_KB} KiB (limit ${EHLIMIT_KB} KiB)"
 if [ "$LEH_KB" -gt "$EHLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM enumhold peak RSS ${LEH_KB} KiB exceeds limit ${EHLIMIT_KB} KiB" >&2

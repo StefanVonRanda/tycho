@@ -2248,6 +2248,7 @@ if "$TY" --emit-llvm "$T/own_enum_payload_holder_local.ty" >"$T/own_enum_payload
         grep -qF 'call void @ty_ll_env_set_finalizer(ptr' "$T/own_enum_payload_holder_local.ll" &&
         grep -qF 'call void @ty_ll_env_retain(ptr' "$T/own_enum_payload_holder_local.ll" &&
         grep -qE 'call void @destroy_[0-9]+\(' "$T/own_enum_payload_holder_local.ll" &&
+        grep -qF 'call void @ty_ll_buf_release(ptr' "$T/own_enum_payload_holder_local.ll" &&
         [ "$(grep -c 'call void @ty_ll_env_release(ptr' "$T/own_enum_payload_holder_local.ll")" -ge "1" ]; then
     pass=$((pass + 1))
 else

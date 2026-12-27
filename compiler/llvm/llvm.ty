@@ -5268,7 +5268,10 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
         al = 4
     csz = _up(csz, al)
     cell := _newtmp(&g)
-    _line(&g, cell + " = call ptr @ty_ll_alloc(i64 " + str(csz) + ")")
+    aop := "ty_ll_alloc"
+    if _enum_cell_owned(&g, et):
+        aop = "ty_ll_alloc_env"
+    _line(&g, cell + " = call ptr @" + aop + "(i64 " + str(csz) + ")")
     _line(&g, "store i32 " + str(n.i) + ", ptr " + cell + ", align 4" + _tbaa(&g, "i32"))
     if len(pays) > 0:
         sz, offs := _payload_layout(&g, pays)
@@ -5604,7 +5607,10 @@ fn _mk_opt(g: inout G, ot: string, tag: int, val: string) -> string:
         al = 4
     csz = _up(csz, al)
     cell := _newtmp(&g)
-    _line(&g, cell + " = call ptr @ty_ll_alloc(i64 " + str(csz) + ")")
+    aop := "ty_ll_alloc"
+    if _enum_cell_owned(&g, ot):
+        aop = "ty_ll_alloc_env"
+    _line(&g, cell + " = call ptr @" + aop + "(i64 " + str(csz) + ")")
     _line(&g, "store i32 " + str(tag) + ", ptr " + cell + ", align 4" + _tbaa(&g, "i32"))
     if tag == 1 and len(val) > 0:
         pays := _enum_pays(&g, ot, 1)
@@ -7645,6 +7651,17 @@ fn _destroy_call(g: inout G, t: string, v: string):
         lt := _lty(&g, t)
         _line(&g, "call void @destroy_" + str(i) + "(" + lt + " " + v + ")")
 
+fn _enum_cell_owned(g: inout G, t0: string) -> bool:
+    t := _base_ty(&g, t0, 0)
+    if not _is_enum_t(&g, t) or _enum_inline(&g, t):
+        return false
+    vn := _enum_vnames(&g, t)
+    for vi := 0; vi < len(vn); vi += 1:
+        for py in _enum_pays(&g, t, vi):
+            if _destroy_needed(&g, py, 0):
+                return true
+    return false
+
 fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
     if depth > 16:
         return
@@ -7723,6 +7740,8 @@ fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
                 _start(&g, lnext)
         _term(&g, "br label %" + ldone)
         _start(&g, ldone)
+        if _enum_cell_owned(&g, t):
+            _line(&g, "call void @ty_ll_buf_release(ptr " + v + ")")
 
 fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
     if depth > 32:
@@ -8295,7 +8314,10 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         _term(&g, "ret ptr %arg0")
         _start(&g, al0)
         cell := _newtmp(&g)
-        _line(&g, cell + " = call ptr @ty_ll_alloc(i64 " + str(csz) + ")")
+        aop := "ty_ll_alloc"
+        if _enum_cell_owned(&g, t):
+            aop = "ty_ll_alloc_env"
+        _line(&g, cell + " = call ptr @" + aop + "(i64 " + str(csz) + ")")
         tg := _newtmp(&g)
         _line(&g, tg + " = load i32, ptr %arg0, align 4" + _tbaa(&g, "i32"))
         _line(&g, "store i32 " + tg + ", ptr " + cell + ", align 4" + _tbaa(&g, "i32"))

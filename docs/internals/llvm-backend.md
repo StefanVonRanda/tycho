@@ -907,9 +907,11 @@ eligible (payload bindings retain via `_clone_val`), and prologue zeroes
 shells needing destruction; `_destroy_val` runs the generated `destroy_<n>`
 enum helper releasing payload envs/finalizers. New `llvm-mem` enumenv
 fixture (Option(fn) factory, complex 16-capture lambda matched and called
-twice, 600k iterations) holds 21.8 MiB vs ~121.9 MiB before (C 1.9 MiB,
-limit 65.9 MiB); `own_option_closure_env` checks finalizer/destroy/release
-IR plus parity. Function-exit cleanup (`_collect_fn_map_exits`) now
+twice, 600k iterations) holds ~3.7 MiB with closure-bearing enum cells
+allocated by `ty_ll_alloc_env` and released by `ty_ll_buf_release` in
+`destroy_<n>` (~21.8 MiB with bump cells, ~121.9 MiB before payload cleanup;
+C 1.9 MiB, limit C+8 MiB); `own_option_closure_env` checks
+finalizer/destroy/release IR plus parity. Function-exit cleanup (`_collect_fn_map_exits`) now
 recurses through nested function-body blocks via `_collect_fn_map_exits_rec`
 (including loop bodies, whose own post/done cleanup remains), so eligible
 closure/holder/enum LETs declared inside `if`/match/nested/loop blocks are
@@ -1138,10 +1140,14 @@ once. New `own_map_holder_index_local` checks clone/destroy/retain/release IR
 plus parity. Holder LETs from enum `PAYLOAD` are also cleanup-eligible so
 match-lowered payload bindings own and release clone env refs; new `llvm-mem`
 enumhold fixture (loop enum `Box.H(Holder)` match binding, 16-capture holder
-closure, 600k iterations) holds **30.1 MiB** vs **~132.7 MiB** before (enum
-cells remain bump-allocated; C 1.9 MiB, limit C+64 MiB);
-`own_enum_payload_holder_local` checks clone/destroy/finalizer/release IR plus
-parity. Closure envs
+closure, 600k iterations) holds **~3.7 MiB** vs **~30.1 MiB** with bump enum
+cells and **~132.7 MiB** before payload cleanup (C 1.9 MiB, limit C+8 MiB);
+`own_enum_payload_holder_local` checks clone/destroy/finalizer/release plus
+`ty_ll_buf_release` IR and parity. Closure-bearing pointer enum cells
+(`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
+scratch/cell arenas) and `_destroy_body` releases them via
+`ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the
+cell after payload destruction. Closure envs
 carry a finalizer pointer (`ty_ll_env_set_finalizer`, stored in the env
 header's `own` slot) naming a generated `@env_destroy_<lambda>(ptr)` helper
 that destroys each captured field via `_destroy_val`; the last
