@@ -3829,3 +3829,55 @@ if [ "$LMGL_KB" -gt "$MGLLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Holder arrays passed by value to a read-only callee: _arr_let_uses_ok allows
+# a direct LOCAL arg to a non-by_ref, non-sink array parameter when the callee
+# only indexes/reads fields/calls element values (_param_arr_read_ok), so
+# arr := [mk(i)]; use(arr) can release the local array/env after the call.
+# Loop 600k iterations: ~3.7 MiB vs ~104.1 MiB before (C 2.0 MiB, limit
+# C+64 MiB).
+{
+    printf 'struct Holder:\n    f: fn(int) -> int\n    tag: int\n'
+    printf 'fn mk(n: int) -> Holder:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return Holder(fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf ', n)\n'
+    printf 'fn use(a: [Holder]) -> int:\n    return a[0].f(1) + a[0].f(2)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        arr := [mk(i)]\n'
+    printf '        total += use(arr)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/passarr.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/passarr.ty" -o "$T/pac" >"$T/pac.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/passarr.ty" -o "$T/pall" >"$T/pall.build" 2>&1; then
+    echo "FAIL llvm-mem: passarr fixture build failed" >&2
+    cat "$T/pac.build" "$T/pall.build" >&2
+    exit 1
+fi
+CPA_KB=$(rss_kb "$T/pac" pac)
+LPA_KB=$(rss_kb "$T/pall" pall)
+if ! cmp -s "$T/pac.out" "$T/pall.out"; then
+    echo "FAIL llvm-mem: passarr output parity mismatch" >&2
+    exit 1
+fi
+PALIMIT_KB=$((CPA_KB + 65536))
+echo "llvm-mem: passarr peak RSS C ${CPA_KB} KiB vs LLVM ${LPA_KB} KiB (limit ${PALIMIT_KB} KiB)"
+if [ "$LPA_KB" -gt "$PALIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM passarr peak RSS ${LPA_KB} KiB exceeds limit ${PALIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

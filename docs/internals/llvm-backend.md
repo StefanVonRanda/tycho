@@ -1236,7 +1236,14 @@ and map use scanners accept a direct `LOCAL` default; new `llvm-mem`
 mapgetlocal fixture (loop `f := mk(i); m.get(0, f)(1)+(2)`, 600k iterations)
 holds **3.7 MiB** vs **~104.4 MiB** before (C 1.9 MiB, limit C+64 MiB);
 `own_map_get_local_default` covers closure/holder/array/map defaults with
-finalizer/retain/release IR plus parity. Closure-bearing pointer enum cells
+finalizer/retain/release IR plus parity. Fun/holder-element arrays passed by
+value to a non-by_ref, non-sink array parameter are cleanup-eligible when the
+callee only indexes, reads fields, and calls element values
+(`_param_arr_read_ok`); new `llvm-mem` passarr fixture (loop
+`arr := [mk(i)]; use(arr)`, 16-capture holder, 600k iterations) holds
+**3.7 MiB** vs **~104.1 MiB** before (C 2.0 MiB, limit C+64 MiB);
+`own_holder_array_passed_to_readonly_param` checks finalizer/release/destroy/
+buffer-release IR plus parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the

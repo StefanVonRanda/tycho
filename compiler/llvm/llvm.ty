@@ -2685,6 +2685,26 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
             if not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
         return true
+    if op == tir.CALL:
+        if not (n.s in g.fmap):
+            return not _map_slot_mentioned(n, slot, 0)
+        ci := g.fmap[n.s]
+        cf := g.m.funcs[ci]
+        if len(n.kids) != cf.nparams:
+            return not _map_slot_mentioned(n, slot, 0)
+        for i := 0; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if _map_slot_mentioned(k, slot, 0):
+                if k.op != tir.LOCAL or k.i != slot:
+                    return false
+                l := cf.locals[i]
+                if l.by_ref or l.sink:
+                    return false
+                if not _param_arr_read_ok(&g, cf.body, i, 0):
+                    return false
+            elif not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
     if op == tir.RETURN:
         if _map_ret_bad(n, slot, 0):
             return false
@@ -3328,6 +3348,38 @@ fn _ret_arg_safe(g: inout G, t0: string) -> bool:
     if _is_int(t) or t == "bool" or t == "char" or t == "float" or t == "f32":
         return true
     return false
+
+fn _param_arr_read_ok(g: inout G, n: tir.Node, slot: int, depth: int) -> bool:
+    if depth > 300:
+        return false
+    op := n.op
+    if op == tir.LOCAL and n.i == slot:
+        return false
+    if op == tir.INDEX:
+        if len(n.kids) > 0 and n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
+            for i := 1; i < len(n.kids); i += 1:
+                if not _param_arr_read_ok(&g, n.kids[i], slot, depth + 1):
+                    return false
+            return true
+        for c in n.kids:
+            if not _param_arr_read_ok(&g, c, slot, depth + 1):
+                return false
+        return true
+    if op == tir.FIELD or op == tir.TUPIDX or op == tir.TAG or op == tir.PAYLOAD or
+            op == tir.CALLVAL:
+        for c in n.kids:
+            if not _param_arr_read_ok(&g, c, slot, depth + 1):
+                return false
+        return true
+    if op == tir.CALL or op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR or
+            op == tir.CLOSURE:
+        return not _map_slot_mentioned(n, slot, 0)
+    if op == tir.SET or op == tir.ADDR:
+        return not _map_slot_mentioned(n, slot, 0)
+    for c in n.kids:
+        if not _param_arr_read_ok(&g, c, slot, depth + 1):
+            return false
+    return true
 
 fn _param_holder_read_ok(g: inout G, n: tir.Node, slot: int, depth: int) -> bool:
     if depth > 300:
