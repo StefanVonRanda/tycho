@@ -3937,8 +3937,7 @@ fn _fn_region_ok(g: inout G, fi: int, sstr: bool) -> bool:
         return false
     for pi := 0; pi < f.nparams; pi += 1:
         if f.locals[pi].by_ref:
-            bt := _base_ty(&g, f.locals[pi].ty, 0)
-            if not (_is_int(bt) or bt == "bool" or bt == "float" or bt == "f32"):
+            if _owns_heap(&g, f.locals[pi].ty, 0):
                 return false
     if sstr:
         return true

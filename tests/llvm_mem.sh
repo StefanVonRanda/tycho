@@ -5273,3 +5273,48 @@ if [ "$LAMP_KB" -gt "$AMPLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Heap-free struct by-ref params are also fnreg-eligible: an inout scalar-only
+# Sink does not let heap escape, so a function building a SoA of map-bearing
+# Rows over 1000 calls reclaims all allocations at return. Holds ~3.9 MiB vs
+# ~135 MiB before (C 2.2 MiB, limit C+64 MiB).
+cat > "$T/wdir/soamaprow.ty" <<'TY'
+struct Sink:
+    n: int
+struct Row:
+    m: [int: int]
+    tag: int
+fn work(n: int, s: inout Sink) -> int:
+    xs := soa []Row
+    for i in 0..<n:
+        m := []int: int
+        for j in 0..<20:
+            m[j] = i + j
+        push(xs, Row(m, i))
+    s.n += 1
+    return len(xs)
+fn main():
+    s := Sink(0)
+    total := 0
+    for i in 0..<1000:
+        total += work(100, &s)
+    println(str(total) + " " + str(s.n))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/soamaprow.ty" -o "$T/smrc" >"$T/smrc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/soamaprow.ty" -o "$T/smrll" >"$T/smrll.build" 2>&1; then
+    echo "FAIL llvm-mem: soamaprow fixture build failed" >&2
+    cat "$T/smrc.build" "$T/smrll.build" >&2
+    exit 1
+fi
+CSMR_KB=$(rss_kb "$T/smrc" smrc)
+LSMR_KB=$(rss_kb "$T/smrll" smrll)
+if ! cmp -s "$T/smrc.out" "$T/smrll.out"; then
+    echo "FAIL llvm-mem: soamaprow output parity mismatch" >&2
+    exit 1
+fi
+SMRLIMIT_KB=$((CSMR_KB + 65536))
+echo "llvm-mem: soamaprow peak RSS C ${CSMR_KB} KiB vs LLVM ${LSMR_KB} KiB (limit ${SMRLIMIT_KB} KiB)"
+if [ "$LSMR_KB" -gt "$SMRLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM soamaprow peak RSS ${LSMR_KB} KiB exceeds limit ${SMRLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
