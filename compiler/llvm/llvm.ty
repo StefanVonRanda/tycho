@@ -2595,14 +2595,6 @@ fn _map_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
     op := n.op
     if op == tir.LOCAL and n.i == slot:
         return false
-    if op == tir.MAPGET and len(n.kids) >= 3:
-        for i := 0; i < len(n.kids); i += 1:
-            k := n.kids[i]
-            if i == 2 and k.op == tir.LOCAL and k.i == slot:
-                continue
-            if not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
-                return false
-        return true
     if op == tir.RETURN:
         if _map_ret_bad(n, slot, 0):
             return false
@@ -2685,6 +2677,14 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
     op := n.op
     if op == tir.LOCAL and n.i == slot:
         return false
+    if op == tir.MAPGET and len(n.kids) >= 3:
+        for i := 0; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if i == 2 and k.op == tir.LOCAL and k.i == slot:
+                continue
+            if not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
     if op == tir.RETURN:
         if _map_ret_bad(n, slot, 0):
             return false

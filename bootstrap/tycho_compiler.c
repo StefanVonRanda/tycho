@@ -142703,67 +142703,37 @@ static TYCHO_UNUSED int h_llvm___map_let_uses_ok(Arena *_parent, S_llvm__G *h_g,
         { int _ret = 0; return _ret; }
     }
 #line 2598 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 33LL) && (((((h_n).f_kids)).len) >= 3LL)) {
-#line 2599 "compiler/driver/../llvm/llvm.ty"
-        {
-            tycho_int h_i = 0LL;
-            #if defined(__GNUC__) && !defined(__clang__)
-            #pragma GCC unroll 4
-            #endif
-            while (h_i < ((((h_n).f_kids)).len)) {
-                {
-#line 2600 "compiler/driver/../llvm/llvm.ty"
-                    S_tir__Node h_k = (((h_n).f_kids)).data[h_i];
-#line 2601 "compiler/driver/../llvm/llvm.ty"
-                    if (((h_i == 2LL) && (((h_k).f_op) == 5LL)) && (((h_k).f_i) == h_slot)) {
-#line 2602 "compiler/driver/../llvm/llvm.ty"
-                        { goto _post15694; }
-                    }
-#line 2603 "compiler/driver/../llvm/llvm.ty"
-                    if (!h_llvm___arr_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, h_k, h_slot, (h_depth + 1LL))) {
-#line 2604 "compiler/driver/../llvm/llvm.ty"
-                        { int _ret = 0; return _ret; }
-                    }
-                }
-                _post15694: ;
-                h_i = (h_i + 1LL);
-            }
-        }
-#line 2605 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; return _ret; }
-    }
-#line 2606 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 28LL) {
-#line 2607 "compiler/driver/../llvm/llvm.ty"
+#line 2599 "compiler/driver/../llvm/llvm.ty"
         if (h_llvm___map_ret_bad(_parent, h_n, h_slot, 0LL)) {
-#line 2608 "compiler/driver/../llvm/llvm.ty"
+#line 2600 "compiler/driver/../llvm/llvm.ty"
             { int _ret = 0; return _ret; }
         }
-#line 2609 "compiler/driver/../llvm/llvm.ty"
+#line 2601 "compiler/driver/../llvm/llvm.ty"
         {
-            TychoArrK25 _fc15695 = ((h_n).f_kids);
-            for (tycho_int _fi15696 = 0; _fi15696 < _fc15695.len; _fi15696 += 1) {
-                S_tir__Node h_c = _fc15695.data[_fi15696];
-#line 2610 "compiler/driver/../llvm/llvm.ty"
+            TychoArrK25 _fc15694 = ((h_n).f_kids);
+            for (tycho_int _fi15695 = 0; _fi15695 < _fc15694.len; _fi15695 += 1) {
+                S_tir__Node h_c = _fc15694.data[_fi15695];
+#line 2602 "compiler/driver/../llvm/llvm.ty"
                 if (!h_llvm___map_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, h_c, h_slot, (h_depth + 1LL))) {
-#line 2611 "compiler/driver/../llvm/llvm.ty"
+#line 2603 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; return _ret; }
                 }
             }
         }
-#line 2612 "compiler/driver/../llvm/llvm.ty"
+#line 2604 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 2613 "compiler/driver/../llvm/llvm.ty"
+#line 2605 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 33LL) {
-#line 2614 "compiler/driver/../llvm/llvm.ty"
+#line 2606 "compiler/driver/../llvm/llvm.ty"
         tycho_int h_start = 0LL;
-#line 2615 "compiler/driver/../llvm/llvm.ty"
+#line 2607 "compiler/driver/../llvm/llvm.ty"
         if (((((((h_n).f_kids)).len) > 0LL) && ((((((h_n).f_kids)).data[0LL]).f_op) == 5LL)) && ((((((h_n).f_kids)).data[0LL]).f_i) == h_slot)) {
-#line 2616 "compiler/driver/../llvm/llvm.ty"
+#line 2608 "compiler/driver/../llvm/llvm.ty"
             h_start = 1LL;
         }
-#line 2617 "compiler/driver/../llvm/llvm.ty"
+#line 2609 "compiler/driver/../llvm/llvm.ty"
         {
             tycho_int h_i = h_start;
             #if defined(__GNUC__) && !defined(__clang__)
@@ -142771,20 +142741,49 @@ static TYCHO_UNUSED int h_llvm___map_let_uses_ok(Arena *_parent, S_llvm__G *h_g,
             #endif
             while (h_i < ((((h_n).f_kids)).len)) {
                 {
-#line 2618 "compiler/driver/../llvm/llvm.ty"
+#line 2610 "compiler/driver/../llvm/llvm.ty"
                     S_tir__Node h_k = tycho_arr_K25_get(((h_n).f_kids), h_i);
-#line 2619 "compiler/driver/../llvm/llvm.ty"
+#line 2611 "compiler/driver/../llvm/llvm.ty"
                     if (((h_i == 2LL) && (((h_k).f_op) == 5LL)) && (((h_k).f_i) == h_slot)) {
-#line 2620 "compiler/driver/../llvm/llvm.ty"
-                        { goto _post15698; }
+#line 2612 "compiler/driver/../llvm/llvm.ty"
+                        { goto _post15697; }
                     }
-#line 2621 "compiler/driver/../llvm/llvm.ty"
+#line 2613 "compiler/driver/../llvm/llvm.ty"
                     if (!h_llvm___map_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, h_k, h_slot, (h_depth + 1LL))) {
+#line 2614 "compiler/driver/../llvm/llvm.ty"
+                        { int _ret = 0; return _ret; }
+                    }
+                }
+                _post15697: ;
+                h_i = (h_i + 1LL);
+            }
+        }
+#line 2615 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; return _ret; }
+    }
+#line 2616 "compiler/driver/../llvm/llvm.ty"
+    if ((h_op == 11LL) || (h_op == 34LL)) {
+#line 2617 "compiler/driver/../llvm/llvm.ty"
+        tycho_int h_start = 0LL;
+#line 2618 "compiler/driver/../llvm/llvm.ty"
+        if (((((((h_n).f_kids)).len) > 0LL) && ((((((h_n).f_kids)).data[0LL]).f_op) == 5LL)) && ((((((h_n).f_kids)).data[0LL]).f_i) == h_slot)) {
+#line 2619 "compiler/driver/../llvm/llvm.ty"
+            h_start = 1LL;
+        }
+#line 2620 "compiler/driver/../llvm/llvm.ty"
+        {
+            tycho_int h_i = h_start;
+            #if defined(__GNUC__) && !defined(__clang__)
+            #pragma GCC unroll 4
+            #endif
+            while (h_i < ((((h_n).f_kids)).len)) {
+                {
+#line 2621 "compiler/driver/../llvm/llvm.ty"
+                    if (!h_llvm___map_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, tycho_arr_K25_get(((h_n).f_kids), h_i), h_slot, (h_depth + 1LL))) {
 #line 2622 "compiler/driver/../llvm/llvm.ty"
                         { int _ret = 0; return _ret; }
                     }
                 }
-                _post15698: ;
                 h_i = (h_i + 1LL);
             }
         }
@@ -142792,109 +142791,80 @@ static TYCHO_UNUSED int h_llvm___map_let_uses_ok(Arena *_parent, S_llvm__G *h_g,
         { int _ret = 1; return _ret; }
     }
 #line 2624 "compiler/driver/../llvm/llvm.ty"
-    if ((h_op == 11LL) || (h_op == 34LL)) {
-#line 2625 "compiler/driver/../llvm/llvm.ty"
-        tycho_int h_start = 0LL;
+    if (((((h_op == 9LL) && tycho_str_eq(((h_n).f_s), TYCHO_LIT("len"))) && (((((h_n).f_kids)).len) == 1LL)) && ((((((h_n).f_kids)).data[0LL]).f_op) == 5LL)) && ((((((h_n).f_kids)).data[0LL]).f_i) == h_slot)) {
 #line 2626 "compiler/driver/../llvm/llvm.ty"
-        if (((((((h_n).f_kids)).len) > 0LL) && ((((((h_n).f_kids)).data[0LL]).f_op) == 5LL)) && ((((((h_n).f_kids)).data[0LL]).f_i) == h_slot)) {
+        { int _ret = 1; return _ret; }
+    }
 #line 2627 "compiler/driver/../llvm/llvm.ty"
-            h_start = 1LL;
-        }
+    if (h_op == 23LL) {
 #line 2628 "compiler/driver/../llvm/llvm.ty"
         {
-            tycho_int h_i = h_start;
+            tycho_int h_i = 0LL;
             #if defined(__GNUC__) && !defined(__clang__)
             #pragma GCC unroll 4
             #endif
             while (h_i < ((((h_n).f_kids)).len)) {
                 {
 #line 2629 "compiler/driver/../llvm/llvm.ty"
-                    if (!h_llvm___map_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, tycho_arr_K25_get(((h_n).f_kids), h_i), h_slot, (h_depth + 1LL))) {
-#line 2630 "compiler/driver/../llvm/llvm.ty"
-                        { int _ret = 0; return _ret; }
-                    }
-                }
-                h_i = (h_i + 1LL);
-            }
-        }
-#line 2631 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; return _ret; }
-    }
-#line 2632 "compiler/driver/../llvm/llvm.ty"
-    if (((((h_op == 9LL) && tycho_str_eq(((h_n).f_s), TYCHO_LIT("len"))) && (((((h_n).f_kids)).len) == 1LL)) && ((((((h_n).f_kids)).data[0LL]).f_op) == 5LL)) && ((((((h_n).f_kids)).data[0LL]).f_i) == h_slot)) {
-#line 2634 "compiler/driver/../llvm/llvm.ty"
-        { int _ret = 1; return _ret; }
-    }
-#line 2635 "compiler/driver/../llvm/llvm.ty"
-    if (h_op == 23LL) {
-#line 2636 "compiler/driver/../llvm/llvm.ty"
-        {
-            tycho_int h_i = 0LL;
-            #if defined(__GNUC__) && !defined(__clang__)
-            #pragma GCC unroll 4
-            #endif
-            while (h_i < ((((h_n).f_kids)).len)) {
-                {
-#line 2637 "compiler/driver/../llvm/llvm.ty"
                     S_tir__Node h_k = (((h_n).f_kids)).data[h_i];
-#line 2638 "compiler/driver/../llvm/llvm.ty"
+#line 2630 "compiler/driver/../llvm/llvm.ty"
                     if (((h_i == 0LL) && (((h_k).f_op) == 5LL)) && (((h_k).f_i) == h_slot)) {
-#line 2639 "compiler/driver/../llvm/llvm.ty"
-                        { goto _post15700; }
+#line 2631 "compiler/driver/../llvm/llvm.ty"
+                        { goto _post15699; }
                     }
-#line 2640 "compiler/driver/../llvm/llvm.ty"
+#line 2632 "compiler/driver/../llvm/llvm.ty"
                     if (((h_i == 1LL) && (((h_k).f_op) == 5LL)) && (((h_k).f_i) == h_slot)) {
-#line 2641 "compiler/driver/../llvm/llvm.ty"
+#line 2633 "compiler/driver/../llvm/llvm.ty"
                         if (h_llvm___sink_last_use_arg(_parent, &((*h_g)), _ina_h_g, h_fi, h_k)) {
-#line 2642 "compiler/driver/../llvm/llvm.ty"
+#line 2634 "compiler/driver/../llvm/llvm.ty"
                             { int _ret = 0; return _ret; }
                         }
-#line 2643 "compiler/driver/../llvm/llvm.ty"
-                        { goto _post15700; }
+#line 2635 "compiler/driver/../llvm/llvm.ty"
+                        { goto _post15699; }
                     }
-#line 2644 "compiler/driver/../llvm/llvm.ty"
+#line 2636 "compiler/driver/../llvm/llvm.ty"
                     if (!h_llvm___map_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, h_k, h_slot, (h_depth + 1LL))) {
-#line 2645 "compiler/driver/../llvm/llvm.ty"
+#line 2637 "compiler/driver/../llvm/llvm.ty"
                         { int _ret = 0; return _ret; }
                     }
                 }
-                _post15700: ;
+                _post15699: ;
                 h_i = (h_i + 1LL);
             }
         }
-#line 2646 "compiler/driver/../llvm/llvm.ty"
+#line 2638 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 2647 "compiler/driver/../llvm/llvm.ty"
+#line 2639 "compiler/driver/../llvm/llvm.ty"
     if (((((h_op == 12LL) || (h_op == 13LL)) || (h_op == 29LL)) || (h_op == 16LL)) || (h_op == 32LL)) {
-#line 2649 "compiler/driver/../llvm/llvm.ty"
+#line 2641 "compiler/driver/../llvm/llvm.ty"
         {
-            TychoArrK25 _fc15701 = ((h_n).f_kids);
-            for (tycho_int _fi15702 = 0; _fi15702 < _fc15701.len; _fi15702 += 1) {
-                S_tir__Node h_k = _fc15701.data[_fi15702];
-#line 2650 "compiler/driver/../llvm/llvm.ty"
+            TychoArrK25 _fc15700 = ((h_n).f_kids);
+            for (tycho_int _fi15701 = 0; _fi15701 < _fc15700.len; _fi15701 += 1) {
+                S_tir__Node h_k = _fc15700.data[_fi15701];
+#line 2642 "compiler/driver/../llvm/llvm.ty"
                 if ((((h_k).f_op) == 5LL) && (((h_k).f_i) == h_slot)) {
-#line 2651 "compiler/driver/../llvm/llvm.ty"
+#line 2643 "compiler/driver/../llvm/llvm.ty"
                     if (h_llvm___sink_last_use_arg(_parent, &((*h_g)), _ina_h_g, h_fi, h_k)) {
-#line 2652 "compiler/driver/../llvm/llvm.ty"
+#line 2644 "compiler/driver/../llvm/llvm.ty"
                         { int _ret = 0; return _ret; }
                     }
-#line 2653 "compiler/driver/../llvm/llvm.ty"
+#line 2645 "compiler/driver/../llvm/llvm.ty"
                     continue;
                 }
-#line 2654 "compiler/driver/../llvm/llvm.ty"
+#line 2646 "compiler/driver/../llvm/llvm.ty"
                 if (!h_llvm___map_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, h_k, h_slot, (h_depth + 1LL))) {
-#line 2655 "compiler/driver/../llvm/llvm.ty"
+#line 2647 "compiler/driver/../llvm/llvm.ty"
                     { int _ret = 0; return _ret; }
                 }
             }
         }
-#line 2656 "compiler/driver/../llvm/llvm.ty"
+#line 2648 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 2657 "compiler/driver/../llvm/llvm.ty"
+#line 2649 "compiler/driver/../llvm/llvm.ty"
     if (((h_op == 9LL) && tycho_str_eq(((h_n).f_s), TYCHO_LIT("push"))) && (((((h_n).f_kids)).len) >= 2LL)) {
-#line 2658 "compiler/driver/../llvm/llvm.ty"
+#line 2650 "compiler/driver/../llvm/llvm.ty"
         {
             tycho_int h_i = 0LL;
             #if defined(__GNUC__) && !defined(__clang__)
@@ -142902,82 +142872,112 @@ static TYCHO_UNUSED int h_llvm___map_let_uses_ok(Arena *_parent, S_llvm__G *h_g,
             #endif
             while (h_i < ((((h_n).f_kids)).len)) {
                 {
-#line 2659 "compiler/driver/../llvm/llvm.ty"
+#line 2651 "compiler/driver/../llvm/llvm.ty"
                     S_tir__Node h_k = (((h_n).f_kids)).data[h_i];
-#line 2660 "compiler/driver/../llvm/llvm.ty"
+#line 2652 "compiler/driver/../llvm/llvm.ty"
                     if (((h_i == 1LL) && (((h_k).f_op) == 5LL)) && (((h_k).f_i) == h_slot)) {
-#line 2661 "compiler/driver/../llvm/llvm.ty"
+#line 2653 "compiler/driver/../llvm/llvm.ty"
                         if (h_llvm___sink_last_use_arg(_parent, &((*h_g)), _ina_h_g, h_fi, h_k)) {
-#line 2662 "compiler/driver/../llvm/llvm.ty"
+#line 2654 "compiler/driver/../llvm/llvm.ty"
                             { int _ret = 0; return _ret; }
                         }
-#line 2663 "compiler/driver/../llvm/llvm.ty"
-                        { goto _post15704; }
+#line 2655 "compiler/driver/../llvm/llvm.ty"
+                        { goto _post15703; }
                     }
-#line 2664 "compiler/driver/../llvm/llvm.ty"
+#line 2656 "compiler/driver/../llvm/llvm.ty"
                     if (!h_llvm___map_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, h_k, h_slot, (h_depth + 1LL))) {
-#line 2665 "compiler/driver/../llvm/llvm.ty"
+#line 2657 "compiler/driver/../llvm/llvm.ty"
                         { int _ret = 0; return _ret; }
                     }
                 }
-                _post15704: ;
+                _post15703: ;
                 h_i = (h_i + 1LL);
             }
         }
-#line 2666 "compiler/driver/../llvm/llvm.ty"
+#line 2658 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 1; return _ret; }
     }
-#line 2667 "compiler/driver/../llvm/llvm.ty"
+#line 2659 "compiler/driver/../llvm/llvm.ty"
     {
-        TychoArrK25 _fc15705 = ((h_n).f_kids);
-        for (tycho_int _fi15706 = 0; _fi15706 < _fc15705.len; _fi15706 += 1) {
-            S_tir__Node h_c = _fc15705.data[_fi15706];
-#line 2668 "compiler/driver/../llvm/llvm.ty"
+        TychoArrK25 _fc15704 = ((h_n).f_kids);
+        for (tycho_int _fi15705 = 0; _fi15705 < _fc15704.len; _fi15705 += 1) {
+            S_tir__Node h_c = _fc15704.data[_fi15705];
+#line 2660 "compiler/driver/../llvm/llvm.ty"
             if (!h_llvm___map_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, h_c, h_slot, (h_depth + 1LL))) {
-#line 2669 "compiler/driver/../llvm/llvm.ty"
+#line 2661 "compiler/driver/../llvm/llvm.ty"
                 { int _ret = 0; return _ret; }
             }
         }
     }
-#line 2670 "compiler/driver/../llvm/llvm.ty"
+#line 2662 "compiler/driver/../llvm/llvm.ty"
     { int _ret = 1; return _ret; }
 }
 
 static inline TYCHO_UNUSED int h_llvm___map_let_destroy_ok(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, tycho_int h_fi, tycho_int h_slot) {
     Arena _scope = arena_child(_parent); _scope.name = "llvm___map_let_destroy_ok";
-#line 2673 "compiler/driver/../llvm/llvm.ty"
+#line 2665 "compiler/driver/../llvm/llvm.ty"
     if ((h_fi < 0LL) || (h_fi >= (((((((*h_g)).f_m)).f_funcs)).len))) {
-#line 2674 "compiler/driver/../llvm/llvm.ty"
+#line 2666 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 2675 "compiler/driver/../llvm/llvm.ty"
+#line 2667 "compiler/driver/../llvm/llvm.ty"
     S_tir__Func h_f = tycho_copy_S_tir__Func(&_scope, tycho_arr_K33_get((((((*h_g)).f_m)).f_funcs), h_fi));
-#line 2676 "compiler/driver/../llvm/llvm.ty"
+#line 2668 "compiler/driver/../llvm/llvm.ty"
     if ((h_slot < ((h_f).f_nparams)) || (h_slot < ((h_f).f_ncaps))) {
-#line 2677 "compiler/driver/../llvm/llvm.ty"
+#line 2669 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 2678 "compiler/driver/../llvm/llvm.ty"
+#line 2670 "compiler/driver/../llvm/llvm.ty"
     if (tycho_mapM9_has((((*h_g)).f_reg_locals), h_slot)) {
-#line 2679 "compiler/driver/../llvm/llvm.ty"
+#line 2671 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; arena_free(&_scope); return _ret; }
     }
-#line 2680 "compiler/driver/../llvm/llvm.ty"
+#line 2672 "compiler/driver/../llvm/llvm.ty"
     { int _ret = h_llvm___map_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, ((h_f).f_body), h_slot, 0LL); arena_free(&_scope); return _ret; }
 }
 
 static TYCHO_UNUSED int h_llvm___arr_let_uses_ok(Arena *_parent, S_llvm__G *h_g, Arena *_ina_h_g, tycho_int h_fi, S_tir__Node h_n, tycho_int h_slot, tycho_int h_depth) {
-#line 2683 "compiler/driver/../llvm/llvm.ty"
+#line 2675 "compiler/driver/../llvm/llvm.ty"
     if (h_depth > 300LL) {
-#line 2684 "compiler/driver/../llvm/llvm.ty"
+#line 2676 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
     }
-#line 2685 "compiler/driver/../llvm/llvm.ty"
+#line 2677 "compiler/driver/../llvm/llvm.ty"
     tycho_int h_op = ((h_n).f_op);
-#line 2686 "compiler/driver/../llvm/llvm.ty"
+#line 2678 "compiler/driver/../llvm/llvm.ty"
     if ((h_op == 5LL) && (((h_n).f_i) == h_slot)) {
-#line 2687 "compiler/driver/../llvm/llvm.ty"
+#line 2679 "compiler/driver/../llvm/llvm.ty"
         { int _ret = 0; return _ret; }
+    }
+#line 2680 "compiler/driver/../llvm/llvm.ty"
+    if ((h_op == 33LL) && (((((h_n).f_kids)).len) >= 3LL)) {
+#line 2681 "compiler/driver/../llvm/llvm.ty"
+        {
+            tycho_int h_i = 0LL;
+            #if defined(__GNUC__) && !defined(__clang__)
+            #pragma GCC unroll 4
+            #endif
+            while (h_i < ((((h_n).f_kids)).len)) {
+                {
+#line 2682 "compiler/driver/../llvm/llvm.ty"
+                    S_tir__Node h_k = (((h_n).f_kids)).data[h_i];
+#line 2683 "compiler/driver/../llvm/llvm.ty"
+                    if (((h_i == 2LL) && (((h_k).f_op) == 5LL)) && (((h_k).f_i) == h_slot)) {
+#line 2684 "compiler/driver/../llvm/llvm.ty"
+                        { goto _post15707; }
+                    }
+#line 2685 "compiler/driver/../llvm/llvm.ty"
+                    if (!h_llvm___arr_let_uses_ok(_parent, &((*h_g)), _ina_h_g, h_fi, h_k, h_slot, (h_depth + 1LL))) {
+#line 2686 "compiler/driver/../llvm/llvm.ty"
+                        { int _ret = 0; return _ret; }
+                    }
+                }
+                _post15707: ;
+                h_i = (h_i + 1LL);
+            }
+        }
+#line 2687 "compiler/driver/../llvm/llvm.ty"
+        { int _ret = 1; return _ret; }
     }
 #line 2688 "compiler/driver/../llvm/llvm.ty"
     if (h_op == 28LL) {
