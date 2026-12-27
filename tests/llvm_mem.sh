@@ -5150,3 +5150,47 @@ if [ "$LSP_KB" -gt "$SPLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# SoA field inside a struct holder: _holder_ok treats SoA as a release-safe
+# field and push into a holder-rooted SoA place stays holder-local, so the Box
+# cleanup destroys its SoA buffers at scope exit. 5000 inout calls pushing
+# 1000 P entries through Box.xs hold ~3.7 MiB vs ~84 MiB before (C 2.0 MiB,
+# limit C+64 MiB).
+cat > "$T/wdir/soaholder.ty" <<'TY'
+struct P:
+    x: int
+    y: int
+struct Box:
+    xs: soa [P]
+    tag: int
+fn work(n: int, z: inout int) -> int:
+    b := Box(soa []P, n)
+    for i in 0..<n:
+        push(b.xs, P(i, i + 1))
+    z += 1
+    return len(b.xs) + b.tag
+fn main():
+    z := 0
+    total := 0
+    for i in 0..<5000:
+        total += work(1000, &z)
+    println(str(total) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/soaholder.ty" -o "$T/shc" >"$T/shc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/soaholder.ty" -o "$T/shll" >"$T/shll.build" 2>&1; then
+    echo "FAIL llvm-mem: soaholder fixture build failed" >&2
+    cat "$T/shc.build" "$T/shll.build" >&2
+    exit 1
+fi
+CSH_KB=$(rss_kb "$T/shc" shc)
+LSH_KB=$(rss_kb "$T/shll" shll)
+if ! cmp -s "$T/shc.out" "$T/shll.out"; then
+    echo "FAIL llvm-mem: soaholder output parity mismatch" >&2
+    exit 1
+fi
+SHLIMIT_KB=$((CSH_KB + 65536))
+echo "llvm-mem: soaholder peak RSS C ${CSH_KB} KiB vs LLVM ${LSH_KB} KiB (limit ${SHLIMIT_KB} KiB)"
+if [ "$LSH_KB" -gt "$SHLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM soaholder peak RSS ${LSH_KB} KiB exceeds limit ${SHLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

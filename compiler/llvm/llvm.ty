@@ -3155,6 +3155,8 @@ fn _holder_ok(g: inout G, ty0: string, depth: int, path: string) -> bool:
             if not _holder_ok(&g, a, depth + 1, p2):
                 return false
         return true
+    if h == "soa":
+        return true
     if len(t) > 0 and t[0] == 64 and t[1:] in g.sidx:
         for f in g.m.structs[g.sidx[t[1:]]].fields:
             if not _holder_ok(&g, f.ty, depth + 1, p2):
@@ -3308,7 +3310,10 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
         return _holder_let_uses_ok(&g, fi, k, slot, depth + 1)
     if op == tir.BUILTIN and n.s == "push" and len(n.kids) == 2:
         if _map_slot_mentioned(n.kids[0], slot, 0):
-            return false
+            if _place_root(n.kids[0]) != slot or
+                    _map_slot_mentioned(n.kids[1], slot, 0):
+                return false
+            return true
         k := n.kids[1]
         if k.op == tir.LOCAL and k.i == slot:
             if _sink_last_use_arg(&g, fi, k):

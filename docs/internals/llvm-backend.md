@@ -1422,6 +1422,13 @@ tuple Result payloads. SoA locals are destroy-needed (`_destroy_needed` includes
 New `llvm-mem` soapush fixture (5000 inout calls each pushing 1000 `P` entries
 into a local SoA) holds **~4.1 MiB** vs **~84 MiB** before (C 1.9 MiB, limit
 C+64 MiB); `own_soa_local_cleanup` checks zero-store and buffer-release IR plus
+parity. Holder coverage treats SoA fields as release-safe leaves (`_holder_ok`)
+and allows `push` into a holder-rooted SoA/container place to stay holder-local
+when the pushed value does not mention the holder, so `Box{xs: soa [P]}` locals
+are cleanup-eligible and release their SoA buffers at scope exit. New
+`llvm-mem` soaholder fixture (5000 inout calls pushing 1000 `P` entries through
+a `Box.xs` SoA) holds **~3.7 MiB** vs **~84 MiB** before (C 2.0 MiB, limit
+C+64 MiB); `own_soa_holder_cleanup` checks destroy/buffer-release IR plus
 parity.
 Parallel-for channel workers now own each received channel element and destroy
 the channel loop variable at iteration end (`lcln` block, plus idempotent
