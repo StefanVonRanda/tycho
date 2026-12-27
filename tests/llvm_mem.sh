@@ -3881,3 +3881,54 @@ if [ "$LPA_KB" -gt "$PALIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Maps passed by value to a read-only callee: _map_let_uses_ok allows a
+# direct LOCAL arg to a non-by_ref, non-sink map parameter when
+# _param_map_read_ok proves the callee only indexes/reads keys/values/calls
+# element values; m := [0: mk(i)]; use(m) then destroys the local map and
+# its closure value envs after the call. Loop 600k iterations: ~3.7 MiB vs
+# ~369.8 MiB before (C 2.0 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn use(m: [int: fn(int) -> int]) -> int:\n    return m[0](1) + m[0](2)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        m := [0: mk(i)]\n'
+    printf '        total += use(m)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/passmap.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/passmap.ty" -o "$T/pmc" >"$T/pmc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/passmap.ty" -o "$T/pmll" >"$T/pmll.build" 2>&1; then
+    echo "FAIL llvm-mem: passmap fixture build failed" >&2
+    cat "$T/pmc.build" "$T/pmll.build" >&2
+    exit 1
+fi
+CPM_KB=$(rss_kb "$T/pmc" pmc)
+LPM_KB=$(rss_kb "$T/pmll" pmll)
+if ! cmp -s "$T/pmc.out" "$T/pmll.out"; then
+    echo "FAIL llvm-mem: passmap output parity mismatch" >&2
+    exit 1
+fi
+PMLIMIT_KB=$((CPM_KB + 65536))
+echo "llvm-mem: passmap peak RSS C ${CPM_KB} KiB vs LLVM ${LPM_KB} KiB (limit ${PMLIMIT_KB} KiB)"
+if [ "$LPM_KB" -gt "$PMLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM passmap peak RSS ${LPM_KB} KiB exceeds limit ${PMLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

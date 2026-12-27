@@ -1243,7 +1243,13 @@ callee only indexes, reads fields, and calls element values
 `arr := [mk(i)]; use(arr)`, 16-capture holder, 600k iterations) holds
 **3.7 MiB** vs **~104.1 MiB** before (C 2.0 MiB, limit C+64 MiB);
 `own_holder_array_passed_to_readonly_param` checks finalizer/release/destroy/
-buffer-release IR plus parity. Closure-bearing pointer enum cells
+buffer-release IR plus parity. Maps passed by value to a non-by_ref, non-sink
+map parameter are cleanup-eligible when `_param_map_read_ok` proves the callee
+only indexes/reads keys/values/calls element values; new `llvm-mem` passmap
+fixture (loop `m := [0: mk(i)]; use(m)`, 16-capture closure, 600k iterations)
+holds **3.7 MiB** vs **~369.8 MiB** before (C 2.0 MiB, limit C+64 MiB);
+`own_map_passed_to_readonly_param` checks finalizer/release/map-destroy IR plus
+parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the
