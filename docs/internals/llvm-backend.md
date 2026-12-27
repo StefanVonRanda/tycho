@@ -560,7 +560,11 @@ Emitted by this backend from TIR/layout information:
   Enum tag reads/writes (inline `i8` tags and pointer-cell `i32` tags) also
   carry scalar TBAA tags (`u8`/`i32`), and generated map helpers tag scalar
   key/value loads/stores in `_find`/`_slot`/`_put`/`_get`/`_keys`/equality/
-  `str`/clone with the key/value type's tag, and SoA field-buffer scalar
+  `str`/clone with the key/value type's tag; generated array equality (`str`/
+  hash) helpers tag their typed scalar element loads, and clone helpers tag
+  scalar element and enum-payload loads/stores with the element/payload type's
+  tag (aggregate elements/payloads and whole-buffer/whole-aggregate copies
+  stay untagged). SoA field-buffer scalar
   loads/stores (gather/scatter, push/pop, equality, field stores) carry the
   field type's tag; scalar enum payload loads/stores carry their payload
   type's tag (aggregate payloads stay untagged). Aggregate copies, byte/string
@@ -604,8 +608,8 @@ combined generate+use, and cc-rejected profile paths are tested.
 Still open: target multiversioning; IR-level profile metadata; non-enum
 integer value ranges and further user-pointer alias facts (by-ref
 `noalias`/`nonnull`/`readonly` params landed); further TBAA for aggregate enum
-payload/map storage and aggregate copies (struct-, tuple- and SoA-field path
-tags landed).
+payload/map storage and aggregate copies (struct-, tuple-, SoA-field and
+scalar array/enum-payload helper tags landed).
 
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments

@@ -4661,9 +4661,11 @@ fn _eq_arr_i1(g: inout G, t0: string, a: string, b: string) -> string:
     _line(&g, pb + " = getelementptr inbounds i8, ptr " + db + ", i64 " + off)
     etl := _lty(&g, et)
     va := _newtmp(&g)
-    _line(&g, va + " = load " + etl + ", ptr " + pa + ", align 1" + _bool_rng(&g, et))
+    _line(&g, va + " = load " + etl + ", ptr " + pa + ", align 1" + _bool_rng(&g, et) +
+        _tbaa(&g, et))
     vb := _newtmp(&g)
-    _line(&g, vb + " = load " + etl + ", ptr " + pb + ", align 1" + _bool_rng(&g, et))
+    _line(&g, vb + " = load " + etl + ", ptr " + pb + ", align 1" + _bool_rng(&g, et) +
+        _tbaa(&g, et))
     eq := _eq_i1(&g, et, va, vb)
     _term(&g, "br i1 " + eq + ", label %" + nxt + ", label %" + lf)
     _start(&g, nxt)
@@ -4812,7 +4814,8 @@ fn _arr_to_str(g: inout G, v: string, vt0: string, line: int) -> string:
     _line(&g, p + " = getelementptr inbounds i8, ptr " + data + ", i64 " + off)
     etl := _lty(&g, et)
     ev := _newtmp(&g)
-    _line(&g, ev + " = load " + etl + ", ptr " + p + ", align 1" + _bool_rng(&g, et))
+    _line(&g, ev + " = load " + etl + ", ptr " + p + ", align 1" + _bool_rng(&g, et) +
+        _tbaa(&g, et))
     es := _to_str(&g, ev, et, line)
     _line(&g, accr + " = call ptr @ty_ll_str_concat(ptr " + accj + ", ptr " + es + ")")
     _term(&g, "br label %" + nxt)
@@ -8421,12 +8424,14 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
             _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + sdata +
                 ", i64 " + iv)
             ev := _newtmp(&g)
-            _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1")
+            _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1" +
+                _tbaa(&g, et))
             cv := _clone_val(&g, et, ev)
             xp := _newtmp(&g)
             _line(&g, xp + " = getelementptr inbounds " + elt + ", ptr " + ddata +
                 ", i64 " + iv)
-            _line(&g, "store " + elt + " " + cv + ", ptr " + xp + ", align 1")
+            _line(&g, "store " + elt + " " + cv + ", ptr " + xp + ", align 1" +
+                _tbaa(&g, et))
             ni := _newtmp(&g)
             _line(&g, ni + " = add i64 " + iv + ", 1")
             _line(&g, "store i64 " + ni + ", ptr " + ip + ", align 8")
@@ -8527,9 +8532,10 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
                         plt := _lty(&g, pays[k])
                         pv := _newtmp(&g)
                         _line(&g, pv + " = load " + plt + ", ptr " + sp + ", align 1" +
-                            _bool_rng(&g, pays[k]))
+                            _bool_rng(&g, pays[k]) + _tbaa(&g, pays[k]))
                         cv := _clone_val(&g, pays[k], pv)
-                        _line(&g, "store " + plt + " " + cv + ", ptr " + dpp + ", align 1")
+                        _line(&g, "store " + plt + " " + cv + ", ptr " + dpp +
+                            ", align 1" + _tbaa(&g, pays[k]))
                     _term(&g, "ret ptr " + cell)
             _start(&g, dn)
             _term(&g, "ret ptr " + cell)
@@ -9201,7 +9207,8 @@ fn _hash_arr_val(g: inout G, t: string, v: string, pf: bool) -> string:
     _line(&g, ep + " = getelementptr inbounds i8, ptr " + data + ", i64 " + off)
     elt := _lty(&g, et)
     ev := _newtmp(&g)
-    _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1" + _bool_rng(&g, et))
+    _line(&g, ev + " = load " + elt + ", ptr " + ep + ", align 1" + _bool_rng(&g, et) +
+        _tbaa(&g, et))
     child := ""
     if special == "int":
         z := _int_to_i64(&g, ev, et)
