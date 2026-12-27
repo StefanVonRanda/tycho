@@ -4540,3 +4540,51 @@ if [ "$LMA_KB" -gt "$MALIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Fresh-base map index closure binding: when m[0][1] yields a closure from a
+# freshly cloned inner map, _expr_index clones the closure and destroys the
+# base map, and _fresh_expr marks that fresh-base map INDEX result fresh so
+# the LET moves it instead of cloning a second time. Loop binding a nested
+# map closure 400k times: ~3.8 MiB vs ~76 MiB before (C 2.0 MiB, limit
+# C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<400000:\n        m := [0: [1: mk(i)]]\n        f := m[0][1]\n        total += f(1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/mapbind.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/mapbind.ty" -o "$T/mbc" >"$T/mbc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapbind.ty" -o "$T/mbll" >"$T/mbll.build" 2>&1; then
+    echo "FAIL llvm-mem: mapbind fixture build failed" >&2
+    cat "$T/mbc.build" "$T/mbll.build" >&2
+    exit 1
+fi
+CMB_KB=$(rss_kb "$T/mbc" mbc)
+LMB_KB=$(rss_kb "$T/mbll" mbll)
+if ! cmp -s "$T/mbc.out" "$T/mbll.out"; then
+    echo "FAIL llvm-mem: mapbind output parity mismatch" >&2
+    exit 1
+fi
+MBLIMIT_KB=$((CMB_KB + 65536))
+echo "llvm-mem: mapbind peak RSS C ${CMB_KB} KiB vs LLVM ${LMB_KB} KiB (limit ${MBLIMIT_KB} KiB)"
+if [ "$LMB_KB" -gt "$MBLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM mapbind peak RSS ${LMB_KB} KiB exceeds limit ${MBLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

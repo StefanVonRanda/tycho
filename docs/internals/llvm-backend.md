@@ -1319,7 +1319,14 @@ array path destroys an intermediate map-of-array copy after calling its
 element closure. New `llvm-mem` maparr fixture (400k map-of-array closure
 calls) holds **~4.0 MiB** vs **~96 MiB** before (C 2.0 MiB, limit C+64 MiB);
 `own_map_array_index_cleanup` checks map get/clone/buffer-release/env-release
-IR plus parity and `maparr_own` covers the differential. Closure locals
+IR plus parity and `maparr_own` covers the differential. A map-typed INDEX
+result from a fresh base is fresh even for `fun`/closure-holder values, since
+`_expr_index` clones the closure payload before destroying the base map and
+the binding moves that owned result instead of cloning twice. New `llvm-mem`
+mapbind fixture (400k nested map closure bindings) holds **3.7 MiB** vs **~76
+MiB** before (C 2.0 MiB, limit C+64 MiB); `own_map_index_fresh_fun_binding`
+checks map get/destroy/release IR plus parity and `mapbind_own` covers the
+differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body
