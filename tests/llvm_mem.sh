@@ -4130,11 +4130,12 @@ if [ "$LSR_KB" -gt "$SRLIMIT_KB" ]; then
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 # PARFOR capture closure ownership: a closure local captured read-only by a
-# parallel-for worker (only called via CALLVAL in the body; bounds and other
-# header expressions must not mention it, and the body may not assign it or
-# pass it as a bare value) is safe to clean up after the synchronous join.
-# Loop over a 16-capture closure local called in parallel for 600k times:
-# ~4.0 MiB vs ~105 MiB before (C 2.2 MiB, limit C+64 MiB).
+# parallel-for worker (called via CALLVAL or passed to a read-only function
+# parameter; bounds and other header expressions must not mention it, and the
+# body may not assign it or otherwise pass it as a bare value) is safe to clean
+# up after the synchronous join. Loop over a 16-capture closure local called
+# directly and through apply() in parallel for 600k times: ~4.0 MiB vs ~105
+# MiB before (C 2.2 MiB, limit C+64 MiB).
 {
     printf 'fn mk(n: int) -> fn(int) -> int:\n'
     j=0
@@ -4154,10 +4155,11 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
         k=$((k + 1))
     done
     printf '\n'
-    printf 'fn main():\n    total := 0\n'
+    printf 'fn apply(g: fn(int) -> int, x: int) -> int:\n    return g(x)\n'
+    printf 'fn main():\n    total := 0\n    acc2 := 0\n'
     printf '    for i in 0..<600000:\n        f := mk(i)\n        acc := 0\n'
-    printf '        parallel for j in 0..<4:\n            acc += f(j)\n'
-    printf '        total += acc\n'
+    printf '        parallel for j in 0..<4:\n            acc += f(j)\n            acc2 += apply(f, j)\n'
+    printf '        total += acc + acc2\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/parcap.ty"
 if ! "$TY" --cc "$CC" "$T/wdir/parcap.ty" -o "$T/pcc" >"$T/pcc.build" 2>&1 ||
@@ -4227,6 +4229,55 @@ PHLIMIT_KB=$((CPH_KB + 65536))
 echo "llvm-mem: parhold peak RSS C ${CPH_KB} KiB vs LLVM ${LPH_KB} KiB (limit ${PHLIMIT_KB} KiB)"
 if [ "$LPH_KB" -gt "$PHLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM parhold peak RSS ${LPH_KB} KiB exceeds limit ${PHLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Map keys() iteration ownership: keys(m) returns a fresh key array that is
+# moved into the loop local (no double clone) and the key-array local is
+# cleanup-eligible, so both the key buffer and the map/closure values are
+# released each iteration. Loop over a 2-entry map of 16-capture closures
+# iterated with keys(m) 200k times: ~4.1 MiB vs ~191 MiB before (C 2.0 MiB,
+# limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<200000:\n        m := [0: mk(i), 1: mk(i)]\n'
+    printf '        for k in keys(m):\n            total += m[k](1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/keysloop.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/keysloop.ty" -o "$T/klc" >"$T/klc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/keysloop.ty" -o "$T/klll" >"$T/klll.build" 2>&1; then
+    echo "FAIL llvm-mem: keysloop fixture build failed" >&2
+    cat "$T/klc.build" "$T/klll.build" >&2
+    exit 1
+fi
+CKL_KB=$(rss_kb "$T/klc" klc)
+LKL_KB=$(rss_kb "$T/klll" klll)
+if ! cmp -s "$T/klc.out" "$T/klll.out"; then
+    echo "FAIL llvm-mem: keysloop output parity mismatch" >&2
+    exit 1
+fi
+KLLIMIT_KB=$((CKL_KB + 65536))
+echo "llvm-mem: keysloop peak RSS C ${CKL_KB} KiB vs LLVM ${LKL_KB} KiB (limit ${KLLIMIT_KB} KiB)"
+if [ "$LKL_KB" -gt "$KLLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM keysloop peak RSS ${LKL_KB} KiB exceeds limit ${KLLIMIT_KB} KiB" >&2
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

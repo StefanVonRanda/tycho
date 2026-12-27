@@ -1274,13 +1274,15 @@ spawn-returned closure calls) hold **~4.2 MiB** / **~4.0 MiB** vs **~155.5
 MiB** / **~84.5 MiB** before (C 2.0/2.2 MiB, limit C+64 MiB);
 `own_spawn_arg_cleanup` and `own_spawn_result_cleanup` check the thunk
 release, wait adoption and local cleanup IR plus parity. Closure locals
-captured read-only by a `parallel for` worker (only called via `CALLVAL`
-inside the body; header bounds must not mention the slot, and the body may not
-assign it or pass it as a bare value) are cleanup-eligible after the
-synchronous worker join (`_parfor_clos_uses_ok`/`_parfor_clos_body_ok`); new
-`llvm-mem` parcap fixture (600k iterations, 16-capture closure called in
-parallel) holds **~4.0 MiB** vs **~105 MiB** before (C 2.2 MiB, limit C+64
-MiB); `own_closure_captured_by_parfor` checks finalizer/release/`ty_parfor_`
+captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
+to a read-only fun parameter whose callee is verified by
+`_param_holder_read_ok`; header bounds must not mention the slot, and the body
+may not assign it or otherwise pass it as a bare value) are cleanup-eligible
+after the synchronous worker join (`_parfor_clos_uses_ok`/`_parfor_clos_body_ok`);
+new `llvm-mem` parcap fixture (600k iterations, 16-capture closure called
+directly and through `apply()` in parallel) holds **~4.0 MiB** vs **~105 MiB**
+before (C 2.2 MiB, limit C+64 MiB); `own_closure_captured_by_parfor` and
+`own_closure_passed_readonly_in_parfor` check finalizer/release/`ty_parfor_`
 IR plus parity and `parfor_own` covers closure/map parallel-for captures.
 Holder/tuple locals captured read-only by a `parallel for` worker are likewise
 cleanup-eligible after the synchronous join (`_parfor_holder_uses_ok` keeps
@@ -1289,7 +1291,14 @@ on the body); new `llvm-mem` parhold fixture (400k iterations, 16-capture
 holder fields/calls read in parallel) holds **~4.0 MiB** vs **~72 MiB**
 before (C 2.2 MiB, limit C+64 MiB); `own_holder_captured_by_parfor` checks
 finalizer/release/`ty_parfor_` IR plus parity and `parfor_hold` covers
-parallel-for holder captures.
+parallel-for holder captures. `keys(m)` results are fresh key arrays
+(`_fresh_expr` includes `keys`) so a `for k in keys(m)` local is moved without
+a second clone, and key-array locals are cleanup-eligible (`_owned_let_eligible`
+admits `keys`); new `llvm-mem` keysloop fixture (200k iterations, 2-entry map
+of 16-capture closures iterated with `keys(m)`) holds **~4.1 MiB** vs **~191
+MiB** before (C 2.0 MiB, limit C+64 MiB); `own_map_keys_loop_cleanup` checks
+`map_0_keys`/`map_0_get`/`map_0_destroy`/buffer-release IR plus parity and
+`keys_own` covers the differential.
 Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
