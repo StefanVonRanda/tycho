@@ -1332,7 +1332,15 @@ destroying the fresh base array; new `llvm-mem` arrbind fixture (200k closure
 and map bindings from fresh array literals) holds **~4.0 MiB** vs **~175 MiB**
 combined before (C 2.0 MiB, limit C+64 MiB); `own_fresh_array_index_cleanup`
 checks buffer/env release and map destroy IR plus parity and `arrbind_own`
-covers the differential. Closure locals
+covers the differential. A struct `FIELD` read from a fresh base is fresh too:
+`_expr0 FIELD` clones the selected field and destroys the temporary struct
+(covering its map/array/closure fields and other fields), so chained field
+accesses and bindings do not leak the temporary aggregate. New `llvm-mem`
+freshfield fixture (200k fresh `Box` map/array field bindings and chained
+field calls) holds **~3.7 MiB** vs **~339 MiB** before (C 2.0 MiB, limit
+C+64 MiB); `own_fresh_struct_field_cleanup` checks destroy/buffer/env
+release/map destroy IR plus parity and `freshfield_own` covers the
+differential. Closure locals
 captured read-only by a `parallel for` worker (called via `CALLVAL` or passed
 to a read-only fun parameter whose callee is verified by
 `_param_holder_read_ok`; header bounds must not mention the slot, and the body

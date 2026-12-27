@@ -7271,6 +7271,8 @@ fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
         return true
     if op == tir.BUILTIN and (n.s == "wait" or n.s == "keys" or n.s == "recv"):
         return true
+    if op == tir.FIELD and len(n.kids) > 0 and _fresh_expr(&g, n.kids[0]):
+        return true
     if op == tir.INDEX and len(n.kids) > 0:
         bh := _head(_base_ty(&g, n.kids[0].ty, 0))
         if bh == "map":
@@ -11797,7 +11799,9 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
                 g.file + ":" + str(n.line) + ")")
             return "0"
         si := g.sidx[nm]
-        if _field_load_addr_ok(&g, n.kids[0], 0) and n.i >= 0 and n.i < len(g.m.structs[si].fields):
+        base_fresh := _fresh_expr(&g, n.kids[0])
+        if not base_fresh and _field_load_addr_ok(&g, n.kids[0], 0) and
+                n.i >= 0 and n.i < len(g.m.structs[si].fields):
             p := _addr(&g, n)
             lt := _lty(&g, n.ty)
             t := _newtmp(&g)
@@ -11809,6 +11813,10 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         li := _field_llidx(&g, si, n.i)
         t := _newtmp(&g)
         _line(&g, t + " = extractvalue %S_" + str(si) + " " + sv + ", " + str(li))
+        if base_fresh:
+            owned := _clone_val(&g, n.ty, t)
+            _destroy_val(&g, bt, sv, 0)
+            return owned
         return t
     if op == tir.MAPLIT:
         mt := _base_ty(&g, n.ty, 0)

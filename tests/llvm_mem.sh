@@ -4638,3 +4638,57 @@ if [ "$LAB2_KB" -gt "$AB2LIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Fresh struct field extraction ownership: a FIELD read whose base struct
+# value is a fresh expression clones the selected field and destroys the
+# temporary struct, so map/array/closure fields and the base's other fields
+# are released. Loop over a fresh Box map/array field bindings and direct
+# field chained calls 200k times: ~3.7 MiB vs ~339 MiB before (C 2.0 MiB,
+# limit C+64 MiB).
+{
+    printf 'struct Box:\n    m: [int: fn(int) -> int]\n    a: [fn(int) -> int]\n    tag: int\n'
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn mkbox(n: int) -> Box:\n    return Box([0: mk(n)], [mk(n)], n)\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<200000:\n'
+    printf '        m := mkbox(i).m\n        total += m[0](1)\n'
+    printf '        a := mkbox(i).a\n        total += a[0](1)\n'
+    printf '        total += mkbox(i).tag\n'
+    printf '        total += mkbox(i).m[0](1) + mkbox(i).a[0](1)\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/freshfield.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/freshfield.ty" -o "$T/ffc" >"$T/ffc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/freshfield.ty" -o "$T/ffll" >"$T/ffll.build" 2>&1; then
+    echo "FAIL llvm-mem: freshfield fixture build failed" >&2
+    cat "$T/ffc.build" "$T/ffll.build" >&2
+    exit 1
+fi
+CFF_KB=$(rss_kb "$T/ffc" ffc)
+LFF_KB=$(rss_kb "$T/ffll" ffll)
+if ! cmp -s "$T/ffc.out" "$T/ffll.out"; then
+    echo "FAIL llvm-mem: freshfield output parity mismatch" >&2
+    exit 1
+fi
+FFLIMIT_KB=$((CFF_KB + 65536))
+echo "llvm-mem: freshfield peak RSS C ${CFF_KB} KiB vs LLVM ${LFF_KB} KiB (limit ${FFLIMIT_KB} KiB)"
+if [ "$LFF_KB" -gt "$FFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM freshfield peak RSS ${LFF_KB} KiB exceeds limit ${FFLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
