@@ -2012,6 +2012,7 @@ typedef struct {
     int idx_bump;
     int sidx_bump;
     int hb_bump;
+    int hh_bump;
     int keys_heap;
     int vals_heap;
     _Atomic long long refs;
@@ -2148,21 +2149,27 @@ void ty_ll_map_destroy(void *p) {
     ty_map_idx_free(m->idx, m->idx_bump);
     ty_map_idx_free(m->sidx, m->sidx_bump);
     ty_map_idx_free(m->hbucket, m->hb_bump);
+    ty_map_idx_free(m->hhash, m->hh_bump);
+    ty_map_idx_free(m->hnext, m->hh_bump);
     m->keys = NULL;
     m->vals = NULL;
     m->idx = NULL;
     m->sidx = NULL;
     m->hbucket = NULL;
+    m->hhash = NULL;
+    m->hnext = NULL;
     m->len = 0;
     m->cap = 0;
     m->icap = 0;
     m->sicap = 0;
     m->hbcap = 0;
+    m->hcap = 0;
     m->keys_heap = 0;
     m->vals_heap = 0;
     m->idx_bump = 0;
     m->sidx_bump = 0;
     m->hb_bump = 0;
+    m->hh_bump = 0;
     atomic_store_explicit(&m->refs, 0, memory_order_relaxed);
     if (m->desc_heap) {
         m->desc_heap = 0;
@@ -2190,17 +2197,19 @@ static void ty_ll_map_grow(TyMapData *m, long long ksz, long long vsz) {
     m->vals_heap = vh;
     m->cap = nc;
     if (m->hhash) {
-        long long *nh = (long long *)ty_bump((size_t)nc * sizeof(long long));
-        long long *nn = (long long *)ty_bump((size_t)nc * sizeof(long long));
-        memset(nh, 0, (size_t)nc * sizeof(long long));
-        memset(nn, 0, (size_t)nc * sizeof(long long));
+        int nbm = 0;
+        long long *nh = (long long *)ty_map_idx_alloc(nc, &nbm);
+        long long *nn = (long long *)ty_map_idx_alloc(nc, &nbm);
         if (m->len > 0) {
             memcpy(nh, m->hhash, (size_t)m->len * sizeof(long long));
             memcpy(nn, m->hnext, (size_t)m->len * sizeof(long long));
         }
+        ty_map_idx_free(m->hhash, m->hh_bump);
+        ty_map_idx_free(m->hnext, m->hh_bump);
         m->hhash = nh;
         m->hnext = nn;
         m->hcap = nc;
+        m->hh_bump = nbm;
     }
 }
 
@@ -2215,17 +2224,19 @@ void ty_ll_map_hadd(void *p, long long idx, long long hash) {
     if (!m->hhash || m->hcap <= idx) {
         long long nc = m->hcap ? m->hcap * 2 : 8;
         while (nc <= idx) nc *= 2;
-        long long *nh = (long long *)ty_bump((size_t)nc * sizeof(long long));
-        long long *nn = (long long *)ty_bump((size_t)nc * sizeof(long long));
-        memset(nh, 0, (size_t)nc * sizeof(long long));
-        memset(nn, 0, (size_t)nc * sizeof(long long));
+        int nbm = 0;
+        long long *nh = (long long *)ty_map_idx_alloc(nc, &nbm);
+        long long *nn = (long long *)ty_map_idx_alloc(nc, &nbm);
         if (m->hhash && m->len > 0) {
             memcpy(nh, m->hhash, (size_t)m->len * sizeof(long long));
             memcpy(nn, m->hnext, (size_t)m->len * sizeof(long long));
         }
+        ty_map_idx_free(m->hhash, m->hh_bump);
+        ty_map_idx_free(m->hnext, m->hh_bump);
         m->hhash = nh;
         m->hnext = nn;
         m->hcap = nc;
+        m->hh_bump = nbm;
     }
     if (!m->hbucket || m->hbcap < (m->len + 1) * 2 + 2) {
         long long nc = 16;

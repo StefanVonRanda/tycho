@@ -2040,6 +2040,7 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
             p := _newtmp(&g)
             _line(&g, p + " = call ptr @map_" + str(mi) + "_slot(ptr " + ap + ", " +
                 kll + " " + kk + ")")
+            _map_key_drop_fresh(&g, n.kids[1], k, kv)
             return p
         if h == "vec":
             if not _is_place_op(n.kids[0].op):
@@ -2208,6 +2209,8 @@ fn _late_addr(g: inout G, n: tir.Node, ivs: [string], pos: inout int) -> string:
             p := _newtmp(&g)
             _line(&g, p + " = call ptr @map_" + str(mi) + "_slot(ptr " + ap + ", " +
                 kll + " " + kk + ")")
+            if not g.promo:
+                _map_key_drop_fresh(&g, n.kids[1], g.mapk[mi], raw)
             g.line = ol
             return p
         if h == "vec":
@@ -3631,9 +3634,9 @@ fn _emit_fn_map_cleanup(g: inout G, fi: int):
         _owned_destroy_slot(&g, s)
 
 fn _last_use_local(g: inout G, n: tir.Node) -> bool:
-    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs) or n.op != tir.LOCAL:
         return false
-    return _sink_last_use_arg(&g, g.cfi, n)
+    return _sink_last_use_arg(&g, g.cfi, n) and _slot_fresh_let(&g, g.cfi, n.i)
 
 fn _sink_scan_node(g: inout G, n: tir.Node, name: string, pi: int,
         fi: int, state: inout [int], depth: int):
@@ -3887,8 +3890,6 @@ fn _inout_noalias_ok(g: inout G, fi: int) -> bool:
             return false
         h := _head(t)
         if h == "chan" or h == "task":
-            return false
-        if not f.locals[pi].by_ref and _owns_heap(&g, t, 0):
             return false
         if not f.locals[pi].by_ref and _owns_heap(&g, t, 0):
             return false
@@ -5473,6 +5474,7 @@ fn _bin(g: inout G, n: tir.Node) -> string:
         c := _newtmp(&g)
         _line(&g, c + " = call i1 @map_" + str(mi) + "_has(%tycho_map " + mv +
             ", " + kll + " " + kk + ")")
+        _map_key_drop_fresh(&g, n.kids[0], g.mapk[mi], kv0)
         z := _newtmp(&g)
         _line(&g, z + " = zext i1 " + c + " to i32")
         return z
@@ -5959,6 +5961,7 @@ fn _map_len_read(g: inout G, n: tir.Node) -> string:
         raw := _newtmp(&g)
         _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
             mv + ", " + kll + " " + kk + ", " + vll + " " + dv + ")")
+        _map_key_drop_fresh(&g, n.kids[1], k, kv)
         vv = raw
     elif n.op == tir.INDEX and len(n.kids) >= 2 and
             _head(_base_ty(&g, n.kids[0].ty, 0)) == "map":
@@ -5977,6 +5980,7 @@ fn _map_len_read(g: inout G, n: tir.Node) -> string:
         raw := _newtmp(&g)
         _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
             mv + ", " + kll + " " + kk + ", " + vll + " " + zv + ")")
+        _map_key_drop_fresh(&g, n.kids[1], k, kv)
         vv = raw
     else:
         vv = _expr(&g, n)
@@ -6034,6 +6038,7 @@ fn _map_index_scalar_load(g: inout G, idxn: tir.Node, agg_ll: string, li: int,
         ", %" + lf + " ]")
     if _fresh_expr(&g, idxn.kids[0]) and _destroy_needed(&g, mb, 0):
         _destroy_val(&g, mb, mv, 0)
+    _map_key_drop_fresh(&g, idxn.kids[1], k, kv)
     return res
 
 fn _expr_index(g: inout G, n: tir.Node) -> string:
@@ -6062,6 +6067,7 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         raw := _newtmp(&g)
         _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
             mv + ", " + kll + " " + kk + ", " + vll + " " + zv + ")")
+        _map_key_drop_fresh(&g, n.kids[1], k, kv)
         base_fresh := _fresh_expr(&g, n.kids[0])
         if _head(_base_ty(&g, v, 0)) == "fun" or _fun_env_ty(&g, v):
             if base_fresh:
@@ -7614,6 +7620,12 @@ fn _blocked_scan(g: inout G, n: tir.Node, depth: int):
         calmut := false
         if known:
             calmut = g.fmap[n.s] in g.fnmut
+            cf := g.m.funcs[g.fmap[n.s]]
+            for i := 0; i < len(n.kids) and i < cf.nparams; i += 1:
+                if cf.locals[i].sink:
+                    sr := _place_root(n.kids[i])
+                    if sr >= 0:
+                        g.blocked[sr] = true
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
             if known and not calmut and k.op == tir.ADDR:
@@ -8073,6 +8085,10 @@ fn _map_key_in(g: inout G, k: string, v: string) -> string:
         return v
     return _int_to_i64(&g, v, k)
 
+fn _map_key_drop_fresh(g: inout G, kn: tir.Node, k: string, kv: string):
+    if _map_key_kind(&g, k) == "comp" and _fresh_expr(&g, kn) and _destroy_needed(&g, k, 0):
+        _destroy_val(&g, k, kv, 0)
+
 fn _map_key_from(g: inout G, k: string, v: string) -> string:
     kd := _map_key_kind(&g, k)
     if kd == "str" or kd == "comp":
@@ -8348,6 +8364,13 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
     ldone := _newlbl(&g)
     _term(&g, "br i1 " + yes + ", label %" + lgo + ", label %" + ldone)
     _start(&g, lgo)
+    if _map_key_kind(&g, k) == "comp" and _destroy_needed(&g, k, 0):
+        kp := _newtmp(&g)
+        _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr " + d + ", i64 " + idx +
+            ", i64 " + str(ksz) + ")")
+        kv := _newtmp(&g)
+        _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1" + _tbaa(&g, k))
+        _destroy_val(&g, k, kv, 0)
     if _destroy_needed(&g, v, 0):
         vll := _lty(&g, v)
         vp := _newtmp(&g)
@@ -8407,6 +8430,8 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     kv := _newtmp(&g)
     _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1" + _tbaa(&g, k))
     kc := _map_key_from(&g, k, kv)
+    if _map_key_kind(&g, k) == "comp":
+        kc = _clone_val(&g, k, kc)
     sp := _newtmp(&g)
     _alloca(&g, sp + " = alloca " + kll_arr + ", align 8")
     _line(&g, "store " + kll_arr + " " + kc + ", ptr " + sp + ", align 1" + _tbaa(&g, k))
@@ -8421,7 +8446,7 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     _term(&g, "ret %tycho_arr " + r)
     return _tag_def(&g, "define %tycho_arr " + tname + "(%tycho_map %m) {\n" + _fncode(&g) + "}\n")
 
-fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
+fn _destroy_needed_s(g: inout G, ty: string, depth: int, seen: inout [string: bool]) -> bool:
     if depth > 16:
         return false
     t := _base_ty(&g, ty, 0)
@@ -8434,23 +8459,33 @@ fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
         return true
     if h == "tup":
         for a in _targs(t):
-            if _destroy_needed(&g, a, depth + 1):
+            if _destroy_needed_s(&g, a, depth + 1, &seen):
                 return true
         return false
     if len(t) > 0 and t[0] == 64:
         nm := t[1:]
         if nm in g.sidx:
+            if t in seen:
+                return false
+            seen[t] = true
             s := g.m.structs[g.sidx[nm]]
             for f in s.fields:
-                if _destroy_needed(&g, f.ty, depth + 1):
+                if _destroy_needed_s(&g, f.ty, depth + 1, &seen):
                     return true
     if _is_enum_t(&g, t):
+        if t in seen:
+            return false
+        seen[t] = true
         vn := _enum_vnames(&g, t)
         for vi := 0; vi < len(vn); vi += 1:
             for py in _enum_pays(&g, t, vi):
-                if _destroy_needed(&g, py, depth + 1):
+                if _destroy_needed_s(&g, py, depth + 1, &seen):
                     return true
     return false
+
+fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
+    seen := []string: bool
+    return _destroy_needed_s(&g, ty, depth, &seen)
 
 fn _destroy_reg(g: inout G, t: string) -> int:
     if t in g.dstidx:
@@ -8682,6 +8717,9 @@ fn _emit_destroy_fn(g: inout G, di: int, t: string) -> string:
 
 fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _map_beg(&g, "map_" + str(mi) + "_destroy", mi)
+    kll := _map_key_ll(&g, k)
+    ksz := _map_ksz(&g, k)
+    kneed := _map_key_kind(&g, k) == "comp" and _destroy_needed(&g, k, 0)
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
     dneed := _destroy_needed(&g, v, 0)
@@ -8700,7 +8738,7 @@ fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _line(&g, is0 + " = icmp eq i32 " + cont + ", 0")
     _term(&g, "br i1 " + is0 + ", label %" + lret + ", label %" + lgo)
     _start(&g, lgo)
-    if dneed:
+    if kneed or dneed:
         ln := _newtmp(&g)
         _line(&g, ln + " = call i64 @ty_ll_map_len(ptr %d)")
         ip := _newtmp(&g)
@@ -8717,11 +8755,18 @@ fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
         ldone := _newlbl(&g)
         _term(&g, "br i1 " + cmp + ", label %" + lbody + ", label %" + ldone)
         _start(&g, lbody)
-        vp := _newtmp(&g)
-        _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr %d, i64 " + i + ", i64 " + str(vsz) + ")")
-        vv := _newtmp(&g)
-        _line(&g, vv + " = load " + vll + ", ptr " + vp + ", align 1" + _tbaa(&g, v))
-        _destroy_val(&g, v, vv, 0)
+        if kneed:
+            kp := _newtmp(&g)
+            _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr %d, i64 " + i + ", i64 " + str(ksz) + ")")
+            kv := _newtmp(&g)
+            _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1" + _tbaa(&g, k))
+            _destroy_val(&g, k, kv, 0)
+        if dneed:
+            vp := _newtmp(&g)
+            _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr %d, i64 " + i + ", i64 " + str(vsz) + ")")
+            vv := _newtmp(&g)
+            _line(&g, vv + " = load " + vll + ", ptr " + vp + ", align 1" + _tbaa(&g, v))
+            _destroy_val(&g, v, vv, 0)
         i2 := _newtmp(&g)
         _line(&g, i2 + " = add i64 " + i + ", 1")
         _line(&g, "store i64 " + i2 + ", ptr " + ip + ", align 8" + _tbaa(&g, "i64"))
@@ -8943,6 +8988,8 @@ fn _emit_map_str(g: inout G, mi: int, t: string) -> string:
     kv := _newtmp(&g)
     _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1" + _tbaa(&g, k))
     kc := _map_key_from(&g, k, kv)
+    if _map_key_kind(&g, k) == "comp":
+        kc = _clone_val(&g, k, kc)
     ks := _to_str(&g, kc, k, g.line)
     acc2 := _newtmp(&g)
     _line(&g, acc2 + " = call ptr @ty_ll_str_concat(ptr " + acc1 + ", ptr " + ks + ")")
@@ -9382,6 +9429,7 @@ fn _callval(g: inout G, n: tir.Node) -> string:
                 fv = _newtmp(&g)
                 _line(&g, fv + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
                     mv + ", " + kll + " " + kk + ", " + vll + " " + zv + ")")
+                _map_key_drop_fresh(&g, callee.kids[1], k, kv)
                 temp_own = true
                 temp_ty = callee.kids[0].ty
                 temp_v = mv
@@ -12043,6 +12091,7 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
                 cv = _clone_val(&g, v, vv)
             _line(&g, "call void @map_" + str(mi) + "_put(ptr " + slot + ", " +
                 kll + " " + kk + ", " + vll + " " + cv + ")")
+            _map_key_drop_fresh(&g, n.kids[i], k, kv)
             i += 2
         res := _newtmp(&g)
         _line(&g, res + " = load %tycho_map, ptr " + slot + ", align 8")
@@ -12066,6 +12115,7 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         raw := _newtmp(&g)
         _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
             mv + ", " + kll + " " + kk + ", " + vll + " " + dv + ")")
+        _map_key_drop_fresh(&g, n.kids[1], k, kv)
         rv := _clone_val(&g, v, raw)
         if _fresh_expr(&g, n.kids[2]) and _destroy_needed(&g, v, 0) and
                 (_head(_base_ty(&g, v, 0)) == "fun" or _needs_clone(&g, v)):
@@ -12329,7 +12379,8 @@ fn _fn_scratch_ok(g: inout G, fi: int, visiting: inout [int: bool],
             g.scratchok[fi] = 2
     return ok
 
-fn _esc_supported_k(g: inout G, t0: string, depth: int, allow_ptr: bool) -> bool:
+fn _esc_supported_k(g: inout G, t0: string, depth: int, allow_ptr: bool,
+        seen: inout [string: bool]) -> bool:
     if depth > 32:
         return false
     t := _base_ty(&g, t0, 0)
@@ -12348,49 +12399,57 @@ fn _esc_supported_k(g: inout G, t0: string, depth: int, allow_ptr: bool) -> bool
         et := _arr_elt(t)
         if len(et) == 0:
             return false
-        return _esc_supported_k(&g, et, depth + 1, allow_ptr)
+        return _esc_supported_k(&g, et, depth + 1, allow_ptr, &seen)
     if h == "soa":
         return false
     if h == "map":
         for a in _targs(t):
-            if not _esc_supported_k(&g, a, depth + 1, allow_ptr):
+            if not _esc_supported_k(&g, a, depth + 1, allow_ptr, &seen):
                 return false
         return true
     if h == "fun" or h == "chan" or h == "task":
         return false
     if h == "tup" or h == "opt" or h == "res":
         for a in _targs(t):
-            if not _esc_supported_k(&g, a, depth + 1, allow_ptr):
+            if not _esc_supported_k(&g, a, depth + 1, allow_ptr, &seen):
                 return false
         return true
     if _enum_shape(t):
+        if t in seen:
+            return true
+        seen[t] = true
         if len(t) > 0 and t[0] == 64:
             nm := t[1:]
             if nm in g.eidx:
                 e := g.m.enums[g.eidx[nm]]
                 for v in e.variants:
                     for p in v.payload:
-                        if p != "void" and not _esc_supported_k(&g, p, depth + 1, allow_ptr):
+                        if p != "void" and not _esc_supported_k(&g, p, depth + 1, allow_ptr, &seen):
                             return false
                 return true
         return false
     if len(t) > 0 and t[0] == 64:
+        if t in seen:
+            return true
+        seen[t] = true
         nm := t[1:]
         if nm in g.sidx:
             st := g.m.structs[g.sidx[nm]]
             for f in st.fields:
-                if not _esc_supported_k(&g, f.ty, depth + 1, allow_ptr):
+                if not _esc_supported_k(&g, f.ty, depth + 1, allow_ptr, &seen):
                     return false
             return true
         if nm in g.newtypes:
-            return _esc_supported_k(&g, g.newtypes[nm], depth + 1, allow_ptr)
+            return _esc_supported_k(&g, g.newtypes[nm], depth + 1, allow_ptr, &seen)
     return false
 
 fn _esc_supported(g: inout G, t0: string, depth: int) -> bool:
-    return _esc_supported_k(&g, t0, depth, false)
+    seen := []string: bool
+    return _esc_supported_k(&g, t0, depth, false, &seen)
 
 fn _chan_esc_ok(g: inout G, t0: string, depth: int) -> bool:
-    return _esc_supported_k(&g, t0, depth, true)
+    seen := []string: bool
+    return _esc_supported_k(&g, t0, depth, true, &seen)
 
 fn _esc_val(g: inout G, ty: string, v: string) -> string:
     old := g.esc_mode
@@ -12761,6 +12820,7 @@ fn _stmt0(g: inout G, n: tir.Node):
         kk := _map_key_in(&g, k, kv)
         _line(&g, "call void @map_" + str(mi) + "_del(ptr " + ap + ", " + kll + " " +
             kk + ")")
+        _map_key_drop_fresh(&g, n.kids[1], k, kv)
         return
     if op == tir.LET:
         if len(n.kids) < 1:
