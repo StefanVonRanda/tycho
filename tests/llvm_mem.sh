@@ -3184,4 +3184,103 @@ if [ "$LEH_KB" -gt "$EHLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Closure local passed to a read-only fun parameter: _clos_let_uses_ok allows
+# a direct CALL mention when the closure is passed by value to a non-sink fun
+# param whose body only calls it (_param_holder_read_ok), so the caller's
+# local owns/releases its env ref. Loop f := mk(i); use(f), 600k iterations:
+# ~3.7 MiB vs ~103.8 MiB before (C 1.9 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn use(f: fn(int) -> int) -> int:\n    return f(1) + f(2)\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        f := mk(i)\n'
+    printf '        total += use(f)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/passfun.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/passfun.ty" -o "$T/pfc" >"$T/pfc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/passfun.ty" -o "$T/pfll" >"$T/pfll.build" 2>&1; then
+    echo "FAIL llvm-mem: passfun fixture build failed" >&2
+    cat "$T/pfc.build" "$T/pfll.build" >&2
+    exit 1
+fi
+CPF_KB=$(rss_kb "$T/pfc" pfc)
+LPF_KB=$(rss_kb "$T/pfll" pfll)
+if ! cmp -s "$T/pfc.out" "$T/pfll.out"; then
+    echo "FAIL llvm-mem: passfun output parity mismatch" >&2
+    exit 1
+fi
+PFLIMIT_KB=$((CPF_KB + 65536))
+echo "llvm-mem: passfun peak RSS C ${CPF_KB} KiB vs LLVM ${LPF_KB} KiB (limit ${PFLIMIT_KB} KiB)"
+if [ "$LPF_KB" -gt "$PFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM passfun peak RSS ${LPF_KB} KiB exceeds limit ${PFLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Closure local captured by an inner closure: _clos_let_uses_ok now allows
+# CLOSURE captures (the inner env clones/retains captured values), so the
+# outer local releases its ref and the inner env finalizer releases its
+# retained capture. Loop f := mk(i); g := fn ... f(1)+f(2), 600k iterations:
+# ~3.7 MiB vs ~103.5 MiB before (C 1.9 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn bump(v: inout int) -> int:\n    v += 1\n    return v\n'
+    printf 'fn main():\n    z := 0\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        z = bump(&z)\n        f := mk(i)\n'
+    printf '        g := fn(x: int) -> int: x + f(1) + f(2)\n        total += g(1)\n'
+    printf '    println(str(total %% 1000003) + " " + str(z))\n'
+} > "$T/wdir/capfun.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/capfun.ty" -o "$T/cfc" >"$T/cfc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/capfun.ty" -o "$T/cfll" >"$T/cfll.build" 2>&1; then
+    echo "FAIL llvm-mem: capfun fixture build failed" >&2
+    cat "$T/cfc.build" "$T/cfll.build" >&2
+    exit 1
+fi
+CCF_KB=$(rss_kb "$T/cfc" cfc)
+LCF_KB=$(rss_kb "$T/cfll" cfll)
+if ! cmp -s "$T/cfc.out" "$T/cfll.out"; then
+    echo "FAIL llvm-mem: capfun output parity mismatch" >&2
+    exit 1
+fi
+CFLIMIT_KB=$((CCF_KB + 65536))
+echo "llvm-mem: capfun peak RSS C ${CCF_KB} KiB vs LLVM ${LCF_KB} KiB (limit ${CFLIMIT_KB} KiB)"
+if [ "$LCF_KB" -gt "$CFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM capfun peak RSS ${LCF_KB} KiB exceeds limit ${CFLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

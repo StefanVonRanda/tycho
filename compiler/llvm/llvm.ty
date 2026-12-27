@@ -2760,7 +2760,12 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
                 return false
         return true
     if op == tir.CLOSURE:
-        return not _map_slot_mentioned(n, slot, 0)
+        for k in n.kids:
+            if k.op == tir.LOCAL and k.i == slot:
+                continue
+            if not _clos_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
     if op == tir.LET and n.i != slot and len(n.kids) > 0 and
             n.kids[0].op == tir.LOCAL and n.kids[0].i == slot:
         if depth > 20 or fi < 0 or fi >= len(g.m.funcs):
@@ -2768,7 +2773,29 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
         if not _clos_let_uses_ok(&g, fi, g.m.funcs[fi].body, n.i, depth + 1):
             return false
         return true
-    if op == tir.CALL or op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR:
+    if op == tir.CALL:
+        if not (n.s in g.fmap):
+            return not _map_slot_mentioned(n, slot, 0)
+        ci := g.fmap[n.s]
+        cf := g.m.funcs[ci]
+        if len(n.kids) != cf.nparams:
+            return not _map_slot_mentioned(n, slot, 0)
+        for i := 0; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if _map_slot_mentioned(k, slot, 0):
+                if k.op != tir.LOCAL or k.i != slot:
+                    return false
+                l := cf.locals[i]
+                if l.by_ref or l.sink:
+                    return false
+                if _head(_base_ty(&g, l.ty, 0)) != "fun":
+                    return false
+                if not _param_holder_read_ok(&g, cf.body, i, 0):
+                    return false
+            elif not _clos_let_uses_ok(&g, fi, k, slot, depth + 1):
+                return false
+        return true
+    if op == tir.EXTERN or op == tir.SPAWN or op == tir.PARFOR:
         return not _map_slot_mentioned(n, slot, 0)
     if op == tir.SET:
         if len(n.kids) > 0 and _map_slot_mentioned(n.kids[0], slot, 0):

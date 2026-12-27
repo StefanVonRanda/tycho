@@ -1143,7 +1143,16 @@ enumhold fixture (loop enum `Box.H(Holder)` match binding, 16-capture holder
 closure, 600k iterations) holds **~3.7 MiB** vs **~30.1 MiB** with bump enum
 cells and **~132.7 MiB** before payload cleanup (C 1.9 MiB, limit C+8 MiB);
 `own_enum_payload_holder_local` checks clone/destroy/finalizer/release plus
-`ty_ll_buf_release` IR and parity. Closure-bearing pointer enum cells
+`ty_ll_buf_release` IR and parity. Closure-local cleanup now accepts direct
+call arguments to a non-sink fun parameter whose callee body only calls the
+param (`_param_holder_read_ok`), so `f := mk(i); use(f)` releases the local
+env ref after the call, and accepts inner `CLOSURE` captures (the capture
+env clones/retains values, so outer local and inner finalizer refs balance).
+New `llvm-mem` passfun fixture holds **3.7 MiB** vs **~103.8 MiB** before
+and capfun fixture holds **3.7 MiB** vs **~103.5 MiB** before (C 1.9 MiB,
+limit C+64 MiB); `own_closure_passed_to_readonly_param` and
+`own_closure_captured_by_closure` check finalizer/retain/release IR plus
+parity. Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the
