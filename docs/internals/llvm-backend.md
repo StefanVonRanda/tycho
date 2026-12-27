@@ -610,8 +610,12 @@ Emitted by this backend from TIR/layout information:
   instead of loading the whole struct and extracting (`tbaa_struct_load`);
   nested `FIELD`/`TUPIDX` chains rooted at a local also take the direct path
   (`tbaa_struct_nested_load`), as do struct-field reads through local array
-  indexing (`xs[0].a`, `tbaa_array_struct_load`). Whole-struct copies and
-  map/non-local aggregate bases stay untagged.
+  indexing (`xs[0].a`, `tbaa_array_struct_load`). Scalar struct-field reads
+  from map values (`m[k].a`) now emit a direct `map_<n>_find` +
+  `ty_ll_map_valptr` field address load with the struct-path tag (missing keys
+  phi the scalar zero) instead of `map_<n>_get` returning the whole untagged
+  struct (`map_struct_field`); whole-struct copies and non-scalar
+  map/aggregate bases stay untagged.
 
 `likely(cond)`/`unlikely(cond)` attach cached `!prof !{!"branch_weights", i32
 2000, i32 1}` / `!{!"branch_weights", i32 1, i32 2000}` metadata to the

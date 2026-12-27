@@ -5986,6 +5986,63 @@ fn _map_len_read(g: inout G, n: tir.Node) -> string:
     _line(&g, t + " = call i64 @ty_ll_map_len(ptr " + d + ")")
     return t
 
+fn _map_index_field_load(g: inout G, n: tir.Node, bt: string, si: int) -> string:
+    if n.op != tir.FIELD or len(n.kids) < 1:
+        return ""
+    idxn := n.kids[0]
+    if idxn.op != tir.INDEX or len(idxn.kids) < 2:
+        return ""
+    mb := _base_ty(&g, idxn.kids[0].ty, 0)
+    if _head(mb) != "map":
+        return ""
+    if n.i < 0 or n.i >= len(g.m.structs[si].fields):
+        return ""
+    fty := g.m.structs[si].fields[n.i].ty
+    if len(_tbaa(&g, fty)) == 0 or _destroy_needed(&g, fty, 0):
+        return ""
+    mi := _map_reg(&g, mb)
+    if mi < 0:
+        return ""
+    k := g.mapk[mi]
+    kll := _map_key_ll(&g, k)
+    mv := _expr(&g, idxn.kids[0])
+    kv := _expr(&g, idxn.kids[1])
+    kk := _map_key_in(&g, k, kv)
+    dd := _newtmp(&g)
+    _line(&g, dd + " = extractvalue %tycho_map " + mv + ", 0")
+    slot := _newtmp(&g)
+    _line(&g, slot + " = call i64 @map_" + str(mi) + "_find(ptr " + dd + ", " +
+        kll + " " + kk + ")")
+    ok := _newtmp(&g)
+    _line(&g, ok + " = icmp sge i64 " + slot + ", 0")
+    lf := _newlbl(&g)
+    lm := _newlbl(&g)
+    lj := _newlbl(&g)
+    _term(&g, "br i1 " + ok + ", label %" + lf + ", label %" + lm)
+    _start(&g, lm)
+    missv := _zero_ll(&g, fty)
+    _term(&g, "br label %" + lj)
+    _start(&g, lf)
+    vp := _newtmp(&g)
+    _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr " + dd + ", i64 " + slot +
+        ", i64 " + str(_sizeof(&g, g.mapv[mi])) + ")")
+    li := _field_llidx(&g, si, n.i)
+    fp := _newtmp(&g)
+    _line(&g, fp + " = getelementptr inbounds %S_" + str(si) + ", ptr " + vp +
+        ", i32 0, i32 " + str(li))
+    lt := _lty(&g, fty)
+    fv := _newtmp(&g)
+    _line(&g, fv + " = load " + lt + ", ptr " + fp + ", align 1" + _bool_rng(&g, fty) +
+        _tbaa_spath(&g, bt, n.i, fty))
+    _term(&g, "br label %" + lj)
+    _start(&g, lj)
+    res := _newtmp(&g)
+    _line(&g, res + " = phi " + lt + " [ " + missv + ", %" + lm + " ], [ " + fv +
+        ", %" + lf + " ]")
+    if _fresh_expr(&g, idxn.kids[0]) and _destroy_needed(&g, mb, 0):
+        _destroy_val(&g, mb, mv, 0)
+    return res
+
 fn _expr_index(g: inout G, n: tir.Node) -> string:
     if len(n.kids) < 2:
         _err(&g, "llvm: index without subject/index (" + g.file + ":" + str(n.line) + ")")
@@ -11935,6 +11992,9 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
                 g.file + ":" + str(n.line) + ")")
             return "0"
         si := g.sidx[nm]
+        mf := _map_index_field_load(&g, n, bt, si)
+        if len(mf) > 0:
+            return mf
         base_fresh := _fresh_expr(&g, n.kids[0])
         if not base_fresh and _field_load_addr_ok(&g, n.kids[0], 0) and
                 n.i >= 0 and n.i < len(g.m.structs[si].fields):
