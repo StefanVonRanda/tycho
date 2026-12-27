@@ -1415,7 +1415,14 @@ fixture (30k inout-param calls each building a 100-entry map inside a Box,
 tuple and enum) holds **~3.7 MiB** vs **~130 MiB** before (C 2.0 MiB, limit
 C+64 MiB); `own_holder_nofun_map_cleanup` checks struct/tuple/enum destroy and
 map-destroy IR plus parity and `own_holder_return_move` covers returned Box/
-tuple Result payloads.
+tuple Result payloads. SoA locals are destroy-needed (`_destroy_needed` includes
+`soa`) and cleanup-eligible when `_arr_let_uses_ok` validates their uses
+(borrowed RHS skipped), releasing every per-field buffer through
+`ty_ll_buf_release` at scope exit (`_destroy_val`/`_destroy_body` soa paths).
+New `llvm-mem` soapush fixture (5000 inout calls each pushing 1000 `P` entries
+into a local SoA) holds **~4.1 MiB** vs **~84 MiB** before (C 1.9 MiB, limit
+C+64 MiB); `own_soa_local_cleanup` checks zero-store and buffer-release IR plus
+parity.
 Parallel-for channel workers now own each received channel element and destroy
 the channel loop variable at iteration end (`lcln` block, plus idempotent
 cleanup at loop exit for break paths), in both worker and sequential channel

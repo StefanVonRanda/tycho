@@ -5110,3 +5110,43 @@ if [ "$LHM_KB" -gt "$HMLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# SoA local buffer cleanup: SoA locals are destroy-needed and their per-field
+# buffers are released at scope exit, so an ineligible function (inout param)
+# pushing 1000 P elements per call 5000 times stays near 4 MiB instead of
+# leaking ~84 MiB of root-context SoA buffers (C 1.9 MiB, limit C+64 MiB).
+cat > "$T/wdir/soapush.ty" <<'TY'
+struct P:
+    x: int
+    y: int
+fn work(n: int, z: inout int) -> int:
+    ps := soa []P
+    for i in 0..<n:
+        push(ps, P(i, i + 1))
+    z += 1
+    return len(ps)
+fn main():
+    z := 0
+    total := 0
+    for i in 0..<5000:
+        total += work(1000, &z)
+    println(str(total) + " " + str(z))
+TY
+if ! "$TY" --cc "$CC" "$T/wdir/soapush.ty" -o "$T/spc" >"$T/spc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/soapush.ty" -o "$T/spll" >"$T/spll.build" 2>&1; then
+    echo "FAIL llvm-mem: soapush fixture build failed" >&2
+    cat "$T/spc.build" "$T/spll.build" >&2
+    exit 1
+fi
+CSP_KB=$(rss_kb "$T/spc" spc)
+LSP_KB=$(rss_kb "$T/spll" spll)
+if ! cmp -s "$T/spc.out" "$T/spll.out"; then
+    echo "FAIL llvm-mem: soapush output parity mismatch" >&2
+    exit 1
+fi
+SPLIMIT_KB=$((CSP_KB + 65536))
+echo "llvm-mem: soapush peak RSS C ${CSP_KB} KiB vs LLVM ${LSP_KB} KiB (limit ${SPLIMIT_KB} KiB)"
+if [ "$LSP_KB" -gt "$SPLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM soapush peak RSS ${LSP_KB} KiB exceeds limit ${SPLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

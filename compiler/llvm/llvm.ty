@@ -3384,6 +3384,17 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
     h := _head(_base_ty(&g, k.kids[0].ty, 0))
     if h == "map":
         return _map_let_destroy_ok(&g, fi, k.i)
+    if h == "soa":
+        if _borrow_safe(&g, k):
+            return false
+        rk := k.kids[0].op
+        if rk != tir.ARRAY and rk != tir.CALL and rk != tir.LOCAL and
+                rk != tir.FIELD and rk != tir.TUPIDX and rk != tir.INDEX and
+                rk != tir.MAPGET and rk != tir.PAYLOAD and
+                not (rk == tir.BUILTIN and
+                    (k.kids[0].s == "pop" or k.kids[0].s == "wait")):
+            return false
+        return _arr_let_destroy_ok(&g, fi, k.i)
     if (h == "arr" or h == "fix" or h == "bnd") and
             (k.kids[0].op == tir.ARRAY or k.kids[0].op == tir.CALL or
                 (k.kids[0].op == tir.PAYLOAD and not _borrow_safe(&g, k)) or
@@ -3510,7 +3521,8 @@ fn _owned_destroy_slot(g: inout G, slot: int):
         _arr_destroy_slot_addr(&g, slot)
     elif h == "fun":
         _clos_destroy_slot_addr(&g, slot)
-    elif h == "tup" or (len(bt) > 0 and bt[0] == 64 and bt[1:] in g.sidx):
+    elif h == "soa" or h == "tup" or
+            (len(bt) > 0 and bt[0] == 64 and bt[1:] in g.sidx):
         _holder_destroy_slot_addr(&g, slot)
     elif _is_enum_t(&g, bt):
         _holder_destroy_slot_addr(&g, slot)
@@ -3541,7 +3553,7 @@ fn _select_slot_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
     h := _head(bt)
     if h == "map":
         return _map_let_destroy_ok(&g, fi, slot)
-    if h == "arr" or h == "fix" or h == "bnd":
+    if h == "arr" or h == "fix" or h == "bnd" or h == "soa":
         return _arr_let_destroy_ok(&g, fi, slot)
     if h == "fun":
         return _clos_let_destroy_ok(&g, fi, slot)
@@ -8360,7 +8372,7 @@ fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
     h := _head(t)
     if h == "map":
         return true
-    if h == "arr":
+    if h == "arr" or h == "soa":
         return true
     if h == "fun":
         return true
@@ -8427,6 +8439,17 @@ fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
         return
     t := _base_ty(&g, ty, 0)
     h := _head(t)
+    if h == "soa":
+        si := _soa_struct(&g, t)
+        if si < 0:
+            return
+        nf := len(g.m.structs[si].fields)
+        st := "%Soa_" + str(si)
+        for k := 0; k < nf; k += 1:
+            bp := _newtmp(&g)
+            _line(&g, bp + " = extractvalue " + st + " " + v + ", " + str(k))
+            _line(&g, "call void @ty_ll_buf_release(ptr " + bp + ")")
+        return
     if h == "tup":
         ti := _tup_idx(&g, t)
         if ti < 0:
@@ -8514,6 +8537,16 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
             p := _newtmp(&g)
             _line(&g, p + " = extractvalue %tycho_map " + v + ", 0")
             _line(&g, "call void @map_" + str(mi) + "_destroy(ptr " + p + ")")
+        return
+    if h == "soa":
+        si := _soa_struct(&g, t)
+        if si >= 0:
+            nf := len(g.m.structs[si].fields)
+            st := "%Soa_" + str(si)
+            for k := 0; k < nf; k += 1:
+                bp := _newtmp(&g)
+                _line(&g, bp + " = extractvalue " + st + " " + v + ", " + str(k))
+                _line(&g, "call void @ty_ll_buf_release(ptr " + bp + ")")
         return
     if h == "fun":
         ev := _newtmp(&g)
