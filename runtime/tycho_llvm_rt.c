@@ -1302,17 +1302,27 @@ void ty_ll_str_oob(long long i, long long n, const char *file, long long line) {
     exit(1);
 }
 
-void ty_ll_arr_oob(long long i, long long n, const char *file, long long line) {
-    if (i >= 0 && i < n) return;
+__attribute__((cold, noreturn))
+void ty_ll_arr_oob_die(long long i, long long n, const char *file, long long line) {
     fprintf(stderr, "tycho: index %lld out of bounds (len %lld)\n", i, n);
     ty_ll_at(file, line);
     exit(1);
 }
 
-void ty_ll_vec_oob(long long i, long long n) {
+void ty_ll_arr_oob(long long i, long long n, const char *file, long long line) {
     if (i >= 0 && i < n) return;
+    ty_ll_arr_oob_die(i, n, file, line);
+}
+
+__attribute__((cold, noreturn))
+void ty_ll_vec_oob_die(long long i, long long n) {
     fprintf(stderr, "tycho: index %lld out of bounds (len %lld)\n", i, n);
     exit(1);
+}
+
+void ty_ll_vec_oob(long long i, long long n) {
+    if (i >= 0 && i < n) return;
+    ty_ll_vec_oob_die(i, n);
 }
 
 void ty_ll_aw_len(long long a, long long b, const char *file, long long line) {
