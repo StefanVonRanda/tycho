@@ -5181,13 +5181,18 @@ fn _expr_new(g: inout G, n: tir.Node) -> string:
         cur = t
     return cur
 
-fn _local_place_chain(n: tir.Node, depth: int) -> bool:
+fn _field_load_addr_ok(g: inout G, n: tir.Node, depth: int) -> bool:
     if depth > 32:
         return false
     if n.op == tir.LOCAL:
         return true
     if (n.op == tir.FIELD or n.op == tir.TUPIDX) and len(n.kids) > 0:
-        return _local_place_chain(n.kids[0], depth + 1)
+        return _field_load_addr_ok(&g, n.kids[0], depth + 1)
+    if n.op == tir.INDEX and len(n.kids) >= 2:
+        bt := _base_ty(&g, n.kids[0].ty, 0)
+        h := _head(bt)
+        if h == "arr" or h == "fix" or h == "bnd":
+            return _field_load_addr_ok(&g, n.kids[0], depth + 1)
     return false
 
 fn _expr_tuple(g: inout G, n: tir.Node) -> string:
@@ -11177,7 +11182,7 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
                 g.file + ":" + str(n.line) + ")")
             return "0"
         si := g.sidx[nm]
-        if _local_place_chain(n.kids[0], 0) and n.i >= 0 and n.i < len(g.m.structs[si].fields):
+        if _field_load_addr_ok(&g, n.kids[0], 0) and n.i >= 0 and n.i < len(g.m.structs[si].fields):
             p := _addr(&g, n)
             lt := _lty(&g, n.ty)
             t := _newtmp(&g)
