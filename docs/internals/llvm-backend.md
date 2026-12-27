@@ -1273,7 +1273,16 @@ cleanup admits closure/map/array/holder/enum locals bound from `wait`. New
 spawn-returned closure calls) hold **~4.2 MiB** / **~4.0 MiB** vs **~155.5
 MiB** / **~84.5 MiB** before (C 2.0/2.2 MiB, limit C+64 MiB);
 `own_spawn_arg_cleanup` and `own_spawn_result_cleanup` check the thunk
-release, wait adoption and local cleanup IR plus parity. Closure-bearing pointer enum cells
+release, wait adoption and local cleanup IR plus parity. Closure locals
+captured read-only by a `parallel for` worker (only called via `CALLVAL`
+inside the body; header bounds must not mention the slot, and the body may not
+assign it or pass it as a bare value) are cleanup-eligible after the
+synchronous worker join (`_parfor_clos_uses_ok`/`_parfor_clos_body_ok`); new
+`llvm-mem` parcap fixture (600k iterations, 16-capture closure called in
+parallel) holds **~4.0 MiB** vs **~105 MiB** before (C 2.2 MiB, limit C+64
+MiB); `own_closure_captured_by_parfor` checks finalizer/release/`ty_parfor_`
+IR plus parity and `parfor_own` covers closure/map parallel-for captures.
+Closure-bearing pointer enum cells
 (`_enum_cell_owned`) allocate via `ty_ll_alloc_env` in root contexts (bump in
 scratch/cell arenas) and `_destroy_body` releases them via
 `ty_ll_buf_release`, so Option/Result/enum payload closures no longer leak the

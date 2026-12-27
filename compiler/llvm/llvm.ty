@@ -2848,6 +2848,41 @@ fn _arr_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
         return false
     return _arr_let_uses_ok(&g, fi, f.body, slot, 0)
 
+fn _parfor_clos_body_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> bool:
+    if depth > 200:
+        return false
+    op := n.op
+    if op == tir.LOCAL and n.i == slot:
+        return false
+    if op == tir.CALLVAL and len(n.kids) > 0 and n.kids[0].op == tir.LOCAL and
+            n.kids[0].i == slot:
+        for i := 1; i < len(n.kids); i += 1:
+            if not _parfor_clos_body_ok(&g, fi, n.kids[i], slot, depth + 1):
+                return false
+        return true
+    if op == tir.SET:
+        if len(n.kids) < 2:
+            return false
+        if _map_slot_mentioned(n.kids[0], slot, 0):
+            return false
+        for i := 1; i < len(n.kids); i += 1:
+            if not _parfor_clos_body_ok(&g, fi, n.kids[i], slot, depth + 1):
+                return false
+        return true
+    for c in n.kids:
+        if not _parfor_clos_body_ok(&g, fi, c, slot, depth + 1):
+            return false
+    return true
+
+fn _parfor_clos_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int) -> bool:
+    if len(n.kids) < 2:
+        return not _map_slot_mentioned(n, slot, 0)
+    nk := len(n.kids)
+    for i := 0; i < nk - 1; i += 1:
+        if _map_slot_mentioned(n.kids[i], slot, 0):
+            return false
+    return _parfor_clos_body_ok(&g, fi, n.kids[nk - 1], slot, 0)
+
 fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> bool:
     if depth > 300:
         return false
@@ -2905,7 +2940,9 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
         return true
     if op == tir.SPAWN:
         return _spawn_args_ok(&g, n, slot)
-    if op == tir.EXTERN or op == tir.PARFOR:
+    if op == tir.PARFOR:
+        return _parfor_clos_uses_ok(&g, fi, n, slot)
+    if op == tir.EXTERN:
         return not _map_slot_mentioned(n, slot, 0)
     if op == tir.SET:
         if len(n.kids) < 2:

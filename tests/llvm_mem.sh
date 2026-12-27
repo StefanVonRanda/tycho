@@ -4129,3 +4129,53 @@ if [ "$LSR_KB" -gt "$SRLIMIT_KB" ]; then
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# PARFOR capture closure ownership: a closure local captured read-only by a
+# parallel-for worker (only called via CALLVAL in the body; bounds and other
+# header expressions must not mention it, and the body may not assign it or
+# pass it as a bare value) is safe to clean up after the synchronous join.
+# Loop over a 16-capture closure local called in parallel for 600k times:
+# ~4.0 MiB vs ~105 MiB before (C 2.2 MiB, limit C+64 MiB).
+{
+    printf 'fn mk(n: int) -> fn(int) -> int:\n'
+    j=0
+    while [ "$j" -lt 15 ]; do
+        printf '    c%s := n + %s\n' "$j" "$((j + 1))"
+        j=$((j + 1))
+    done
+    printf '    return fn(x: int) -> int: x + n'
+    k=1
+    while [ "$k" -le 12 ]; do
+        j=0
+        while [ "$j" -lt 15 ]; do
+            d=$(( (j + k) % 15 ))
+            printf ' + c%s * c%s' "$j" "$d"
+            j=$((j + 1))
+        done
+        k=$((k + 1))
+    done
+    printf '\n'
+    printf 'fn main():\n    total := 0\n'
+    printf '    for i in 0..<600000:\n        f := mk(i)\n        acc := 0\n'
+    printf '        parallel for j in 0..<4:\n            acc += f(j)\n'
+    printf '        total += acc\n'
+    printf '    println(str(total %% 1000003))\n'
+} > "$T/wdir/parcap.ty"
+if ! "$TY" --cc "$CC" "$T/wdir/parcap.ty" -o "$T/pcc" >"$T/pcc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/parcap.ty" -o "$T/pcll" >"$T/pcll.build" 2>&1; then
+    echo "FAIL llvm-mem: parcap fixture build failed" >&2
+    cat "$T/pcc.build" "$T/pcll.build" >&2
+    exit 1
+fi
+CPC_KB=$(rss_kb "$T/pcc" pcc)
+LPC_KB=$(rss_kb "$T/pcll" pcll)
+if ! cmp -s "$T/pcc.out" "$T/pcll.out"; then
+    echo "FAIL llvm-mem: parcap output parity mismatch" >&2
+    exit 1
+fi
+PCLIMIT_KB=$((CPC_KB + 65536))
+echo "llvm-mem: parcap peak RSS C ${CPC_KB} KiB vs LLVM ${LPC_KB} KiB (limit ${PCLIMIT_KB} KiB)"
+if [ "$LPC_KB" -gt "$PCLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM parcap peak RSS ${LPC_KB} KiB exceeds limit ${PCLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
