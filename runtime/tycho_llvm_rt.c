@@ -288,7 +288,7 @@ static inline const char *ty_stats_label(void) {
     return ty_lbl_n > 0 ? ty_lbl_stk[ty_lbl_n - 1].name : NULL;
 }
 void ty_ll_label_push(const char *name) {
-    if (!g_arena_stats) return;
+    if (__builtin_expect(!g_arena_stats, 1)) return;
     if (ty_lbl_ovf > 0 || ty_lbl_n >= TY_LBL_MAX) { ty_lbl_ovf++; return; }
     TyLblFrame *f = &ty_lbl_stk[ty_lbl_n++];
     f->name = name;
@@ -296,7 +296,7 @@ void ty_ll_label_push(const char *name) {
     st_tl.arenas++;
 }
 void ty_ll_label_pop(void) {
-    if (!g_arena_stats) return;
+    if (__builtin_expect(!g_arena_stats, 1)) return;
     if (ty_lbl_ovf > 0) { ty_lbl_ovf--; return; }
     if (ty_lbl_n <= 0) return;
     TyLblFrame *f = &ty_lbl_stk[--ty_lbl_n];
@@ -1006,6 +1006,7 @@ void *ty_ll_alloc(long long n) {
 #define TY_LARGE_MIN ((size_t)1u << 20)
 #define TY_BUF_MAGIC_M 0x54594255464d4147ULL
 #define TY_BUF_MAGIC_B 0x545942554642554dULL
+#define TY_BUF_MAGIC_S 0x5459425546534c42ULL
 
 /* Function-scoped lifetime for large strings/bytes and owner buffers.
  * Functions the backend proves can safely carry a scope push one; large
@@ -1146,6 +1147,53 @@ typedef struct {
 } TyBufHdr;
 #define TY_BUF_HDR ((size_t)sizeof(TyBufHdr))
 
+#define TY_SLAB_MAX 224u
+#define TY_SLAB_NCLS 6
+#define TY_SLAB_CHUNK (64u * 1024u)
+static const size_t ty_slab_sz[TY_SLAB_NCLS] = { 48u, 64u, 96u, 128u, 192u, 256u };
+static void *ty_slab_fl[TY_SLAB_NCLS];
+static char *ty_slab_cur[TY_SLAB_NCLS];
+static char *ty_slab_end[TY_SLAB_NCLS];
+
+static inline int ty_slab_cls(size_t payload) {
+    size_t tot = TY_BUF_HDR + payload;
+    if (tot <= 48u) return 0;
+    if (tot <= 64u) return 1;
+    if (tot <= 96u) return 2;
+    if (tot <= 128u) return 3;
+    if (tot <= 192u) return 4;
+    return 5;
+}
+
+static inline size_t ty_slab_stride(int cls) {
+    return ty_slab_sz[cls];
+}
+
+static inline TyBufHdr *ty_slab_alloc(size_t payload) {
+    int cls = ty_slab_cls(payload);
+    void *p = ty_slab_fl[cls];
+    if (p) {
+        ty_slab_fl[cls] = *(void **)p;
+        return (TyBufHdr *)p;
+    }
+    size_t st = ty_slab_stride(cls);
+    if (ty_slab_cur[cls] + st > ty_slab_end[cls]) {
+        char *blk = (char *)malloc(TY_SLAB_CHUNK);
+        if (!blk) ty_ll_oom();
+        ty_slab_cur[cls] = blk;
+        ty_slab_end[cls] = blk + TY_SLAB_CHUNK;
+    }
+    p = ty_slab_cur[cls];
+    ty_slab_cur[cls] += st;
+    return (TyBufHdr *)p;
+}
+
+static inline void ty_slab_free(TyBufHdr *h) {
+    int cls = ty_slab_cls((size_t)h->bytes);
+    *(void **)h = ty_slab_fl[cls];
+    ty_slab_fl[cls] = (void *)h;
+}
+
 static int ty_region_heap_ctx(void) {
     if (ty_cell_arena || ty_esc_on) return 0;
     if (ty_bump_is_mt()) return ty_reg_tovf == 0 && ty_reg_tn > 0;
@@ -1223,10 +1271,16 @@ static void *ty_buf_alloc(size_t bytes, int zero) {
     }
     void *base = NULL;
     if (!ty_in_scratch()) {
-        TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + bytes);
-        if (!h) ty_ll_oom();
-        ty_stats_charge(TY_BUF_HDR + bytes, 1);
-        h->magic = TY_BUF_MAGIC_M;
+        TyBufHdr *h = NULL;
+        if (!ty_bump_is_mt() && !ty_scope_active() && bytes <= TY_SLAB_MAX) {
+            h = ty_slab_alloc(bytes);
+            h->magic = TY_BUF_MAGIC_S;
+        } else {
+            h = (TyBufHdr *)malloc(TY_BUF_HDR + bytes);
+            if (!h) ty_ll_oom();
+            h->magic = TY_BUF_MAGIC_M;
+        }
+        if (__builtin_expect(g_arena_stats, 0)) ty_stats_charge(TY_BUF_HDR + bytes, 1);
         h->bytes = (uint64_t)bytes;
         h->own = NULL;
         base = (void *)h;
@@ -1307,6 +1361,20 @@ static void *ty_buf_grow_ex(void *old, size_t oldbytes, size_t newbytes,
     int is_b = 0;
     if (old && !ty_cell_arena && (((uintptr_t)old & 15u) == 0)) {
         h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
+        if (h->magic == TY_BUF_MAGIC_S) {
+            if (newbytes <= TY_SLAB_MAX &&
+                    ty_slab_cls(newbytes) == ty_slab_cls((size_t)h->bytes)) {
+                h->bytes = (uint64_t)newbytes;
+                return old;
+            }
+            void *nd = NULL;
+            if (reg_heap && ty_region_heap_ctx()) nd = ty_buf_alloc_region_h(newbytes, 0);
+            else nd = ty_buf_alloc(newbytes, 0);
+            if (copylen > 0) memcpy(nd, old, copylen);
+            h->magic = 0;
+            if (!ty_bump_is_mt()) ty_slab_free(h);
+            return nd;
+        }
         if (h->magic == TY_BUF_MAGIC_M) {
             TyOwnRec *r = (TyOwnRec *)h->own;
             TyBufHdr *nh = (TyBufHdr *)realloc(h, TY_BUF_HDR + newbytes);
@@ -1348,10 +1416,17 @@ static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
  * 8), so ty_ll_str_release can free only owned copies on replacement. */
 static char *ty_ll_str_mh(long long n, long long cap) {
     if (cap < n) cap = n;
-    TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + 16u + (size_t)cap + 1u);
-    if (!h) ty_ll_oom();
-    h->magic = TY_BUF_MAGIC_M;
-    h->bytes = (uint64_t)(cap + 1);
+    size_t pay = 16u + (size_t)cap + 1u;
+    TyBufHdr *h = NULL;
+    if (!ty_bump_is_mt() && pay <= TY_SLAB_MAX) {
+        h = ty_slab_alloc(pay);
+        h->magic = TY_BUF_MAGIC_S;
+    } else {
+        h = (TyBufHdr *)malloc(TY_BUF_HDR + pay);
+        if (!h) ty_ll_oom();
+        h->magic = TY_BUF_MAGIC_M;
+    }
+    h->bytes = (uint64_t)pay;
     h->own = NULL;
     atomic_init(&h->pad, 1);
     char *base = (char *)h;
@@ -1367,7 +1442,7 @@ static TyBufHdr *ty_str_hdr(const char *s) {
     long long n = ((const long long *)s)[-1];
     if (n < 0) return NULL;
     TyBufHdr *h = (TyBufHdr *)(s - (TY_BUF_HDR + 16u));
-    return h->magic == TY_BUF_MAGIC_M ? h : NULL;
+    return (h->magic == TY_BUF_MAGIC_M || h->magic == TY_BUF_MAGIC_S) ? h : NULL;
 }
 
 char *ty_ll_str_ref(const char *p) {
@@ -1418,8 +1493,10 @@ void ty_ll_str_release(void *p) {
     } else if (atomic_fetch_sub_explicit(&h->pad, 1, memory_order_acq_rel) > 1) {
         return;
     }
+    uint64_t mg = h->magic;
     h->magic = 0;
-    free(h);
+    if (mg == TY_BUF_MAGIC_S) { if (!ty_bump_is_mt()) ty_slab_free(h); }
+    else free(h);
 }
 
 /* Closure environment allocation: scratch/regional contexts keep raw bump
@@ -1433,10 +1510,16 @@ void *ty_ll_alloc_env(long long n) {
         memset(p, 0, (size_t)n);
         return p;
     }
-    TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + (size_t)n);
-    if (!h) ty_ll_oom();
-    ty_stats_charge(TY_BUF_HDR + (size_t)n, 1);
-    h->magic = TY_BUF_MAGIC_M;
+    TyBufHdr *h = NULL;
+    if (!ty_bump_is_mt() && (size_t)n <= TY_SLAB_MAX) {
+        h = ty_slab_alloc((size_t)n);
+        h->magic = TY_BUF_MAGIC_S;
+    } else {
+        h = (TyBufHdr *)malloc(TY_BUF_HDR + (size_t)n);
+        if (!h) ty_ll_oom();
+        h->magic = TY_BUF_MAGIC_M;
+    }
+    if (__builtin_expect(g_arena_stats, 0)) ty_stats_charge(TY_BUF_HDR + (size_t)n, 1);
     h->bytes = (uint64_t)n;
     h->own = NULL;
     atomic_init(&h->pad, 1);
@@ -1446,12 +1529,12 @@ void *ty_ll_alloc_env(long long n) {
 }
 
 /* Closure environment reference counting: env blocks allocated by
- * ty_ll_alloc_env (MAGIC_M) store atomic refs in TyBufHdr.pad. Scratch/raw
- * bump env blocks have no M header and retain/release are no-ops. */
+ * ty_ll_alloc_env (MAGIC_M/MAGIC_S) store atomic refs in TyBufHdr.pad. Scratch
+ * bump env blocks have no header and retain/release are no-ops. */
 void ty_ll_env_retain(void *p) {
     if (!p || ((uintptr_t)p & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    if (h->magic != TY_BUF_MAGIC_M) return;
+    if (h->magic != TY_BUF_MAGIC_M && h->magic != TY_BUF_MAGIC_S) return;
     if (!ty_bump_is_mt()) {
         uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
         atomic_store_explicit(&h->pad, c + 1, memory_order_relaxed);
@@ -1463,13 +1546,32 @@ void ty_ll_env_retain(void *p) {
 void ty_ll_env_set_finalizer(void *p, void *fin) {
     if (!p || ((uintptr_t)p & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    if (h->magic == TY_BUF_MAGIC_M) h->own = fin;
+    if (h->magic == TY_BUF_MAGIC_M || h->magic == TY_BUF_MAGIC_S) h->own = fin;
+}
+
+int ty_ll_env_dec(void *p) {
+    if (!p || ((uintptr_t)p & 15u)) return 0;
+    TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
+    uint64_t mg = h->magic;
+    if (mg != TY_BUF_MAGIC_M && mg != TY_BUF_MAGIC_S) return 0;
+    if (!ty_bump_is_mt()) {
+        uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+        if (c > 1) {
+            atomic_store_explicit(&h->pad, c - 1, memory_order_relaxed);
+            return 0;
+        }
+        atomic_store_explicit(&h->pad, 0, memory_order_relaxed);
+        return 1;
+    }
+    if (atomic_fetch_sub_explicit(&h->pad, 1, memory_order_acq_rel) > 1) return 0;
+    return 1;
 }
 
 void ty_ll_env_release(void *p) {
     if (!p || ((uintptr_t)p & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    if (h->magic != TY_BUF_MAGIC_M) return;
+    uint64_t mg = h->magic;
+    if (mg != TY_BUF_MAGIC_M && mg != TY_BUF_MAGIC_S) return;
     if (!ty_bump_is_mt()) {
         uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
         if (c > 1) {
@@ -1486,17 +1588,19 @@ void ty_ll_env_release(void *p) {
         typedef void (*TyEnvFin)(void *);
         ((TyEnvFin)fin)(p);
     }
-    free(h);
+    if (mg == TY_BUF_MAGIC_S) { if (!ty_bump_is_mt()) ty_slab_free(h); }
+    else free(h);
 }
 
-/* Release a malloc-header array/vector data buffer created by ty_buf_alloc.
- * Raw bump/escape/cell buffers have no M header and stay arena-owned; if the
+/* Release a malloc/slab-header array/vector data buffer created by ty_buf_alloc.
+ * Raw bump/escape/cell buffers have no header and stay arena-owned; if the
  * buffer is tracked by a function scope, detach the scope record so the
  * scope cannot free it a second time (scope_end tolerates NULL base). */
 void ty_ll_buf_release(void *data) {
     if (!data || ((uintptr_t)data & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)data - TY_BUF_HDR);
-    if (h->magic != TY_BUF_MAGIC_M) return;
+    uint64_t mg = h->magic;
+    if (mg != TY_BUF_MAGIC_M && mg != TY_BUF_MAGIC_S) return;
     if (h->own) {
         TyOwnRec *r = (TyOwnRec *)h->own;
         r->base = NULL;
@@ -1504,7 +1608,8 @@ void ty_ll_buf_release(void *data) {
         r->ownslot = NULL;
     }
     h->magic = 0;
-    free(h);
+    if (mg == TY_BUF_MAGIC_S) { if (!ty_bump_is_mt()) ty_slab_free(h); }
+    else free(h);
 }
 
 static char *ty_ll_str_alloc(long long n) {
@@ -2670,7 +2775,7 @@ void *ty_ll_buf_grow(const void *old, long long len, long long nc,
     size_t newbytes = (size_t)nc * (size_t)esz;
     if (old && !ty_cell_arena && (((uintptr_t)old & 15u) == 0)) {
         TyBufHdr *h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
-        if (h->magic == TY_BUF_MAGIC_M) {
+        if (h->magic == TY_BUF_MAGIC_M || h->magic == TY_BUF_MAGIC_S) {
             return ty_buf_grow_ex((void *)old, oldbytes, newbytes, oldbytes, 1);
         }
     }
@@ -2719,12 +2824,6 @@ void ty_ll_soa_slice_bounds(long long len, long long lo, long long hi,
  * preserves order and bounds memory without O(n) deletes). Side indexes point
  * at physical slots (`idx`/`sidx` value = slot + 1, -1 tombstone, 0 empty). */
 typedef struct {
-    void *keys;
-    void *vals;
-    unsigned char *live;
-    long long len;
-    long long ecount;
-    long long cap;
     long long *idx;
     long long icap;
     long long itomb;
@@ -2740,12 +2839,44 @@ typedef struct {
     int sidx_bump;
     int hb_bump;
     int hh_bump;
-    int keys_heap;
-    int vals_heap;
-    int live_heap;
-    _Atomic long long refs;
-    int desc_heap;
+    int aux_heap;
+} TyMapAux;
+
+typedef struct {
+    void *keys;
+    void *vals;
+    unsigned char *live;
+    long long len;
+    long long ecount;
+    long long cap;
+    TyMapAux *aux;
+    _Atomic uint32_t refs;
+    uint32_t flags; /* bit 0: buf_heap, bit 1: desc_heap */
 } TyMapData;
+
+static TyMapAux *ty_map_aux(TyMapData *m) {
+    if (m->aux) return m->aux;
+    int ah = ty_buf_alloc_is_heap(sizeof(TyMapAux));
+    TyMapAux *a = (TyMapAux *)ty_buf_alloc_map(sizeof(TyMapAux), 1);
+    a->aux_heap = ah;
+    m->aux = a;
+    return a;
+}
+
+static void ty_map_alloc_kvl(long long cap, long long ksz, long long vsz,
+                             void **ok, void **ov, unsigned char **ol, int *is_heap) {
+    size_t kb = (size_t)cap * (size_t)ksz;
+    size_t vb = (size_t)cap * (size_t)vsz;
+    size_t lb = (size_t)cap;
+    size_t off_v = (kb + 7u) & ~(size_t)7u;
+    size_t off_l = off_v + ((vb + 7u) & ~(size_t)7u);
+    size_t total = off_l + lb;
+    *is_heap = ty_buf_alloc_is_heap(total);
+    void *buf = ty_buf_alloc_map(total, 1);
+    *ok = buf;
+    *ov = (char *)buf + off_v;
+    *ol = (unsigned char *)buf + off_l;
+}
 
 /* Side indexes up to 1 MiB live in the bump allocator: they are reclaimed
  * with their loop/function/call region (or channel cell arena) instead of
@@ -2797,9 +2928,15 @@ void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
     int desc_heap = 0;
     if (ty_buf_root_ctx() ||
             (ty_esc_on && !ty_ret_target_active() && ty_escape_mh_ok())) {
-        TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + sizeof(TyMapData));
-        if (!h) ty_ll_oom();
-        h->magic = TY_BUF_MAGIC_M;
+        TyBufHdr *h = NULL;
+        if (!ty_bump_is_mt() && sizeof(TyMapData) <= TY_SLAB_MAX) {
+            h = ty_slab_alloc(sizeof(TyMapData));
+            h->magic = TY_BUF_MAGIC_S;
+        } else {
+            h = (TyBufHdr *)malloc(TY_BUF_HDR + sizeof(TyMapData));
+            if (!h) ty_ll_oom();
+            h->magic = TY_BUF_MAGIC_M;
+        }
         h->bytes = (uint64_t)sizeof(TyMapData);
         h->own = NULL;
         atomic_init(&h->pad, 1);
@@ -2809,17 +2946,12 @@ void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
         m = (TyMapData *)ty_bump(sizeof(TyMapData));
     }
     memset(m, 0, sizeof(TyMapData));
-    atomic_init(&m->refs, 1);
-    m->desc_heap = desc_heap;
+    atomic_init(&m->refs, 1u);
+    m->flags = desc_heap ? 2u : 0u;
     if (cap > 0) {
-        size_t kb = (size_t)cap * (size_t)ksz;
-        size_t vb = (size_t)cap * (size_t)vsz;
-        m->keys_heap = ty_buf_alloc_is_heap(kb);
-        m->vals_heap = ty_buf_alloc_is_heap(vb);
-        m->live_heap = ty_buf_alloc_is_heap((size_t)cap);
-        m->keys = ty_buf_alloc_map(kb, 1);
-        m->vals = ty_buf_alloc_map(vb, 1);
-        m->live = (unsigned char *)ty_buf_alloc_map((size_t)cap, 1);
+        int bh = 0;
+        ty_map_alloc_kvl(cap, ksz, vsz, &m->keys, &m->vals, &m->live, &bh);
+        if (bh) m->flags |= 1u;
         m->cap = cap;
     }
     return m;
@@ -2866,88 +2998,75 @@ void ty_ll_map_retain(void *p) {
     if (!p) return;
     TyMapData *m = (TyMapData *)p;
     if (!ty_bump_is_mt()) {
-        long long c = atomic_load_explicit(&m->refs, memory_order_relaxed);
-        atomic_store_explicit(&m->refs, c + 1, memory_order_relaxed);
+        uint32_t c = atomic_load_explicit(&m->refs, memory_order_relaxed);
+        atomic_store_explicit(&m->refs, c + 1u, memory_order_relaxed);
         return;
     }
-    atomic_fetch_add_explicit(&m->refs, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&m->refs, 1u, memory_order_relaxed);
 }
 
 int ty_ll_map_shared(void *p) {
     if (!p) return 0;
     TyMapData *m = (TyMapData *)p;
     if (!ty_bump_is_mt()) {
-        return atomic_load_explicit(&m->refs, memory_order_relaxed) > 1;
+        return atomic_load_explicit(&m->refs, memory_order_relaxed) > 1u;
     }
-    return atomic_load_explicit(&m->refs, memory_order_acquire) > 1;
+    return atomic_load_explicit(&m->refs, memory_order_acquire) > 1u;
 }
 
 void ty_ll_map_drop(void *p) {
     if (!p) return;
     TyMapData *m = (TyMapData *)p;
     if (!ty_bump_is_mt()) {
-        long long c = atomic_load_explicit(&m->refs, memory_order_relaxed);
-        if (c > 0) atomic_store_explicit(&m->refs, c - 1, memory_order_relaxed);
+        uint32_t c = atomic_load_explicit(&m->refs, memory_order_relaxed);
+        if (c > 0u) atomic_store_explicit(&m->refs, c - 1u, memory_order_relaxed);
         return;
     }
-    long long cur = atomic_load_explicit(&m->refs, memory_order_relaxed);
-    while (cur > 0 && !atomic_compare_exchange_weak_explicit(
-            &m->refs, &cur, cur - 1, memory_order_acq_rel, memory_order_relaxed)) {}
+    uint32_t cur = atomic_load_explicit(&m->refs, memory_order_relaxed);
+    while (cur > 0u && !atomic_compare_exchange_weak_explicit(
+            &m->refs, &cur, cur - 1u, memory_order_acq_rel, memory_order_relaxed)) {}
 }
 
 int ty_ll_map_begin_destroy(void *p) {
     if (!p) return 0;
     TyMapData *m = (TyMapData *)p;
     if (!ty_bump_is_mt()) {
-        long long c = atomic_load_explicit(&m->refs, memory_order_relaxed);
-        if (c > 1) {
-            atomic_store_explicit(&m->refs, c - 1, memory_order_relaxed);
+        uint32_t c = atomic_load_explicit(&m->refs, memory_order_relaxed);
+        if (c > 1u) {
+            atomic_store_explicit(&m->refs, c - 1u, memory_order_relaxed);
             return 0;
         }
         return 1;
     }
-    if (atomic_fetch_sub_explicit(&m->refs, 1, memory_order_acq_rel) > 1) return 0;
+    if (atomic_fetch_sub_explicit(&m->refs, 1u, memory_order_acq_rel) > 1u) return 0;
     return 1;
 }
 
 void ty_ll_map_destroy(void *p) {
     if (!p) return;
     TyMapData *m = (TyMapData *)p;
-    if (m->keys_heap && m->keys) ty_ll_buf_release(m->keys);
-    if (m->vals_heap && m->vals) ty_ll_buf_release(m->vals);
-    if (m->live_heap && m->live) ty_ll_buf_release(m->live);
-    ty_map_idx_free(m->idx, m->idx_bump);
-    ty_map_idx_free(m->sidx, m->sidx_bump);
-    ty_map_idx_free(m->hbucket, m->hb_bump);
-    ty_map_idx_free(m->hhash, m->hh_bump);
-    ty_map_idx_free(m->hnext, m->hh_bump);
+    if ((m->flags & 1u) && m->keys) ty_ll_buf_release(m->keys);
+    TyMapAux *a = m->aux;
+    if (a) {
+        ty_map_idx_free(a->idx, a->idx_bump);
+        ty_map_idx_free(a->sidx, a->sidx_bump);
+        ty_map_idx_free(a->hbucket, a->hb_bump);
+        ty_map_idx_free(a->hhash, a->hh_bump);
+        ty_map_idx_free(a->hnext, a->hh_bump);
+        int ah = a->aux_heap;
+        m->aux = NULL;
+        if (ah) ty_ll_buf_release(a);
+    }
     m->keys = NULL;
     m->vals = NULL;
     m->live = NULL;
-    m->idx = NULL;
-    m->sidx = NULL;
-    m->hbucket = NULL;
-    m->hhash = NULL;
-    m->hnext = NULL;
     m->len = 0;
     m->ecount = 0;
     m->cap = 0;
-    m->icap = 0;
-    m->sicap = 0;
-    m->hbcap = 0;
-    m->hcap = 0;
-    m->keys_heap = 0;
-    m->vals_heap = 0;
-    m->live_heap = 0;
-    m->idx_bump = 0;
-    m->sidx_bump = 0;
-    m->hb_bump = 0;
-    m->hh_bump = 0;
-    atomic_store_explicit(&m->refs, 0, memory_order_relaxed);
-    if (m->desc_heap) {
-        m->desc_heap = 0;
-        ty_ll_buf_release(m);
-    }
+    uint32_t fl = m->flags;
+    m->flags = 0u;
+    atomic_store_explicit(&m->refs, 0u, memory_order_relaxed);
+    if (fl & 2u) ty_ll_buf_release(m);
 }
 
 static void ty_ll_map_compact(TyMapData *m, long long ksz, long long vsz);
@@ -2960,48 +3079,42 @@ static void ty_ll_map_grow(TyMapData *m, long long ksz, long long vsz) {
             if (m->ecount < m->cap) return;
         }
     }
-    long long nc = m->cap ? m->cap * 2 : 4;
+    long long nc = m->cap ? m->cap * 2 : 2;
     void *oldk = m->keys;
     void *oldv = m->vals;
-    void *oldl = m->live;
-    size_t nkb = (size_t)nc * (size_t)ksz;
-    size_t nvb = (size_t)nc * (size_t)vsz;
-    size_t nlb = (size_t)nc;
-    void *nk = ty_buf_grow_ex(oldk, (size_t)m->cap * (size_t)ksz,
-        nkb, (size_t)m->ecount * (size_t)ksz, 1);
-    void *nv = ty_buf_grow_ex(oldv, (size_t)m->cap * (size_t)vsz,
-        nvb, (size_t)m->ecount * (size_t)vsz, 1);
-    size_t oldlb = (size_t)m->cap;
-    void *nlv = ty_buf_grow_ex(oldl, oldlb, nlb,
-        (size_t)m->ecount, 1);
-    if (nlb > oldlb) memset((char *)nlv + oldlb, 0, nlb - oldlb);
-    int kh = m->keys_heap;
-    int vh = m->vals_heap;
-    int lh = m->live_heap;
-    if (nk != oldk) kh = kh || ty_buf_alloc_is_heap(nkb);
-    if (nv != oldv) vh = vh || ty_buf_alloc_is_heap(nvb);
-    if (nlv != oldl) lh = lh || ty_buf_alloc_is_heap(nlb);
+    unsigned char *oldl = m->live;
+    void *nk = NULL;
+    void *nv = NULL;
+    unsigned char *nlv = NULL;
+    int bh = 0;
+    ty_map_alloc_kvl(nc, ksz, vsz, &nk, &nv, &nlv, &bh);
+    if (m->ecount > 0) {
+        memcpy(nk, oldk, (size_t)m->ecount * (size_t)ksz);
+        memcpy(nv, oldv, (size_t)m->ecount * (size_t)vsz);
+        memcpy(nlv, oldl, (size_t)m->ecount);
+    }
+    if ((m->flags & 1u) && oldk) ty_ll_buf_release(oldk);
     m->keys = nk;
     m->vals = nv;
-    m->live = (unsigned char *)nlv;
-    m->keys_heap = kh;
-    m->vals_heap = vh;
-    m->live_heap = lh;
+    m->live = nlv;
+    if (bh) m->flags |= 1u;
+    else m->flags &= ~1u;
     m->cap = nc;
-    if (m->hhash) {
+    if (m->aux && m->aux->hhash) {
+        TyMapAux *a = m->aux;
         int nbm = 0;
         long long *nh = (long long *)ty_map_idx_alloc(nc, &nbm);
         long long *nn = (long long *)ty_map_idx_alloc(nc, &nbm);
         if (m->ecount > 0) {
-            memcpy(nh, m->hhash, (size_t)m->ecount * sizeof(long long));
-            memcpy(nn, m->hnext, (size_t)m->ecount * sizeof(long long));
+            memcpy(nh, a->hhash, (size_t)m->ecount * sizeof(long long));
+            memcpy(nn, a->hnext, (size_t)m->ecount * sizeof(long long));
         }
-        ty_map_idx_free(m->hhash, m->hh_bump);
-        ty_map_idx_free(m->hnext, m->hh_bump);
-        m->hhash = nh;
-        m->hnext = nn;
-        m->hcap = nc;
-        m->hh_bump = nbm;
+        ty_map_idx_free(a->hhash, a->hh_bump);
+        ty_map_idx_free(a->hnext, a->hh_bump);
+        a->hhash = nh;
+        a->hnext = nn;
+        a->hcap = nc;
+        a->hh_bump = nbm;
     }
 }
 
@@ -3013,62 +3126,64 @@ void ty_ll_map_hadd(void *p, long long idx, long long hash) {
     if (!p) return;
     TyMapData *m = (TyMapData *)p;
     if (idx < 0) return;
-    if (!m->hhash || m->hcap <= idx) {
-        long long nc = m->hcap ? m->hcap * 2 : 8;
+    TyMapAux *a = ty_map_aux(m);
+    if (!a->hhash || a->hcap <= idx) {
+        long long nc = a->hcap ? a->hcap * 2 : 8;
         while (nc <= idx) nc *= 2;
         int nbm = 0;
         long long *nh = (long long *)ty_map_idx_alloc(nc, &nbm);
         long long *nn = (long long *)ty_map_idx_alloc(nc, &nbm);
-        if (m->hhash && m->ecount > 0) {
-            memcpy(nh, m->hhash, (size_t)m->ecount * sizeof(long long));
-            memcpy(nn, m->hnext, (size_t)m->ecount * sizeof(long long));
+        if (a->hhash && m->ecount > 0) {
+            memcpy(nh, a->hhash, (size_t)m->ecount * sizeof(long long));
+            memcpy(nn, a->hnext, (size_t)m->ecount * sizeof(long long));
         }
-        ty_map_idx_free(m->hhash, m->hh_bump);
-        ty_map_idx_free(m->hnext, m->hh_bump);
-        m->hhash = nh;
-        m->hnext = nn;
-        m->hcap = nc;
-        m->hh_bump = nbm;
+        ty_map_idx_free(a->hhash, a->hh_bump);
+        ty_map_idx_free(a->hnext, a->hh_bump);
+        a->hhash = nh;
+        a->hnext = nn;
+        a->hcap = nc;
+        a->hh_bump = nbm;
     }
-    if (!m->hbucket || m->hbcap < (m->len + 1) * 2 + 2) {
+    if (!a->hbucket || a->hbcap < (m->len + 1) * 2 + 2) {
         long long nc = 16;
         while (nc < (m->len + 1) * 2 + 2) nc *= 2;
         int nbm = 0;
         long long *nb = (long long *)ty_map_idx_alloc(nc, &nbm);
-        ty_map_idx_free(m->hbucket, m->hb_bump);
-        m->hbucket = nb;
-        m->hbcap = nc;
-        m->hb_bump = nbm;
+        ty_map_idx_free(a->hbucket, a->hb_bump);
+        a->hbucket = nb;
+        a->hbcap = nc;
+        a->hb_bump = nbm;
         for (long long j = 0; j < m->ecount; j++) {
             if (!m->live[j]) continue;
-            long long b = m->hhash[j] & (nc - 1);
-            m->hnext[j] = m->hbucket[b];
-            m->hbucket[b] = j + 1;
+            long long b = a->hhash[j] & (nc - 1);
+            a->hnext[j] = a->hbucket[b];
+            a->hbucket[b] = j + 1;
         }
     }
-    m->hhash[idx] = hash;
-    long long b = hash & (m->hbcap - 1);
-    m->hnext[idx] = m->hbucket[b];
-    m->hbucket[b] = idx + 1;
+    a->hhash[idx] = hash;
+    long long b = hash & (a->hbcap - 1);
+    a->hnext[idx] = a->hbucket[b];
+    a->hbucket[b] = idx + 1;
 }
 
 long long ty_ll_map_hfind(void *p, long long hash, long long prev) {
     if (!p) return -1;
     TyMapData *m = (TyMapData *)p;
-    if (m->len <= 0 || !m->hbucket || m->hbcap <= 0) return -1;
+    TyMapAux *a = m->aux;
+    if (m->len <= 0 || !a || !a->hbucket || a->hbcap <= 0) return -1;
     long long cur1;
     if (prev < 0) {
-        long long b = hash & (m->hbcap - 1);
-        cur1 = m->hbucket[b];
+        long long b = hash & (a->hbcap - 1);
+        cur1 = a->hbucket[b];
     } else {
-        if (prev >= m->ecount || prev >= m->hcap) return -1;
-        cur1 = m->hnext[prev];
+        if (prev >= m->ecount || prev >= a->hcap) return -1;
+        cur1 = a->hnext[prev];
     }
     while (cur1 > 0) {
         long long cur = cur1 - 1;
-        if (cur >= m->hcap) return -1;
-        if (cur < m->ecount && m->live[cur] && m->hhash[cur] == hash) return cur;
-        cur1 = m->hnext[cur];
+        if (cur >= a->hcap) return -1;
+        if (cur < m->ecount && m->live[cur] && a->hhash[cur] == hash) return cur;
+        cur1 = a->hnext[cur];
     }
     return -1;
 }
@@ -3089,23 +3204,24 @@ static inline __attribute__((always_inline)) unsigned long long ty_ll_hash_i(lon
 }
 
 static void ty_ll_map_irehash(TyMapData *m, long long want) {
+    TyMapAux *a = ty_map_aux(m);
     long long nc = 16;
     long long need = want * 2;
     while (nc < need) nc *= 2;
     long long *ni;
-    if (m->idx && m->icap >= nc) {
-        nc = m->icap;
-        ni = m->idx;
+    if (a->idx && a->icap >= nc) {
+        nc = a->icap;
+        ni = a->idx;
         memset(ni, 0, (size_t)nc * sizeof(long long));
     } else {
         int nbm = 0;
         ni = (long long *)ty_map_idx_alloc(nc, &nbm);
-        ty_map_idx_free(m->idx, m->idx_bump);
-        m->idx_bump = nbm;
+        ty_map_idx_free(a->idx, a->idx_bump);
+        a->idx_bump = nbm;
     }
-    m->idx = ni;
-    m->icap = nc;
-    m->itomb = 0;
+    a->idx = ni;
+    a->icap = nc;
+    a->itomb = 0;
     long long mask = nc - 1;
     long long *ok = (long long *)m->keys;
     for (long long i = 0; i < m->ecount; i++) {
@@ -3118,7 +3234,8 @@ static void ty_ll_map_irehash(TyMapData *m, long long want) {
 
 static inline __attribute__((always_inline)) long long ty_ll_map_ifind(TyMapData *m, long long k) {
     if (!m || m->len <= 0) return -1;
-    if (!m->idx || m->icap < m->len * 2) {
+    TyMapAux *a = m->aux;
+    if (!a || !a->idx || a->icap < m->len * 2) {
         /* Lookups never allocate: a map with no usable side index is scanned
          * linearly (insertion/slot paths maintain the index afterwards). */
         long long *ok = (long long *)m->keys;
@@ -3126,11 +3243,11 @@ static inline __attribute__((always_inline)) long long ty_ll_map_ifind(TyMapData
             if (m->live[i] && ok[i] == k) return i;
         return -1;
     }
-    long long mask = m->icap - 1;
+    long long mask = a->icap - 1;
     long long h = (long long)(ty_ll_hash_i(k) & (unsigned long long)mask);
     long long *ok = (long long *)m->keys;
     for (;;) {
-        long long v = m->idx[h];
+        long long v = a->idx[h];
         if (v == 0) return -1;
         if (v > 0 && ok[v - 1] == k) return v - 1;
         h = (h + 1) & mask;
@@ -3138,22 +3255,23 @@ static inline __attribute__((always_inline)) long long ty_ll_map_ifind(TyMapData
 }
 
 static inline __attribute__((always_inline)) void ty_ll_map_iput_idx(TyMapData *m, long long i) {
-    long long mask = m->icap - 1;
+    TyMapAux *a = m->aux;
+    long long mask = a->icap - 1;
     long long k = ((long long *)m->keys)[i];
     long long h = (long long)(ty_ll_hash_i(k) & (unsigned long long)mask);
     long long tomb = -1;
     for (;;) {
-        long long v = m->idx[h];
+        long long v = a->idx[h];
         if (v == 0) break;
         if (v == -1 && tomb < 0) tomb = h;
         else if (v == i + 1) return;
         h = (h + 1) & mask;
     }
     if (tomb >= 0) {
-        m->idx[tomb] = i + 1;
-        m->itomb -= 1;
+        a->idx[tomb] = i + 1;
+        a->itomb -= 1;
     } else {
-        m->idx[h] = i + 1;
+        a->idx[h] = i + 1;
     }
 }
 
@@ -3183,10 +3301,13 @@ void *ty_ll_map_slot_i(void *mvp, long long k, long long ksz, long long vsz,
     m->live[i] = 1;
     m->ecount = i + 1;
     m->len = m->len + 1;
-    if (!m->idx || (m->len + m->itomb) * 2 > m->icap)
-        ty_ll_map_irehash(m, m->len);
-    else
-        ty_ll_map_iput_idx(m, i);
+    TyMapAux *a = m->aux;
+    if ((a && a->idx) || m->ecount >= 8) {
+        if (!a || !a->idx || (m->len + a->itomb) * 2 > a->icap)
+            ty_ll_map_irehash(m, m->len);
+        else
+            ty_ll_map_iput_idx(m, i);
+    }
     int32_t l32 = (int32_t)m->len;
     *(int32_t *)((char *)mvp + 8) = l32;
     return (char *)m->vals + (size_t)i * (size_t)vsz;
@@ -3201,15 +3322,16 @@ void ty_ll_map_del_i(void *p, long long i, long long ksz, long long vsz) {
     long long k = 0;
     memcpy(&k, (char *)m->keys + (size_t)i * (size_t)ksz,
            (size_t)ksz < 8 ? (size_t)ksz : 8);
-    if (m->idx && m->icap > 0) {
-        long long mask = m->icap - 1;
+    TyMapAux *a = m->aux;
+    if (a && a->idx && a->icap > 0) {
+        long long mask = a->icap - 1;
         long long h = (long long)(ty_ll_hash_i(k) & (unsigned long long)mask);
         for (;;) {
-            long long v = m->idx[h];
+            long long v = a->idx[h];
             if (v == 0) break;
             if (v == i + 1) {
-                m->idx[h] = -1;
-                m->itomb += 1;
+                a->idx[h] = -1;
+                a->itomb += 1;
                 break;
             }
             h = (h + 1) & mask;
@@ -3217,7 +3339,7 @@ void ty_ll_map_del_i(void *p, long long i, long long ksz, long long vsz) {
     }
     m->live[i] = 0;
     m->len = m->len - 1;
-    if (m->idx && m->itomb > 16 && m->itomb * 2 > m->icap)
+    if (a && a->idx && a->itomb > 16 && a->itomb * 2 > a->icap)
         ty_ll_map_irehash(m, m->len);
 }
 
@@ -3233,23 +3355,24 @@ static inline __attribute__((always_inline)) unsigned long long ty_ll_hash_s(con
 }
 
 static void ty_ll_map_srehash(TyMapData *m, long long want) {
+    TyMapAux *a = ty_map_aux(m);
     long long nc = 16;
     long long need = want * 2;
     while (nc < need) nc *= 2;
     long long *ni;
-    if (m->sidx && m->sicap >= nc) {
-        nc = m->sicap;
-        ni = m->sidx;
+    if (a->sidx && a->sicap >= nc) {
+        nc = a->sicap;
+        ni = a->sidx;
         memset(ni, 0, (size_t)nc * sizeof(long long));
     } else {
         int nbm = 0;
         ni = (long long *)ty_map_idx_alloc(nc, &nbm);
-        ty_map_idx_free(m->sidx, m->sidx_bump);
-        m->sidx_bump = nbm;
+        ty_map_idx_free(a->sidx, a->sidx_bump);
+        a->sidx_bump = nbm;
     }
-    m->sidx = ni;
-    m->sicap = nc;
-    m->sitomb = 0;
+    a->sidx = ni;
+    a->sicap = nc;
+    a->sitomb = 0;
     long long mask = nc - 1;
     const char **ok = (const char **)m->keys;
     for (long long i = 0; i < m->ecount; i++) {
@@ -3265,6 +3388,7 @@ static void ty_ll_map_compact(TyMapData *m, long long ksz, long long vsz) {
     if (vsz < 1) vsz = 1;
     long long oldcount = m->ecount;
     if (oldcount <= m->len) return;
+    TyMapAux *a = m->aux;
     long long w = 0;
     for (long long r = 0; r < oldcount; r++) {
         if (!m->live[r]) continue;
@@ -3275,9 +3399,9 @@ static void ty_ll_map_compact(TyMapData *m, long long ksz, long long vsz) {
             memmove((char *)m->vals + (size_t)w * (size_t)vsz,
                     (char *)m->vals + (size_t)r * (size_t)vsz,
                     (size_t)vsz);
-            if (m->hhash) {
-                m->hhash[w] = m->hhash[r];
-                m->hnext[w] = m->hnext[r];
+            if (a && a->hhash) {
+                a->hhash[w] = a->hhash[r];
+                a->hnext[w] = a->hnext[r];
             }
         }
         m->live[w] = 1;
@@ -3285,31 +3409,32 @@ static void ty_ll_map_compact(TyMapData *m, long long ksz, long long vsz) {
     }
     for (long long r = w; r < oldcount; r++) m->live[r] = 0;
     m->ecount = w;
-    if (m->idx) ty_ll_map_irehash(m, m->len);
-    if (m->sidx) ty_ll_map_srehash(m, m->len);
-    if (m->hhash && m->hbucket && m->hbcap > 0) {
-        memset(m->hbucket, 0, (size_t)m->hbcap * sizeof(long long));
+    if (a && a->idx) ty_ll_map_irehash(m, m->len);
+    if (a && a->sidx) ty_ll_map_srehash(m, m->len);
+    if (a && a->hhash && a->hbucket && a->hbcap > 0) {
+        memset(a->hbucket, 0, (size_t)a->hbcap * sizeof(long long));
         for (long long j = 0; j < m->ecount; j++) {
-            long long b = m->hhash[j] & (m->hbcap - 1);
-            m->hnext[j] = m->hbucket[b];
-            m->hbucket[b] = j + 1;
+            long long b = a->hhash[j] & (a->hbcap - 1);
+            a->hnext[j] = a->hbucket[b];
+            a->hbucket[b] = j + 1;
         }
     }
 }
 
 static inline __attribute__((always_inline)) long long ty_ll_map_sfind(TyMapData *m, const char *k) {
     if (!m || m->len <= 0) return -1;
-    if (!m->sidx || m->sicap < m->len * 2) {
+    TyMapAux *a = m->aux;
+    if (!a || !a->sidx || a->sicap < m->len * 2) {
         const char **ok = (const char **)m->keys;
         for (long long i = 0; i < m->ecount; i++)
             if (m->live[i] && ty_ll_str_eq_i(ok[i], k)) return i;
         return -1;
     }
-    long long mask = m->sicap - 1;
+    long long mask = a->sicap - 1;
     long long h = (long long)(ty_ll_hash_s(k) & (unsigned long long)mask);
     const char **ok = (const char **)m->keys;
     for (;;) {
-        long long v = m->sidx[h];
+        long long v = a->sidx[h];
         if (v == 0) return -1;
         if (v > 0 && ty_ll_str_eq_i(ok[v - 1], k)) return v - 1;
         h = (h + 1) & mask;
@@ -3317,22 +3442,23 @@ static inline __attribute__((always_inline)) long long ty_ll_map_sfind(TyMapData
 }
 
 static inline __attribute__((always_inline)) void ty_ll_map_sput_idx(TyMapData *m, long long i) {
-    long long mask = m->sicap - 1;
+    TyMapAux *a = m->aux;
+    long long mask = a->sicap - 1;
     const char *k = ((const char **)m->keys)[i];
     long long h = (long long)(ty_ll_hash_s(k) & (unsigned long long)mask);
     long long tomb = -1;
     for (;;) {
-        long long v = m->sidx[h];
+        long long v = a->sidx[h];
         if (v == 0) break;
         if (v == -1 && tomb < 0) tomb = h;
         else if (v == i + 1) return;
         h = (h + 1) & mask;
     }
     if (tomb >= 0) {
-        m->sidx[tomb] = i + 1;
-        m->sitomb -= 1;
+        a->sidx[tomb] = i + 1;
+        a->sitomb -= 1;
     } else {
-        m->sidx[h] = i + 1;
+        a->sidx[h] = i + 1;
     }
 }
 
@@ -3358,10 +3484,13 @@ void *ty_ll_map_slot_s(void *mvp, const char *k, long long ksz, long long vsz,
     m->live[i] = 1;
     m->ecount = i + 1;
     m->len = m->len + 1;
-    if (!m->sidx || (m->len + m->sitomb) * 2 > m->sicap)
-        ty_ll_map_srehash(m, m->len);
-    else
-        ty_ll_map_sput_idx(m, i);
+    TyMapAux *a = m->aux;
+    if ((a && a->sidx) || m->ecount >= 8) {
+        if (!a || !a->sidx || (m->len + a->sitomb) * 2 > a->sicap)
+            ty_ll_map_srehash(m, m->len);
+        else
+            ty_ll_map_sput_idx(m, i);
+    }
     int32_t l32 = (int32_t)m->len;
     *(int32_t *)((char *)mvp + 8) = l32;
     return (char *)m->vals + (size_t)i * (size_t)vsz;
@@ -3374,15 +3503,16 @@ void ty_ll_map_del_s(void *p, long long i, long long ksz, long long vsz) {
     TyMapData *m = (TyMapData *)p;
     if (i < 0 || i >= m->ecount || !m->live || !m->live[i]) return;
     const char *ks = ksz == 8 ? ((const char **)m->keys)[i] : NULL;
-    if (m->sidx && m->sicap > 0) {
-        long long mask = m->sicap - 1;
+    TyMapAux *a = m->aux;
+    if (a && a->sidx && a->sicap > 0) {
+        long long mask = a->sicap - 1;
         long long h = (long long)(ty_ll_hash_s(ks) & (unsigned long long)mask);
         for (;;) {
-            long long v = m->sidx[h];
+            long long v = a->sidx[h];
             if (v == 0) break;
             if (v == i + 1) {
-                m->sidx[h] = -1;
-                m->sitomb += 1;
+                a->sidx[h] = -1;
+                a->sitomb += 1;
                 break;
             }
             h = (h + 1) & mask;
@@ -3390,7 +3520,7 @@ void ty_ll_map_del_s(void *p, long long i, long long ksz, long long vsz) {
     }
     m->live[i] = 0;
     m->len = m->len - 1;
-    if (m->sidx && m->sitomb > 16 && m->sitomb * 2 > m->sicap)
+    if (a && a->sidx && a->sitomb > 16 && a->sitomb * 2 > a->sicap)
         ty_ll_map_srehash(m, m->len);
     if (ksz == 8) ty_ll_str_release((void *)ks);
 }
