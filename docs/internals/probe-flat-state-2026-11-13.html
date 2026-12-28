@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Probe: flat state vs nested values — 2026-11-13 — Tycho docs</title>
+<script>(function(){try{var d=document.documentElement;var e=localStorage.getItem('tycho-theme');d.dataset.theme=e||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(e){}})();</script>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<script src="../site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="masthead">
+ <div class="in">
+  <a class="wordmark" href="../../">Tycho</a>
+  <nav aria-label="Site">
+    <a href="../tutorial.html">Learn</a>
+    <a href="../index.html">Docs</a>
+    <a href="../performance.html">Benchmarks</a>
+    <a href="../../#install">Install</a>
+    <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
+  </nav>
+  <a class="search-trigger" id="search-open" href="../index.html" aria-haspopup="dialog" aria-controls="search-dialog" aria-keyshortcuts="Control+k Meta+k">Search <kbd aria-hidden="true">Ctrl K</kbd></a>
+  <button class="themebtn" id="tbtn" aria-label="Toggle theme">Theme</button>
+ </div>
+</div>
+<dialog class="site-search" id="search-dialog" aria-labelledby="search-title" aria-describedby="search-help">
+ <div class="search-heading-row"><h2 class="search-heading" id="search-title">Search documentation</h2><button type="button" id="search-close" aria-label="Close search">Esc</button></div>
+ <div class="search-panel">
+  <div class="search-input-row"><input id="q" type="search" placeholder="Search syntax, concepts, or corelib…" data-root="../" aria-labelledby="search-title" aria-controls="search-results" autocomplete="off" spellcheck="false" autofocus><button type="button" class="search-clear" id="search-clear" aria-label="Clear search" hidden>×</button></div>
+  <div id="r" class="search-results"><div id="search-status" class="status" role="status"></div><ul id="search-results" aria-label="Search results"></ul></div>
+ </div>
+ <p class="search-help" id="search-help">↑ ↓ to move · Enter to open · Esc to close</p>
+</dialog>
+<div class="page docs-layout">
+<aside class="docs-sidebar"><details class="docs-nav" open><summary>Browse documentation</summary><nav aria-label="Documentation"><a class="docs-home" href="../index.html">Documentation home</a><details><summary>Guide</summary><a href="../tutorial.html">Tutorial</a><a href="../README.html">Tycho documentation</a><a href="../from-c-to-arenas.html">From `malloc` to implicit arenas</a><a href="../idioms.html">Thinking in Tycho</a><a href="../memory-model.html">The memory model</a><a href="../quiet-results.html">Quiet results — where Tycho answers instead of refusing</a><a href="../performance.html">Performance and memory</a><a href="../platforms.html">Platforms and toolchains, in detail</a><a href="../debugging.html">Debugging generated C</a><a href="../architecture.html">Architecture &amp; project status</a><a href="../thesis.html">The Tycho thesis: value semantics makes implicit arenas work</a><a href="../controls.html">Every gate must be able to fail</a><a href="../feature-map.html">Feature map</a><a href="../quickstart.html">Quickstart</a></details><details><summary>Reference</summary><a href="../reference/arrays-slices.html">Arrays and slices</a><a href="../reference/basics.html">Basics</a><a href="../reference/builtins.html">Builtins</a><a href="../reference/concurrency.html">Concurrency</a><a href="../reference/corelib.html">corelib — Tycho's core library</a><a href="../reference/enums-options.html">Enums, options, and `match`</a><a href="../reference/ffi.html">FFI (calling C)</a><a href="../reference/functions.html">Functions and closures</a><a href="../reference/generics.html">Generics</a><a href="../reference/index.html">Tycho language reference</a><a href="../reference/maps.html">Maps</a><a href="../reference/memory-ownership.html">Memory ownership</a><a href="../reference/packages.html">Packages</a><a href="../reference/strings.html">Strings</a><a href="../reference/structs-tuples.html">Structs and tuples</a><a href="../reference/subscripts.html">Subscripts (user-defined projections)</a><a href="../reference/types.html">Types</a></details><details><summary>Specification</summary><a href="../spec/00-conventions.html">1. Scope and conformance · 2. Notation</a><a href="../spec/01-lexical.html">3. Lexical structure</a><a href="../spec/02-grammar.html">4. Grammar</a><a href="../spec/03-types.html">5. Types</a><a href="../spec/04-inference.html">6. Type inference</a><a href="../spec/05-generics.html">7. Generics</a><a href="../spec/06-conversions.html">8. Conversions and casts</a><a href="../spec/07-memory-model.html">9. Value semantics · 10. Object lifetimes and storage · 11. `inout`</a><a href="../spec/08-declarations.html">12. Declarations, bindings, and scoping</a><a href="../spec/09-expressions.html">13. Expressions</a><a href="../spec/10-statements.html">14. Statements and control flow</a><a href="../spec/11-functions.html">15. Functions</a><a href="../spec/12-aggregates.html">16. Arrays and slices · 17. Structs, tuples, `soa` · 18. Maps and subscripts · 19. Enums, `Option`, `Result`, `match`</a><a href="../spec/13-concurrency.html">20. The concurrency model · 21. `spawn`/`Task`/`wait` · 22. `parallel for` · 23. Channels and `select`</a><a href="../spec/14-ffi.html">24. `extern` and the C boundary · 25. Typed handles · 26. FFI and concurrency</a><a href="../spec/15-program.html">27. Program structure · 28. Packages and modules</a><a href="../spec/16-builtins.html">29. Builtins</a><a href="../spec/17-runtime.html">30. Defined runtime behavior and failure</a><a href="../spec/18-library.html">31. The library contract · 32. Core-tier packages · 33. Extended-tier packages</a><a href="../spec/README.html">The Tycho language specification</a><a href="../spec/appendix-a-grammar.html">Appendix A — Collected grammar</a><a href="../spec/appendix-b-keywords.html">Appendix B — Keywords and contextual identifiers</a><a href="../spec/appendix-c-precedence.html">Appendix C — Operator precedence and associativity</a><a href="../spec/appendix-d-builtins.html">Appendix D — Builtin index</a><a href="../spec/appendix-e-conformance.html">Appendix E — Conformance test map</a><a href="../spec/appendix-f-impl-defined.html">Appendix F — Unspecified and implementation-defined behavior</a></details><details open><summary>Maintainer records</summary><a href="../internals/1.0-readiness.html">1.0 readiness</a><a href="../internals/FRICTION.html">FRICTION</a><a href="../internals/README.html">Internals</a><a href="../internals/archived-c-compiler.html">The archived C compiler</a><a href="../internals/audit-brief.html">Brief for an external security review</a><a href="../internals/corelib-parity.html">Odin core parity</a><a href="../internals/design-aggregate-ref.html">Design: a cheap reference to an aggregate</a><a href="../internals/design-aggregates.html">Aggregates design note</a><a href="../internals/design-compact-arrays.html">Compact array representation</a><a href="../internals/design-concurrency.html">Concurrency design notes (maintainers)</a><a href="../internals/design-corelib.html">corelib design notes (maintainers)</a><a href="../internals/design-enums.html">Enum design notes (maintainers)</a><a href="../internals/design-ffi.html">FFI design notes (maintainers)</a><a href="../internals/design-functions.html">Function design notes (maintainers)</a><a href="../internals/design-generics.html">Generics design notes (maintainers)</a><a href="../internals/design-gfx.html">`core:gfx` — value semantics at the SDL3 boundary</a><a href="../internals/design-maps.html">Map design notes (maintainers)</a><a href="../internals/design-scalar-match.html">Design: `match` on scalar values</a><a href="../internals/design-strings-v2.html">Strings v2: `{ptr,len}`, inline small strings, and views (phase 4.1)</a><a href="../internals/design-subscripts.html">Subscript design notes (maintainers)</a><a href="../internals/goose-review.html">Goose review: what transfers to Tycho</a><a href="../internals/llvm-backend.html">The LLVM IR prototype backend</a><a href="../internals/plan-goose-transfers.html">Plan: five transfers from Goose</a><a href="../internals/plan-value-storage-places.html">Plan: ownership-free storage optimization + values vs places</a><a href="../internals/probe-compact-array-2026-11-17.html">Compact array descriptor probe, 2026-11-17</a><a href="../internals/probe-flat-state-2026-11-13.html" aria-current="page">Probe: flat state vs nested values — 2026-11-13</a><a href="../internals/probe-procedure.html">Running an agent probe</a><a href="../internals/runtime-tuning.html">Runtime tuning: keeping the per-scope arena tax down</a><a href="../internals/tir.html">The typed IR (`compiler/tir`)</a><a href="../internals/value-semantics-limits.html">Optimizing data structures for the arena model</a><a href="../internals/windows-port.html">Native Windows support — design record</a><a href="../rfc/README.html">RFCs</a><a href="../rfc/ffi-threading-design-review.html">FFI and threading — safety envelope and open item</a><a href="../rfc/limited-references-spike.html">Limited references for shared/cyclic structures — research spike</a><a href="../rfc/value-lifetime-regions.html">Value-lifetime regions — an arena whose lifetime follows a value</a></details><details><summary>Project</summary><a href="../changelog.html">Changelog</a><a href="../release-notes.html">Release notes</a></details></nav></details></aside>
+<aside class="contents"><details class="contents-nav" open><summary class="eyebrow">On this page</summary><nav aria-label="On this page"><a href="#what-the-benchmark-shows">What the benchmark shows</a>
+<a href="#what-the-language-already-gives">What the language already gives</a>
+<a href="#what-fought-back">What fought back</a>
+<a href="#why-this-reaches-the-compiler">Why this reaches the compiler</a>
+<a href="#verification">Verification</a>
+<a href="#follow-ups">Follow-ups</a>
+</nav></details></aside>
+<main class="doc-content" id="main" tabindex="-1">
+<nav class="crumb" aria-label="Breadcrumb"><a href="../index.html">Docs</a> / internals/probe-flat-state-2026-11-13.md</nav>
+<h1 id="probe-flat-state-vs-nested-values--2026-11-13">Probe: flat state vs nested values — 2026-11-13</h1>
+<p>Question: Andrew Kelley's *Programming without Pointers* claims that a program's whole state can be one root value whose elements contain no pointers — names as <code>(offset, length)</code> into one blob, children as <code>(offset, count)</code> into one array — and that this buys compact encoding, cache density and cheap teardown. Tycho already removes language-level pointers. Which half of the claim does it already have, which half is still missing at the representation level, and what does that imply for the compiler's own data structures?</p>
+<p>Host: Linux x86_64, AMD Ryzen AI MAX+ 395, Fedora 45, GCC 16.2.1. Compiler: <code>tychoc1</code> 0.9.2 (<code>tychoc</code> 0.9.0 reproduces the same bytes and checksum). Program: <a href="https://github.com/StefanVonRanda/tycho/blob/main/bench/flat-state/"><code>bench/flat-state/</code></a> — one music library in two layouts, same corpus, same checksum.</p>
+<h2 id="what-the-benchmark-shows">What the benchmark shows</h2>
+<p>11,673 live albums / 186,768 live tracks, nine interleaved runs, medians:</p>
+<table>
+<tr><th></th><th>flat</th><th>nested</th></tr>
+<tr><td>build peak RSS</td><td>69.2 MiB</td><td>121.4 MiB</td></tr>
+<tr><td>arena high-water</td><td>70.7 MiB</td><td>145.7 MiB</td></tr>
+<tr><td>wire</td><td>3.31 MB</td><td>4.43 MB</td></tr>
+<tr><td>save</td><td>15.9 ms</td><td>32.6 ms</td></tr>
+<tr><td>load</td><td>5.9 ms</td><td>12.3 ms</td></tr>
+<tr><td>teardown after build</td><td>1.33 ms</td><td>21.38 ms</td></tr>
+<tr><td>build phase</td><td>10.05 ms</td><td>6.10 ms</td></tr>
+</table>
+<ol>
+<li><strong>The element half transfers.</strong> Fixed-size packed records with integer offsets are exactly what the talk promises: 43% less build memory, 25% smaller wire, 2.1× faster save and load, 16× cheaper teardown.</li>
+<li><strong>The root half does not.</strong> The flat <code>State</code> still owns four <code>[T]</code> descriptors and a pool; each descriptor is <code>{data*, len, cap}</code> in the generated C. The claim "one pointer in the root" is not expressible: Tycho's arrays are already the hidden pointers. What the flat layout removes is the *per-element* pointer, not the root's.</li>
+<li><strong>The steady-state gap is smaller, but not free.</strong> After load, RSS is 18.8 vs 16.8 MiB, but loaded-state arena high-water is 17.0 vs 12.2 MiB, and the nested load makes 1.44 M allocations (48.4 MiB bumped) against 201k (19.0 MiB). The emitted <code>h_get_str</code> copies each string twice — <code>tycho_str_copy</code> around <code>tycho_str_substr</code>, which itself copies — and every album owns a fresh <code>[Track]</code>. The 43% is mostly a build/serialization gap; do not quote it as a loaded-state ratio.</li>
+<li><strong>Interning costs CPU.</strong> Flat build is 1.65× slower: about 210k map lookups hash 2,072 unique names, and <code>buffer.write</code> appends byte by byte. Dense integer IDs would skip that; names materialized from scratch pay it.</li>
+</ol>
+<h2 id="what-the-language-already-gives">What the language already gives</h2>
+<ul>
+<li><strong>Value semantics</strong> — copying an <code>AlbumRec</code> copies 24 bytes; there is no ownership edge to duplicate or drop per element.</li>
+<li><strong>Packed structs + the little-endian bytes bridge</strong> — records have an exact <code>size_of$</code>, so a flat element is a stable on-disk record (<a href="https://github.com/StefanVonRanda/tycho/blob/main/docs/spec/12-aggregates.md">spec §17.1b</a>).</li>
+<li><strong>Slice-to-string conversion</strong> — <code>to_str(src[at:at + n])</code> is bounds-checked and lowers to one copy (<code>tycho_str_substr</code>) in the emitted C. That is cheap per name next to a per-record allocation, but it is not free: the nested loader stores a string per field and pays two copies per string, while the flat loader copies the text blob once and re-derives names by offset.</li>
+<li><strong><code>core:pool</code></strong> — generational handles make deletion safe without scanning every reference, and the slot stays fixed-size.</li>
+<li><strong><code>core:intern</code></strong> — the build-side name deduplication is a library, not a language feature; the map is permanent, so scope it with the build.</li>
+</ul>
+<h2 id="what-fought-back">What fought back</h2>
+<ul>
+<li><strong>No packed-array ↔ bytes form</strong> (since fixed: <code>to_bytes([T])</code> / <code>from_bytes$([T])</code>). Save staged every byte through <code>core:buffer</code>'s <code>[int]</code> (8 bytes per output byte), the largest avoidable cost in the probe.</li>
+<li><strong>Per-record tax is real but small.</strong> 500k × 16-byte records: pack 3.4–3.6 ms (6–7 ns/record), unpack 1.3–1.5 ms (2–3 ns/record); one <code>io.read_bytes</code> of the same 8 MB was 1.3–2.3 ms. The bridge's value is not the per-call dispatch; it is deleting the staging copy and enabling one bulk write.</li>
+<li><strong>Value semantics blocks zero-copy array views.</strong> A <code>[Rec]</code> over a <code>bytes</code> file buffer would alias, so the bridge must copy. One memcpy is still the realistic target; mmap-zero-copy is not.</li>
+<li><strong>Handle sentinels.</strong> <code>pool.Handle</code> is a distinct newtype, so "no handle" is <code>Handle(0)</code> plus a <code>bool</code>, not <code>-1</code>. Correct, slightly noisy.</li>
+<li><strong><code>i32</code> offsets need <code>to_int</code> at every use.</strong> Zero-cost after codegen, noisy in source; a <code>NameRef</code> accessor helper removes it.</li>
+</ul>
+<h2 id="why-this-reaches-the-compiler">Why this reaches the compiler</h2>
+<p>The compiler's AST is the nested layout this probe measures. <code>Expr</code> and <code>Stmt</code> are enums whose recursive variants carry <code>[Expr]</code> / <code>[Stmt]</code> payloads (<code>compiler/ast/ast.ty</code>), and <code>compiler/ast/ast.ty@kids</code> flattens them for walkers. Consequences visible in one front-end run (<code>TYCHO_ARENA_STATS=full ./tychoc1 compiler/main.ty --emit-c</code>):</p>
+<ul>
+<li>1,148.6 ms wall, 45.0 MiB peak live, <strong>879.5 MiB bumped over 25.6 M allocations</strong>, 6.05 M arenas created.</li>
+<li><strong>121.5 ms in arena teardown = 10.6% of front-end wall</strong> — the PWP teardown claim, inverted: the nested AST pays per-node teardown.</li>
+<li><code>emit___flat_int_add</code> was the top bumper: <strong>332.7 MiB / 11,543,428 allocations</strong>, from a <code>parts</code> array built on every binop and mostly discarded (since fixed; see below).</li>
+<li><code>compiler/emit/emit_scope.ty@_stmt_es</code> builds a fresh <code>conds</code> array for every <code>if</code>, and <code>compiler/emit/emit_scope.ty@_stmt_bs</code> a fresh <code>out</code> array (and arrays of body arrays) on every statement; <code>ast.kids</code> has 16 call sites across <code>compiler/emit/</code>.</li>
+<li>The full self-build (front-end through <code>cc</code> and link) took 8.9 s on this host; front-end allocation is not the top-level wall, but it is the part Tycho owns end to end.</li>
+</ul>
+<p>A flat AST — one node table, <code>(kind, first_child, child_count)</code>, names interned, side tables for payloads — would let each pass scan contiguous nodes, serialize directly, and free the tree in one scope. That is the same move as the benchmark's <code>TrackRec</code> array, applied to <code>Expr</code>/<code>Stmt</code>. It is not a 1.0 change: it touches every pass and needs an ownership story for the side tables. The contained version is to reuse per-walker scratch arrays instead of allocating <code>parts</code>/<code>conds</code>/<code>out</code> per call.</p>
+<h2 id="verification">Verification</h2>
+<p><code>sh bench/flat-state/run.sh</code> and <code>TYCHOC=./tychoc sh bench/flat-state/run.sh</code> both complete with identical result lines (<code>checksum=915173384 live=11673 tracks=186768</code>), identical wire sizes (3,314,468 / 4,427,262 bytes), and <code>after_save == checksum</code>, <code>stale=1</code>. Peak-RSS spread across the sessions run here: flat build 68.6–69.4 MiB, nested build 120.6–121.7 MiB; load 16.1–17.0 / 18.7–19.1 MiB. Absolute phase times moved up to ~2.5× between sessions on this host's <code>powersave</code> governor; the ratios above held.</p>
+<h2 id="follow-ups">Follow-ups</h2>
+<p>Done: the bulk packed-array bridge (<code>to_bytes([T])</code>, <code>from_bytes$([T])</code>, <code>push([int], bytes)</code>) and walker scratch for <code>_flat_int_add</code> (14.1 M allocations / 551.7 MiB bumped, down from 25.6 M / 884.4 MiB). The table above is the pre-bridge run; <a href="https://github.com/StefanVonRanda/tycho/blob/main/bench/flat-state/RESULTS.md"><code>bench/flat-state/RESULTS.md</code></a> carries the post-bridge numbers.</p>
+<p>Open, in order of payoff:</p>
+<ol>
+<li><strong>Reusable walker scratch</strong> for <code>_stmt_bs.out</code> and <code>_stmt_es.conds</code>: internal only, no surface change.</li>
+<li><strong>Flat AST</strong>: the real PWP analogue, but a multi-pass refactor and not a 1.0 candidate.</li>
+</ol>
+</main>
+</div>
+<footer class="site-footer page">
+  <div class="footer-row">
+    <div class="footer-id">
+      <span class="fbrand">Tycho</span>
+      <span class="legal"><a href="https://github.com/StefanVonRanda/tycho/blob/main/LICENSE">MIT License</a><span>tycho-lang.com</span></span>
+    </div>
+    <nav class="flinks" aria-label="Footer">
+      <a href="../tutorial.html">Tutorial</a>
+      <a href="../reference/index.html">Reference</a>
+      <a href="../from-c-to-arenas.html">Memory model</a>
+      <a href="../performance.html">Benchmarks</a>
+      <a href="../changelog.html">Changelog</a>
+      <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

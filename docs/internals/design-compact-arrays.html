@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compact array representation — Tycho docs</title>
+<script>(function(){try{var d=document.documentElement;var e=localStorage.getItem('tycho-theme');d.dataset.theme=e||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(e){}})();</script>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<script src="../site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="masthead">
+ <div class="in">
+  <a class="wordmark" href="../../">Tycho</a>
+  <nav aria-label="Site">
+    <a href="../tutorial.html">Learn</a>
+    <a href="../index.html">Docs</a>
+    <a href="../performance.html">Benchmarks</a>
+    <a href="../../#install">Install</a>
+    <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
+  </nav>
+  <a class="search-trigger" id="search-open" href="../index.html" aria-haspopup="dialog" aria-controls="search-dialog" aria-keyshortcuts="Control+k Meta+k">Search <kbd aria-hidden="true">Ctrl K</kbd></a>
+  <button class="themebtn" id="tbtn" aria-label="Toggle theme">Theme</button>
+ </div>
+</div>
+<dialog class="site-search" id="search-dialog" aria-labelledby="search-title" aria-describedby="search-help">
+ <div class="search-heading-row"><h2 class="search-heading" id="search-title">Search documentation</h2><button type="button" id="search-close" aria-label="Close search">Esc</button></div>
+ <div class="search-panel">
+  <div class="search-input-row"><input id="q" type="search" placeholder="Search syntax, concepts, or corelib…" data-root="../" aria-labelledby="search-title" aria-controls="search-results" autocomplete="off" spellcheck="false" autofocus><button type="button" class="search-clear" id="search-clear" aria-label="Clear search" hidden>×</button></div>
+  <div id="r" class="search-results"><div id="search-status" class="status" role="status"></div><ul id="search-results" aria-label="Search results"></ul></div>
+ </div>
+ <p class="search-help" id="search-help">↑ ↓ to move · Enter to open · Esc to close</p>
+</dialog>
+<div class="page docs-layout">
+<aside class="docs-sidebar"><details class="docs-nav" open><summary>Browse documentation</summary><nav aria-label="Documentation"><a class="docs-home" href="../index.html">Documentation home</a><details><summary>Guide</summary><a href="../tutorial.html">Tutorial</a><a href="../README.html">Tycho documentation</a><a href="../from-c-to-arenas.html">From `malloc` to implicit arenas</a><a href="../idioms.html">Thinking in Tycho</a><a href="../memory-model.html">The memory model</a><a href="../quiet-results.html">Quiet results — where Tycho answers instead of refusing</a><a href="../performance.html">Performance and memory</a><a href="../platforms.html">Platforms and toolchains, in detail</a><a href="../debugging.html">Debugging generated C</a><a href="../architecture.html">Architecture &amp; project status</a><a href="../thesis.html">The Tycho thesis: value semantics makes implicit arenas work</a><a href="../controls.html">Every gate must be able to fail</a><a href="../feature-map.html">Feature map</a><a href="../quickstart.html">Quickstart</a></details><details><summary>Reference</summary><a href="../reference/arrays-slices.html">Arrays and slices</a><a href="../reference/basics.html">Basics</a><a href="../reference/builtins.html">Builtins</a><a href="../reference/concurrency.html">Concurrency</a><a href="../reference/corelib.html">corelib — Tycho's core library</a><a href="../reference/enums-options.html">Enums, options, and `match`</a><a href="../reference/ffi.html">FFI (calling C)</a><a href="../reference/functions.html">Functions and closures</a><a href="../reference/generics.html">Generics</a><a href="../reference/index.html">Tycho language reference</a><a href="../reference/maps.html">Maps</a><a href="../reference/memory-ownership.html">Memory ownership</a><a href="../reference/packages.html">Packages</a><a href="../reference/strings.html">Strings</a><a href="../reference/structs-tuples.html">Structs and tuples</a><a href="../reference/subscripts.html">Subscripts (user-defined projections)</a><a href="../reference/types.html">Types</a></details><details><summary>Specification</summary><a href="../spec/00-conventions.html">1. Scope and conformance · 2. Notation</a><a href="../spec/01-lexical.html">3. Lexical structure</a><a href="../spec/02-grammar.html">4. Grammar</a><a href="../spec/03-types.html">5. Types</a><a href="../spec/04-inference.html">6. Type inference</a><a href="../spec/05-generics.html">7. Generics</a><a href="../spec/06-conversions.html">8. Conversions and casts</a><a href="../spec/07-memory-model.html">9. Value semantics · 10. Object lifetimes and storage · 11. `inout`</a><a href="../spec/08-declarations.html">12. Declarations, bindings, and scoping</a><a href="../spec/09-expressions.html">13. Expressions</a><a href="../spec/10-statements.html">14. Statements and control flow</a><a href="../spec/11-functions.html">15. Functions</a><a href="../spec/12-aggregates.html">16. Arrays and slices · 17. Structs, tuples, `soa` · 18. Maps and subscripts · 19. Enums, `Option`, `Result`, `match`</a><a href="../spec/13-concurrency.html">20. The concurrency model · 21. `spawn`/`Task`/`wait` · 22. `parallel for` · 23. Channels and `select`</a><a href="../spec/14-ffi.html">24. `extern` and the C boundary · 25. Typed handles · 26. FFI and concurrency</a><a href="../spec/15-program.html">27. Program structure · 28. Packages and modules</a><a href="../spec/16-builtins.html">29. Builtins</a><a href="../spec/17-runtime.html">30. Defined runtime behavior and failure</a><a href="../spec/18-library.html">31. The library contract · 32. Core-tier packages · 33. Extended-tier packages</a><a href="../spec/README.html">The Tycho language specification</a><a href="../spec/appendix-a-grammar.html">Appendix A — Collected grammar</a><a href="../spec/appendix-b-keywords.html">Appendix B — Keywords and contextual identifiers</a><a href="../spec/appendix-c-precedence.html">Appendix C — Operator precedence and associativity</a><a href="../spec/appendix-d-builtins.html">Appendix D — Builtin index</a><a href="../spec/appendix-e-conformance.html">Appendix E — Conformance test map</a><a href="../spec/appendix-f-impl-defined.html">Appendix F — Unspecified and implementation-defined behavior</a></details><details open><summary>Maintainer records</summary><a href="../internals/1.0-readiness.html">1.0 readiness</a><a href="../internals/FRICTION.html">FRICTION</a><a href="../internals/README.html">Internals</a><a href="../internals/archived-c-compiler.html">The archived C compiler</a><a href="../internals/audit-brief.html">Brief for an external security review</a><a href="../internals/corelib-parity.html">Odin core parity</a><a href="../internals/design-aggregate-ref.html">Design: a cheap reference to an aggregate</a><a href="../internals/design-aggregates.html">Aggregates design note</a><a href="../internals/design-compact-arrays.html" aria-current="page">Compact array representation</a><a href="../internals/design-concurrency.html">Concurrency design notes (maintainers)</a><a href="../internals/design-corelib.html">corelib design notes (maintainers)</a><a href="../internals/design-enums.html">Enum design notes (maintainers)</a><a href="../internals/design-ffi.html">FFI design notes (maintainers)</a><a href="../internals/design-functions.html">Function design notes (maintainers)</a><a href="../internals/design-generics.html">Generics design notes (maintainers)</a><a href="../internals/design-gfx.html">`core:gfx` — value semantics at the SDL3 boundary</a><a href="../internals/design-maps.html">Map design notes (maintainers)</a><a href="../internals/design-scalar-match.html">Design: `match` on scalar values</a><a href="../internals/design-strings-v2.html">Strings v2: `{ptr,len}`, inline small strings, and views (phase 4.1)</a><a href="../internals/design-subscripts.html">Subscript design notes (maintainers)</a><a href="../internals/goose-review.html">Goose review: what transfers to Tycho</a><a href="../internals/llvm-backend.html">The LLVM IR prototype backend</a><a href="../internals/plan-goose-transfers.html">Plan: five transfers from Goose</a><a href="../internals/plan-value-storage-places.html">Plan: ownership-free storage optimization + values vs places</a><a href="../internals/probe-compact-array-2026-11-17.html">Compact array descriptor probe, 2026-11-17</a><a href="../internals/probe-flat-state-2026-11-13.html">Probe: flat state vs nested values — 2026-11-13</a><a href="../internals/probe-procedure.html">Running an agent probe</a><a href="../internals/runtime-tuning.html">Runtime tuning: keeping the per-scope arena tax down</a><a href="../internals/tir.html">The typed IR (`compiler/tir`)</a><a href="../internals/value-semantics-limits.html">Optimizing data structures for the arena model</a><a href="../internals/windows-port.html">Native Windows support — design record</a><a href="../rfc/README.html">RFCs</a><a href="../rfc/ffi-threading-design-review.html">FFI and threading — safety envelope and open item</a><a href="../rfc/limited-references-spike.html">Limited references for shared/cyclic structures — research spike</a><a href="../rfc/value-lifetime-regions.html">Value-lifetime regions — an arena whose lifetime follows a value</a></details><details><summary>Project</summary><a href="../changelog.html">Changelog</a><a href="../release-notes.html">Release notes</a></details></nav></details></aside>
+<aside class="contents"><details class="contents-nav" open><summary class="eyebrow">On this page</summary><nav aria-label="On this page"><a href="#1-erratum-array-slices-copy-today">1. Erratum: array slices copy today</a>
+<a href="#2-representation">2. Representation</a>
+<a href="#3-parameter-and-return-abi">3. Parameter and return ABI</a>
+<a href="#4-conversion-table">4. Conversion table</a>
+<a href="#5-accessor-centralization">5. Accessor centralization</a>
+<a href="#6-slices-lifetime-and-aliasing">6. Slices, lifetime and aliasing</a>
+<a href="#7-runtime-and-corelib-abi">7. Runtime and corelib ABI</a>
+<a href="#8-ffi">8. FFI</a>
+<a href="#9-bootstrap-and-the-development-strategy">9. Bootstrap and the development strategy</a>
+<a href="#10-migration-order-and-gates">10. Migration order and gates</a>
+<a href="#11-risks-and-limits">11. Risks and limits</a>
+<a href="#appendix-a-the-16-byte-view-abi-follow-up-not-phase-31">Appendix A: the 16-byte view ABI (follow-up, not phase 3.1)</a>
+<a href="#12-part-1-was-reverted-2026-12-08">12. Part 1 was reverted (2026-12-08)</a>
+</nav></details></aside>
+<main class="doc-content" id="main" tabindex="-1">
+<nav class="crumb" aria-label="Breadcrumb"><a href="../index.html">Docs</a> / internals/design-compact-arrays.md</nav>
+<h1 id="compact-array-representation">Compact array representation</h1>
+<p>Status: <strong>part 1 was reverted</strong> (see §12). The representation in the tree is the 24-byte <code>{data,len,cap}</code> value; this note stays as the design and the record of the measurement that failed the "same or better" bar. It was a design for plan phase 3.1 (<a href="plan-goose-transfers.html">plan-goose-transfers.md</a>), written against <code>main</code> at <code>12cfdc85</code>. This note decides the representation, the parameter ABI, the conversion rule, the accessor centralization and the migration; the measurement probe is <a href="probe-compact-array-2026-11-17.html">probe-compact-array-2026-11-17.md</a>.</p>
+<h2 id="1-erratum-array-slices-copy-today">1. Erratum: array slices copy today</h2>
+<p>The probe says a slice passed to a read-only parameter is a zero-copy view today (<code>probe-compact-array-2026-11-17.md</code>, "Zero-copy slice views are the blocker"), and the reference docs say the same. That is false for array slices. It was verified on this tree by emitting C for a program that calls <code>first(xs)</code> and <code>first(xs[1:4])</code>:</p>
+<pre><code class="language-c">/* whole array: the handle, no copy */
+h_first(_parent, h_xs)
+
+/* slice: a fresh buffer is built, then deep-copied */
+h_first(_parent, tycho_arr_int_copy(&amp;_t, ({
+    TychoArrInt _sv1 = h_xs; tycho_int _lo1 = 1LL, _hi1 = 4LL;
+    if (_lo1 &lt; 0 || _hi1 &gt; _sv1.len || _lo1 &gt; _hi1) { ... }
+    (TychoArrInt){ _sv1.data + _lo1, _hi1 - _lo1, 0 };
+})))
+</code></pre>
+<p>The slice expression builds the zero-copy <code>{data + lo, hi - lo, 0}</code> shape at <code>compiler/emit/emit_expr.ty:459-463</code>, and the very next line copies it: <code>compiler/emit/emit_expr.ty:464</code> returns <code>_copy(...)</code>. <code>_copy</code> on an array dispatches to the per-kind copier (<code>compiler/emit/emit_copy.ty:39-40</code>), so the call site allocates and memcpys the elements. <code>[string]</code> does the same through <code>tycho_arr_str_copy</code>.</p>
+<p>Consequences, and they decide this phase:</p>
+<ul>
+<li><strong>The 16-byte view type is not needed to land compact arrays.</strong> Compact arrays preserve the behaviour that actually exists: a slice argument is an owning copy. There is no zero-copy slice guarantee to regress.</li>
+<li><strong>A slice argument gets cheaper, not more expensive.</strong> Today it costs a 24-byte header value plus a <code>len * sizeof(T)</code> buffer (LP64). After the change it costs an 8-byte handle plus one <code>16 + len * sizeof(T)</code> buffer. The element bytes are the same.</li>
+<li><strong>The reference claim is corrected, not quietly kept.</strong> See <a href="../reference/arrays-slices.html">arrays-slices.md</a> and <a href="design-aggregates.html">design-aggregates.md</a>, both updated with this note.</li>
+<li><strong>Condition 1 of the probe is discharged by erratum plus a follow-up.</strong> The view ABI is a separate feature that would implement the documented promise; it is Appendix A, not a prerequisite for phase 3.1.</li>
+</ul>
+<h2 id="2-representation">2. Representation</h2>
+<p>An owned array is one pointer to a buffer that begins with a 16-byte header followed by the elements. <code>NULL</code> is the empty array.</p>
+<pre><code class="language-c">typedef int64_t tycho_int;                       /* corelib/tycho.h@tycho_int */
+
+typedef struct { tycho_int len, cap; } TychoArrHdr;
+
+/* one typedef per array kind; the element type is what makes the per-kind
+ * accessors and the _grow/_copy/_eq helpers type-check */
+typedef TychoArrHdr *TychoArrInt;
+typedef TychoArrHdr *TychoArrFloat;
+typedef TychoArrHdr *TychoArrStr;                /* elements are char * */
+typedef TychoArrHdr *TychoArrK&lt;N&gt;;               /* struct/tuple/array elements */
+</code></pre>
+<p>The buffer is allocated as <code>sizeof(TychoArrHdr) + cap * sizeof(E)</code> and the elements start at <code>(char *)h + sizeof(TychoArrHdr)</code>, which is offset 16 on both targets. The per-kind accessors are the only code that knows this:</p>
+<pre><code class="language-c">static inline tycho_int tycho_arr_K_len(TychoArrK xs) {
+    return xs ? xs-&gt;len : 0;
+}
+static inline tycho_int tycho_arr_K_cap(TychoArrK xs) {
+    return xs ? xs-&gt;cap : 0;
+}
+static inline E *tycho_arr_K_data(TychoArrK xs) {
+    return xs ? (E *)(xs + 1) : NULL;
+}
+</code></pre>
+<p><code>xs + 1</code> on a <code>TychoArrHdr *</code> advances by <code>sizeof(TychoArrHdr)</code>, not by <code>sizeof(E)</code>. These three functions are the <code>TY_ALEN</code>/<code>TY_ACAP</code>/<code>TY_ADATA</code> family the probe asks for; they are emitted per kind because a C macro cannot return a typed element pointer safely.</p>
+<p><strong>Empty.</strong> <code>NULL</code> means length 0 and capacity 0, and <code>with_cap(0)</code> returns <code>NULL</code>. The invariant is one-way: <code>NULL</code> is always empty, but an array with <code>len == 0</code> need not be <code>NULL</code> — <code>reserve(xs, n)</code> followed by a truncation leaves a header with capacity and length 0. Every accessor handles both.</p>
+<p><strong>Alignment and measured sizes.</strong> The arena rounds every allocation to 8 bytes and states the 8-byte guarantee at <code>runtime/tycho_rt.c:1136</code>. The header is 16 bytes on both targets, so element data is 8-aligned whenever the header is, which is always: 16 is a multiple of 8 and the allocator returns 8-aligned blocks. On ILP32 the header's own alignment is 4, but the *value* is 8-aligned.</p>
+<p>Measured with a <code>_Static_assert</code> program, <code>gcc -std=c11 -m64</code> and <code>gcc -m32 -msse2</code> (both compiled and ran, exit 0):</p>
+<table>
+<tr><th>type</th><th>LP64 size / align</th><th>ILP32 size / align</th></tr>
+<tr><td>wide <code>{T *data; int64 len, cap;}</code></td><td>24 / 8</td><td>20 / 4</td></tr>
+<tr><td><code>TychoArrHdr {int64 len, cap;}</code></td><td>16 / 8</td><td>16 / 4</td></tr>
+<tr><td>owned handle <code>TychoArrHdr *</code></td><td>8 / 8</td><td>4 / 4</td></tr>
+<tr><td><code>{Hdr h; T e[1];}</code> offset of <code>e</code></td><td>16</td><td>16</td></tr>
+<tr><td>view <code>{T *ptr; int64 n;}</code> (Appendix A)</td><td>16 / 8</td><td>12 / 4</td></tr>
+</table>
+<p>The assertions pinned exactly these numbers: <code>sizeof(TychoArrInt) == 8</code> / <code>4</code>, <code>sizeof(TychoArrHdr) == 16</code>, <code>_Alignof(TychoArrHdr) == 8</code> / <code>4</code>, <code>offsetof(struct { Hdr h; int64 e[1]; }, e) == 16</code>, and the same for a <code>double</code> element. The probe's ILP32 figures — wide 20, compact 4, header 16 — are confirmed.</p>
+<p><strong>Growth.</strong> <code>0 -&gt; 4 -&gt; 2x</code>, as today. A grow allocates a new <code>16 + nc * sizeof(E)</code> buffer, copies <code>len</code> elements, recycles the old buffer with its header size, and publishes the new handle. The header moves with the buffer; every cached element pointer must be reloaded after a grow (section 5).</p>
+<h2 id="3-parameter-and-return-abi">3. Parameter and return ABI</h2>
+<p>The source-level modes do not change. The C shapes do:</p>
+<pre><code class="language-c">/* default: read-only borrow, handle by value */
+tycho_int h_sum(Arena *_parent, TychoArrInt a);
+
+/* inout: pointer to the 8-byte (LP64) handle; callee may grow and publish */
+void h_append(Arena *_parent, TychoArrInt *a, tycho_int v);
+
+/* sink: owned handle by value; ownership transfers to the callee */
+TychoArrInt h_take(Arena *_parent, TychoArrInt a);
+
+/* return: owned handle by value, allocated in the caller's arena */
+TychoArrInt h_make(Arena *_parent);
+</code></pre>
+<ul>
+<li><strong>Default (read-only) is a borrow, not a copy.</strong> The callee's arena is a child of the caller's and the caller is suspended, so the viewed buffer outlives the call — the same argument the aggregates note makes for every by-value heap parameter. The callee may read, <code>len</code>, index, slice (which copies), pass the handle on to another read-only parameter, and copy it on any retention. It may not push or index-assign.</li>
+<li><strong><code>inout</code> is a pointer to the handle</strong> because growth replaces the header. The callee updates <code>*a</code>; a by-value handle would leave the caller pointing at the recycled old buffer.</li>
+<li><strong><code>sink</code> is an owned handle by value.</strong> The caller moves its local when it is a last use (<code>compiler/emit/emit_call.ty:538-540</code>) and copies otherwise. The callee may mutate and return it.</li>
+<li><strong>Returns are owned by value</strong> and are built directly in the caller's (<code>_parent</code>) arena, so an empty return is <code>NULL</code>.</li>
+<li><strong>Structs and tuples containing arrays</strong> are passed and returned by value with each array field an 8-byte handle. A read-only struct parameter is a borrow of the caller's fields; copying the struct deep-copies the fields via the generated <code>tycho_copy_S_*</code>/<code>tycho_copy_T*</code>, exactly as today.</li>
+<li><strong>Nested arrays</strong> (<code>[[int]]</code>) store handles as elements. An empty inner array is a <code>NULL</code> element in the outer buffer, and <code>len(grid[0])</code> is 0.</li>
+<li><strong>Closures</strong> capture by value. A captured array is deep-copied into the closure environment at creation (<code>compiler/emit/emit_fnval.ty:498</code>), so the closure owns its handle. Closures have no special array parameter ABI: a closure parameter follows the same rules as a function parameter.</li>
+<li><strong>Generators</strong> do not exist in the language. <code>for x in</code> over an array is lowered to an index loop (section 4), and <code>for part in split(...)</code> has its own string-view path. There is no generator ABI to change.</li>
+</ul>
+<h2 id="4-conversion-table">4. Conversion table</h2>
+<p>"Borrow" means the callee reads the caller's buffer; "copy" means a fresh compact array is allocated and the elements are copied. Bounds checks happen where the access is generated, never in the runtime push path.</p>
+<table>
+<tr><th>context</th><th>today</th><th>after compact</th><th>where bounds are checked</th></tr>
+<tr><td>whole array -&gt; read-only parameter</td><td>borrow, 24-byte value</td><td>borrow, 8-byte handle</td><td>at each index in the callee</td></tr>
+<tr><td>slice -&gt; read-only parameter</td><td><strong>copy</strong> (measured, section 1)</td><td>copy into a compact array</td><td>slice bounds at construction (<code>emit_expr.ty:461-462</code>); index at access</td></tr>
+<tr><td>whole array -&gt; <code>inout</code></td><td>pointer to 24-byte struct</td><td>pointer to 8-byte handle</td><td>at each index in the callee</td></tr>
+<tr><td>slice -&gt; <code>inout</code></td><td>rejected: an <code>inout</code> argument is <code>&amp;place</code>, a slice is not a place</td><td>unchanged rejection</td><td>n/a</td></tr>
+<tr><td>whole array -&gt; <code>sink</code></td><td>by value; move or copy</td><td>by value; move or copy</td><td>at each index in the callee</td></tr>
+<tr><td>slice -&gt; <code>sink</code></td><td>copy</td><td>copy</td><td>slice construction</td></tr>
+<tr><td>assignment / store <code>b := a</code>, <code>b = a</code></td><td>deep copy</td><td>deep copy</td><td>n/a</td></tr>
+<tr><td>return</td><td>copy/promote into the caller's arena</td><td>same</td><td>n/a</td></tr>
+<tr><td><code>push(dst, v)</code> / channel send</td><td>copy the element into the owner</td><td>same</td><td>destination capacity check only</td></tr>
+<tr><td>map put / map key</td><td>deep copy of key and value</td><td>same</td><td>n/a</td></tr>
+<tr><td>closure capture</td><td>deep copy at closure creation</td><td>same</td><td>n/a</td></tr>
+<tr><td><code>for x in xs</code></td><td>no copy of <code>xs</code>; snapshot only if the body mutates <code>xs</code></td><td>same</td><td>once per iteration, via the loop bound</td></tr>
+<tr><td>field read <code>p.tags</code></td><td>borrow of the field handle</td><td>borrow of the 8-byte handle</td><td>only if indexed later</td></tr>
+<tr><td>element read <code>xs[i]</code>, <code>xs[i].f</code></td><td>bounds-checked read</td><td>same, through <code>_get</code>/<code>_data</code></td><td>at the index (<code>emit_expr.ty:394-396</code>)</td></tr>
+<tr><td>literal <code>[a, b]</code></td><td>fresh owning array</td><td>fresh owning compact array</td><td>no index check; the length is known</td></tr>
+<tr><td>empty <code>[]</code></td><td><code>{0,0,0}</code> value</td><td><code>NULL</code> handle</td><td>none</td></tr>
+<tr><td><code>xs[1:5][1:3]</code></td><td>composes; two copies</td><td>composes; two copies</td><td>both slice constructions</td></tr>
+</table>
+<p><strong>Why a stored slice still copies.</strong> A slice names a sub-range of a buffer it does not own. Storing it in a variable, a field, an array, a map, a closure or a return value would let it outlive the source buffer or survive a <code>push</code> that reallocates the source — and Tycho has no borrow type to prevent either. The value model therefore materialises the slice at every retention point. This is not a regression: the current compiler already materialises it, including at read-only call arguments (section 1). The only contexts that avoid a copy are the ones with a live borrow: a whole-array argument to a read-only parameter, <code>len</code>, an index read, a for-in walk, and a read-only field projection.</p>
+<p><strong>The slice builder.</strong> <code>xs[a:b]</code> evaluates the subject once, checks <code>0 &lt;= a &lt;= b &lt;= len</code> and builds <code>{data + a, b - a, 0}</code> (<code>compiler/emit/emit_expr.ty:459-463</code>). Under compact this becomes a temporary owned array built by <code>_copy</code> (<code>compiler/emit/emit_expr.ty:464</code>), with <code>cap == len</code> and one allocation of <code>16 + len * sizeof(E)</code>. <code>xs[1:5][1:3]</code> copies the inner slice, then copies the outer range of that copy; it composes, and it is two owning arrays, not a view of a view.</p>
+<h2 id="5-accessor-centralization">5. Accessor centralization</h2>
+<p>Condition 2 of the probe is <strong>not met today</strong>. Every <code>.data</code>, <code>.len</code> and <code>.cap</code> occurrence in <code>compiler/emit/*.ty</code> was counted with a word-boundary regex (<code>\.(data|len|cap)\b</code>), occurrences not lines:</p>
+<table>
+<tr><th>file</th><th><code>.data</code></th><th><code>.len</code></th><th><code>.cap</code></th><th>total</th></tr>
+<tr><td><code>emit_support.ty</code></td><td>12</td><td>33</td><td>6</td><td>51</td></tr>
+<tr><td><code>emit_expr.ty</code></td><td>10</td><td>20</td><td>1</td><td>31</td></tr>
+<tr><td><code>emit_stmt.ty</code></td><td>10</td><td>6</td><td>1</td><td>17</td></tr>
+<tr><td><code>emit_call.ty</code></td><td>4</td><td>7</td><td>1</td><td>12</td></tr>
+<tr><td><code>emit_scope.ty</code></td><td>4</td><td>4</td><td>4</td><td>12</td></tr>
+<tr><td><code>emit_elide.ty</code></td><td>2</td><td>0</td><td>0</td><td>2</td></tr>
+<tr><td><code>emit_conc.ty</code></td><td>0</td><td>1</td><td>0</td><td>1</td></tr>
+<tr><td><code>emit_loop.ty</code></td><td>0</td><td>1</td><td>0</td><td>1</td></tr>
+<tr><td><code>emit_unit.ty</code></td><td>0</td><td>1</td><td>0</td><td>1</td></tr>
+<tr><td>all other <code>compiler/emit/*.ty</code></td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td><strong>total</strong></td><td><strong>42</strong></td><td><strong>73</strong></td><td><strong>13</strong></td><td><strong>128</strong></td></tr>
+</table>
+<p>Classified by what the occurrence is doing:</p>
+<table>
+<tr><th>class</th><th>count</th><th>sites</th></tr>
+<tr><td>owned reads and stores</td><td>34</td><td>index read <code>emit_expr.ty:396</code>; elementwise array op <code>emit_expr.ty:1684-1704</code>; index assign <code>emit_stmt.ty:64</code>; displaced-value recycle <code>emit_stmt.ty:545-551</code>; <code>len()</code> <code>emit_call.ty:993</code>; parallel bound <code>emit_conc.ty:490</code>; presize <code>emit_loop.ty:523</code>; for-in <code>emit_stmt.ty:996-997</code></td></tr>
+<tr><td>generated array helpers</td><td>29</td><td><code>emit_support.ty:121</code> type body; <code>_with_cap</code> <code>:125-126</code>; <code>_push</code> <code>:131-137</code>; <code>_grow</code> <code>:139-143</code>; <code>_reserve</code> <code>:150-154</code>; <code>_pop</code> <code>:158-159</code>; <code>_get</code> <code>:163-164</code>; <code>_copy</code> <code>:184-186</code>; <code>_eq</code> <code>:190-192</code>; <code>_str</code> <code>:197-199</code>; <code>_hash</code> <code>:206-207</code>, <code>:212-213</code>; <code>_recycle</code> <code>:566-568</code></td></tr>
+<tr><td>push-loop fusion</td><td>12</td><td><code>emit_scope.ty:331-332</code>, <code>:688-703</code></td></tr>
+<tr><td>array literals and construction</td><td>10</td><td><code>emit_call.ty:901-902</code>; <code>emit_expr.ty:509</code>, <code>:1315-1316</code>, <code>:1328-1329</code>; <code>emit_call.ty:275-276</code> (<code>from_bytes</code> rebuild)</td></tr>
+<tr><td>slice construction (<code>[T]</code>)</td><td>4</td><td><code>emit_expr.ty:456</code>, <code>:461-463</code></td></tr>
+<tr><td>FFI / marshal</td><td>4</td><td><code>emit_call.ty:513-514</code>; <code>emit_call.ty:1257</code> (<code>to_bytes</code>)</td></tr>
+<tr><td>SoA (unchanged)</td><td>17</td><td><code>emit_support.ty:61-94</code>, <code>:663-665</code>; <code>emit_stmt.ty:942</code>; SoA slice <code>emit_expr.ty:436</code>, <code>:447</code>, <code>:449</code></td></tr>
+<tr><td>maps (unchanged)</td><td>10</td><td><code>emit_support.ty:360</code>, <code>:408</code>, <code>:495</code>, <code>:512</code>, <code>:519</code>, <code>:524</code>; <code>emit_call.ty:1168</code></td></tr>
+<tr><td><code>bounded[N]</code> (unchanged)</td><td>1</td><td><code>emit_call.ty:1175</code></td></tr>
+<tr><td><code>$N</code> over an array (dynamic at the C level)</td><td>1</td><td><code>emit_unit.ty:363</code></td></tr>
+<tr><td>self-truncate store</td><td>3</td><td><code>emit_stmt.ty:1494-1495</code></td></tr>
+<tr><td>comments</td><td>3</td><td><code>emit_elide.ty:31</code>, <code>:33</code>; <code>emit_stmt.ty:1468</code></td></tr>
+</table>
+<p><strong>Helper forms to emit.</strong> For each array kind <code>K</code> with element <code>E</code>, emit the three accessors from section 2 plus one bounds-checked body. The owned and (future) view entry points share the bounds test, so there is exactly one check per kind:</p>
+<pre><code class="language-c">static tycho_int tycho_arr_K_bound(tycho_int i, tycho_int n) {
+    if (i &lt; 0 || i &gt;= n) { fprintf(stderr, "tycho: index %" TY_PRId
+        " out of bounds (len %" TY_PRId ")\n", i, n); TYCHO_EXIT(); }
+    return i;
+}
+static E tycho_arr_K_get(TychoArrK xs, tycho_int i) {
+    return tycho_arr_K_data(xs)[tycho_arr_K_bound(i, tycho_arr_K_len(xs))];
+}
+static E *tycho_arr_K_ptr(TychoArrK *xs, tycho_int i) {
+    return &amp;tycho_arr_K_data(*xs)[tycho_arr_K_bound(i, tycho_arr_K_len(*xs))];
+}
+static void tycho_arr_K_set(Arena *a, TychoArrK *xs, tycho_int i, E v) { ... }
+</code></pre>
+<p>The runtime push/grow family takes the handle pointer, not a <code>data</code>/<code>cap</code> pair:</p>
+<pre><code class="language-c">static void tycho_arr_K_grow(Arena *a, TychoArrK *xs, tycho_int len);
+</code></pre>
+<p>It allocates <code>16 + 2 * cap * sizeof(E)</code>, copies <code>len</code> elements, recycles the old block with <code>16 + cap * sizeof(E)</code>, sets <code>*xs</code>, and the caller reloads <code>tycho_arr_K_data(*xs)</code> and <code>tycho_arr_K_cap(*xs)</code> after the call. That reload is the one new cost of compact growth; it is outside the per-element path.</p>
+<p><strong>Push-loop fusion.</strong> <code>emit_scope.ty:688-703</code> caches <code>data</code>, <code>len</code> and <code>cap</code> in C locals for the loop. Under compact it caches the handle as well:</p>
+<pre><code class="language-c">TychoArrK _h = arr;
+E *_d = tycho_arr_K_data(_h);
+tycho_int _l = tycho_arr_K_len(_h), _c = tycho_arr_K_cap(_h);
+/* hot path: _d[_l++] = v; */
+/* full: _grow(a, &amp;_h, _l); _d = data(_h); _c = cap(_h); */
+/* close: arr = _h; */
+</code></pre>
+<p><code>_fuse_sync</code> (<code>emit_scope.ty:331-332</code>) writes back the handle instead of three fields. <code>_fuse_close</code> (<code>emit_scope.ty:702-703</code>) likewise. A bulk operation that goes through the struct mid-loop (<code>_fuse_sync</code>) must write the handle, call the helper, then reload — never keep <code>_d</code> across a helper that can grow.</p>
+<p><strong>Self-truncate.</strong> <code>xs = xs[0:n]</code> currently writes <code>xs.len</code> directly (<code>emit_stmt.ty:1494-1495</code>). Under compact it writes <code>if (xs) xs-&gt;len = n;</code> and keeps the buffer. Truncating to 0 does not free; a later <code>push</code> reuses the capacity. <code>len(xs)</code> is 0 either way.</p>
+<p><strong>Migration.</strong> Replace every dynamic-array occurrence with the per-kind accessor, then enforce:</p>
+<pre><code class="language-sh">grep -n '\.\(data\|len\|cap\)\b' compiler/emit/*.ty
+</code></pre>
+<p>After the migration the only remaining *code* matches are the SoA sites, the map sites and the <code>bounded</code> site listed above: 17 + 10 + 1 = 28 occurrences. The three comment matches are rewritten to name the accessors. A gate that allows those three classes by line and rejects anything else is the mechanical form of condition 2. The other 97 occurrences (128 - 28 - 3) must disappear. The <code>$N</code> site at <code>emit_unit.ty:363</code> is *not* an exception: a <code>[$N]T</code> parameter is lowered as a dynamic <code>TychoArrInt</code> (measured signature), so it migrates to <code>tycho_arr_K_len</code> like the rest.</p>
+<h2 id="6-slices-lifetime-and-aliasing">6. Slices, lifetime and aliasing</h2>
+<p>There is no view type in phase 3.1. <code>xs[a:b]</code> is an owning array; a slice of a slice is an owning array. A slice cannot dangle because it never aliases. <code>xs[1:5][1:3]</code> composes and costs two copies; it is not a view of a view.</p>
+<p>The existing alias rule still holds and is still enforced: passing a slice of <code>xs</code> and an <code>inout</code> of <code>xs</code> in one call is rejected (<code>compiler/types/zsema.ty:1215</code>, inside <code>_alias_check</code>). With copies the rule is stricter than the representation requires, and it is preserved deliberately: it is one line, it is already tested by <code>tests/reject/slice_and_inout_same_var.ty</code> and <code>tests/reject/slice_inout_alias.ty</code>, and removing it would be a separate language decision. An <code>inout</code> argument remains <code>&amp;place</code>; a slice is not a place, so <code>mutate(xs[1:2])</code> stays rejected with "pass it as '&amp;variable'".</p>
+<p>Compact preserves the properties the aggregates design relies on: an owned value has exactly one owner, assignment deep-copies, a returned value is built in the parent arena, and a read-only parameter is a suspended borrow. The new hazard is internal to codegen, not the language: a cached element pointer across a grow. Section 5 closes it by making every grow return a new handle and requiring a reload. The second hazard is a <code>NULL</code> header: every accessor tests it, and <code>len(NULL)</code> is 0.</p>
+<h2 id="7-runtime-and-corelib-abi">7. Runtime and corelib ABI</h2>
+<p>The three built-in array types are <code>TychoArrInt</code>, <code>TychoArrFloat</code> and <code>TychoArrStr</code> (<code>runtime/tycho_rt.c:2649</code>, <code>:2865</code>, <code>:3172</code>). About forty functions take or return them. The changes:</p>
+<ul>
+<li><strong>Typedefs</strong> become <code>typedef TychoArrHdr *TychoArrX;</code>, with <code>TychoArrHdr</code> defined once near <code>tycho_int</code> (before the built-in arrays).</li>
+<li><strong><code>_with_cap</code></strong> allocates <code>16 + cap * sizeof(E)</code>, returns <code>NULL</code> for <code>cap == 0</code>, and sets <code>len = 0</code>, <code>cap = cap</code>. Same for the integer, double and <code>char *</code> families.</li>
+<li><strong><code>_push</code>, <code>_push_slow</code>, <code>_reserve</code>, <code>_grow</code>, <code>_append_bytes</code></strong> take <code>TychoArrX *xs</code>, update <code>*xs</code> after a reallocation, and recycle with the header size included. <code>_push</code>'s fast path is <code>if (xs-&gt;len &lt; xs-&gt;cap) data(xs)[len++] = v;</code> and stays inline.</li>
+<li><strong><code>_get</code>, <code>_pop</code>, <code>_set</code>, <code>_ptr</code>, <code>_eq</code>, <code>_str</code>, <code>_hash</code>, <code>_copy</code></strong> read through the accessors. <code>_copy</code> allocates <code>len</code> capacity and copies <code>len</code> elements; a <code>NULL</code> source yields <code>NULL</code>.</li>
+<li><strong><code>_recycle</code></strong> returns early when <code>xs == NULL</code>; otherwise recycles the element buffers (for <code>TychoArrStr</code>), then the block with <code>16 + cap * sizeof(E)</code>. A non-<code>NULL</code> array with <code>cap == 0</code> frees nothing.</li>
+<li><strong><code>tycho_arr_int_from_c</code></strong> (<code>runtime/tycho_rt.c:2760</code>) builds a compact array of <code>n</code> elements, copies the C buffer, and frees it; <code>NULL</code> p with <code>n == 0</code> yields <code>NULL</code>.</li>
+<li><strong><code>tycho_unpack_arr</code></strong> (<code>runtime/tycho_rt.c@tycho_unpack_arr</code>) currently returns a raw element pointer. It allocates a header plus the records and returns the handle, so the <code>from_bytes</code> site (<code>emit_call.ty:275-276</code>) no longer writes <code>.data/.len/.cap</code> by hand.</li>
+<li><strong>Hand-built descriptors.</strong> <code>tycho_dir_build_finish</code> (<code>runtime/tycho_rt.c:3390</code>) builds <code>{NULL, len, len}</code> over a packed block; it must allocate a <code>16 + len * sizeof(char *)</code> buffer and copy the reversed index into <code>data(header)</code>. <code>tycho_list_dir</code> (<code>runtime/tycho_rt.c:3411</code>) compares <code>r.len == r.cap</code>; it becomes <code>len(r) == cap(r)</code> and grows through <code>_reserve</code>. <code>tycho_args</code> (<code>runtime/tycho_rt.c:3444</code>) only needs the new <code>_with_cap</code>/<code>_push</code>.</li>
+<li><strong>Derived producers</strong> — <code>tycho_str_split</code>/<code>_split_at</code>, <code>tycho_map_*_keys</code>, <code>tycho_bytes_from_intarr</code>, <code>tycho_arr_int_append_bytes</code> — use the accessors and the new signatures; their element-level behaviour does not change.</li>
+</ul>
+<p><strong>Hand-written C outside the emitted program does touch the typedefs.</strong> Five real consumers must change in the same commit:</p>
+<ul>
+<li><code>tests/dir_packing.c</code> includes <code>runtime/tycho_rt.c</code> and reads <code>TychoArrStr</code> fields directly (<code>:17-22</code>, <code>:34-35</code>, <code>:41-42</code>, <code>:57-59</code>, <code>:62</code>, <code>:74-76</code>, <code>:85-86</code>, <code>:102-104</code>); it moves to the accessors and <code>_push</code>/<code>_reserve</code>, and <code>bench/allocator/callers.py:147</code> / <code>directory.py:43</code> splice this file into their generated harness, so it must keep compiling.</li>
+<li><code>tests/return_projection.sh</code> embeds C that asserts <code>value.len</code> and <code>saved[n].data[i]</code> (<code>:89</code>, <code>:94-96</code>) and the exact arena occupancy (<code>:139</code>, <code>:180</code>); the fields move to accessors and the constant becomes <code>64 * (2048 * sizeof(tycho_int) + sizeof(TychoArrHdr))</code>.</li>
+<li><code>bench/guard.sh:44</code> greps emitted C for <code>.data[h_i]</code> to prove bounds-check elision; the pattern moves to the compact form.</li>
+<li><code>bench/allocator/callers.py:167</code> and <code>bench/allocator/peaks.py:235</code> generate C that reads <code>.len</code>/<code>.data[j]</code>; they move to the accessors and the typed <code>_get</code> (the element is a struct, not an index expression).</li>
+<li><code>scripts/align_probe.sh:167</code> scans emitted typedefs; it gains the <code>typedef ... *NAME;</code> form, since owned arrays are pointer typedefs.</li>
+</ul>
+<p><code>tests/ffi/demo.c</code> mentions the typedefs only in a comment; shims never see the structs (section 8), so <code>corelib/tycho.h</code> gains no array type. <code>bench/compact_array/probe.c</code> is the layout model and is not a consumer. <code>tycho_pack_arr</code> already takes <code>(data, len)</code> and needs no signature change; only the call site's accessors change.</p>
+<h2 id="8-ffi">8. FFI</h2>
+<p>The FFI array ABI is already a <code>(pointer, length)</code> pair, not the array struct:</p>
+<ul>
+<li>the shim prototype is <code>const T *</code> plus <code>tycho_int</code> for a <code>[T]</code> parameter (<code>compiler/emit/emit_unit.ty:904-912</code>), with <code>const char *const *</code> for <code>[string]</code>;</li>
+<li>the call site currently reads the pair from the struct: <code>xa.data</code> and <code>xa.len</code> (<code>compiler/emit/emit_call.ty:513-514</code>) and the prototype generation does the same (<code>emit_unit.ty:904-912</code>);</li>
+<li>an array return crosses as <code>void</code> plus <code>(T **, tycho_int *)</code> out-parameters and is rebuilt by <code>tycho_arr_int_from_c</code> (<code>compiler/emit/emit_unit.ty:924-929</code>).</li>
+</ul>
+<p>Under compact the marshal is exactly the probe's form:</p>
+<pre><code class="language-c">(xs ? (T *)(xs + 1) : NULL, xs ? xs-&gt;len : 0)
+</code></pre>
+<p>for <code>[T]</code>, and the analogous <code>(char **)</code> for <code>[string]</code>. <code>NULL</code> with length 0 is already the empty-array convention at the boundary, so C callers do not change. <code>to_bytes([packed T])</code> (<code>emit_call.ty@to_bytes</code>, call at <code>:1257</code>) and <code>from_bytes$([T])</code> (<code>:275-276</code>) are internal runtime bridges, not FFI, but use the same pair shape and are converted with the same accessors.</p>
+<p>The rejections do not move: arrays of non-POD elements, non-POD structs, maps, tuples, <code>[string]</code> returns, and every array <code>inout</code> or <code>sink</code> remain rejected (<a href="../reference/ffi.html">ffi.md</a>). Passing a <code>[POD struct]</code> or <code>[string]</code> parameter is still borrowed for the call; it is a view of the caller's compact buffer, which is exactly what the pair ABI already promises.</p>
+<h2 id="9-bootstrap-and-the-development-strategy">9. Bootstrap and the development strategy</h2>
+<p><code>bootstrap/tycho_compiler.c</code> is generated C, and the runtime is embedded in every generated file (<code>Makefile:37-44</code>). The checked-in bootstrap mentions <code>TychoArr</code> on <strong>5,974 lines</strong> (measured with <code>grep -c</code>; the probe's "over 1,400" undercounts), and the identifiers occur 2,024 times as <code>TychoArrK0</code> and 1,784 times as <code>TychoArrStr</code> (measured with <code>grep -o | wc -l</code>). The bootstrap's own arrays use the old ABI until it is regenerated.</p>
+<p><code>TYCHOC_NO_COMPACT_ARRAY</code> is not practical, for the reason the probe gives: the layout is fixed in <code>runtime/tycho_rt.c</code>, which is compiled once and linked by every program and every corelib shim (<code>make shim-check</code>), and a dual-mode emitter would need both layouts at all 128 sites. <strong>The port lands atomically.</strong> The alternative — a short-lived build-time experimental mode that builds a second runtime and a second emitter, removed before merge — is permitted only as a local branch aid; it is not a shipped control and does not change the gate.</p>
+<p>The regeneration sequence. The checked-in bootstrap carries its own old-ABI array body, and it copies <code>runtime/tycho_rt.c</code> from disk into what it emits (<code>compiler/driver/driver.ty:27-32</code>, generated at <code>bootstrap/tycho_compiler.c:90959</code>). It therefore cannot emit a stage 1 against the new runtime: the stage-1 compiler body would use the old field accesses and the new header type at once. The working sequence is:</p>
+<ol>
+<li>Save the pre-change runtime before editing: <code>cp runtime/tycho_rt.c /tmp/compact/old_rt.c</code>.</li>
+<li>Land the runtime, the emitter, the five consumers of section 7 and the regenerated bootstrap in one commit.</li>
+<li>Build <code>bootstrap-tychoc</code>, then build stage 1 against the saved old runtime: <code>make bootstrap-tychoc</code>, then <code>./bootstrap-tychoc compiler/main.ty --runtime /tmp/compact/old_rt.c -o /tmp/compact/stage1</code>. Stage 1 is the new emitter with an old-ABI body, which is consistent.</li>
+<li>Stage 1 compiles stage 2 against the new runtime: <code>/tmp/compact/stage1 compiler/main.ty --runtime runtime/tycho_rt.c -o /tmp/compact/stage2</code>. Stage 2 is the first fully new compiler.</li>
+<li>Stage 2 runs the hand fixture, then regenerates the bootstrap: <code>/tmp/compact/stage2 compiler/main.ty --runtime runtime/tycho_rt.c --emit-c -o bootstrap/tycho_compiler</code> (the driver appends <code>.c</code>; naming the output <code>bootstrap/tycho_compiler.c</code> writes <code>tycho_compiler.c.c</code> and leaves the checked-in file untouched).</li>
+<li><code>make bootstrap-check</code> (the checked-in C builds and emits itself byte-for-byte, <code>scripts/bootstrap_check.sh</code>) and <code>make fixpoint-check</code> (<code>scripts/fixpoint_check.sh</code>), then <code>make tychoc1</code> and the full gate in section 10.</li>
+</ol>
+<p>The bootstrap is a generated artifact: never hand-edit it. Regenerate it in the same commit as every emitter change — <code>make bootstrap-check</code> compares the checked-in C against what the checked-in bootstrap emits, so a stale bootstrap turns that lane red.</p>
+<h2 id="10-migration-order-and-gates">10. Migration order and gates</h2>
+<p>Each commit is independently reviewable and carries the single quickest check the plan allows; the full gate is deferred to the batch-end sweep. Files are disjoint enough that a commit can be reverted alone, except the runtime and the emitter, which must land together. Any commit here that changes emitted C regenerates the bootstrap in the same commit (section 9); the steps are review-sized, not red-build checkpoints.</p>
+<ol>
+<li><strong>Docs</strong> — this note, the probe erratum, the plan sub-bullet, the two reference corrections. Check: <code>make check-links</code>. (This commit.)</li>
+<li><strong>Runtime + emitter + consumers + bootstrap, one commit</strong> — <code>TychoArrHdr</code>, the three accessors, the built-in array functions, the generated helper bodies, the <code>_grow</code> signature, the type definition at <code>emit_support.ty:121</code>, the accessors at every owned site, the five hand-written consumers in section 7, and the regenerated bootstrap (section 9). Check: <code>make tychoc1</code>, then a hand fixture with a push loop, a slice argument and a return. This is the atomic step; it cannot be split without a dual ABI, and it cannot build with the old bootstrap.</li>
+<li><strong>Fusion and stores</strong> — <code>emit_scope.ty:688-703</code>, <code>_fuse_sync</code>, the self-truncate at <code>emit_stmt.ty:1494-1495</code>, the displaced-value recycle at <code>emit_stmt.ty:545-551</code>. Check: the fusion fixture (<code>bench/loops</code> or the existing push-loop test) compiled and run by hand.</li>
+<li><strong>FFI and bytes bridges</strong> — <code>emit_call.ty:513-514</code>, <code>emit_unit.ty:904-920</code>, <code>tycho_arr_int_from_c</code>, <code>tycho_unpack_arr</code>, <code>to_bytes</code>/<code>from_bytes</code>. Check: <code>make ffi</code>.</li>
+<li><strong>Hand-built runtime descriptors</strong> — <code>tycho_dir_build_finish</code>, <code>tycho_list_dir</code>, <code>tycho_args</code>, <code>tycho_str_split*</code>, <code>tycho_map_*_keys</code>. Check: <code>make corelib</code>, or the <code>core:os</code> fixture that lists a directory.</li>
+<li><strong>Bootstrap and fixpoint verification</strong> — if steps 3–5 changed emitted C after step 2, regenerate once more with section 9's recipe. Check: <code>make bootstrap-check &amp;&amp; make fixpoint-check</code>.</li>
+<li><strong>Performance record</strong> — the RSS/time table in <code>docs/performance.md</code>, then tick phase 3.1. Check: the final gate.</li>
+</ol>
+<p>Final gate, in this order: <code>make test</code>, <code>make corelib</code>, <code>make ffi</code>, <code>make conc</code>, <code>make ilp32</code>, <code>make bench-guard</code>, <code>make fixpoint-check</code>, <code>make bootstrap-check</code>, and the before/after RSS and time table (bench suite memory rows, the three probe workloads, and <code>struct3</code>) in <code>docs/performance.md</code>.</p>
+<h2 id="11-risks-and-limits">11. Risks and limits</h2>
+<ul>
+<li><strong><code>struct3</code> time.</strong> The probe measured 10-30% slower on <code>struct3</code>, a NULL test plus one extra load per <code>len()</code>. Condition 3 is not discharged until the real emitter is measured with <code>len</code>/<code>data</code> hoisted out of the read loop. Method: build the pre-change and post-change compilers on the same host, run <code>bench/compact_array/run.sh</code> and the bench suite time rows, median of five, byte-identical output. If <code>struct3</code> stays above 10% on the bench suite time rows, stop and revert; the doc remains the deliverable.</li>
+<li><strong>Aliasing across growth.</strong> The header moves. Every cached element pointer in a fused loop, a bulk helper or an <code>inout</code> call must be reloaded after a grow. This is the main codegen bug class the migration must test.</li>
+<li><strong>SoA and <code>bounded[N]</code> are unchanged in the first cut.</strong> SoA is a struct of parallel field pointers plus <code>len</code>/<code>cap</code>; <code>bounded[N]</code> is inline storage with a count. Neither has a header to compact, and neither is a <code>[T]</code>. Their 14 + 1 direct-field sites stay, and the accessor gate allows them by line.</li>
+<li><strong>Maps are unchanged.</strong> A map's own <code>len</code>/<code>ecount</code> is not an array length; a map whose key or value is an array stores 8-byte handles and copies through the array helpers. The 10 map sites stay.</li>
+<li><strong>What the representation cannot express.</strong> A pointer into the middle of a compact buffer has no header in front of it, so a borrowed slice with no allocation is inexpressible. Phase 3.1 accepts the copy; Appendix A defines the view type that would remove it.</li>
+<li><strong>One extra indirection.</strong> <code>len(xs)</code> is a load of the handle then a load of <code>len</code>, with a NULL branch, against a direct field load today. The probe measured that cost. The emitter's read-only cursor pass hoists <code>TY_ADATA</code> and <code>TY_ALEN</code> for a plain array name, and for a <code>base[i].field</code> projection whose root already has a cursor, inside a three-clause <code>for</code> when neither the root nor the index is written and the array is not grown. The <code>while</code> sugar passes no post, so its projections keep the checked get. The pass changes no program output and is pinned by <code>tests/projection_cursor.sh</code>. The residual <code>invindex</code> cost is in the map/string passes, not the posting-list read. <code>perf stat</code> against <code>ab525d27</code> shows the branch retiring 1.1% fewer instructions but 16.7% more cycles and taking 18% more L1 load misses on <code>winagg_count</code>: the extra dependent load behind the handle, not added work. Buying it back means inlining <code>len</code>/<code>cap</code> into the value, which is the representation this phase replaces, so the cost is recorded and not waived; <code>docs/performance.md</code> carries the table and the trade.</li>
+</ul>
+<h2 id="appendix-a-the-16-byte-view-abi-follow-up-not-phase-31">Appendix A: the 16-byte view ABI (follow-up, not phase 3.1)</h2>
+<p>This appendix is complete enough to implement later. It is <strong>not</strong> part of phase 3.1, it is <strong>not</strong> a blocker for compact arrays, and it does not improve RSS: the header and the elements are unchanged, only the call-site argument shape. It exists because the reference docs promise zero-copy slices; the implementation currently copies them (section 1).</p>
+<p><strong>Typedefs.</strong></p>
+<pre><code class="language-c">typedef struct { E *ptr; tycho_int n; } TychoArrKView;
+</code></pre>
+<p>Field names <code>ptr</code> and <code>n</code>, deliberately not <code>data</code>/<code>len</code>: the accessor gate in section 5 greps for <code>.data|.len|.cap</code>, and a view field spelled <code>data</code> would weaken it. Measured layout: 16 bytes / align 8 on LP64, 12 bytes / align 4 on ILP32, <code>n</code> at offset 8 / 4. <strong>No padding</strong>: the ILP32 view stays 12 bytes. The probe's "16-byte" is an LP64 figure; padding to 16 would buy nothing and would make the two targets differ from the measured layouts above.</p>
+<p><strong>Parameter ABI.</strong> A read-only array parameter takes <code>TychoArrKView</code> by value. <code>inout</code> still takes <code>TychoArrK *</code>; <code>sink</code> and returns still take or return <code>TychoArrK</code> by value. A struct containing arrays is still passed by value with handle fields; only a top-level array parameter becomes a view. Nested arrays are handles inside the view's elements.</p>
+<p><strong>Conversion.</strong> Owned to view is one helper per kind, evaluating the handle once:</p>
+<pre><code class="language-c">static inline TychoArrKView tycho_arr_K_view(TychoArrK xs) {
+    return (TychoArrKView){ tycho_arr_K_data(xs), tycho_arr_K_len(xs) };
+}
+</code></pre>
+<p>A read-only parameter forwarded to another read-only parameter is the view itself (identity). A view stored, returned, pushed, sent, captured or used as a map key/value is materialised by the owned copier over <code>(ptr, n)</code>, which is the same deep copy as section 4. A view is never mutated.</p>
+<p><strong>Conversion-table deltas.</strong> Only four rows change:</p>
+<table>
+<tr><th>context</th><th>phase 3.1</th><th>with the view</th></tr>
+<tr><td>whole array -&gt; read-only</td><td>handle borrow</td><td><code>view(xs)</code>, zero-copy</td></tr>
+<tr><td>slice -&gt; read-only</td><td>copy</td><td><code>{data + a, b - a}</code>, zero-copy; bounds at construction</td></tr>
+<tr><td><code>len</code>, index read, for-in over a read-only parameter</td><td>handle + accessor</td><td>view fields, no handle reload</td></tr>
+<tr><td><code>xs[1:5][1:3]</code> to a read-only parameter</td><td>two copies</td><td>one view of a view; zero copies</td></tr>
+</table>
+<p>Every other row is unchanged: storing, returning, pushing, sending, capturing and map insertion still copy, because a view has no header and cannot own.</p>
+<p><strong>Alias rule.</strong> The slice-plus-<code>inout</code> rejection at <code>compiler/types/zsema.ty:1215</code> stays. It becomes more important, not less: a view passed to a callee that also receives <code>inout</code> of the same source would observe a reallocated buffer. A view can never be the argument of an <code>inout</code> parameter because it is not a place.</p>
+<p><strong>Accessor matrix.</strong> The owned accessors stay. Each read helper gains a view twin (<code>_vget</code>, <code>_vptr</code>, <code>_veq</code>, <code>_vstr</code>, <code>_vhash</code>), or takes an explicit <code>(ptr, n)</code> pair, while <code>_copy</code>, <code>_push</code>, <code>_grow</code>, <code>_set</code> remain owned-only. That roughly doubles the read half of the 128-site table: the emitter must know, per expression, whether it carries an owned handle or a view, which is a representation tag on <code>_ex</code> and is the main reason this is a one-month change rather than a one-week one. The memory-density phase does not need it.</p>
+<p><strong>Implementation order if taken.</strong> (1) runtime typedef and the <code>(ptr, n)</code> read helpers, no runtime functions; (2) emitter representation tracking and the owned-to-view conversion; (3) view overloads for <code>len</code>, index, slice, for-in; (4) <code>_veq</code>/<code>_vstr</code>/<code>_vhash</code> and the materialisation points; (5) a slice-view fixture that asserts no allocation on a read-only slice argument, plus a <code>TYCHOC_NO_ARR_VIEW=1</code> control; (6) the full gate. The control is cheap here because the view is a call-site ABI, not a storage layout — unlike <code>TYCHOC_NO_COMPACT_ARRAY</code>.</p>
+<h2 id="12-part-1-was-reverted-2026-12-08">12. Part 1 was reverted (2026-12-08)</h2>
+<p>The Urani engine costs 20–25% more frame time under the one-pointer descriptor: 4.8 → 6.0 ms at 640×400, bisected. Hoisting the generated copy helpers back to <code>memcpy</code>/locals recovered 83% (6.0 → 5.0 ms), but a diffuse ~4% at 640×400 and ~8–10% at 1920×1080 remained, so part 1 was reverted and the 24-byte <code>{data,len,cap}</code> value restored. The read-only and projection cursor passes (<code>e89c008e</code>, <code>03fc1d09</code>) stay: they are independent of the descriptor and the restored emission is <code>TychoArrX </code> + <code>.data</code>/<code>.len</code>(<code>/</code>.cap`) locals.</p>
+<p>The restored copy path is already the efficient one and needed no change: <code>tycho_arr_int_copy</code>/<code>tycho_arr_float_copy</code> are a single <code>memcpy</code>, and <code>tycho_arr_str_copy</code>'s per-element loop is register-hoisted by the C compiler (<code>len</code> and <code>data</code> live in callee-saved registers, no reload), so a representation without <code>TY_ALEN</code>/<code>TY_ADATA</code> has no reload pattern to fix.</p>
+<p>Measured on the reverted tree against <code>/tmp/opencode/u-6c7b89a</code> (<code>24004f50^</code>) and a compact build carrying the helper fix, interleaved, same pack:</p>
+<table>
+<tr><th>resolution</th><th>pre-compact</th><th>reverted</th><th>compact + helper fix</th></tr>
+<tr><td>640×400</td><td>4.8 ms, 207–209 fps</td><td>4.7–4.8 ms, 208–213 fps</td><td>5.0–5.1 ms, 195–201 fps</td></tr>
+<tr><td>1920×1080</td><td>6.4–6.5 ms</td><td>6.2–6.5 ms (6.6–6.7 when run after the baseline)</td><td>6.7–6.8 ms</td></tr>
+</table>
+<p>The 1080p gap tracks run order, not the binary: reversing the order puts the reverted build at or below the baseline in every pair. A <code>--layout</code> fix was needed with the revert: <code>compiler/types/zlayout.ty</code> had hard-coded the dynamic array at 8 bytes, which <code>tests/offset_of.sh</code> and the TIR <code>layout</code> goldens pin.</p>
+</main>
+</div>
+<footer class="site-footer page">
+  <div class="footer-row">
+    <div class="footer-id">
+      <span class="fbrand">Tycho</span>
+      <span class="legal"><a href="https://github.com/StefanVonRanda/tycho/blob/main/LICENSE">MIT License</a><span>tycho-lang.com</span></span>
+    </div>
+    <nav class="flinks" aria-label="Footer">
+      <a href="../tutorial.html">Tutorial</a>
+      <a href="../reference/index.html">Reference</a>
+      <a href="../from-c-to-arenas.html">Memory model</a>
+      <a href="../performance.html">Benchmarks</a>
+      <a href="../changelog.html">Changelog</a>
+      <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

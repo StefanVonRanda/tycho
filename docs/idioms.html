@@ -12,13 +12,13 @@
 <a class="skip" href="#main">Skip to content</a>
 <div class="masthead">
  <div class="in">
-  <a class="wordmark" href="../">TYCHO</a>
+  <a class="wordmark" href="../">Tycho</a>
   <nav aria-label="Site">
-    <a href="../#idea">Overview</a>
-    <a href="../#costs">Tradeoffs</a>
-    <a href="../#try">Install</a>
+    <a href="tutorial.html">Learn</a>
     <a href="index.html">Docs</a>
-    <a href="https://github.com/StefanVonRanda/tycho">GitHub ↗</a>
+    <a href="performance.html">Benchmarks</a>
+    <a href="../#install">Install</a>
+    <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
   </nav>
   <a class="search-trigger" id="search-open" href="index.html" aria-haspopup="dialog" aria-controls="search-dialog" aria-keyshortcuts="Control+k Meta+k">Search <kbd aria-hidden="true">Ctrl K</kbd></a>
   <button class="themebtn" id="tbtn" aria-label="Toggle theme">Theme</button>
@@ -33,19 +33,20 @@
  <p class="search-help" id="search-help">↑ ↓ to move · Enter to open · Esc to close</p>
 </dialog>
 <div class="page docs-layout">
-<aside class="docs-sidebar"><details class="docs-nav" open><summary>Browse documentation</summary><nav aria-label="Documentation"><a class="docs-home" href="index.html">Documentation home</a><details open><summary>Guide</summary><a href="tutorial.html">Tutorial</a><a href="README.html">Tycho documentation</a><a href="from-c-to-arenas.html">From `malloc` to implicit arenas</a><a href="idioms.html" aria-current="page">Thinking in Tycho</a><a href="memory-model.html">The memory model</a><a href="quiet-results.html">Quiet results — where Tycho answers instead of refusing</a><a href="performance.html">Performance</a><a href="platforms.html">Platforms and toolchains, in detail</a><a href="debugging.html">Debugging generated C</a><a href="architecture.html">Architecture &amp; project status</a><a href="thesis.html">The Tycho thesis: value semantics makes implicit arenas work</a><a href="perf.html">Performance: the compiler and the C it emits</a><a href="controls.html">Every gate must be able to fail</a><a href="quickstart.html">Quickstart</a></details><details><summary>Reference</summary><a href="reference/arrays-slices.html">Arrays and slices</a><a href="reference/basics.html">Basics</a><a href="reference/builtins.html">Builtins</a><a href="reference/concurrency.html">Concurrency</a><a href="reference/corelib.html">corelib — Tycho's core library</a><a href="reference/enums-options.html">Enums, options, and `match`</a><a href="reference/ffi.html">FFI (calling C)</a><a href="reference/functions.html">Functions and closures</a><a href="reference/generics.html">Generics</a><a href="reference/index.html">Tycho language reference</a><a href="reference/maps.html">Maps</a><a href="reference/packages.html">Packages</a><a href="reference/strings.html">Strings</a><a href="reference/structs-tuples.html">Structs and tuples</a><a href="reference/subscripts.html">Subscripts (user-defined projections)</a><a href="reference/types.html">Types</a></details><details><summary>Specification</summary><a href="spec/00-conventions.html">1. Scope and conformance · 2. Notation</a><a href="spec/01-lexical.html">3. Lexical structure</a><a href="spec/02-grammar.html">4. Grammar</a><a href="spec/03-types.html">5. Types</a><a href="spec/04-inference.html">6. Type inference</a><a href="spec/05-generics.html">7. Generics</a><a href="spec/06-conversions.html">8. Conversions and casts</a><a href="spec/07-memory-model.html">9. Value semantics · 10. Object lifetimes and storage · 11. `inout`</a><a href="spec/08-declarations.html">12. Declarations, bindings, and scoping</a><a href="spec/09-expressions.html">13. Expressions</a><a href="spec/10-statements.html">14. Statements and control flow</a><a href="spec/11-functions.html">15. Functions</a><a href="spec/12-aggregates.html">16. Arrays and slices · 17. Structs, tuples, `soa` · 18. Maps and subscripts · 19. Enums, `Option`, `Result`, `match`</a><a href="spec/13-concurrency.html">20. The concurrency model · 21. `spawn`/`Task`/`wait` · 22. `parallel for` · 23. Channels and `select`</a><a href="spec/14-ffi.html">24. `extern` and the C boundary · 25. Typed handles · 26. FFI and concurrency</a><a href="spec/15-program.html">27. Program structure · 28. Packages and modules</a><a href="spec/16-builtins.html">29. Builtins</a><a href="spec/17-runtime.html">30. Defined runtime behavior and failure</a><a href="spec/18-library.html">31. The library contract · 32. Core-tier packages · 33. Extended-tier packages</a><a href="spec/README.html">The Tycho language specification</a><a href="spec/appendix-a-grammar.html">Appendix A — Collected grammar</a><a href="spec/appendix-b-keywords.html">Appendix B — Keywords and contextual identifiers</a><a href="spec/appendix-c-precedence.html">Appendix C — Operator precedence and associativity</a><a href="spec/appendix-d-builtins.html">Appendix D — Builtin index</a><a href="spec/appendix-e-conformance.html">Appendix E — Conformance test map</a><a href="spec/appendix-f-impl-defined.html">Appendix F — Unspecified and implementation-defined behavior</a><a href="spec/appendix-g-glossary.html">Appendix G — Glossary</a><a href="spec/appendix-h-differences.html">Appendix H — Differences from the reference documentation</a></details><details><summary>Maintainer records</summary><a href="internals/1.0-readiness.html">1.0 readiness</a><a href="internals/FRICTION.html">FRICTION</a><a href="internals/README.html">Internals</a><a href="internals/archived-c-compiler.html">The archived C compiler</a><a href="internals/audit-2026-08-16.html">Security audit, 2026-08-16 — the whole threat model</a><a href="internals/audit-2026-09-25.html">Defect hunt, 2026-09-25</a><a href="internals/audit-brief.html">Brief for an external security review</a><a href="internals/cold-probe-binary-2026-10-26.html">Cold binary-protocol probe, 2026-10-26</a><a href="internals/corelib-parity.html">Odin core parity</a><a href="internals/design-aggregate-ref.html">Design: a cheap reference to an aggregate</a><a href="internals/design-aggregates.html">Aggregates design note</a><a href="internals/design-concurrency.html">Concurrency design notes (maintainers)</a><a href="internals/design-corelib.html">corelib design notes (maintainers)</a><a href="internals/design-enums.html">Enum design notes (maintainers)</a><a href="internals/design-ffi.html">FFI design notes (maintainers)</a><a href="internals/design-functions.html">Function design notes (maintainers)</a><a href="internals/design-generics.html">Generics design notes (maintainers)</a><a href="internals/design-gfx.html">`core:gfx` — value semantics at the SDL3 boundary</a><a href="internals/design-maps.html">Map design notes (maintainers)</a><a href="internals/design-scalar-match.html">Design: `match` on scalar values</a><a href="internals/design-subscripts.html">Subscript design notes (maintainers)</a><a href="internals/editor-churn-2026-08-12.html">Editor churn: rebuild-per-operation on a long-lived value (2026-08-12)</a><a href="internals/ffi-review-2026-08-14.html">FFI boundary review, 2026-08-14</a><a href="internals/goose-review.html">Goose review: what transfers to Tycho</a><a href="internals/plan-repo-polish-DONE.html">Repo polish, after the testing campaign</a><a href="internals/plan-tycho-chess-DONE.html">What the next program says the language needs</a><a href="internals/plan-tycho-kv-DONE.html">What the next program says the language needs</a><a href="internals/plan-tycho-kvsrv-DONE.html">What the next program says the language needs</a><a href="internals/plan-tycho-rsa-DONE.html">What the next program says the language needs</a><a href="internals/plan-tycho-sat-DONE.html">What the next program says the language needs</a><a href="internals/plan-tycho-scheme-DONE.html">What the next program says the language needs</a><a href="internals/plan-tycho-scheme-compiler-DONE.html">What the next program says the language needs</a><a href="internals/plan-tycho-vm-DONE.html">What `tycho-vm` said the language needs</a><a href="internals/plan-value-storage-places.html">Plan: ownership-free storage optimization + values vs places</a><a href="internals/probe-ffi-2026-08-19.html">FFI probe, 2026-08-19 — what a first-time reader hits</a><a href="internals/probe-generics-2026-08-19.html">Generics probe, 2026-08-19 — what a first-time reader hits</a><a href="internals/probe-graph-2026-10-18.html">Probe: file-backed social graph (relational data as values) — 2026-10-18</a><a href="internals/probe-handle-2026-09-21.html">`handle` probe, 2026-09-21 — 14 findings, eight fixed the same day</a><a href="internals/probe-handles-2026-10-18.html">Probe: entity store with generational handles — 2026-10-18</a><a href="internals/probe-layout-2026-09-21.html">Layout/SIMD probe, 2026-09-21 — eight findings on the surface that returned none in September</a><a href="internals/probe-model-comparison-2026-08-20.html">Two models, same four surfaces — what a probe's instrument is worth</a><a href="internals/probe-newtype-subscript-bounded-2026-08-19.html">newtype / `subscript` / `bounded` probe, 2026-08-19</a><a href="internals/probe-procedure.html">Running an agent probe</a><a href="internals/probe-select-2026-08-19.html">`select` probe, 2026-08-19 — a select that takes no arm at all</a><a href="internals/probe-simd-2026-09-07.html">Layout/SIMD probe, 2026-09-07 — four new features, no findings</a><a href="internals/probe-uninit-arena-2026-09-11.html">Probe: uninitialised arena reads, 2026-09-11</a><a href="internals/probe-update-2026-10-18.html">Probe: exclusive update callbacks — 2026-10-18</a><a href="internals/roadmap-closed-2026-08.html">Closed 1.0 conditions, August 2026</a><a href="internals/runtime-tuning.html">Runtime tuning: keeping the per-scope arena tax down</a><a href="internals/value-semantics-limits.html">Optimizing data structures for the arena model</a><a href="internals/windows-port.html">Native Windows support — plan (separate track from plan.md)</a><a href="rfc/README.html">RFCs</a><a href="rfc/ffi-threading-design-review.html">FFI &amp; Threading — design review and improvement plan</a><a href="rfc/limited-references-spike.html">Limited references for shared/cyclic structures — research spike</a><a href="rfc/or-return-mapping.html">`or_return` with a mapping expression</a><a href="rfc/parallel-for-width.html">A width slot for `parallel for`</a><a href="rfc/value-lifetime-regions.html">Value-lifetime regions — an arena whose lifetime follows a value</a></details><details><summary>Project</summary><a href="changelog.html">Changelog</a><a href="release-notes.html">Release notes</a></details></nav></details></aside>
+<aside class="docs-sidebar"><details class="docs-nav" open><summary>Browse documentation</summary><nav aria-label="Documentation"><a class="docs-home" href="index.html">Documentation home</a><details open><summary>Guide</summary><a href="tutorial.html">Tutorial</a><a href="README.html">Tycho documentation</a><a href="from-c-to-arenas.html">From `malloc` to implicit arenas</a><a href="idioms.html" aria-current="page">Thinking in Tycho</a><a href="memory-model.html">The memory model</a><a href="quiet-results.html">Quiet results — where Tycho answers instead of refusing</a><a href="performance.html">Performance and memory</a><a href="platforms.html">Platforms and toolchains, in detail</a><a href="debugging.html">Debugging generated C</a><a href="architecture.html">Architecture &amp; project status</a><a href="thesis.html">The Tycho thesis: value semantics makes implicit arenas work</a><a href="controls.html">Every gate must be able to fail</a><a href="feature-map.html">Feature map</a><a href="quickstart.html">Quickstart</a></details><details><summary>Reference</summary><a href="reference/arrays-slices.html">Arrays and slices</a><a href="reference/basics.html">Basics</a><a href="reference/builtins.html">Builtins</a><a href="reference/concurrency.html">Concurrency</a><a href="reference/corelib.html">corelib — Tycho's core library</a><a href="reference/enums-options.html">Enums, options, and `match`</a><a href="reference/ffi.html">FFI (calling C)</a><a href="reference/functions.html">Functions and closures</a><a href="reference/generics.html">Generics</a><a href="reference/index.html">Tycho language reference</a><a href="reference/maps.html">Maps</a><a href="reference/memory-ownership.html">Memory ownership</a><a href="reference/packages.html">Packages</a><a href="reference/strings.html">Strings</a><a href="reference/structs-tuples.html">Structs and tuples</a><a href="reference/subscripts.html">Subscripts (user-defined projections)</a><a href="reference/types.html">Types</a></details><details><summary>Specification</summary><a href="spec/00-conventions.html">1. Scope and conformance · 2. Notation</a><a href="spec/01-lexical.html">3. Lexical structure</a><a href="spec/02-grammar.html">4. Grammar</a><a href="spec/03-types.html">5. Types</a><a href="spec/04-inference.html">6. Type inference</a><a href="spec/05-generics.html">7. Generics</a><a href="spec/06-conversions.html">8. Conversions and casts</a><a href="spec/07-memory-model.html">9. Value semantics · 10. Object lifetimes and storage · 11. `inout`</a><a href="spec/08-declarations.html">12. Declarations, bindings, and scoping</a><a href="spec/09-expressions.html">13. Expressions</a><a href="spec/10-statements.html">14. Statements and control flow</a><a href="spec/11-functions.html">15. Functions</a><a href="spec/12-aggregates.html">16. Arrays and slices · 17. Structs, tuples, `soa` · 18. Maps and subscripts · 19. Enums, `Option`, `Result`, `match`</a><a href="spec/13-concurrency.html">20. The concurrency model · 21. `spawn`/`Task`/`wait` · 22. `parallel for` · 23. Channels and `select`</a><a href="spec/14-ffi.html">24. `extern` and the C boundary · 25. Typed handles · 26. FFI and concurrency</a><a href="spec/15-program.html">27. Program structure · 28. Packages and modules</a><a href="spec/16-builtins.html">29. Builtins</a><a href="spec/17-runtime.html">30. Defined runtime behavior and failure</a><a href="spec/18-library.html">31. The library contract · 32. Core-tier packages · 33. Extended-tier packages</a><a href="spec/README.html">The Tycho language specification</a><a href="spec/appendix-a-grammar.html">Appendix A — Collected grammar</a><a href="spec/appendix-b-keywords.html">Appendix B — Keywords and contextual identifiers</a><a href="spec/appendix-c-precedence.html">Appendix C — Operator precedence and associativity</a><a href="spec/appendix-d-builtins.html">Appendix D — Builtin index</a><a href="spec/appendix-e-conformance.html">Appendix E — Conformance test map</a><a href="spec/appendix-f-impl-defined.html">Appendix F — Unspecified and implementation-defined behavior</a></details><details><summary>Maintainer records</summary><a href="internals/1.0-readiness.html">1.0 readiness</a><a href="internals/FRICTION.html">FRICTION</a><a href="internals/README.html">Internals</a><a href="internals/archived-c-compiler.html">The archived C compiler</a><a href="internals/audit-brief.html">Brief for an external security review</a><a href="internals/corelib-parity.html">Odin core parity</a><a href="internals/design-aggregate-ref.html">Design: a cheap reference to an aggregate</a><a href="internals/design-aggregates.html">Aggregates design note</a><a href="internals/design-compact-arrays.html">Compact array representation</a><a href="internals/design-concurrency.html">Concurrency design notes (maintainers)</a><a href="internals/design-corelib.html">corelib design notes (maintainers)</a><a href="internals/design-enums.html">Enum design notes (maintainers)</a><a href="internals/design-ffi.html">FFI design notes (maintainers)</a><a href="internals/design-functions.html">Function design notes (maintainers)</a><a href="internals/design-generics.html">Generics design notes (maintainers)</a><a href="internals/design-gfx.html">`core:gfx` — value semantics at the SDL3 boundary</a><a href="internals/design-maps.html">Map design notes (maintainers)</a><a href="internals/design-scalar-match.html">Design: `match` on scalar values</a><a href="internals/design-strings-v2.html">Strings v2: `{ptr,len}`, inline small strings, and views (phase 4.1)</a><a href="internals/design-subscripts.html">Subscript design notes (maintainers)</a><a href="internals/goose-review.html">Goose review: what transfers to Tycho</a><a href="internals/llvm-backend.html">The LLVM IR prototype backend</a><a href="internals/plan-goose-transfers.html">Plan: five transfers from Goose</a><a href="internals/plan-value-storage-places.html">Plan: ownership-free storage optimization + values vs places</a><a href="internals/probe-compact-array-2026-11-17.html">Compact array descriptor probe, 2026-11-17</a><a href="internals/probe-flat-state-2026-11-13.html">Probe: flat state vs nested values — 2026-11-13</a><a href="internals/probe-procedure.html">Running an agent probe</a><a href="internals/runtime-tuning.html">Runtime tuning: keeping the per-scope arena tax down</a><a href="internals/tir.html">The typed IR (`compiler/tir`)</a><a href="internals/value-semantics-limits.html">Optimizing data structures for the arena model</a><a href="internals/windows-port.html">Native Windows support — design record</a><a href="rfc/README.html">RFCs</a><a href="rfc/ffi-threading-design-review.html">FFI and threading — safety envelope and open item</a><a href="rfc/limited-references-spike.html">Limited references for shared/cyclic structures — research spike</a><a href="rfc/value-lifetime-regions.html">Value-lifetime regions — an arena whose lifetime follows a value</a></details><details><summary>Project</summary><a href="changelog.html">Changelog</a><a href="release-notes.html">Release notes</a></details></nav></details></aside>
 <aside class="contents"><details class="contents-nav" open><summary class="eyebrow">On this page</summary><nav aria-label="On this page"><a href="#graphs-hold-nodes-in-a-pool-link-by-index">Graphs: hold nodes in a pool, link by index</a>
+<a href="#pools-with-subscripts-name-the-slot-type-the-id">Pools with subscripts: name the slot, type the id</a>
 <a href="#observers-send-messages-dont-hold-pointers">Observers: send messages, don't hold pointers</a>
 <a href="#heterogeneity-close-the-set-with-an-enum">Heterogeneity: close the set with an enum</a>
 <a href="#long-lived-state-mutate-dont-rebuild">Long-lived state: mutate, don't rebuild</a>
+<a href="#flat-state-intern-names-slice-children-by-offset">Flat state: intern names, slice children by offset</a>
 <a href="#transients-scope-the-work-free-the-proof">Transients: scope the work, free the proof</a>
-<a href="#views-name-a-projection-with-subscript">Views: name a projection with subscript</a>
 <a href="#updates-transform-then-write-back">Updates: transform, then write back</a>
 </nav></details></aside>
 <main class="doc-content" id="main" tabindex="-1">
 <nav class="crumb" aria-label="Breadcrumb"><a href="index.html">Docs</a> / idioms.md</nav>
 <h1 id="thinking-in-tycho">Thinking in Tycho</h1>
-<p>Tycho has no references, no stored borrows, and no interface values. This page is what to reach for instead — one idiom per shape, each the recommended way rather than a workaround. Every idiom below is also the faster and safer spelling: the performance note with each one says by how much.</p>
+<p>Tycho has no references, no stored borrows, and no interface values. This page is what to reach for instead — one idiom per shape, each the recommended way rather than a workaround, and usually also the faster spelling.</p>
 <h2 id="graphs-hold-nodes-in-a-pool-link-by-index">Graphs: hold nodes in a pool, link by index</h2>
 <p>When nodes point at each other, hold every node in one array and make an edge an integer index into it. Sharing is two indices naming one slot; cycles are index cycles, which value semantics permits.</p>
 <pre><code class="language-tycho">struct Node:
@@ -70,7 +71,34 @@ fn main():
 </code></pre>
 <pre><code class="language-output">4 nodes, root fanout 1
 </code></pre>
-<p>Why this way: one contiguous array, 8-byte indices instead of scattered pointers, traversal that walks cache lines. The same layout data-oriented C engines choose on purpose — value semantics make it the default. Measured: a 300k-node graph as index adjacency is ~1.3× C's memory (vs ~1.55× by value), and the shape expresses sharing — DAGs, cycles — that by-value storage cannot represent at all. When nodes must be *deleted*, reach for <code>core:pool</code>, the packaged generational pool: per-slot generations reject stale indices instead of silently aliasing a reused slot. The full figures are in <a href="internals/value-semantics-limits.html">internals/value-semantics-limits.md</a>.</p>
+<p>Why this way: one contiguous array, 8-byte indices instead of scattered pointers, traversal that walks cache lines. The same layout data-oriented C engines choose on purpose. Measured: index adjacency on the dijkstra graph peaks at 0.99× C's memory, and the shape expresses sharing — DAGs, cycles — that by-value storage cannot represent at all. When nodes must be *deleted*, reach for <code>core:pool</code>, the packaged generational pool: per-slot generations reject stale indices instead of silently aliasing a reused slot. The full figures are in <a href="internals/value-semantics-limits.html">internals/value-semantics-limits.md</a>.</p>
+<h2 id="pools-with-subscripts-name-the-slot-type-the-id">Pools with subscripts: name the slot, type the id</h2>
+<p>Three helpers take the noise out of an index pool. <code>arrays.push_index</code> appends and hands back the new slot's index. A <code>subscript</code> names the slot, so <code>g.node(i).weight = 10</code> replaces <code>g.nodes[i].weight = 10</code>. <code>arrays.OptIndex</code> is a "maybe index" stored as one int (<code>-1</code> is none), with no <code>Option</code> tag.</p>
+<pre><code class="language-tycho">package main
+import "core:arrays"
+
+struct Node:
+    weight: int
+    parent: arrays.OptIndex
+struct Graph:
+    nodes: [Node]
+
+subscript node(g: Graph, i: int) -&gt; inout Node:
+    yield &amp;g.nodes[i]
+
+fn main():
+    g := Graph([]Node)
+    root := arrays.push_index(&amp;g.nodes, Node(1, arrays.no_index()))
+    kid := arrays.push_index(&amp;g.nodes, Node(2, arrays.some_index(root)))
+    g.node(kid).weight = 10
+    println(str(g.node(kid).weight) + " parent=" + str(arrays.get_or(g.node(kid).parent, -1)))
+    println("root has parent: " + str(not arrays.is_none(g.node(root).parent)))
+</code></pre>
+<pre><code class="language-output">10 parent=0
+root has parent: false
+</code></pre>
+<p>A <code>subscript</code> is a zero-copy view — usable for reads, writes and <code>inout</code> — that cannot be stored or carried past its statement, which is what keeps it sound: it reads like a pointer and stores like an index. See <a href="reference/subscripts.html">subscripts</a>.</p>
+<p>When slots are deleted, <code>core:pool</code>'s typed ids carry the element type: <code>pool.add_typed</code> returns an <code>Id(Node)</code>, and passing it to a <code>Pool(Edge)</code> is a compile error rather than a silent read of the wrong slot.</p>
 <h2 id="observers-send-messages-dont-hold-pointers">Observers: send messages, don't hold pointers</h2>
 <p>When one value must react to another, don't store a pointer back at the subject — send the event over a channel to a task that owns the observer state. The edge is a message, not an alias, so nothing can dangle and nothing races.</p>
 <pre><code class="language-tycho">fn watcher(events: Channel(string)) -&gt; int:
@@ -124,25 +152,63 @@ fn main():
     println(str(hits["open"]))   # 2
 </code></pre>
 <p>Why this way: <code>inout</code> is an exclusive, call-scoped borrow — equivalent to <code>x = f(x)</code>, checked by the compiler — so the callee genuinely shares the caller's aggregate across frames. Measured: a memoized <code>fib(40)</code> collapses from 0.60s to under a millisecond, which is the proof the table is shared, not copied per call. For hot text, hold the buffer as <code>[int]</code> and convert at the boundary; a keystroke then writes bytes instead of copying a line. The worked editor case is in <a href="thesis.html">thesis §4c</a>. See <a href="reference/maps.html">maps</a> (<code>m[k] += 1</code>, <code>push(m[k], v)</code> update in place).</p>
+<h2 id="flat-state-intern-names-slice-children-by-offset">Flat state: intern names, slice children by offset</h2>
+<p>When one owned state holds many records with repeated strings and child lists, give the root one text blob and one array per record kind. Store a name as <code>(offset, length)</code> into the blob, and a child list as <code>(offset, count)</code> into a shared array; records become fixed-size and pointer-free.</p>
+<pre><code class="language-tycho">package main
+
+import "core:buffer"
+
+packed struct NameRef:
+    off: i32
+    len: i32
+
+struct Album:
+    title: NameRef
+    first: int
+    count: int
+
+struct Library:
+    text: bytes
+    names: [NameRef]
+    albums: [Album]
+    tracks: [NameRef]
+
+fn intern(text: inout buffer.Buffer, seen: inout [string: NameRef], s: string) -&gt; NameRef:
+    if s in seen:
+        return seen[s]
+    r := NameRef(to_i32(len(text.data)), to_i32(len(s)))
+    buffer.write(&amp;text, s)
+    seen[s] = r
+    return r
+
+fn name(text: bytes, r: NameRef) -&gt; string:
+    o := to_int(r.off)
+    return to_str(text[o:o + to_int(r.len)])
+
+fn main():
+    text := buffer.new()
+    seen := []string: NameRef
+    lib := Library(to_bytes([]int), [], [], [])
+    so_what := intern(&amp;text, &amp;seen, "So What")
+    freddie := intern(&amp;text, &amp;seen, "Freddie Freeloader")
+    kind := intern(&amp;text, &amp;seen, "Kind of Blue")
+    push(lib.names, so_what)
+    push(lib.names, freddie)
+    push(lib.names, kind)
+    push(lib.tracks, so_what)
+    push(lib.tracks, freddie)
+    push(lib.albums, Album(kind, 0, 2))
+    lib.text = buffer.as_bytes(text)
+    a := lib.albums[0]
+    println(name(lib.text, a.title) + ": " + name(lib.text, lib.tracks[a.first]) +
+            ", " + name(lib.text, lib.tracks[a.first + 1]) + " (names=" + str(len(seen)) + ")")
+</code></pre>
+<pre><code class="language-output">Kind of Blue: So What, Freddie Freeloader (names=3)
+</code></pre>
+<p>Why this way: one array per kind means the root is the only thing holding a data pointer; elements are flat records of integers, so a copy copies bytes and a save can visit records in order. Repeated names cost one blob and one offset per use instead of a string header per record. Measured on <a href="https://github.com/StefanVonRanda/tycho/blob/main/bench/flat-state/RESULTS.md"><code>bench/flat-state</code></a> (11,673 albums, 186,768 tracks, nine interleaved runs): 41 vs 113 MiB peak RSS, 3.31 vs 4.43 MB on disk, save 7.7 vs 25.9 ms, load 3.7 vs 12.0 ms, teardown 0.9 vs 18.5 ms. <code>to_bytes(xs)</code> / <code>from_bytes$([T])(b)</code> move a whole <code>[packed T]</code> in one copy, which is what keeps save and load from visiting every record. The cost is build: 10.4 vs 7.2 ms, because interning hashes every name. Query is parity. Deletion needs a policy — tombstone the pool slot and leave the child range, or compact both arrays and rewrite offsets.</p>
 <h2 id="transients-scope-the-work-free-the-proof">Transients: scope the work, free the proof</h2>
 <p>When a long-lived scope builds throwaway values — parsing a document, loading an input — do that work in an inner function so its arena frees on return. The caller keeps the result; the transient never outlives the call.</p>
 <p>Why this way: arenas reclaim at scope exit, so a scope that holds its transients holds its high-water mark. Splitting the load from the loop turns bulk-free into per-item free with no code beyond a function boundary. See <a href="from-c-to-arenas.html">from <code>malloc</code> to arenas</a> and the <a href="internals/value-semantics-limits.html">limits note</a>.</p>
-<h2 id="views-name-a-projection-with-subscript">Views: name a projection with <code>subscript</code></h2>
-<p>When pool indexing gets noisy, name the projection. A <code>subscript</code> is a zero-copy view into a value you already hold — usable for reads, writes, and <code>inout</code> — that cannot be stored or carried past its statement, which is what keeps it sound.</p>
-<pre><code class="language-tycho">struct Node:
-    weight: int
-struct Graph:
-    nodes: [Node]
-
-subscript edge(g: Graph, i: int) -&gt; inout Node:
-    yield &amp;g.nodes[i]
-
-fn main():
-    g := Graph([Node(1), Node(2)])
-    g.edge(1).weight = 10
-    println(str(g.edge(1).weight))   # 10
-</code></pre>
-<p>Why this way: it reads like a pointer and stores like an index — the ergonomics of references over the representation that fits the model. See <a href="reference/subscripts.html">subscripts</a>.</p>
 <h2 id="updates-transform-then-write-back">Updates: transform, then write back</h2>
 <p>A callback cannot take <code>inout</code>: a function with an <code>inout</code> parameter is not a value, and a lambda cannot declare one. So an update passed into a helper is a pure transformer — it receives a copy, returns the new value, and the caller writes it back through a <code>subscript</code> place. Confinement is preserved (the callback never touches the aggregate's memory), and the writeback is a single checked line.</p>
 <pre><code class="language-tycho">struct Person:
@@ -173,17 +239,20 @@ fn main():
 </main>
 </div>
 <footer class="site-footer page">
-  <div class="fbrand">TYCHO</div>
-  <nav class="flinks" aria-label="Footer">
-    <a href="tutorial.html">Tutorial</a>
-    <a href="reference/index.html">Reference</a>
-    <a href="thesis.html">The thesis</a>
-    <a href="idioms.html">Thinking in Tycho</a>
-    <a href="changelog.html">Changelog</a>
-    <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
-  </nav>
-  <div class="fgiant" aria-hidden="true">TYCHO</div>
-  <div class="legal"><a href="https://github.com/StefanVonRanda/tycho/blob/main/LICENSE">MIT</a><span>tycho-lang.com</span></div>
+  <div class="footer-row">
+    <div class="footer-id">
+      <span class="fbrand">Tycho</span>
+      <span class="legal"><a href="https://github.com/StefanVonRanda/tycho/blob/main/LICENSE">MIT License</a><span>tycho-lang.com</span></span>
+    </div>
+    <nav class="flinks" aria-label="Footer">
+      <a href="tutorial.html">Tutorial</a>
+      <a href="reference/index.html">Reference</a>
+      <a href="from-c-to-arenas.html">Memory model</a>
+      <a href="performance.html">Benchmarks</a>
+      <a href="changelog.html">Changelog</a>
+      <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
+    </nav>
+  </div>
 </footer>
 </body>
 </html>

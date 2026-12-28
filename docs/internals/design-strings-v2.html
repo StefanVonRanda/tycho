@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strings v2: `{ptr,len}`, inline small strings, and views (phase 4.1) — Tycho docs</title>
+<script>(function(){try{var d=document.documentElement;var e=localStorage.getItem('tycho-theme');d.dataset.theme=e||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(e){}})();</script>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<script src="../site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="masthead">
+ <div class="in">
+  <a class="wordmark" href="../../">Tycho</a>
+  <nav aria-label="Site">
+    <a href="../tutorial.html">Learn</a>
+    <a href="../index.html">Docs</a>
+    <a href="../performance.html">Benchmarks</a>
+    <a href="../../#install">Install</a>
+    <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
+  </nav>
+  <a class="search-trigger" id="search-open" href="../index.html" aria-haspopup="dialog" aria-controls="search-dialog" aria-keyshortcuts="Control+k Meta+k">Search <kbd aria-hidden="true">Ctrl K</kbd></a>
+  <button class="themebtn" id="tbtn" aria-label="Toggle theme">Theme</button>
+ </div>
+</div>
+<dialog class="site-search" id="search-dialog" aria-labelledby="search-title" aria-describedby="search-help">
+ <div class="search-heading-row"><h2 class="search-heading" id="search-title">Search documentation</h2><button type="button" id="search-close" aria-label="Close search">Esc</button></div>
+ <div class="search-panel">
+  <div class="search-input-row"><input id="q" type="search" placeholder="Search syntax, concepts, or corelib…" data-root="../" aria-labelledby="search-title" aria-controls="search-results" autocomplete="off" spellcheck="false" autofocus><button type="button" class="search-clear" id="search-clear" aria-label="Clear search" hidden>×</button></div>
+  <div id="r" class="search-results"><div id="search-status" class="status" role="status"></div><ul id="search-results" aria-label="Search results"></ul></div>
+ </div>
+ <p class="search-help" id="search-help">↑ ↓ to move · Enter to open · Esc to close</p>
+</dialog>
+<div class="page docs-layout">
+<aside class="docs-sidebar"><details class="docs-nav" open><summary>Browse documentation</summary><nav aria-label="Documentation"><a class="docs-home" href="../index.html">Documentation home</a><details><summary>Guide</summary><a href="../tutorial.html">Tutorial</a><a href="../README.html">Tycho documentation</a><a href="../from-c-to-arenas.html">From `malloc` to implicit arenas</a><a href="../idioms.html">Thinking in Tycho</a><a href="../memory-model.html">The memory model</a><a href="../quiet-results.html">Quiet results — where Tycho answers instead of refusing</a><a href="../performance.html">Performance and memory</a><a href="../platforms.html">Platforms and toolchains, in detail</a><a href="../debugging.html">Debugging generated C</a><a href="../architecture.html">Architecture &amp; project status</a><a href="../thesis.html">The Tycho thesis: value semantics makes implicit arenas work</a><a href="../controls.html">Every gate must be able to fail</a><a href="../feature-map.html">Feature map</a><a href="../quickstart.html">Quickstart</a></details><details><summary>Reference</summary><a href="../reference/arrays-slices.html">Arrays and slices</a><a href="../reference/basics.html">Basics</a><a href="../reference/builtins.html">Builtins</a><a href="../reference/concurrency.html">Concurrency</a><a href="../reference/corelib.html">corelib — Tycho's core library</a><a href="../reference/enums-options.html">Enums, options, and `match`</a><a href="../reference/ffi.html">FFI (calling C)</a><a href="../reference/functions.html">Functions and closures</a><a href="../reference/generics.html">Generics</a><a href="../reference/index.html">Tycho language reference</a><a href="../reference/maps.html">Maps</a><a href="../reference/memory-ownership.html">Memory ownership</a><a href="../reference/packages.html">Packages</a><a href="../reference/strings.html">Strings</a><a href="../reference/structs-tuples.html">Structs and tuples</a><a href="../reference/subscripts.html">Subscripts (user-defined projections)</a><a href="../reference/types.html">Types</a></details><details><summary>Specification</summary><a href="../spec/00-conventions.html">1. Scope and conformance · 2. Notation</a><a href="../spec/01-lexical.html">3. Lexical structure</a><a href="../spec/02-grammar.html">4. Grammar</a><a href="../spec/03-types.html">5. Types</a><a href="../spec/04-inference.html">6. Type inference</a><a href="../spec/05-generics.html">7. Generics</a><a href="../spec/06-conversions.html">8. Conversions and casts</a><a href="../spec/07-memory-model.html">9. Value semantics · 10. Object lifetimes and storage · 11. `inout`</a><a href="../spec/08-declarations.html">12. Declarations, bindings, and scoping</a><a href="../spec/09-expressions.html">13. Expressions</a><a href="../spec/10-statements.html">14. Statements and control flow</a><a href="../spec/11-functions.html">15. Functions</a><a href="../spec/12-aggregates.html">16. Arrays and slices · 17. Structs, tuples, `soa` · 18. Maps and subscripts · 19. Enums, `Option`, `Result`, `match`</a><a href="../spec/13-concurrency.html">20. The concurrency model · 21. `spawn`/`Task`/`wait` · 22. `parallel for` · 23. Channels and `select`</a><a href="../spec/14-ffi.html">24. `extern` and the C boundary · 25. Typed handles · 26. FFI and concurrency</a><a href="../spec/15-program.html">27. Program structure · 28. Packages and modules</a><a href="../spec/16-builtins.html">29. Builtins</a><a href="../spec/17-runtime.html">30. Defined runtime behavior and failure</a><a href="../spec/18-library.html">31. The library contract · 32. Core-tier packages · 33. Extended-tier packages</a><a href="../spec/README.html">The Tycho language specification</a><a href="../spec/appendix-a-grammar.html">Appendix A — Collected grammar</a><a href="../spec/appendix-b-keywords.html">Appendix B — Keywords and contextual identifiers</a><a href="../spec/appendix-c-precedence.html">Appendix C — Operator precedence and associativity</a><a href="../spec/appendix-d-builtins.html">Appendix D — Builtin index</a><a href="../spec/appendix-e-conformance.html">Appendix E — Conformance test map</a><a href="../spec/appendix-f-impl-defined.html">Appendix F — Unspecified and implementation-defined behavior</a></details><details open><summary>Maintainer records</summary><a href="../internals/1.0-readiness.html">1.0 readiness</a><a href="../internals/FRICTION.html">FRICTION</a><a href="../internals/README.html">Internals</a><a href="../internals/archived-c-compiler.html">The archived C compiler</a><a href="../internals/audit-brief.html">Brief for an external security review</a><a href="../internals/corelib-parity.html">Odin core parity</a><a href="../internals/design-aggregate-ref.html">Design: a cheap reference to an aggregate</a><a href="../internals/design-aggregates.html">Aggregates design note</a><a href="../internals/design-compact-arrays.html">Compact array representation</a><a href="../internals/design-concurrency.html">Concurrency design notes (maintainers)</a><a href="../internals/design-corelib.html">corelib design notes (maintainers)</a><a href="../internals/design-enums.html">Enum design notes (maintainers)</a><a href="../internals/design-ffi.html">FFI design notes (maintainers)</a><a href="../internals/design-functions.html">Function design notes (maintainers)</a><a href="../internals/design-generics.html">Generics design notes (maintainers)</a><a href="../internals/design-gfx.html">`core:gfx` — value semantics at the SDL3 boundary</a><a href="../internals/design-maps.html">Map design notes (maintainers)</a><a href="../internals/design-scalar-match.html">Design: `match` on scalar values</a><a href="../internals/design-strings-v2.html" aria-current="page">Strings v2: `{ptr,len}`, inline small strings, and views (phase 4.1)</a><a href="../internals/design-subscripts.html">Subscript design notes (maintainers)</a><a href="../internals/goose-review.html">Goose review: what transfers to Tycho</a><a href="../internals/llvm-backend.html">The LLVM IR prototype backend</a><a href="../internals/plan-goose-transfers.html">Plan: five transfers from Goose</a><a href="../internals/plan-value-storage-places.html">Plan: ownership-free storage optimization + values vs places</a><a href="../internals/probe-compact-array-2026-11-17.html">Compact array descriptor probe, 2026-11-17</a><a href="../internals/probe-flat-state-2026-11-13.html">Probe: flat state vs nested values — 2026-11-13</a><a href="../internals/probe-procedure.html">Running an agent probe</a><a href="../internals/runtime-tuning.html">Runtime tuning: keeping the per-scope arena tax down</a><a href="../internals/tir.html">The typed IR (`compiler/tir`)</a><a href="../internals/value-semantics-limits.html">Optimizing data structures for the arena model</a><a href="../internals/windows-port.html">Native Windows support — design record</a><a href="../rfc/README.html">RFCs</a><a href="../rfc/ffi-threading-design-review.html">FFI and threading — safety envelope and open item</a><a href="../rfc/limited-references-spike.html">Limited references for shared/cyclic structures — research spike</a><a href="../rfc/value-lifetime-regions.html">Value-lifetime regions — an arena whose lifetime follows a value</a></details><details><summary>Project</summary><a href="../changelog.html">Changelog</a><a href="../release-notes.html">Release notes</a></details></nav></details></aside>
+<aside class="contents"><details class="contents-nav" open><summary class="eyebrow">On this page</summary><nav aria-label="On this page"><a href="#what-a-string-is-today">What a string is today</a>
+<a href="#design">Design</a>
+<a href="#probe">Probe</a>
+<a href="#verdicts">Verdicts</a>
+<a href="#migration-order-44-which-carries-42">Migration order (4.4, which carries 4.2)</a>
+<a href="#size-estimate">Size estimate</a>
+<a href="#risks">Risks</a>
+</nav></details></aside>
+<main class="doc-content" id="main" tabindex="-1">
+<nav class="crumb" aria-label="Breadcrumb"><a href="../index.html">Docs</a> / internals/design-strings-v2.md</nav>
+<h1 id="strings-v2-ptrlen-inline-small-strings-and-views-phase-41">Strings v2: <code>{ptr,len}</code>, inline small strings, and views (phase 4.1)</h1>
+<p>Status: design + probe for <code>plan-goose-transfers.md</code> phase 4. 4.3 has shipped; 4.4 (carrying 4.2) is open. The probe is <code>bench/strings_v2/probe.c</code>, driven by <code>bench/strings_v2/run.sh</code>.</p>
+<h2 id="what-a-string-is-today">What a string is today</h2>
+<p><code>runtime/tycho_rt.c@tycho_str_alloc</code> allocates <code>8 + n + 1</code> bytes from the arena: an 8-byte length word, the data, a NUL. The value is the <code>char *</code> to the data, so a string is 8 bytes wherever it is stored and is a valid C string at every boundary. A negative header marks an immortal literal (<code>tycho_str_len</code> returns <code>~n</code>). The arena rounds every request up to 8 bytes, so the smallest string costs 16 bytes of arena plus its 8-byte value: a 10-byte SKU costs 24 + 8 = 32 bytes.</p>
+<p>A view already exists. O4 (<code>TychoStrView {data, len}</code>, low pointer bit set, <code>tycho_str_is_view</code> / <code>tycho_str_data</code>) lets the emitter pass <code>s[a:b]</code> to a call argument without copying (<code>cs.slice_view</code>, in <code>compiler/emit/emit_call.ty</code> and <code>emit_expr.ty</code>; control <code>TYCHOC_NO_SLICE_VIEW=1</code>). Every runtime string function goes through <code>tycho_str_data</code> / <code>tycho_str_len</code>, so it accepts either form. A view can't be stored: every retention path calls <code>tycho_str_copy</code>. The spec's "there is no zero-copy string view" (<code>docs/spec/12-aggregates.md</code>, §16.6) describes the semantics, which are still copy semantics, not the codegen.</p>
+<p>What depends on <code>char *</code> (counts as of the 4.1 probe; re-count before 4.4):</p>
+<table>
+<tr><th>Where</th><th>What</th><th>Count</th></tr>
+<tr><td><code>runtime/tycho_rt.c</code></td><td><code>char *</code> occurrences</td><td>277</td></tr>
+<tr><td></td><td><code>tycho_str_alloc</code> / <code>tycho_str_len</code> / <code>tycho_str_data</code> uses</td><td>24 / 24 / 20</td></tr>
+<tr><td></td><td><code>TychoArrStr</code> (<code>[string]</code> as <code>char **data</code>)</td><td>29</td></tr>
+<tr><td></td><td>string-keyed maps hash and compare <code>char *</code> keys</td><td>one map family</td></tr>
+<tr><td><code>compiler/emit/*.ty</code></td><td>the C spelling of <code>string</code> (<code>"char *"</code>)</td><td>6</td></tr>
+<tr><td></td><td><code>tycho_str_*</code> call sites</td><td>101 (30 of them <code>tycho_str_from_c</code>)</td></tr>
+<tr><td>corelib FFI</td><td><code>extern</code> declarations with a <code>string</code> parameter or result, across 35 <code>.ty</code> files</td><td>137</td></tr>
+<tr><td>corelib C shims</td><td><code>char *</code> / <code>tycho_str</code> lines across 28 <code>*_shim.c</code></td><td>539</td></tr>
+<tr><td>bootstrap</td><td><code>bootstrap/tycho_compiler.c</code> embeds the runtime verbatim and is linked with 3 shims (<code>strings</code>, <code>os</code>, <code>io</code>: 122 lines)</td><td>6566 <code>char *</code></td></tr>
+</table>
+<p>FFI (<code>docs/reference/ffi.md</code>): a <code>string</code> goes to C as <code>char *</code>, and a C-returned <code>char *</code> is copied in with <code>tycho_str_from_c</code>.</p>
+<h2 id="design">Design</h2>
+<pre><code class="language-c">typedef union {
+    struct { const char *p; tycho_int n; } h;   /* heap or view: n &lt; 2^56 */
+    unsigned char b[16];                        /* inline: b[0..14], b[15] = 0x80|len */
+} TychoStr;
+</code></pre>
+<ul>
+<li>16 bytes, passed and stored by value (two registers on SysV and AAPCS64).</li>
+<li>On a little-endian host the inline flag is byte 15's top bit, which is the top byte of <code>n</code>, always 0 for a heap string. ILP32 (<code>make ilp32</code>) needs its own packing (a 4-byte pointer and a 4-byte length leave 8 bytes inline). Plan for SSO to be off there.</li>
+<li>Owned heap buffers keep a trailing NUL. <code>n + 1</code> costs nothing after the 8-byte rounding unless <code>n % 8 == 0</code>, and it makes the common FFI crossing (owned heap string to C) free. Only inline strings and views need a NUL-terminated scratch copy, which <code>tycho_str_cstr</code> already does for views.</li>
+<li>Views are <code>{p, n}</code> heap-form values that point into the parent. A view is never copied into inline form, because that costs 26% on the split loop (row <code>sso+view</code> against <code>ptrlen+view</code>).</li>
+<li>The length header and the immortal-literal sign trick go away. Literals become <code>{"...", n}</code> constants or inline values.</li>
+</ul>
+<h2 id="probe">Probe</h2>
+<p>The probe models the three layouts in plain C on the same bump arena (64 KiB blocks, 8-byte rounding, per-line <code>reset</code> for the loop scratch). It covers only what the layouts change: value size, header, NUL, and inline storage. It leaves out recycling and interning. Workloads:</p>
+<ul>
+<li><code>orders</code>: Goose's example, <code>Order{id, customer: string, items: [Item{sku: string, qty, cents}]}</code> × 1M. Customer names are 4..24 bytes, 1..4 items per order, and each SKU is the 10-byte <code>SKU-NNNNNN</code>. All records are built, then hashed, summed and compared against a key.</li>
+<li><code>split</code>: 200k CSV lines of 8 fields (1..20 bytes each), 5 passes. Each line is read into the scratch arena, then <code>split(line, ",")</code>, <code>part[1:4]</code> hashed, and <code>part == key</code> counted, with the scratch reset per line. <code>+view</code> rows make <code>split</code> and <code>substr</code> return views (layouts 1 and 2 only), which is the ceiling for 4.3.</li>
+</ul>
+<p>Measured on darwin-arm64 (Apple clang 21, <code>-O2</code>) with <code>bench/peakrss.c</code>, median of 5. All builds print the same checksum line, which <code>run.sh</code> checks with <code>cmp</code>. Between two whole runs the times moved by about ±5%. RSS was stable to 0.1 MiB.</p>
+<table>
+<tr><th>work</th><th>layout</th><th>RSS MiB</th><th>ms</th></tr>
+<tr><td>orders</td><td>today</td><td>196.8</td><td>189</td></tr>
+<tr><td>orders</td><td>ptrlen</td><td>196.7</td><td>191</td></tr>
+<tr><td>orders</td><td>sso</td><td>139.9</td><td>185</td></tr>
+<tr><td>split</td><td>today</td><td>19.0</td><td>220</td></tr>
+<tr><td>split</td><td>ptrlen</td><td>19.0</td><td>213</td></tr>
+<tr><td>split</td><td>sso</td><td>19.0</td><td>225</td></tr>
+<tr><td>split</td><td>ptrlen+view</td><td>19.0</td><td>167</td></tr>
+<tr><td>split</td><td>sso+view</td><td>19.0</td><td>211</td></tr>
+</table>
+<p>The split RSS is the 17 MiB input text plus one scratch block. That workload measures time, not memory.</p>
+<p>Why <code>{ptr,len}</code> alone wins nothing: it saves the 8-byte header and adds 8 bytes to every stored value, and on short strings the arena's 8-byte rounding cancels the rest. A SKU costs 32 bytes in both layouts (24 + 8 against 16 + 16). SSO makes the SKU 16 bytes with no arena allocation, which is where the 29% on <code>orders</code> comes from: 196.8 to 139.9 MiB, with time in the noise.</p>
+<h2 id="verdicts">Verdicts</h2>
+<ul>
+<li><strong>4.2 <code>{ptr,len}</code> alone: NO-GO.</strong> RSS was 0.0% different on <code>orders</code> and the time was within noise on both workloads. It is the largest change in the plan, so it ships only as the carrier for 4.4.</li>
+<li><strong>4.3 zero-copy views: GO, on today's layout.</strong> Call-argument slices are already views (O4, <code>TYCHOC_NO_SLICE_VIEW</code>). What remains is <code>for part in split(s, sep)</code> with read-only parts: lower it to a loop that hands each part to the body as a stack <code>TychoStrView</code> (the same tagged pointer O4 uses), with no <code>[string]</code> and no per-part copy. The ceiling measured here is 213 to 167 ms (-22%; -24% against today) on the split loop. It needs no representation change. Control <code>TYCHOC_NO_STR_VIEW=1</code>. *Shipped:* <code>_split_view</code> in <code>compiler/emit/emit_loop.ty</code> and <code>tycho_str_split_next</code> in the runtime. Real compiler, darwin-arm64, <code>bench/peakrss.c</code> median of 5, an 8-field 52-byte line split 2M times, each part's <code>len</code> summed and compared: 34 ms against 108 ms with the control (-69%), RSS 1.5 MiB both, same output. The loop body's scratch is reset per line, so the win is time, not memory. Fixture <code>tests/split_view.ty</code>.</li>
+<li><strong>4.4 inline small strings (with the 4.2 switch underneath): GO.</strong> -29% RSS on the records workload, time flat. The split loop costs about +5% (225 against 213 ms), which is the inline-flag branch on every access. The gain is in memory, and the cost is the implementation size below.</li>
+</ul>
+<h2 id="migration-order-44-which-carries-42">Migration order (4.4, which carries 4.2)</h2>
+<ol>
+<li><strong>Runtime with two ABIs.</strong> <code>runtime/tycho_rt.c</code> and the 28 shims get <code>#ifdef TYCHO_STR_V2</code> so they compile both ways. The old ABI stays the default because the checked-in bootstrap embeds the old runtime and its emitter spells <code>char *</code>. Stage 1 is that emitter reading the current <code>runtime/tycho_rt.c</code>, so it must still compile.</li>
+<li><strong>Emitter switch.</strong> The emitter changes the 6 C-type spellings, <code>char **</code> in <code>[string]</code>, the 101 <code>tycho_str_*</code> sites (most only change argument type), literal emission (<code>{ptr,len}</code> constant or inline), and string-keyed map calls. It emits <code>#define TYCHO_STR_V2</code> at the top of every unit, and <code>TYCHOC_NO_SSO=1</code> keeps <code>{ptr,len}</code> with inline storage off.</li>
+<li><strong>FFI.</strong> At <code>extern</code> call sites, a <code>string</code> argument is lowered to <code>tycho_str_cstr(arena, s)</code>, which is free for an owned heap string and a scratch copy for an inline string or a view. Results keep <code>tycho_str_from_c</code>. The 137 corelib <code>extern</code> declarations don't change, because the C side still sees <code>char *</code>. Shims that call <code>tycho_str_*</code> internally do change.</li>
+<li><strong>Bootstrap regeneration.</strong> <code>make tychoc1</code> gives a stage 2 that emits V2. Regenerate <code>bootstrap/tycho_compiler.c</code> from it, then prove <code>make bootstrap-check</code> and <code>make fixpoint-check</code>. After that, delete the old-ABI branches and regenerate once more so the bootstrap carries no <code>#ifdef</code>.</li>
+<li><strong>Embedded runtime.</strong> <code>build/tycho_rt_embed.h</code> is generated from <code>runtime/tycho_rt.c</code>, so a rebuild picks it up.</li>
+</ol>
+<h2 id="size-estimate">Size estimate</h2>
+<table>
+<tr><th>Piece</th><th>Files</th><th>Size</th></tr>
+<tr><td>4.4 (with 4.2) runtime</td><td><code>runtime/tycho_rt.c</code>: every function that takes or returns a string, <code>TychoArrStr</code>, the string maps, intern, recycling</td><td>~277 <code>char *</code> sites, ~800-1200 changed lines</td></tr>
+<tr><td>4.4 emitter</td><td><code>compiler/emit/*.ty</code></td><td>6 type spellings, 101 <code>tycho_str_*</code> sites, literals, FFI lowering: ~300 lines</td></tr>
+<tr><td>4.4 shims</td><td>28 <code>corelib/*/*_shim.c</code></td><td>539 string lines to audit, most mechanical</td></tr>
+<tr><td>4.4 bootstrap</td><td><code>bootstrap/tycho_compiler.c</code></td><td>two regenerations (dual ABI, then old ABI removed)</td></tr>
+<tr><td>4.4 tests</td><td>FFI fixtures in <code>tests/</code> that call <code>tycho_str_*</code> from C</td><td>2 files</td></tr>
+</table>
+<h2 id="risks">Risks</h2>
+<ul>
+<li><strong>Silent ABI mismatch.</strong> A C shim that still treats the value as <code>char *</code> compiles, through a cast or <code>void *</code>, and reads garbage. Mitigation: <code>TychoStr</code> is a struct, so a raw <code>char *</code> mix is a compile error. Grep for casts.</li>
+<li><strong>Lifetime of <code>&amp;s</code> in the inline form.</strong> An inline string's data address is the address of the value, so <code>tycho_str_data(&amp;tmp)</code> on a temporary dangles once <code>tmp</code> dies. The runtime must take <code>TychoStr</code> by value and use the pointer only locally, as the probe does.</li>
+<li><strong>Struct-size growth.</strong> Every <code>string</code> field and <code>[string]</code> element doubles from 8 to 16 bytes. For records with long strings (over 15 bytes) the net is a loss of up to 8 bytes per string. The probe's 4..24-byte customer names still came out ahead.</li>
+<li><strong>ILP32.</strong> A 4-byte pointer and a 4-byte length leave 8 bytes inline, so SSO stays off there in the first cut.</li>
+<li><strong>Interning and immortality.</strong> Map keys go through <code>tycho_str_intern</code> / <code>tycho_str_intern_copy</code>. Both read the negative header to tell an immortal (literal or interned) string from an arena one, and V2 has no header. Inline keys need no interning at all. For heap keys the "immortal" bit has to move somewhere else, for example a pointer-range check against the intern pool or a spare bit in <code>n</code>. The SipHash path (<code>tycho_si_hash</code>) hashes <code>data, len</code> and only changes its argument type.</li>
+</ul>
+</main>
+</div>
+<footer class="site-footer page">
+  <div class="footer-row">
+    <div class="footer-id">
+      <span class="fbrand">Tycho</span>
+      <span class="legal"><a href="https://github.com/StefanVonRanda/tycho/blob/main/LICENSE">MIT License</a><span>tycho-lang.com</span></span>
+    </div>
+    <nav class="flinks" aria-label="Footer">
+      <a href="../tutorial.html">Tutorial</a>
+      <a href="../reference/index.html">Reference</a>
+      <a href="../from-c-to-arenas.html">Memory model</a>
+      <a href="../performance.html">Benchmarks</a>
+      <a href="../changelog.html">Changelog</a>
+      <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

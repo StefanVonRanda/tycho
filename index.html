@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tycho — a systems programming language</title>
-<meta name="description" content="Tycho is an experimental systems programming language for parsers, interpreters, and batch tools. It compiles to native code through C and manages memory automatically, without a garbage collector.">
-<meta name="theme-color" content="#ffffff">
+<title>Tycho — Native LLVM systems language with arena memory</title>
+<meta name="description" content="Tycho v0.10.0 compiles natively through LLVM and WebAssembly, managing memory automatically with scope-bound arenas and value semantics — no garbage collector and no lifetime annotations.">
+<meta name="theme-color" content="#0d0f12">
 <link rel="canonical" href="https://tycho-lang.com/">
 <link rel="stylesheet" href="docs/site.css">
 <script src="docs/site.js" defer></script>
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tycho-lang.com">
-<meta property="og:title" content="Tycho — a systems programming language">
-<meta property="og:description" content="A programming language for parsers, interpreters, and batch tools. Native code through C. Automatic memory management, without a garbage collector.">
+<meta property="og:title" content="Tycho — Native LLVM systems language with arena memory">
+<meta property="og:description" content="Native speed via LLVM, automatic scope-bound arena memory, and value semantics without a garbage collector.">
 <meta property="og:image" content="https://tycho-lang.com/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -23,78 +23,75 @@
   (function(){try{var d=document.documentElement;var e=localStorage.getItem('tycho-theme');d.dataset.theme=e||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(e){}})();
 </script>
 <style>
-  .kicker,.phead,.btn,.toc a,.fact .k{font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-  header.hero{padding:80px 0 24px; border-bottom:1px solid var(--line)}
-  .hero-grid{display:grid; grid-template-columns:1.05fr 1fr; gap:48px; align-items:center}
+  header.hero{padding:72px 0 56px}
+  .hero-grid{display:grid;grid-template-columns:1.05fr 1fr;gap:56px;align-items:start}
   .hero-grid > *{min-width:0}
-  .hero-demo .panel{margin-top:0}
-  .hero-demo pre{font-size:12px; padding:20px}
-  .hero-demo .phead{flex-wrap:wrap}
-  .hero-demo .codecap{font-size:15px}
-  .kicker{display:block; font-size:12px; letter-spacing:.16em; text-transform:uppercase; color:var(--dim); margin-bottom:20px}
-  h1{margin:0 0 24px; color:var(--ink); font-family:"Fraunces",Georgia,"Times New Roman",serif; font-weight:600; font-optical-sizing:auto; font-size:clamp(40px,4.4vw,60px); line-height:1.02; letter-spacing:0; max-width:20ch}
-  .lede{margin:0 0 32px; font-size:19px; line-height:1.65; color:var(--dim); max-width:38rem}
-  .cta{display:flex; flex-wrap:wrap; gap:12px}
-  .btn{display:inline-block; padding:16px 32px; border-radius:8px; cursor:pointer; background:var(--ink); color:var(--paper); font-size:12px; letter-spacing:.12em; text-transform:uppercase; font-weight:700}
-  .btn.ghost{background:transparent; color:var(--ink); border:1px solid var(--line)}
-  .btn.ghost:hover{border-color:var(--ink)}
-  .herometa{margin-top:40px; padding-top:20px; border-top:1px solid var(--line); font-size:12px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); display:flex; flex-wrap:wrap; gap:8px 32px}
-  .herometa a{color:var(--ink); text-decoration:underline; text-underline-offset:3px}
-  section{padding:64px 0}
-  section + section{border-top:1px solid var(--line)}
-  h2{margin:0 0 16px; color:var(--ink); font-family:"Fraunces",Georgia,"Times New Roman",serif; font-weight:600; font-optical-sizing:auto; font-size:clamp(30px,4.2vw,44px); line-height:1.08; letter-spacing:0; max-width:24ch}
-  p{margin:0 0 16px; max-width:44rem}
-  p a{color:var(--ink); text-decoration:underline; text-underline-offset:3px}
-  strong{color:var(--ink)}
-  .fact{border-top:1px solid var(--line); margin-top:32px}
-  .fact .row{padding:20px 0; border-bottom:1px solid var(--line); display:grid; grid-template-columns:15rem 1fr; gap:24px}
-  .fact .row:last-child{border-bottom:0}
-  .fact + p{margin-top:20px}
-  .fact .k{display:block; font-size:11px; letter-spacing:.16em; text-transform:uppercase; color:var(--dim); margin-bottom:8px}
-  .fact .k a{color:var(--ink); text-decoration:underline; text-underline-offset:3px}
-  .fact .v{display:block; font-size:16px; color:var(--dim); max-width:42rem}
-  .fact .v b{color:var(--ink)}
-  .fact .v a{color:var(--ink); text-decoration:underline; text-underline-offset:3px}
-  .panel{border:1px solid var(--code-line); background:var(--code-bg); margin:32px 0 0; max-width:54rem; border-radius:8px; overflow:hidden}
-  .phead{display:flex; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--code-line)}
-  .phead .fn{font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--code-dim)}
-  .phead .badge{margin-left:auto; font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--acc-code)}
-  pre{margin:0; padding:20px 24px; overflow-x:auto; font-size:13px; line-height:1.8; color:var(--code-fg)}
-  .k{color:#fff; font-weight:600} .fn{color:#cfd4dc}
+  h1{margin:0 0 20px;font-size:clamp(36px,4.2vw,54px);line-height:1.06;letter-spacing:-.03em;max-width:18ch}
+  .lede{margin:0 0 28px;font-size:18px;line-height:1.6;color:var(--dim);max-width:36rem}
+  .cta{display:flex;flex-wrap:wrap;align-items:center;gap:16px 24px}
+  .btn{display:inline-flex;align-items:center;padding:12px 22px;border-radius:6px;background:var(--ink);color:var(--paper);font-size:15px;font-weight:600}
+  .btn-link{color:var(--ink);font-size:15px;font-weight:500;text-decoration:underline;text-underline-offset:4px;padding:8px 0}
+  .herometa{margin-top:32px;font-size:14px;color:var(--faint);display:flex;flex-wrap:wrap;gap:6px 20px}
+  .herometa a{color:var(--dim);text-decoration:underline;text-underline-offset:3px}
+  .herometa a:hover{color:var(--ink)}
+  .code-surface{background:var(--code-bg);border:1px solid var(--code-line);border-radius:6px;overflow:hidden}
+  .code-tabs{display:flex;gap:4px;padding:0 16px;border-bottom:1px solid var(--code-line);overflow-x:auto}
+  .code-tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--code-dim);cursor:pointer;font-family:inherit;font-size:13px;font-weight:500;padding:12px 10px;white-space:nowrap}
+  .code-tabs button:hover{color:var(--code-fg)}
+  .code-tabs button[aria-selected="true"]{color:var(--code-fg);border-bottom-color:var(--code-fg)}
+  .code-surface pre{margin:0;padding:20px 22px;overflow-x:auto;font-size:13px;line-height:1.75;color:var(--code-fg)}
+  .k{color:#ffffff;font-weight:600} .fn{color:#cfd4dc}
   .c{color:var(--code-dim)} .g{color:#9aa1ab} .out{color:#8b929c}
-  .codecap{margin:0; padding-top:12px; font-size:13px; color:var(--faint); max-width:44rem}
-  .install-alternative{margin-top:24px; margin-bottom:24px}
-  .toc{margin-top:32px; max-width:44rem}
-  .toc a{display:flex; align-items:center; gap:16px; padding:12px 4px; border-bottom:1px solid var(--line); color:var(--dim); font-size:13px; text-transform:uppercase; letter-spacing:.06em}
-  .toc a:first-of-type{border-top:1px solid var(--line)}
-  .toc a:hover{color:var(--ink)}
-  .toc a .n{color:var(--faint); font-size:11px; width:3ch; flex:0 0 auto}
-  .toc a .dots{flex:1; border-bottom:1px dotted var(--line); transform:translateY(-3px)}
-  .toc a .arr{color:var(--faint); flex:0 0 auto}
-  ul.plain{list-style:none; margin:32px 0 0; padding:0; max-width:44rem}
-  ul.plain li:first-child{border-top:0}
-  ul.plain + p{margin-top:20px}
-  ul.plain li{padding:12px 0; border-top:1px solid var(--line); color:var(--dim)}
-  ul.plain li b{color:var(--ink)}
-  .feedback{margin-top:32px}
-  @media(max-width:1000px){
-    .hero-grid{grid-template-columns:1fr; gap:32px}
-    header.hero{padding-top:48px}
-    h1{max-width:22ch}
-    .hero-demo{max-width:44rem}
+  .codecap{margin:12px 0 0;font-size:14px;color:var(--faint);max-width:44rem}
+  section{padding:64px 0;border-top:1px solid var(--line)}
+  h2{margin:0 0 14px;font-size:clamp(26px,3.2vw,36px);line-height:1.12;letter-spacing:-.025em;max-width:28ch}
+  h3{margin:0 0 10px;font-size:18px;line-height:1.3;letter-spacing:-.015em}
+  .section-intro{margin:0 0 36px;color:var(--dim);max-width:46rem}
+  .pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px}
+  .pillars p{margin:0;font-size:15px;line-height:1.65;color:var(--dim)}
+  .metrics-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:48px;align-items:start}
+  .metrics-grid > *{min-width:0}
+  .data-table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums;margin-bottom:16px}
+  .data-table th,.data-table td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);text-align:left}
+  .data-table th{color:var(--ink);font-weight:600;font-size:14px}
+  .data-table td{color:var(--dim)}
+  .data-table td.num,.data-table th.num{text-align:right;font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
+  .data-table td.num strong{color:var(--ink);font-weight:600}
+  .stat-list{list-style:none;margin:0;padding:0;display:grid;gap:20px}
+  .stat-list li{display:block}
+  .stat-val{display:block;font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:24px;font-weight:600;color:var(--ink);line-height:1.2;margin-bottom:4px}
+  .stat-desc{display:block;font-size:14px;line-height:1.55;color:var(--dim)}
+  .caveat{margin:20px 0 0;font-size:14px;line-height:1.6;color:var(--faint);max-width:48rem}
+  .showcase-lead{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px;margin-bottom:36px}
+  .showcase-lead p{margin:0;font-size:15px;line-height:1.65;color:var(--dim)}
+  .showcase-more{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;padding-top:28px;border-top:1px solid var(--line)}
+  .showcase-more h3{font-size:16px}
+  .showcase-more p{margin:0;font-size:14px;line-height:1.6;color:var(--dim)}
+  .tradeoffs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:48px}
+  .tradeoffs ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:14px}
+  .tradeoffs li{font-size:15px;line-height:1.6;color:var(--dim)}
+  .tradeoffs li strong{color:var(--ink);font-weight:600}
+  .install-wrap{max-width:48rem}
+  .install-note{margin:20px 0 24px;font-size:15px;color:var(--dim);max-width:44rem}
+  .docs-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:32px}
+  .docs-grid ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:10px}
+  .docs-grid li{font-size:15px;line-height:1.45}
+  .docs-grid a{color:var(--dim);text-decoration:none}
+  .docs-grid a:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+  .docs-note{margin:32px 0 0;font-size:15px;color:var(--dim);max-width:44rem}
+  @media(max-width:960px){
+    .hero-grid,.metrics-grid,.showcase-lead,.tradeoffs{grid-template-columns:1fr;gap:36px}
+    .pillars,.showcase-more{grid-template-columns:1fr;gap:28px}
+    .docs-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+    header.hero{padding:48px 0 40px}
   }
   @media(max-width:640px){
     section{padding:44px 0}
-    .fact .row{grid-template-columns:1fr; gap:0; padding:16px 0}
-    .lede{font-size:17px}
-    .herometa{gap:12px; margin-top:28px; flex-direction:column; letter-spacing:.04em}
-    .phead{padding:12px 16px; flex-wrap:wrap; gap:8px}
-    .phead .badge{margin-left:0; width:100%}
-    pre{padding:16px; font-size:12px}
-    .hero-demo pre{padding:16px; font-size:12px}
-    .toc a{font-family:inherit; text-transform:none; letter-spacing:0; gap:10px}
-    .toc a .dots{display:none}
-    .toc a .arr{margin-left:auto}
+    .docs-grid{grid-template-columns:1fr;gap:24px}
+    .code-tabs{padding:0 10px;gap:2px}
+    .code-tabs button{padding:10px 7px;font-size:12px}
+    .code-surface pre{padding:16px;font-size:12px}
+    .lede{font-size:16px}
   }
 </style>
 </head>
@@ -102,13 +99,13 @@
 <a class="skip" href="#main">Skip to content</a>
 <div class="masthead">
  <div class="in">
-  <a class="wordmark" href="./">TYCHO</a>
+  <a class="wordmark" href="./">Tycho</a>
   <nav aria-label="Site">
-    <a href="./#idea">Overview</a>
-    <a href="./#costs">Tradeoffs</a>
-    <a href="./#try">Install</a>
+    <a href="./docs/tutorial.html">Learn</a>
     <a href="./docs/index.html">Docs</a>
-    <a href="https://github.com/StefanVonRanda/tycho">GitHub ↗</a>
+    <a href="./docs/performance.html">Benchmarks</a>
+    <a href="./#install">Install</a>
+    <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
   </nav>
   <a class="search-trigger" id="search-open" href="./docs/index.html" aria-haspopup="dialog" aria-controls="search-dialog" aria-keyshortcuts="Control+k Meta+k">Search <kbd aria-hidden="true">Ctrl K</kbd></a>
   <button class="themebtn" id="tbtn" aria-label="Toggle theme">Theme</button>
@@ -127,18 +124,29 @@
   <header class="hero" id="top">
     <div class="hero-grid">
       <div class="hero-intro">
-        <span class="kicker">Experimental · v0.9.2</span>
-        <h1>Tycho is a systems<br>programming language.</h1>
-        <p class="lede">Tycho compiles to native code and handles memory without a garbage collector. It’s built for parsers, interpreters, and other programs that work with lots of temporary data.</p>
+        <h1>Native speed. Automatic arena memory. No garbage collector.</h1>
+        <p class="lede">Tycho compiles natively through LLVM and manages memory with scope-bound arenas and value semantics — no manual <code>free</code>, no lifetime annotations, and no GC pauses.</p>
         <div class="cta">
-          <a class="btn" href="#try">Try Tycho</a>
-          <a class="btn ghost" href="docs/tutorial.html">Tutorial</a>
+          <a class="btn" href="#install">Install v0.10.0</a>
+          <a class="btn-link" href="docs/tutorial.html">Read the tutorial</a>
+        </div>
+        <div class="herometa">
+          <span>LLVM native &amp; Wasm32</span>
+          <span>C differential oracle</span>
+          <span>Self-hosted compiler</span>
+          <span><a href="#tradeoffs">Pre-1.0 · MIT</a></span>
         </div>
       </div>
+
       <div class="hero-demo">
-        <div class="panel">
-          <div class="phead"><span class="fn">A small Tycho program</span><span class="badge">Tycho</span></div>
-          <pre><code><span class="k">fn</span> <span class="fn">evens</span>(limit: <span class="k">int</span>) -> [<span class="k">int</span>]:
+        <div class="code-surface">
+          <div class="code-tabs" role="tablist" aria-label="Tycho code examples">
+            <button type="button" role="tab" id="tab-values" aria-selected="true" aria-controls="panel-values">Arenas &amp; values</button>
+            <button type="button" role="tab" id="tab-enums" aria-selected="false" aria-controls="panel-enums" tabindex="-1">Enums &amp; match</button>
+            <button type="button" role="tab" id="tab-packed" aria-selected="false" aria-controls="panel-packed" tabindex="-1">Packed &amp; inout</button>
+          </div>
+          <div id="panel-values" role="tabpanel" aria-labelledby="tab-values">
+            <pre><code><span class="k">fn</span> <span class="fn">evens</span>(limit: <span class="k">int</span>) -> [<span class="k">int</span>]:
     xs := []<span class="k">int</span>
     <span class="k">for</span> i := 0; i &lt; limit; i += 1:
         <span class="k">if</span> i % 2 == 0:
@@ -146,112 +154,287 @@
     <span class="k">return</span> xs
 
 <span class="k">fn</span> <span class="fn">main</span>():
-    xs := <span class="fn">evens</span>(10)
-    <span class="fn">println</span>(<span class="fn">str</span>(<span class="fn">len</span>(xs)))   <span class="c"># 5</span></code></pre>
+    a := <span class="fn">evens</span>(10)
+    b := a
+    <span class="fn">push</span>(b, 99)
+    <span class="fn">println</span>(<span class="fn">str</span>(<span class="fn">len</span>(a)))   <span class="c"># 5</span></code></pre>
+          </div>
+          <div id="panel-enums" role="tabpanel" aria-labelledby="tab-enums" hidden>
+            <pre><code><span class="k">enum</span> Expr:
+    Num(<span class="k">int</span>)
+    Add(<span class="k">int</span>, <span class="k">int</span>)
+
+<span class="k">fn</span> <span class="fn">eval</span>(e: Expr) -> <span class="k">int</span>:
+    <span class="k">return</span> <span class="k">match</span> e:
+        Num(n): n
+        Add(a, b): a + b
+
+<span class="k">fn</span> <span class="fn">main</span>():
+    <span class="fn">println</span>(<span class="fn">str</span>(<span class="fn">eval</span>(Add(19, 23))))   <span class="c"># 42</span></code></pre>
+          </div>
+          <div id="panel-packed" role="tabpanel" aria-labelledby="tab-packed" hidden>
+            <pre><code><span class="k">packed struct</span> Group:
+    pos: [4]<span class="k">f32</span>
+    frames: <span class="k">int</span>
+
+<span class="k">fn</span> <span class="fn">advance</span>(g: <span class="k">inout</span> Group, dt: <span class="k">f32</span>):
+    <span class="k">for</span> i := 0; i &lt; 4; i += 1:
+        g.pos[i] = g.pos[i] + dt
+
+<span class="k">fn</span> <span class="fn">main</span>():
+    g := Group([0.0, 0.0, 0.0, 1.0], 0)
+    <span class="k">for</span> i := 0; i &lt; 3; i += 1:
+        <span class="fn">advance</span>(&amp;g, <span class="fn">to_f32</span>(1.0))
+        g.frames += 1
+    <span class="fn">println</span>(<span class="fn">str</span>(g.pos[0]) + " " + <span class="fn">str</span>(g.frames))   <span class="c"># 3.0 3</span></code></pre>
+          </div>
         </div>
-        <p class="codecap">This program collects the even numbers below 10 and prints how many it found. You don’t have to allocate or free the array yourself.</p>
+        <p class="codecap" id="code-caption">Returning <code>xs</code> promotes it to the caller’s arena. Assigning <code>b := a</code> gives an independent value — mutating <code>b</code> leaves <code>a</code> untouched.</p>
       </div>
-    </div>
-    <div class="herometa">
-      <span>Native code via C</span>
-      <span>Open source · MIT</span>
-      <span><a href="#costs">Pre-1.0 · expect breaking changes</a></span>
     </div>
   </header>
 
-  <section id="idea">
-    <span class="kicker">Memory management</span>
-    <h2>The compiler handles the cleanup.</h2>
-    <p>You can create an array inside a function and return it without deciding who will free it. Tycho works out where the data belongs from the code. You don’t write lifetime annotations or calls to <code>free</code>.</p>
-    <div class="fact">
-      <div class="row"><span class="k">Automatic cleanup</span><span class="v">Tycho groups allocations into arenas—blocks of memory tied to a scope, such as a function or code block. When the owning scope ends, its memory is freed. Returned data is stored in the caller’s arena.</span></div>
-      <div class="row"><span class="k">Independent values</span><span class="v">An assignment gives you your own copy of an array or struct. Change that copy, and the original stays as it was. This is called <b>value semantics</b>.</span></div>
-      <div class="row"><span class="k">Native executables</span><span class="v">Tycho produces C code and uses GCC or Clang to build the final program. It can call C libraries too.</span></div>
+  <section id="model">
+    <h2>How Tycho works</h2>
+    <p class="section-intro">Three design choices shape the entire language: bulk arena reclamation tied to lexical scope, value semantics by default, and direct LLVM code generation.</p>
+    <div class="pillars">
+      <div>
+        <h3>Scope-bound arenas</h3>
+        <p>Every allocation belongs to the arena of the scope that created it and is reclaimed in bulk when that scope exits. Returned values promote to the caller’s arena; loop scratch arenas rewind in place without OS page churn. See <a href="docs/from-c-to-arenas.html">From C to arenas</a>.</p>
+      </div>
+      <div>
+        <h3>Value semantics</h3>
+        <p>Arrays, maps, and structs behave as independent values with no hidden aliasing. Mutate data in place explicitly with <code>inout</code>; read-only parameters are borrowed by the compiler without deep copying.</p>
+      </div>
+      <div>
+        <h3>LLVM native and Wasm32</h3>
+        <p>Tycho v0.10.0 compiles natively through LLVM by default (including WebAssembly) and calls C libraries directly via FFI. The C emitter remains built in (<code>--backend=c</code>) as a differential oracle.</p>
+      </div>
     </div>
-    <p>The <a href="docs/from-c-to-arenas.html">memory guide</a> explains how this works, starting from familiar C code. There are also <a href="#costs">limits to the model</a>, described below.</p>
   </section>
 
-  <section id="lang">
-    <span class="kicker">The language</span>
-    <h2>Language features.</h2>
-    <p>Tycho uses indentation rather than braces to group code. Alongside functions, strings, arrays, maps, and structs, it includes:</p>
-    <ul class="plain">
-      <li><b>Enums and pattern matching.</b> Define a fixed set of cases and handle each one explicitly. <code>Option</code> is for values that may be missing; <code>Result</code> is for operations that may fail.</li>
-      <li><b>Generics and closures.</b> Generics let one function work with different types. Closures let a function capture values from the surrounding code.</li>
-      <li><b>Concurrency.</b> Run tasks in parallel and pass messages between them through channels. Parallel loops can split independent work across workers.</li>
-    </ul>
-    <p>Corelib packages cover files, text, networking, and other common tasks. You import packages by path; there’s no package manager.</p>
-    <p>The <a href="docs/tutorial.html">tutorial</a> starts with small programs. For individual features and corelib packages, see the <a href="docs/reference/index.html">reference</a>.</p>
-  </section>
-
-  <section id="proof">
-    <span class="kicker">Explore the source</span>
-    <h2>Programs written in Tycho.</h2>
-    <p>I’ve used Tycho to build a Scheme interpreter, an HTTP server, and a chess engine. Their source is included so you can read the code and run them yourself.</p>
-    <div class="fact">
-      <div class="row"><span class="k"><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-scheme">Scheme interpreter</a></span><span class="v">An interpreter and bytecode compiler for Scheme, including closures.</span></div>
-      <div class="row"><span class="k"><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-kvsrv">HTTP key-value server</a></span><span class="v">A key-value store served over HTTP, with several workers handling requests.</span></div>
-      <div class="row"><span class="k"><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-chess">Chess engine</a></span><span class="v">Generates legal moves and searches the game tree to choose a move.</span></div>
+  <section id="benchmarks">
+    <h2>Measured performance and memory</h2>
+    <p class="section-intro">Large-size geometric means across the 18-workload, six-language suite on Tycho v0.10.0 (LLVM backend default, Clang 23.1.8). Ratios are Tycho divided by competitor; below 1.00x is faster or smaller.</p>
+    <div class="metrics-grid">
+      <div>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Comparison</th>
+              <th class="num">Time ratio</th>
+              <th class="num">Peak RSS ratio</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>vs C (idiomatic)</td>
+              <td class="num"><strong>0.90x</strong></td>
+              <td class="num">1.31x</td>
+            </tr>
+            <tr>
+              <td>vs Rust (idiomatic)</td>
+              <td class="num"><strong>0.77x</strong></td>
+              <td class="num">1.34x</td>
+            </tr>
+            <tr>
+              <td>vs Go</td>
+              <td class="num"><strong>0.56x</strong></td>
+              <td class="num"><strong>0.72x</strong></td>
+            </tr>
+            <tr>
+              <td>vs Java</td>
+              <td class="num"><strong>0.58x</strong></td>
+              <td class="num">—</td>
+            </tr>
+            <tr>
+              <td>vs Swift</td>
+              <td class="num"><strong>0.25x</strong></td>
+              <td class="num">—</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="caveat">Tycho is not faster on every row. It trails C, Rust, or Go on pointer-heavy and closure-heavy rows (<code>dispatch</code>, <code>json_tree</code>, <code>trie</code>, <code>dijkstra</code>) and uses more RSS than C on aggregate. Full per-workload numbers and methodology are in <a href="docs/performance.html">Performance and memory</a>.</p>
+      </div>
+      <ul class="stat-list" aria-label="Measured arena residency highlights">
+        <li>
+          <span class="stat-val">0.08% – 1.3%</span>
+          <span class="stat-desc">Reserved-over-live slack on large arena workloads (<code>interp</code>, <code>json</code>, <code>gcscan</code>, <code>lru</code>) via <code>TYCHO_ARENA_STATS=full</code>.</span>
+        </li>
+        <li>
+          <span class="stat-val">40 B peak</span>
+          <span class="stat-desc">Peak live memory across 10,000,000 per-iteration scratch allocations when loop arenas rewind each step.</span>
+        </li>
+        <li>
+          <span class="stat-val">~10 MB flat</span>
+          <span class="stat-desc">Steady RSS parsing 5,000,000 JSON documents in a loop with recursive sum types and zero manual frees.</span>
+        </li>
+      </ul>
     </div>
-    <p>There’s also a <a href="https://github.com/StefanVonRanda/tycho/tree/main/compiler">compiler written in Tycho</a>. You can find timings, memory use, and how they were measured in the <a href="docs/performance.html">benchmarks</a>.</p>
   </section>
 
-  <section id="costs">
-    <span class="kicker">Before you choose it</span>
-    <h2>What you give up.</h2>
-    <p>Shared pointers and runtime interfaces aren’t part of Tycho. If your program relies on them, you’ll need to change its design.</p>
-    <div class="fact">
-      <div class="row"><span class="k">Graphs and linked structures</span><span class="v">Instead of pointers between nodes, use arrays of nodes linked by integer indices. <a href="docs/idioms.html">Thinking in Tycho</a> shows how.</span></div>
-      <div class="row"><span class="k">Memory tradeoffs</span><span class="v">Temporary data can stay allocated until its owning scope ends. A long-running function may keep memory it no longer needs. Some structures also need more memory than C versions; the <a href="docs/internals/value-semantics-limits.html">measurements</a> show how much.</span></div>
-      <div class="row"><span class="k">No interface values</span><span class="v">You can’t store values of different types behind one interface. Use generics for code that works with several types, or enums for a fixed set of cases.</span></div>
-      <div class="row"><span class="k">Still experimental</span><span class="v">Before 1.0, I may change the language and corelib APIs without a deprecation period. I’m looking for developers to try Tycho in their own projects and tell me what needs work. See the <a href="https://github.com/StefanVonRanda/tycho/blob/main/SUPPORT.md">version policy</a> and <a href="https://github.com/StefanVonRanda/tycho/blob/main/ROADMAP.md">roadmap</a>.</span></div>
+  <section id="built">
+    <h2>Built with Tycho</h2>
+    <p class="section-intro">Real programs written in Tycho — from a 4K Vulkan/Slang game engine to the self-hosted compiler itself.</p>
+    <div class="showcase-lead">
+      <div>
+        <h3>Urani — 4K virtual-mesh game engine</h3>
+        <p>A real-time Vulkan and Slang renderer written in Tycho, streaming multi-gigabyte virtual-mesh worlds with bindless texturing, virtual shadow maps, and deterministic per-frame arena memory.</p>
+      </div>
+      <div>
+        <h3><a href="https://github.com/StefanVonRanda/tycho/tree/main/compiler">Self-hosted <code>tychoc</code> compiler</a></h3>
+        <p>The Tycho compiler — lexer, parser, typechecker, IR, LLVM and C backends, and incremental build cache — is written in Tycho and bootstraps cleanly.</p>
+      </div>
     </div>
-    <p>I still need a full independent security audit before 1.0. Don’t use Tycho for security-critical work. C interop can also introduce memory errors; see the <a href="https://github.com/StefanVonRanda/tycho/blob/main/SECURITY.md">security policy</a>.</p>
+    <div class="showcase-more">
+      <div>
+        <h3><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-scheme">Scheme interpreter &amp; compiler</a></h3>
+        <p>A Scheme interpreter and bytecode compiler with closures and recursive AST evaluation.</p>
+      </div>
+      <div>
+        <h3><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-kvsrv">HTTP key-value server</a></h3>
+        <p>A multi-worker HTTP key-value service using Tycho’s concurrency channels and per-request arenas.</p>
+      </div>
+      <div>
+        <h3><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-chess">Chess engine</a></h3>
+        <p>Legal move generation and game-tree search written in plain value-semantic Tycho.</p>
+      </div>
+    </div>
   </section>
 
-  <section id="try">
-    <span class="kicker">Get started</span>
-    <h2>Build and run a program.</h2>
-    <p>Building from source needs Git, <code>make</code>, and a C11 compiler (GCC or Clang 15+). The <a href="docs/platforms.html">platform guide</a> has setup instructions for your system.</p>
-    <div class="panel">
-      <div class="phead"><span class="fn">Run the hello example</span><span class="badge">Terminal</span></div>
-      <pre><code><span class="g">$</span> git clone https://github.com/StefanVonRanda/tycho
+  <section id="tradeoffs">
+    <h2>Where it fits, and what you give up</h2>
+    <p class="section-intro">Shared pointers and runtime interface objects are intentionally absent. Knowing where the model costs up front saves time.</p>
+    <div class="tradeoffs">
+      <div>
+        <h3>Strong fit</h3>
+        <ul>
+          <li><strong>Compilers, parsers, and batch tools.</strong> Tree-shaped and phase-scoped allocations reclaim in bulk with near-zero slack.</li>
+          <li><strong>Engines and real-time loops.</strong> Flat packed arrays, <code>inout</code> mutation, direct C FFI, and deterministic per-frame resets without GC spikes.</li>
+          <li><strong>Request-scoped services.</strong> Worker pools and channels pair naturally with per-request arena lifetimes.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Expect friction</h3>
+        <ul>
+          <li><strong>Pointer graphs and linked lists.</strong> Store nodes in a flat array and link them by integer index; see <a href="docs/idioms.html">Thinking in Tycho</a>.</li>
+          <li><strong>Long-lived scopes.</strong> Transients stay live until their owning scope exits; scope per-frame or per-item work in an inner function. See <a href="docs/internals/value-semantics-limits.html">limits</a>.</li>
+          <li><strong>No interface values.</strong> Use generics for polymorphism or enums for closed variant sets.</li>
+          <li><strong>Pre-1.0 status.</strong> APIs may change before 1.0, and Tycho has not had an independent security audit — do not use it for security-critical work (<a href="https://github.com/StefanVonRanda/tycho/blob/main/SECURITY.md">security policy</a>, <a href="https://github.com/StefanVonRanda/tycho/blob/main/ROADMAP.md">roadmap</a>).</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2>Install and run</h2>
+    <p class="section-intro">Building from source needs Git, <code>make</code>, and Clang/GCC (see the <a href="docs/platforms.html">platform guide</a> for OS setup). Prebuilt binaries and checksums are on the <a href="https://github.com/StefanVonRanda/tycho/releases/tag/v0.10.0">v0.10.0 release page</a>.</p>
+    <div class="install-wrap">
+      <div class="code-surface">
+        <pre><code><span class="g">$</span> git clone https://github.com/StefanVonRanda/tycho
 <span class="g">$</span> cd tycho
 <span class="g">$</span> make
 <span class="g">$</span> ./tychoc examples/hello.ty &amp;&amp; ./examples/hello
 <span class="out">built examples/hello</span>
 <span class="out">what is your name: Ada</span>
 <span class="out">hello Ada</span></code></pre>
+      </div>
+      <p class="codecap">Type <code>Ada</code> at the prompt. Use <code>tychoc --backend=c</code> any time you want to compare against the C differential oracle.</p>
+      <div class="cta" style="margin-top:24px">
+        <a class="btn" href="docs/tutorial.html">Start the tutorial</a>
+        <a class="btn-link" href="https://github.com/StefanVonRanda/tycho/releases/tag/v0.10.0">Download v0.10.0</a>
+      </div>
     </div>
-    <p class="codecap">Type <code>Ada</code> when the program asks for your name.</p>
-    <p class="install-alternative">Prebuilt compilers and checksums are on the <a href="https://github.com/StefanVonRanda/tycho/releases/tag/v0.9.2">v0.9.2 release page</a>. You’ll still need a C compiler to build your programs.</p>
-    <div class="cta"><a class="btn" href="docs/tutorial.html">Start the tutorial</a></div>
   </section>
 
-  <section id="learn">
-    <span class="kicker">Documentation</span>
-    <h2>Start with the tutorial.</h2>
-    <nav class="toc" aria-label="Learning resources">
-      <a href="docs/tutorial.html"><span class="n">01</span>Tutorial — write your first programs<span class="dots"></span><span class="arr">→</span></a>
-      <a href="docs/from-c-to-arenas.html"><span class="n">02</span>Memory model — how scopes and arenas work<span class="dots"></span><span class="arr">→</span></a>
-      <a href="docs/idioms.html"><span class="n">03</span>Thinking in Tycho — alternatives to pointers and interfaces<span class="dots"></span><span class="arr">→</span></a>
-      <a href="docs/reference/index.html"><span class="n">04</span>Reference — language features and corelib packages<span class="dots"></span><span class="arr">→</span></a>
-    </nav>
-    <p class="feedback">If you try Tycho, I’d like to hear how it goes. <a href="https://github.com/StefanVonRanda/tycho/issues/new">Open an issue</a> if you find a bug or something the documentation doesn’t explain.</p>
+  <section id="docs">
+    <h2>Documentation</h2>
+    <div class="docs-grid">
+      <div>
+        <h3>Get started</h3>
+        <ul>
+          <li><a href="docs/tutorial.html">Tutorial</a></li>
+          <li><a href="docs/platforms.html">Platforms &amp; setup</a></li>
+          <li><a href="docs/changelog.html">Changelog</a></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Memory &amp; idioms</h3>
+        <ul>
+          <li><a href="docs/from-c-to-arenas.html">From C to arenas</a></li>
+          <li><a href="docs/idioms.html">Thinking in Tycho</a></li>
+          <li><a href="docs/thesis.html">The thesis</a></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Reference</h3>
+        <ul>
+          <li><a href="docs/reference/index.html">Language &amp; corelib</a></li>
+          <li><a href="docs/debugging.html">Debugging &amp; arena stats</a></li>
+          <li><a href="docs/spec/index.html">Language specification</a></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Performance &amp; internals</h3>
+        <ul>
+          <li><a href="docs/performance.html">Benchmarks &amp; memory</a></li>
+          <li><a href="docs/architecture.html">Compiler architecture</a></li>
+          <li><a href="docs/internals/value-semantics-limits.html">Value semantics limits</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="docs-note">Trying Tycho on a real project? <a href="https://github.com/StefanVonRanda/tycho/issues/new">Open an issue</a> if you hit a compiler bug, a performance surprise, or a gap in the docs.</p>
   </section>
 </main>
+
 <footer class="site-footer page">
-  <div class="fbrand">TYCHO</div>
-  <nav class="flinks" aria-label="Footer">
-    <a href="./docs/tutorial.html">Tutorial</a>
-    <a href="./docs/reference/index.html">Reference</a>
-    <a href="./docs/thesis.html">The thesis</a>
-    <a href="./docs/idioms.html">Thinking in Tycho</a>
-    <a href="./docs/changelog.html">Changelog</a>
-    <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
-  </nav>
-  <div class="fgiant" aria-hidden="true">TYCHO</div>
-  <div class="legal"><a href="https://github.com/StefanVonRanda/tycho/blob/main/LICENSE">MIT</a><span>tycho-lang.com</span></div>
+  <div class="footer-row">
+    <div class="footer-id">
+      <span class="fbrand">Tycho</span>
+      <span class="legal"><a href="https://github.com/StefanVonRanda/tycho/blob/main/LICENSE">MIT License</a><span>tycho-lang.com</span></span>
+    </div>
+    <nav class="flinks" aria-label="Footer">
+      <a href="./docs/tutorial.html">Tutorial</a>
+      <a href="./docs/reference/index.html">Reference</a>
+      <a href="./docs/from-c-to-arenas.html">Memory model</a>
+      <a href="./docs/performance.html">Benchmarks</a>
+      <a href="./docs/changelog.html">Changelog</a>
+      <a href="https://github.com/StefanVonRanda/tycho">GitHub</a>
+    </nav>
+  </div>
 </footer>
+
+<script>
+(function(){
+  var captions = {
+    'tab-values': 'Returning <code>xs</code> promotes it to the caller\u2019s arena. Assigning <code>b := a</code> gives an independent value \u2014 mutating <code>b</code> leaves <code>a</code> untouched.',
+    'tab-enums': 'Sum types and exhaustive <code>match</code> without heap boxing or null pointers.',
+    'tab-packed': '<code>packed struct</code> keeps fixed arrays inline; <code>inout</code> mutates in place with zero heap allocation.'
+  };
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.code-tabs [role="tab"]'));
+  var cap = document.getElementById('code-caption');
+  function select(tab) {
+    tabs.forEach(function(t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+      var p = document.getElementById(t.getAttribute('aria-controls'));
+      if (p) p.hidden = !on;
+    });
+    if (cap && captions[tab.id]) cap.innerHTML = captions[tab.id];
+  }
+  tabs.forEach(function(tab, idx) {
+    tab.addEventListener('click', function() { select(tab); });
+    tab.addEventListener('keydown', function(e) {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        var next = tabs[(idx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+        select(next);
+        next.focus();
+      }
+    });
+  });
+})();
+</script>
 </body>
 </html>
