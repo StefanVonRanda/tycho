@@ -2199,6 +2199,8 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
     push(argv, "-x")
     push(argv, "c")
     push(argv, rtp)
+    push(argv, "-x")
+    push(argv, "none")
     root := types.corelib_root(argv0)
     if len(root) > 0:
         push(argv, "-I" + root)
