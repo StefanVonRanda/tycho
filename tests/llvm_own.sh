@@ -4441,10 +4441,13 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_map_push.ty" >"$T/own_map_push.ll" 2>"$T/own_map_push.ll.err" &&
-        ! grep -q 'call void @ty_ll_reg_reset()' "$T/own_map_push.ll"; then
+        grep -qF 'call void @ty_ll_reg_push()' "$T/own_map_push.ll" &&
+        grep -qF 'call void @ty_ll_reg_reset()' "$T/own_map_push.ll" &&
+        grep -qF 'call void @ty_ll_reg_pop()' "$T/own_map_push.ll" &&
+        grep -qF 'call void @ty_ll_esc_begin()' "$T/own_map_push.ll"; then
     pass=$((pass + 1))
 else
-    echo "FAIL llvm-own: map-value push loop unexpectedly uses a scratch region" >&2
+    echo "FAIL llvm-own: map-value push loop scratch/promotion IR missing" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_scope_view.ty" >"$T/own_scope_view.ll" 2>"$T/own_scope_view.ll.err" &&

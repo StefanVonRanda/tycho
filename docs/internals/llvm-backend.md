@@ -78,7 +78,7 @@ arrays), `print`, `println`, `eprint`, `eprintln`, `push`, `pop`, `to_bytes`,
 `to_u8..to_i64`, `to_ptr`, `chr`, `char_at`, `is_null`, `likely`, `unlikely`, `size_of$`,
 `offset_of$`, `f32_to_bits`, `f64_to_bits`, `bits_to_f32`, `bits_to_f64`,
 `pow`, `sqrt`, `floor`, `fabs`, `substr`, `split`, `find`, `die`, `exit`,
-`reserve` (capacity hint; evaluated but a no-op on the bump runtime),
+`reserve` (capacity hint; arrays allocate the requested capacity, maps check the bound and stay a no-op on the bump runtime),
 `clock`, `now`, `read_file`, `write_file`, `getenv`, `list_dir`, `args`,
 `input`, `read_all`, `to_bytes` for `string`/`bytes`/`[int]`/packed structs
 and arrays of packed structs or sized numbers, `from_bytes$` for a packed
@@ -290,8 +290,10 @@ and pass the receiver's address implicitly.
   `@ty_ll_map_hfind` and the integer/string-key index helpers
   are the bump-allocated counterparts of the C arena map helpers. Map keys
   outside the checker's hashable surface still fail closed with
-  `llvm: map key type '...' is not in the LLVM backend subset`; `reserve` is
-  an evaluated capacity hint (no-op on the bump runtime), as before. Counted
+  `llvm: map key type '...' is not in the LLVM backend subset`; array
+  `reserve(n)` grows the zero-length buffer to exactly `n` (matching the C
+  runtime's capacity hint) and map `reserve` checks the bound and stays a
+  no-op on the bump runtime. Counted
   loops whose condition is `<`/`<=` against a local incremented once by 1
   (post step or last body statement), with an int/unmodified-local/`len()`
   bound and one direct `push` to an array local declared outside the loop and
@@ -1644,9 +1646,11 @@ A loop is eligible only when its condition, body and post satisfy all of:
   into the durable per-thread escape arena, and runs array push/map slot
   allocation under the same escape scope, so nothing reachable from an outer
   place points into reclaimed scratch storage. Outer `push` targets are
-  allowed under the same rule only when they are arrays/fixed/bounded arrays
-  reachable without crossing a map slot (map insertion happens before the
-  escape scope; map-valued targets keep the loop out of scratch). Outer string
+  allowed under the same rule when the target is an array/fixed/bounded array
+  reachable through map slots too: index/key expressions are evaluated in
+  scratch first, then the map slot lookup/insertion and array push run under
+  one escape scope, so map buffers, cloned string keys and grown array data
+  escape while lookup temporaries stay reclaimable. Outer string
   accumulator
   appends evaluate each piece in scratch and escape only the
   `ty_ll_str_append` buffer growth. `pop`, `reserve`, `MAPDEL`, SoA pushes and
@@ -1877,7 +1881,10 @@ storage (scalar outer places stay writable). Locals declared anywhere in the
 block are considered block-local; nested blocks are analyzed with their own
 local set, so a write to an outer block's heap local rejects only the inner
 region. This reclaims temporary strings/arrays/structs created in branches and
-match arms of heap-returning or otherwise non-fnreg functions.
+match arms of heap-returning or otherwise non-fnreg functions. A standalone
+expression statement with the same self-contained shape (for example a
+`println(...make(...))` call) gets the same `ty_ll_reg_push`/`pop` around the
+statement, so discarded temporary trees do not raise peak RSS in `main`.
 
 ### What still uses durable never-freed storage
 

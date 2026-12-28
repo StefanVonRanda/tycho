@@ -1688,15 +1688,7 @@ static long long ty_ll_str_append_room(char **slot, LLStrAppend *st, long long e
     if (len < 0 || extra < 0 || len > INT64_MAX - extra - 1) ty_ll_oom();
     long long need = len + extra + 1;
     long long cap = (st->data == *slot) ? st->cap : 0;
-    int shared = 0;
-    if (cap > 0) {
-        TyBufHdr *h = ty_str_hdr(s);
-        if (h) {
-            uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
-            if (c > 1) shared = 1;
-        }
-    }
-    if (need > cap || shared) {
+    if (need > cap) {
         long long nc = cap ? cap : 16;
         while (nc < need) {
             if (nc > INT64_MAX / 2) { nc = need; break; }
@@ -2351,11 +2343,7 @@ void ty_ll_arr_reserve_add(void *p, long long esz, long long extra) {
     }
     long long need = a->len + extra;
     if (need <= a->cap) return;
-    long long nc = a->cap > 0 ? a->cap : 4;
-    while (nc < need) {
-        if (nc > 0x3fffffffffffffffLL) { nc = need; break; }
-        nc *= 2;
-    }
+    long long nc = need;
     if ((unsigned long long)nc > (unsigned long long)(SIZE_MAX / (size_t)esz)) {
         fprintf(stderr, "tycho: array length overflow\n");
         exit(1);
@@ -2364,6 +2352,20 @@ void ty_ll_arr_reserve_add(void *p, long long esz, long long extra) {
         (size_t)nc * (size_t)esz, (size_t)a->len * (size_t)esz);
     a->data = nd;
     a->cap = nc;
+}
+
+void ty_ll_arr_reserve_to(void *p, long long esz, long long cap) {
+    if (!p || esz < 1 || cap <= 0) return;
+    TyArr *a = (TyArr *)p;
+    if (cap <= a->cap) return;
+    if ((unsigned long long)cap > (unsigned long long)(SIZE_MAX / (size_t)esz)) {
+        fprintf(stderr, "tycho: array length overflow\n");
+        exit(1);
+    }
+    void *nd = ty_buf_grow(a->data, (size_t)a->cap * (size_t)esz,
+        (size_t)cap * (size_t)esz, (size_t)a->len * (size_t)esz);
+    a->data = nd;
+    a->cap = cap;
 }
 
 void ty_ll_arr_reserve_between(void *p, long long esz, long long lo, long long hi,

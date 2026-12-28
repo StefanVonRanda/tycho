@@ -1198,6 +1198,7 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_arr_new(ptr, i64, i64)\n" +
         "declare void @ty_ll_arr_push(ptr, ptr, i64)\n" +
         "declare void @ty_ll_arr_reserve_add(ptr, i64, i64)\n" +
+        "declare void @ty_ll_arr_reserve_to(ptr, i64, i64)\n" +
         "declare void @ty_ll_arr_reserve_between(ptr, i64, i64, i64, i64)\n" +
         "declare void @ty_ll_bnd_push(ptr, ptr, i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_pop(ptr, ptr, i64, ptr, i64)\n" +
@@ -11148,9 +11149,24 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
         _err(&g, "llvm: push on type '" + target.ty + "' is not supported (" +
             g.file + ":" + str(n.line) + ")")
         return ""
-    ap := _addr(&g, target)
     kid1 := n.kids[1]
     promo := _promoted_push(&g, target)
+    ap := ""
+    if promo and _place_has_map(&g, target, 0):
+        ivs := []string
+        _place_indices(&g, target, &ivs)
+        pos := 0
+        _line(&g, "call void @ty_ll_esc_begin()")
+        oldesc_a := g.esc_mode
+        oldpromo_a := g.promo
+        g.esc_mode = true
+        g.promo = true
+        ap = _late_addr(&g, target, ivs, &pos)
+        g.esc_mode = oldesc_a
+        g.promo = oldpromo_a
+        _line(&g, "call void @ty_ll_esc_end()")
+    else:
+        ap = _addr(&g, target)
     if (et == "int" or et == "u8") and kid1.op == tir.CONV and
             len(kid1.kids) >= 1 and _base_ty(&g, kid1.kids[0].ty, 0) == "bytes":
         bv := _expr(&g, kid1.kids[0])
@@ -11727,8 +11743,10 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         k0 := n.kids[0]
         cv := _expr(&g, n.kids[1])
         ci := _conv(&g, cv, n.kids[1].ty, "int")
-        if _is_place_op(k0.op):
-            _addr(&g, k0)
+        ap := ""
+        isplace := _is_place_op(k0.op)
+        if isplace:
+            ap = _addr(&g, k0)
         else:
             _expr(&g, k0)
         bt := _base_ty(&g, k0.ty, 0)
@@ -11742,6 +11760,9 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                 if esz < 1:
                     esz = 1
             _line(&g, "call void @ty_ll_reserve_guard(i64 " + ci + ", i64 " + str(esz) + ")")
+            if isplace and _head(bt) == "arr":
+                _line(&g, "call void @ty_ll_arr_reserve_to(ptr " + ap + ", i64 " +
+                    str(esz) + ", i64 " + ci + ")")
         return ""
     if nm == "clock" and len(n.kids) == 0:
         t := _newtmp(&g)
@@ -13373,7 +13394,7 @@ fn _promoted_push(g: inout G, target: tir.Node) -> bool:
     if r < 0 or (r in g.reg_locals):
         return false
     if _place_has_map(&g, target, 0):
-        return false
+        return _place_esc_ok(&g, target, 0)
     return _push_esc_ok(&g, target)
 
 fn _loop_writes_outer_heap(g: inout G, n: tir.Node, outer: [int: bool],
@@ -13504,7 +13525,7 @@ fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> 
                 return false
             if not (r in locals) and _root_owns_heap(&g, r):
                 if nm != "push" or not _push_esc_ok(&g, n.kids[0]) or
-                        _place_has_map(&g, n.kids[0], 0):
+                        not _place_esc_ok(&g, n.kids[0], 0):
                     return false
     for i := 0; i < len(n.kids); i += 1:
         if not _loop_safe_node(&g, n.kids[i], locals, depth + 1):
@@ -13647,6 +13668,18 @@ fn _emit_block_body(g: inout G, n: tir.Node):
     g.hs = g.hs[0:bm]
     g.hsk = g.hsk[0:bm]
 
+fn _expr_has_agg_call(g: inout G, n: tir.Node, depth: int) -> bool:
+    if depth > 100:
+        return false
+    if n.op == tir.CALL and n.s in g.fmap:
+        rt := _base_ty(&g, g.m.funcs[g.fmap[n.s]].ret, 0)
+        if rt != "string" and rt != "bytes" and _owns_heap(&g, g.m.funcs[g.fmap[n.s]].ret, 0):
+            return true
+    for k in n.kids:
+        if _expr_has_agg_call(&g, k, depth + 1):
+            return true
+    return false
+
 fn _stmt0(g: inout G, n: tir.Node):
     g.line = n.line
     op := n.op
@@ -13665,6 +13698,10 @@ fn _stmt0(g: inout G, n: tir.Node):
     if op == tir.EXPR:
         if len(n.kids) > 0:
             k := n.kids[0]
+            use_ereg := not g.in_reg and _expr_has_agg_call(&g, k, 0) and
+                _block_scratch_ok(&g, n)
+            if use_ereg:
+                _line(&g, "call void @ty_ll_reg_push()")
             v := _expr(&g, k)
             if k.op == tir.BUILTIN and k.s == "pop" and len(k.kids) == 1 and
                     _is_place_op(k.kids[0].op):
@@ -13675,6 +13712,8 @@ fn _stmt0(g: inout G, n: tir.Node):
                     et = _arr_elt(bt)
                 if len(et) > 0 and _rel_needed(&g, et, 0):
                     _destroy_val(&g, et, v, 0)
+            if use_ereg and not g.term:
+                _line(&g, "call void @ty_ll_reg_pop()")
         return
     if op == tir.MAPDEL:
         if len(n.kids) < 2:
