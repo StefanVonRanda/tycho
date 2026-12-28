@@ -456,8 +456,17 @@ and pass the receiver's address implicitly.
 
 Emitted by this backend from TIR/layout information:
 
-- host-selected target datalayout and triple (x86_64 Linux default, or
-  `arm64-apple-darwin` on Darwin arm64 from `cc -dumpmachine`);
+- stable `source_filename` from the source path passed to `tychoc` (escaped
+  into the IR string), ahead of the host-selected target datalayout and triple
+  (x86_64 Linux default, or `arm64-apple-darwin` on Darwin arm64 from
+  `cc -dumpmachine`). Clang's IR PGO keys internal functions by
+  `<source_filename>;<name>`, so this binds profile identities to the Tycho
+  source rather than the transient `<output>.ll` path; profile generate/use
+  builds with different `-o` outputs still match;
+- `inline(always)`/`inline(never)`/`cold` declaration attributes on TIR
+  functions reach the IR as `alwaysinline`/`noinline`/`cold` function
+  attributes for non-generic and monomorphized generic instances (the default
+  stays `inlinehint`), matching the C backend's attribute mapping;
 - target function attributes: the driver emits a one-function C probe under
   the active target flags (`clang -S -emit-llvm`, falling back to `clang -###`
   token parsing when the C compiler is not clang or the probe fails) and copies
@@ -630,17 +639,39 @@ IR, then appends the resulting flags to the clang command (`-fprofile-generate=<
 for clang, which emits `.profraw` files when the binary runs;
 `-fprofile-use=<path>` plus `-Werror=profile-instr-missing` for clang, expecting
 a merged `.profdata` path; GCC profile directories are not accepted because
-the IR path uses clang). No LLVM IR profile metadata is emitted by Tycho itself;
-clang's instrumentation/use passes consume the flags. LTO stays the probed
-`-flto`/`-flto=auto` clang flag alongside PGO; `--cache` and the C-path cache
-manifest do not apply to the LLVM build. Refusals for missing directories/paths,
-combined generate+use, and cc-rejected profile paths are tested.
+the IR path uses clang). Tycho emits the static source-hint profile metadata
+itself (`!prof !{!"branch_weights", ...}` for `likely`/`unlikely`, cold trap
+branches and `inline`/`cold` function attributes) plus the stable
+`source_filename` above, so clang's IR instrumentation records internal
+function profiles under stable names. Clang's own `PGOInstrumentationGen`/
+`PGOInstrumentationUse` passes then emit and consume the profile-derived
+function-entry-count and branch-weight metadata (`!prof` nodes on functions,
+branches and selects) in optimized IR; Tycho does not parse binary `.profdata`
+or invent counts. LTO stays the probed `-flto`/`-flto=auto` clang flag alongside
+PGO; `--cache` selects the C build path (the cache manifest applies to that
+path, and explicit `--backend=llvm --cache` is refused).
+Refusals for missing directories/paths, combined generate+use, cc-rejected
+profile paths, stable profile keys, function-attribute metadata and the full
+generate/merge/use cycle (when an `llvm-profdata` binary is available) are
+tested.
 
-Still open: target multiversioning; IR-level profile metadata; non-enum
-integer value ranges and further user-pointer alias facts (by-ref
-`noalias`/`nonnull`/`readonly` params landed); further TBAA for aggregate enum
-payload/map storage and aggregate copies (struct-, tuple-, SoA-field and
-scalar array/enum-payload helper tags landed).
+Still open: target multiversioning; Tycho-side profile-data parsing (clang
+consumes `.profdata`); non-enum integer value ranges and further user-pointer
+alias facts (by-ref `noalias`/`nonnull`/`readonly` params landed); further TBAA
+for aggregate enum payload/map storage and aggregate copies (struct-, tuple-,
+SoA-field and scalar array/enum-payload helper tags landed).
+
+Wasm target (blocked, not implemented): host clang 23 has the `wasm32`
+targets and `wasm-ld`, and it can compile/link a freestanding object, but there
+is no WASI sysroot (`clang --target=wasm32-wasip1 -v` has an empty sysroot and
+`/include/wasm32-wasi` does not exist). `clang --target=wasm32-wasip1 -c
+runtime/tycho_llvm_rt.c` fails immediately with `fatal error: 'stdio.h' file
+not found`; the runtime also needs pthreads, mmap, dirent, locale, stdio and
+malloc, none of which are available in the sysroot-less target. The backend's
+hardcoded x86_64/arm64 datalayout/triple and 64-bit `ptr`-size assumptions
+would also need a wasm32 data layout and runtime port. A real Wasm target
+therefore requires a wasi-libc sysroot plus a runtime port (or a freestanding
+runtime subset); it is not faked here.
 
 Value semantics match the C emitter's deep value model. A value copy clones
 everything that owns heap storage: `let`/assignment, by-value call arguments
@@ -769,7 +800,22 @@ abandoning the old generation; escape-block header buffers update the header
 size on extension. Root-context (no active region/escape/cell arena) small
 `ty_buf_alloc` buffers also use malloc-backed `TyBufHdr` headers, so
 `ty_buf_grow` reallocs map key/value buffers and root arrays and frees the old
-generation; root map side-index tables use calloc/free on rehash (region maps stay bump).
+generation; root map side-index tables use calloc/free on rehash. Region-context
+map key/value buffers, side-index tables and SoA field buffers use the same
+malloc-header path through `ty_buf_alloc_region_h` and are attached to the
+owning region frame (`TyReg.own`, `TyOwnRec`): growth reallocs and replaces the
+dead generation, explicit destroy detaches the record, and region reset/pop
+frees the final header. New `llvm-mem` regmap (3 calls building 1M-entry int
+maps) holds 55.6 MiB vs 110.4 MiB before (C 51.9 MiB, limit C+32 MiB); regsoa
+(3 calls building 8-field 500k-entry SoA) holds 41.7 MiB vs 94.0 MiB before
+(C 66.0 MiB, limit C+16 MiB).
+String map keys are owned by the map: `ty_ll_map_slot_s` clones/refs the key
+on insert, `ty_ll_map_del_s` releases it on delete, the generated map destroy
+helper releases every stored key, and `map_<n>_keys()` refs string keys put
+into the returned array so key arrays never free a live map key. This keeps
+string-keyed compiler tables (`cs.used`, type maps) intact under LLVM runtime
+ownership; `own_map_string_key_ownership` and the LLVM-built compiler-storage
+probe vs C reference lock it.
 `ty_ll_map_destroy` frees malloc-header key/value buffers (tracked in
 `keys_heap`/`vals_heap`) and calloc side indexes; emitted for a `SET` that
 overwrites a function-local map slot when not in loop scratch (`slot in
@@ -1709,6 +1755,92 @@ or functions with safe local closures or heap-free `by_ref` parameters) also
 enter this path via `_fn_heapreg_ok`: they get `fnreg_push`/`pop_keep` copy-out
 without a malloc scope.
 
+### Owned runtime strings, escaped buffers and replacement reclamation
+
+Root/escape string allocations in `ty_ll_str_alloc` stay bump-backed only in
+scratch/cell contexts; escaping/root-owned copies use a 16-byte-aligned
+malloc-header layout (`ty_ll_str_mh`, pad=1) and are reference-counted in the
+header (`ty_ll_str_ref` / `ty_ll_str_clone_or_ref` / `ty_ll_str_release`);
+literals (negative length header) and raw 8-mod-16 bump strings are shared
+without refcounts and release as no-ops. `_clone_val` emits `ty_ll_str_ref`
+in normal copies and `ty_ll_str_clone_or_ref` under escape promotion (retains
+an owned M string, copies a raw one); aggregate/tuple/struct clone helpers
+treat nested `string`/`bytes` fields as cloneable; `_destroy_val` emits
+`ty_ll_str_release`, and `_rel_needed` drives recursive destruction of
+holders/enums/arrays/maps containing strings. Under `ty_esc_on` (except
+task-scrub worker threads, which keep raw tracked bump blocks freed at worker
+exit), small owner buffers, side indexes, map descriptors and SoA buffers also
+use the owned malloc-header path (`ty_buf_alloc_is_heap` returns true;
+`ty_ll_map_destroy` releases keys/vals/side indexes/descriptor), so overwriting a map/field/array
+value in `main` or an ineligible function frees the displaced value. The old
+value is destroyed on promoted `SET` too (`ov_destroy`/`orig_v`), a promoted
+`SET`/`push` of a fresh or last-use owned RHS destroys the temporary after
+cloning it into the escaping copy, and a discarded `EXPR` `pop(...)` destroys
+the removed element. Scalars/strings/arrays/structs/maps all follow the same
+path; returned values copied out with `ty_ll_ret_begin/end` prefer the parent
+region ret block when the outer now also uses the ret block for arrays/maps/
+strings (`ty_ret_target_active` also bypasses the M-header path while the
+parent target is active), and `RETURN` destroys the original owned local/fresh
+source after copy-out to avoid leaking its displaced buffers.
+
+Loop scratch eligibility (`_loop_safe_node`) now allows `ADDR` call arguments
+to a tame callee's `by_ref` parameters (the callee must be areg-eligible when
+it can mutate through inout, so its writes are promoted to escape blocks; the
+address place must be a local/field/tuple spine). Main's step loops therefore
+get a reset region even when calling `step(&s)` helpers, while per-iteration
+owned replacements stay bounded.
+
+Measured Linux x86-64: `tests/map_overwrite_scale.ty` (C-built default compiler
+vs LLVM user backend) under `ulimit -v 98304` was OOM at ~96 MiB before; now
+LLVM peak RSS is ~4.2 MiB and output matches `tests/map_overwrite_scale.out`.
+`tests/field_replace_scale.ty` N=20k/80k is 6.2/5.8 MiB (was 29.5/105 MiB),
+`arrays_truncate_scale` is 4.2/3.9 MiB (was 11.6/34.8 MiB), and
+`field_string_recycle` is 3.8/3.8 MiB (was 12.9/42.1 MiB). New `llvm-mem`
+maprep_scale and repl_scale fixtures hold ~1.1 MiB vs >96 MiB OOM / 18.4 MiB
+before (limit C+8 MiB). Rebinding a borrowed by-value parameter copies the RHS
+before any nested write (old-value destruction is skipped for non-by-ref,
+non-sink parameters and move-slot elision is disabled for them, so
+`param_rebind_write` and `args = _reorder(...)` do not free caller-owned AST);
+self-referential constructor rebinds (`x = B(..., [x])`) mark the moved old
+value (`self_moved`) and skip destroying it after the store, preventing the
+`ast.Expr` recursive-destroy cycle in the parser/emitter. New `llvm-own`
+own_selfref_enum, own_borrowed_param_reassign and own_param_rebind_write lock
+those regressions, and the compiler-storage fixture was synced to the 5-arg
+`check_into` API for `tests/compiler_storage.sh`. `llvm-own` also builds
+`tests/fixtures/compiler_program_storage.src` with both `--backend=llvm` and
+`--backend=c`, runs both probes, and requires byte-identical high-level C
+emission plus the immutable-Program marker.
+
+### By-ref heap function regions and return copy-out
+
+Functions rejected by the fnreg/heapreg gates because they take an
+`inout` parameter whose type owns heap storage, or pass `&param` to such
+helpers, can still get a plain function region (`@ty_ll_reg_push`/
+`@ty_ll_reg_pop`) through `_fn_areg_ok`: the body may not use concurrency,
+externs or closures; every call is tame; writes through a by-ref heap root
+must be promotable (`_place_esc_ok` / `_push_esc_ok`) so codegen evaluates
+them under `ty_ll_esc_begin/end` and clones the stored value into a durable
+escape block; writes rooted in function locals stay in the region; heap
+returns use the normal copy-out path (the redundant pre-clone before
+`_esc_val` is skipped). Region-local map/SoA buffers use the region-owned
+malloc-header path above. The compiler repro (`compiler/main.ty` compiled by
+an LLVM-built compiler emitting `--emit-llvm` for the compress probe with the
+65536 limit) dropped from **13.6 GiB** to **1.34 GiB** after this and the
+return-copy-out fix below.
+
+Heap-returning callee copy-out now calls `ty_ll_ret_begin/end` around the
+`esc_val` copy: if the caller has an active region and the callee is not
+already inside an outer escape promotion, `ty_bump` allocates the returned
+value into a reusable block owned by the parent region (`TyReg.ret_blk`,
+chained through the parent's `extra` list and freed on parent reset/pop)
+instead of the permanent escape arena; otherwise it falls back to the
+durable escape arena. This reclaims temporary returned recursive-aggregate
+values in loops and areg functions. New `llvm-mem` areg_fn fixture (20k calls
+to an `inout Box` worker cloning a 64-child recursive Tree and calling a
+heap-returning `mk`) holds **5.9 MiB** vs **46.6 MiB** before (C 1.97 MiB,
+limit C+16 MiB); new `llvm-own` own_areg_inout_heap checks reg_push/pop and
+ret_begin/ret_end in IR plus parity.
+
 ### Block scratch regions
 
 A nested `BLOCK` statement inside a function gets an additional bump region
@@ -1732,9 +1864,11 @@ function regions remain on the never-freed path: small strings/bytes and small
 array/map buffers below 1 MiB in heap-returning or ineligible functions;
 values in loops that fail the escape gate (escaping pushes/slices/maps/fields/
 closures, returns, calls/externs, channels/tasks, spawn/parallel); closure
-environments, SoA buffers and map descriptors (still bump per map, freed only
-with the process; small side-index tables now use the bump/region path, while
-tables over 1 MiB keep the calloc/free-on-rehash path). Spawn tasks whose callee is tame
+environments outside eligible cleanup, SoA buffers/map descriptors in escape or
+root contexts without a scope, and strings in root contexts (region map/SoA
+buffers and side-index tables now realloc and are freed with their region
+frame; scratch/escape side-index tables stay bump while root tables use
+calloc/free). Spawn tasks whose callee is tame
 (no externs, channels, closures, spawns or parallel loops), takes scalar
 arguments and returns a scalar or void cannot publish pointers into their
 thread arena; they are launched via `ty_ll_task_start_reclaim` (`scrub=2`),
@@ -1772,11 +1906,18 @@ a loop/function scratch region that resets before the outer map dies). New
 looked up in a scratch loop with large overwrites (the pre-fix lookup rehash
 crashed; now byte-identical to C). Fresh-argument and loop-free last-use
 local sink moves, loop-local last-use push/SET moves and constructor move
-elision landed (the checker rejects named sink variables inside loop callers);
-remaining map-key/closure-capture and alias/field last-use moves, per-arena
-CoW and root map destructors on scope/function exit or nested map elements
-remain open (overwrite destroy and in-place/root growth recycling landed);
-copying
+elision landed (the checker rejects named sink variables inside loop callers).
+Alias and field/tuple last-use moves also land: a `LET` whose RHS is a
+last-use owned local/field (`b := a`, `v := t.0`) skips the clone and clears
+the source slot/field, and FIELD/TUPIDX last-use sources in LET/SET/push/
+constructors/sink-call arguments move after zeroing the source place once the
+root holder is a fresh local whose only mentions are that field (or other
+fields); the moved LET target counts as owned for later moves. New `llvm-own`
+own_alias_field_lastuse_move checks no `@clone_`/`ty_ll_arr_clone` and zeroed
+source stores plus parity; own_fun_field_local keeps its clone/retain path
+when the holder is mutated. Remaining per-arena CoW and root map destructors on
+scope/function exit or nested map elements remain open (overwrite destroy and
+in-place/root/region growth recycling landed); copying
 every value is observably identical to C's sound elisions.
 
 Measured Linux x86-64 peak RSS (`/usr/bin/time -v`, after this slice):
@@ -1908,7 +2049,9 @@ debug line/file nodes, `DIBasicType`/`DIDerivedType`/`DICompositeType`
 struct/tuple/array/newtype/enum DIEs, `DISubroutineType`, `DILocalVariable`,
 `llvm.dbg.declare`, local declaration line metadata, and enum tag range
 nodes), target-feature/target-cpu checks for `--native`/`--target` and bad
-`--target` refusal, PGO generate/refusal/combined/cc-rejection checks,
+`--target` refusal, PGO generate/refusal/combined/cc-rejection checks, stable
+`source_filename`/profile-key and full PGO generate/merge/use checks, function
+`inline`/`cold` attribute metadata checks,
 closure IR contracts (`%tycho_fn`, `%Env_` allocation, `@fnref_` adapters,
 capture clone and null-call guard), the null-function runtime trap helper, and
 new IR contracts (`%Soa_<si>` layout, `ty_ll_buf_copy`/`ty_ll_buf_grow`, `strH`
@@ -2143,7 +2286,12 @@ use the same buffered join. The old quadratic string growth reached ~106 GB RSS
 on large modules and triggered global OOM (including the Urani engine
 `--emit-llvm` attempt); after the fix, Urani engine `--emit-llvm` under a 2 GB
 cap completes with `maxrss=938348` KiB, and the 104-case `tests/llvm_backend.sh`
-suite peaks at `maxrss=152468` KiB. Large repeated scalar constant fixed
+suite peaks at `maxrss=152468` KiB. Per-expression helpers also stopped copying
+whole `tir.Func` values (`f := g.m.funcs[fi]`); on the corelib `compress` probe the
+LLVM-built compiler's `--emit-llvm` peak RSS fell from 13,593,244 KiB to
+970,920 KiB (C-built compiler: 145,832 KiB), with byte-identical IR, and the
+shipped compiler binary is built with `--backend=c` so it keeps the mature C
+runtime and `TYCHOC1_CFLAGS`. Large repeated scalar constant fixed
 arrays now lower to a compact constant-fill loop with `llvm.loop.unroll.disable`
 instead of unrolling every element; Urani engine IR dropped from 118 MB/2.13M
 lines to 77 MB/1.39M lines (the 394k-line `compress___raw_deflate_impl` fell to
@@ -2161,9 +2309,12 @@ test/cook differential across every Urani test and cook remains open.
 The LLVM test scripts re-exec under `tools/llvm-guard.sh` (`TYCHO_LLVM_GUARDED`
 prevents recursion; `TYCHO_LLVM_MEM_MB`, default 4096; `TYCHO_LLVM_TIMEOUT`,
 default 900; `TYCHO_LLVM_UNCAPPED=1` override). `tools/llvm-guard.sh --mem-mb N
---timeout S -- command` uses `tools/llvm_guard.py` (RLIMIT_AS + process-group
-RSS watchdog + process-group kill on timeout, portable to macOS) with a
-`ulimit -v`/`timeout` shell fallback. `tests/llvm_compiler_mem.sh` (wired into
+--timeout S -- command` uses `tools/llvm_guard.py` (process-group RSS watchdog
+plus process-group kill on timeout; no `RLIMIT_AS`, which broke AddressSanitizer
+shadow reservations in `tests/allocator_contract.sh`) with a `ulimit
+-v`/`timeout` shell fallback. `TYCHO_ARENA_STATS` reporting (per-function rows,
+`live now`, `blocks held now`, and `OS reserved` counters) is implemented in the
+LLVM runtime as well as the C runtime. `tests/llvm_compiler_mem.sh` (wired into
 `make test`) compiles large repeated-array fixtures under a 1 GiB/30 s guard and
 fails if IR grows past 5,000 lines or loses the fill-loop metadata.
 
@@ -2173,8 +2324,10 @@ The TIR/LLVM FFI surface now covers callbacks and typed handles; remaining
 gaps are generic breadth beyond the exercised instances (user generic
 functions are lowered when the checker records the instance; exotic generic/
 builtin combinations outside the exercised corpus still fail closed in TIR).
-`reserve` lowers as
-an evaluated capacity-hint no-op; the runtime owns no capacity introspection.
+`reserve` stays a
+capacity hint with no capacity introspection; negative or overflowing capacities
+trap through `ty_ll_reserve_guard` / `ty_ll_map_cap_guard`, matching the C
+runtime's diagnostics.
 Concurrency supports bounded channels, spawn/wait, `select` and a true
 multi-worker `parallel for` over range/array/string/bytes bodies and channel
 bodies (outlined worker tasks, read-only capture snapshots, per-worker
@@ -2197,10 +2350,17 @@ fixpoint and runs AddressSanitizer-clean under self-host. Composite map-key
 destruction, `hhash`/`hnext` heap reclamation, fresh/last-use composite map-key
 and closure-capture moves, atomic MT refcounts (with a single-threaded fast
 path), and generalized `_fn_heapreg_ok` copy-out regions for all tame
-`_esc_supported` heap-returning functions have landed. Still open: general
-alias last-use moves, region-context map/SoA growth recycling, escaping-loop
-allocation into an owning parent arena for ineligible functions, closure
+`_esc_supported` heap-returning functions, alias/field last-use moves,
+region-context map/SoA growth recycling, by-ref heap function regions,
+parent-region return copy-out, owned/refcounted escaped strings, and
+displaced map/field/array reclamation have landed. Still open:
+escaping-loop allocation into an owning parent arena for functions failing
+the scratch gate (extern/channel/unsafe-closure loops), closure
 environment freeing for escaping closures, per-function target
-multiversioning, IR-level PGO metadata, a Wasm target after native parity, and
-a bake period before switching the default away from C and retiring the C
-emitter.
+multiversioning, Tycho-side `.profdata` parsing (clang consumes profile
+flags; source-hint metadata and stable profile keys landed), and a Wasm
+target after native parity plus a WASI sysroot/runtime port. The default
+`--backend` is now `llvm`, while the Makefile's stage-2 compiler binary
+is built with explicit `--backend=c` so `TYCHOC1_CFLAGS` and the C runtime
+still build the compiler itself; the C emitter remains the differential
+oracle and all C-specific tests pin `--backend=c`.

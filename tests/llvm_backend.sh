@@ -2802,6 +2802,36 @@ fn main():
     println(str(t))
 TY
 
+mk fn_attrs_ll <<'TY'
+inline(always) fn tiny(x: int) -> int:
+    return x + 1
+
+inline(never) fn keep(x: int) -> int:
+    return x * 2
+
+cold fn rare(x: int) -> int:
+    return x - 3
+
+cold inline(never) fn both(x: int) -> int:
+    return x + 7
+
+inline(always) fn gid(x: $T) -> $T:
+    return x
+
+fn main():
+    println(str(tiny(2) + keep(3) + rare(4) + both(5) + gid(6)))
+TY
+
+mk pgo_ident <<'TY'
+fn fact(n: int) -> int:
+    if n <= 1:
+        return 1
+    return n * fact(n - 1)
+fn main():
+    n := ncpu() % 8 + 3
+    println(str(fact(n)))
+TY
+
 mk tbaa_struct <<'TY'
 struct S:
     a: int
@@ -3449,8 +3479,8 @@ fn main():
     println(str(q) + " " + str(m[1]) + " " + str(apply(g, 2)) + " " + str(total) + " " + str(r))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes parfor_hold parfor_own keys_own chan_own select_own chan_abandon optarr_own matchval_own map_struct_field map_tuple_field parchan_own sliceview_own temparg_own freshslice_own freshtup_own freshfield_own arrbind_own mapbind_own maparr_own mapmap_own spawn_own helper_dbg branch_weights tbaa_struct tbaa_tuple tbaa_soa tbaa_struct_load tbaa_struct_nested_load tbaa_array_struct_load tbaa_helper_scalar tbaa_helper_extra tbaa_helper_more; do
-    if ! "$TY" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes parfor_hold parfor_own keys_own chan_own select_own chan_abandon optarr_own matchval_own map_struct_field map_tuple_field parchan_own sliceview_own temparg_own freshslice_own freshtup_own freshfield_own arrbind_own mapbind_own maparr_own mapmap_own spawn_own helper_dbg branch_weights fn_attrs_ll pgo_ident tbaa_struct tbaa_tuple tbaa_soa tbaa_struct_load tbaa_struct_nested_load tbaa_array_struct_load tbaa_helper_scalar tbaa_helper_extra tbaa_helper_more; do
+    if ! "$TY" --backend=c "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
         bad=1
@@ -3503,7 +3533,7 @@ fn main():
     b := spawn f(2)
     println(str(wait(a) + wait(b)))
 TY
-if ! "$TY" "$T/conc_task_cap.ty" -o "$T/conc_task_cap_c" >"$T/conc_task_cap_c.build" 2>&1 ||
+if ! "$TY" --backend=c "$T/conc_task_cap.ty" -o "$T/conc_task_cap_c" >"$T/conc_task_cap_c.build" 2>&1 ||
         ! "$TY" --backend=llvm "$T/conc_task_cap.ty" -o "$T/conc_task_cap_ll" >"$T/conc_task_cap_ll.build" 2>&1; then
     echo "FAIL llvm-backend conc_task_cap: build failed" >&2
     cat "$T/conc_task_cap_c.build" "$T/conc_task_cap_ll.build" >&2
@@ -3612,7 +3642,7 @@ int ffi_flag(int b) { return !b; }
 double ffi_half(double x) { return x / 2.0; }
 void ffi_void(long long n) { (void)n; }
 C
-if ! "$TY" "$T/ffi_edges.ty" --shim "$T/ffi_shim.c" -o "$T/ffi_edges_c" >"$T/ffi_edges_c.build" 2>&1; then
+if ! "$TY" --backend=c "$T/ffi_edges.ty" --shim "$T/ffi_shim.c" -o "$T/ffi_edges_c" >"$T/ffi_edges_c.build" 2>&1; then
     echo "FAIL llvm-backend ffi_edges: C build failed" >&2
     cat "$T/ffi_edges_c.build" >&2
     bad=1
@@ -3950,7 +3980,7 @@ const char *fabi_null_str(int64_t key) { return key > 0 ? "yes" : 0; }
 const char *fabi_direct_str(int64_t key) { return key == 2 ? "" : (key ? "yes" : 0); }
 int64_t fabi_inout_ptr(void **p) { *p = (void *)0x1234; return 1; }
 C
-if ! "$TY" "$T/ffi_abi.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_c" >"$T/ffi_abi_c.build" 2>&1; then
+if ! "$TY" --backend=c "$T/ffi_abi.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_c" >"$T/ffi_abi_c.build" 2>&1; then
     echo "FAIL llvm-backend ffi_abi: C build failed" >&2
     cat "$T/ffi_abi_c.build" >&2
     bad=1
@@ -3982,7 +4012,7 @@ else
         bad=1
     fi
 fi
-if ! "$TY" "$T/ffi_abi_trap.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_trap_c" >"$T/ffi_abi_trap_c.build" 2>&1 ||
+if ! "$TY" --backend=c "$T/ffi_abi_trap.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_trap_c" >"$T/ffi_abi_trap_c.build" 2>&1 ||
         ! "$TY" --backend=llvm "$T/ffi_abi_trap.ty" --shim "$T/ffi_abi_shim.c" -o "$T/ffi_abi_trap_ll" >"$T/ffi_abi_trap_ll.build" 2>&1; then
     echo "FAIL llvm-backend ffi_abi_trap: build failed" >&2
     cat "$T/ffi_abi_trap_c.build" "$T/ffi_abi_trap_ll.build" >&2
@@ -4063,7 +4093,7 @@ int apply_b(cbb f, int b) { return f(b); }
 typedef void *(*cbp)(void *);
 void *same_ptr(cbp f, void *p) { return f(p); }
 C
-if ! "$TY" "$T/ffi_callback.ty" --shim "$T/ffi_callback_shim.c" -o "$T/ffi_callback_c" >"$T/ffi_callback_c.build" 2>&1; then
+if ! "$TY" --backend=c "$T/ffi_callback.ty" --shim "$T/ffi_callback_shim.c" -o "$T/ffi_callback_c" >"$T/ffi_callback_c.build" 2>&1; then
     echo "FAIL llvm-backend ffi_callback: C build failed" >&2
     cat "$T/ffi_callback_c.build" >&2
     bad=1
@@ -4132,7 +4162,7 @@ long long hd_use(void *h) { return ((HdRes *)h)->id; }
 long long hd_close(void *h) { if (!h) return -1; hd_live_n--; free(h); return 0; }
 long long hd_live(void) { return hd_live_n; }
 C
-if ! "$TY" "$T/ffi_handle.ty" --shim "$T/ffi_handle_shim.c" -o "$T/ffi_handle_c" >"$T/ffi_handle_c.build" 2>&1; then
+if ! "$TY" --backend=c "$T/ffi_handle.ty" --shim "$T/ffi_handle_shim.c" -o "$T/ffi_handle_c" >"$T/ffi_handle_c.build" 2>&1; then
     echo "FAIL llvm-backend ffi_handle: C build failed" >&2
     cat "$T/ffi_handle_c.build" >&2
     bad=1
@@ -4171,7 +4201,7 @@ fn main():
     println(lib.show(lib.Red))
     println(lib.show(lib.Blue(3)))
 TY
-if ! "$TY" "$T/pkglib/main.ty" -o "$T/pkg_c" >"$T/pkg_c.build" 2>&1 ||
+if ! "$TY" --backend=c "$T/pkglib/main.ty" -o "$T/pkg_c" >"$T/pkg_c.build" 2>&1 ||
         ! "$TY" --backend=llvm "$T/pkglib/main.ty" -o "$T/pkg_ll" >"$T/pkg_ll.build" 2>&1; then
     echo "FAIL llvm-backend pkg_enum_str: build failed" >&2
     cat "$T/pkg_c.build" "$T/pkg_ll.build" >&2
@@ -4215,7 +4245,7 @@ fn main():
     s := "  hello world  "
     println(strings.trim(s) + "|" + str(len(strings.trim(s))))
 TY
-if ! "$TY" "$T/corelib_builtin_breadth/main.ty" -o "$T/cb_c" >"$T/cb_c.build" 2>&1; then
+if ! "$TY" --backend=c "$T/corelib_builtin_breadth/main.ty" -o "$T/cb_c" >"$T/cb_c.build" 2>&1; then
     echo "FAIL llvm-backend corelib_builtin_breadth: C build failed" >&2
     cat "$T/cb_c.build" >&2
     bad=1
@@ -4252,7 +4282,7 @@ fn main():
         None: println("unset")
     println(str(os.is_windows()) + " " + str(os.is_macos()))
 TY
-if ! "$TY" "$T/corelib_os_pkg/main.ty" -o "$T/os_pkg_c" >"$T/os_pkg_c.build" 2>&1; then
+if ! "$TY" --backend=c "$T/corelib_os_pkg/main.ty" -o "$T/os_pkg_c" >"$T/os_pkg_c.build" 2>&1; then
     echo "FAIL llvm-backend corelib_os_pkg: C build failed" >&2
     cat "$T/os_pkg_c.build" >&2
     bad=1
@@ -4295,7 +4325,7 @@ fn main():
     v: vector[4]f32 = [2.0, 2.0, 0.0, 4.0]
     println(str(math.min(u, v)) + " " + str(math.max(u, v)))
 TY
-if ! "$TY" "$T/vector_math/main.ty" -o "$T/vm_c" >"$T/vm_c.build" 2>&1; then
+if ! "$TY" --backend=c "$T/vector_math/main.ty" -o "$T/vm_c" >"$T/vm_c.build" 2>&1; then
     echo "FAIL llvm-backend vector_math: C build failed" >&2
     cat "$T/vm_c.build" >&2
     bad=1
@@ -4326,7 +4356,7 @@ fn main():
     buf.write_byte(65)
     println(str(buffer.size(buf)))
 TY
-if ! "$TY" "$T/ufcs_inout/main.ty" -o "$T/ui_c" >"$T/ui_c.build" 2>&1; then
+if ! "$TY" --backend=c "$T/ufcs_inout/main.ty" -o "$T/ui_c" >"$T/ui_c.build" 2>&1; then
     echo "FAIL llvm-backend ufcs_inout: C build failed" >&2
     cat "$T/ui_c.build" >&2
     bad=1
@@ -4358,7 +4388,7 @@ extern "m" fn sin(x: float) -> float
 fn main():
     println(str(fmath.sin(0.5)) + " " + str(fmath.cos(0.5)))
 TY
-if ! "$TY" "$T/fmath_collision/main.ty" -o "$T/fc_c" >"$T/fc_c.build" 2>&1; then
+if ! "$TY" --backend=c "$T/fmath_collision/main.ty" -o "$T/fc_c" >"$T/fc_c.build" 2>&1; then
     echo "FAIL llvm-backend fmath_collision: C build failed" >&2
     cat "$T/fc_c.build" >&2
     bad=1
@@ -4602,7 +4632,10 @@ else
         echo "FAIL llvm-backend: local declaration line metadata missing/wrong" >&2
         bad=1
     fi
-    if grep -q "align 8" "$T/meta.ll"; then
+    if ! grep -qF "source_filename = \"$T/meta.ty\"" "$T/meta.ll"; then
+        echo "FAIL llvm-backend: emitted IR lacks stable source_filename" >&2
+        bad=1
+    elif grep -q "align 8" "$T/meta.ll"; then
         pass=$((pass + 1))
     fi
 fi
@@ -4641,6 +4674,31 @@ if "$TY" --emit-llvm "$T/branch_weights.ty" >"$T/branch_weights.ll" 2>"$T/branch
 else
     echo "FAIL llvm-backend: likely/unlikely branch-weight metadata missing" >&2
     cat "$T/branch_weights.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/fn_attrs_ll.ty" >"$T/fn_attrs_ll.ll" 2>"$T/fn_attrs_ll.err" &&
+        grep -qE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) alwaysinline' "$T/fn_attrs_ll.ll" &&
+        [ "$(grep -cE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) alwaysinline' "$T/fn_attrs_ll.ll")" -ge 2 ] &&
+        grep -qE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) noinline' "$T/fn_attrs_ll.ll" &&
+        grep -qE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) inlinehint cold' "$T/fn_attrs_ll.ll" &&
+        grep -qE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) noinline cold' "$T/fn_attrs_ll.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-backend: function attribute metadata (inline/cold) missing" >&2
+    cat "$T/fn_attrs_ll.err" >&2
+    bad=1
+fi
+if mkdir -p "$T/irprof" &&
+        "$TY" --emit-llvm "$T/pgo_ident.ty" -o "$T/pgo_ident_ir" >"$T/pgo_ident_emit.log" 2>&1 &&
+        grep -qF "source_filename = \"$T/pgo_ident.ty\"" "$T/pgo_ident_ir.ll" &&
+        clang -x ir -O0 -fprofile-generate="$T/irprof" -Wno-override-module \
+            -S -emit-llvm "$T/pgo_ident_ir.ll" -o "$T/pgo_ident_clang.ll" >"$T/pgo_ident_clang.log" 2>&1 &&
+        grep -qE 'profc_.*pgo_ident\.ty_fn_[0-9]+' "$T/pgo_ident_clang.ll" &&
+        ! grep -qE 'profc_.*pgo_ident_ir\.ll_fn_[0-9]+' "$T/pgo_ident_clang.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-backend: IR profile identity is not keyed by stable source_filename" >&2
+    cat "$T/pgo_ident_emit.log" "$T/pgo_ident_clang.log" >&2
     bad=1
 fi
 if "$TY" --emit-llvm "$T/tbaa_struct.ty" >"$T/tbaa_struct.ll" 2>"$T/tbaa_struct.err" &&
@@ -4934,7 +4992,7 @@ else
 fi
 # Debug flag parity: C, LLVM and LLVM -g (and C -g) builds must all run and
 # agree byte-for-byte, and -g must not change the program output.
-if ! "$TY" "$T/meta.ty" -o "$T/meta_c" >"$T/meta_c.build" 2>&1 ||
+if ! "$TY" --backend=c "$T/meta.ty" -o "$T/meta_c" >"$T/meta_c.build" 2>&1 ||
         [ "$("$T/meta_c")" != "10" ]; then
     echo "FAIL llvm-backend: C meta fixture did not build and run" >&2
     bad=1
@@ -4946,7 +5004,7 @@ elif ! "$TY" --backend=llvm -g "$T/meta.ty" -o "$T/meta_g" >"$T/meta_g.build" 2>
     echo "FAIL llvm-backend: --backend=llvm -g did not build" >&2
     cat "$T/meta_g.build" >&2
     bad=1
-elif ! "$TY" -g "$T/meta.ty" -o "$T/meta_cg" >"$T/meta_cg.build" 2>&1; then
+elif ! "$TY" --backend=c -g "$T/meta.ty" -o "$T/meta_cg" >"$T/meta_cg.build" 2>&1; then
     echo "FAIL llvm-backend: C -g did not build" >&2
     cat "$T/meta_cg.build" >&2
     bad=1
@@ -5129,6 +5187,30 @@ if ! clang -fprofile-use="$T/pgouse_dir" -E -x c /dev/null -o /dev/null 2>/dev/n
     else
         pass=$((pass + 1))
     fi
+fi
+PROFDATA="${TYCHO_LLVM_PROFDATA:-}"
+if [ -z "$PROFDATA" ] && command -v llvm-profdata >/dev/null 2>&1; then
+    PROFDATA="llvm-profdata"
+fi
+if [ -n "$PROFDATA" ] && "$PROFDATA" --version >/dev/null 2>&1 &&
+        rm -rf "$T/pgofull" && mkdir -p "$T/pgofull" &&
+        "$TY" --backend=llvm --pgo-generate "$T/pgofull" "$T/pgo_ident.ty" -o "$T/pgo_full_gen" >"$T/pgo_full_gen.log" 2>&1 &&
+        "$T/pgo_full_gen" >"$T/pgo_full_gen.out" 2>"$T/pgo_full_gen.err" &&
+        "$PROFDATA" merge -o "$T/pgo_full.profdata" "$T/pgofull"/*.profraw >"$T/pgo_full_merge.log" 2>&1 &&
+        "$TY" --backend=llvm --pgo-use "$T/pgo_full.profdata" "$T/pgo_ident.ty" -o "$T/pgo_full_use" >"$T/pgo_full_use.log" 2>&1 &&
+        "$T/pgo_full_use" >"$T/pgo_full_use.out" 2>"$T/pgo_full_use.err" &&
+        cmp -s "$T/pgo_full_gen.out" "$T/pgo_full_use.out" &&
+        cmp -s "$T/pgo_full_gen.err" "$T/pgo_full_use.err" &&
+        "$TY" --emit-llvm "$T/pgo_ident.ty" >"$T/pgo_full.ll" 2>"$T/pgo_full_ll.err" &&
+        clang -x ir -O2 -fprofile-use="$T/pgo_full.profdata" -Werror=profile-instr-missing \
+            -Wno-override-module -S -emit-llvm "$T/pgo_full.ll" -o "$T/pgo_full_opt.ll" >"$T/pgo_full_opt.log" 2>&1 &&
+        grep -qF '!{!"function_entry_count", i64' "$T/pgo_full_opt.ll" &&
+        grep -qF '!{!"branch_weights"' "$T/pgo_full_opt.ll"; then
+    pass=$((pass + 1))
+elif [ -n "$PROFDATA" ] && "$PROFDATA" --version >/dev/null 2>&1; then
+    echo "FAIL llvm-backend: full PGO generate/merge/use cycle failed" >&2
+    cat "$T/pgo_full_gen.log" "$T/pgo_full_merge.log" "$T/pgo_full_use.log" "$T/pgo_full_opt.log" 2>/dev/null >&2
+    bad=1
 fi
 if "$TY" --backend=bogus "$T/meta.ty" -o "$T/bogus" >"$T/bogus.out" 2>"$T/bogus.err"; then
     echo "FAIL llvm-backend: --backend=bogus was accepted" >&2

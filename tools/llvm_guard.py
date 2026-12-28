@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run a command under a memory cap and wall-clock timeout (LLVM backend work)."""
 import os
-import resource
 import signal
 import subprocess
 import sys
@@ -25,14 +24,6 @@ def parse_args(argv):
         else:
             break
     return mem_mb, timeout, argv[i:]
-
-
-def limit_as(mem_mb):
-    try:
-        lim = mem_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (lim, lim))
-    except Exception:
-        pass
 
 
 def group_rss_kb(pgid):
@@ -62,8 +53,7 @@ def main():
         sys.stderr.write("llvm-guard: no command\n")
         return 2
     try:
-        p = subprocess.Popen(cmd, start_new_session=True,
-                             preexec_fn=lambda: limit_as(mem_mb))
+        p = subprocess.Popen(cmd, start_new_session=True)
     except Exception as e:
         sys.stderr.write("llvm-guard: %s\n" % e)
         return 127

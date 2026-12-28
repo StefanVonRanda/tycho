@@ -144,7 +144,7 @@ for comp in tychoc tychoc1; do
         got=$("$T/direct-$comp-$cc9")
         [ "$got" = '68
 ok' ] || fail "$comp/$cc9 direct output was '$got'"
-        TYCHO_CFLAGS="$WFLAGS" ./$comp "$T/attr/main.ty" --cc "$cc9" --fast -o "$T/run-$comp-$cc9" >/dev/null \
+        TYCHO_CFLAGS="$WFLAGS" ./$comp "$T/attr/main.ty" --backend=c --cc "$cc9" --fast -o "$T/run-$comp-$cc9" >/dev/null \
             || fail "$comp: driver build failed under $cc9 $WFLAGS"
         got=$("$T/run-$comp-$cc9")
         [ "$got" = '68
@@ -152,7 +152,7 @@ ok' ] || fail "$comp/$cc9 driver output was '$got'"
     done
 
     rm -rf "$T/cache-$comp"
-    TYCHO_CFLAGS="$WFLAGS" ./$comp --cache "$T/cache-$comp" --fast "$T/attr/main.ty" -o "$T/cached-$comp" >/dev/null \
+    TYCHO_CFLAGS="$WFLAGS" ./$comp --backend=c --cache "$T/cache-$comp" --fast "$T/attr/main.ty" -o "$T/cached-$comp" >/dev/null \
         || fail "$comp: --cache build failed under $WFLAGS"
     got=$("$T/cached-$comp")
     [ "$got" = '68

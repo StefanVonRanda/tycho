@@ -532,7 +532,7 @@ for _cwname in bare out shim; do
     esac
     name="clobber_refused_$_cwname"
     # shellcheck disable=SC2086
-    if "$TYCHOC" "$CW/foo.ty" $_cw >"$TMP/cw.log" 2>&1; then
+    if "$TYCHOC" "$CW/foo.ty" --backend=c $_cw >"$TMP/cw.log" 2>&1; then
         note "$name" "tychoc SUCCEEDED with a foreign foo.c in the way"; fail=$((fail + 1)); fails="$fails $name"
     elif [ ! -f "$CW/foo.c" ] || ! grep -q 'USER FILE' "$CW/foo.c"; then
         note "$name" "the user's foo.c was destroyed"; fail=$((fail + 1)); fails="$fails $name"
@@ -546,7 +546,7 @@ done
 rm -f "$CW/foo.c"
 if ! "$TYCHOC" "$CW/foo.ty" --emit-c -o "$CW/foo" >"$TMP/cw.log" 2>&1 || [ ! -f "$CW/foo.c" ]; then
     note "clobber_emit_c" "--emit-c no longer writes its .c"; fail=$((fail + 1)); fails="$fails clobber_emit_c"
-elif ! "$TYCHOC" "$CW/foo.ty" -o "$CW/foo" >"$TMP/cw.log" 2>&1; then
+elif ! "$TYCHOC" "$CW/foo.ty" --backend=c -o "$CW/foo" >"$TMP/cw.log" 2>&1; then
     note "clobber_regen" "a tycho-written .c was refused instead of overwritten"
     sed 's/^/      /' "$TMP/cw.log"; fail=$((fail + 1)); fails="$fails clobber_regen"
 else

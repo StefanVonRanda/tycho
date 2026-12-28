@@ -49,7 +49,7 @@ for compiler in "${TYCHOC:-./tychoc}" "${TYCHOC1:-./tychoc1}"; do
     for case in sum127:127 sum128:128 sum1400:1400 sumcall128:130 sumu8_128:128; do
         name=${case%:*}; expected=${case#*:}
         exe="$tmp/$(basename "$compiler")-$name"
-        "$compiler" "$tmp/$name.ty" --cc cc -o "$exe"
+        "$compiler" "$tmp/$name.ty" --backend=c --cc cc -o "$exe"
         got=$("$exe")
         [ "$got" = "$expected" ] || { echo "$compiler $name printed '$got'"; exit 1; }
     done
@@ -81,11 +81,11 @@ for compiler in "${TYCHOC:-./tychoc}" "${TYCHOC1:-./tychoc1}"; do
     }
     if command -v clang >/dev/null 2>&1; then
         exe="$tmp/$(basename "$compiler")-sum256"
-        "$compiler" "$tmp/sum256.ty" --cc clang -o "$exe"
+        "$compiler" "$tmp/sum256.ty" --backend=c --cc clang -o "$exe"
         got=$("$exe")
         [ "$got" = 256 ] || { echo "$compiler sum256 printed '$got'"; exit 1; }
         exe="$tmp/$(basename "$compiler")-fstr130"
-        "$compiler" "$tmp/fstr130.ty" --cc clang -o "$exe"
+        "$compiler" "$tmp/fstr130.ty" --backend=c --cc clang -o "$exe"
         got=$("$exe")
         [ "$got" = 259 ] || { echo "$compiler fstr130 length '$got'"; exit 1; }
     fi
@@ -94,7 +94,7 @@ done
 # the C bootstrap also counts ordinary resolver frames at this boundary.
 compiler=${TYCHOC1:-./tychoc1}
 exe="$tmp/sum2001"
-"$compiler" "$tmp/sum2001.ty" --cc cc -o "$exe"
+"$compiler" "$tmp/sum2001.ty" --backend=c --cc cc -o "$exe"
 got=$("$exe")
 [ "$got" = 2001 ] || { echo "$compiler sum2001 printed '$got'"; exit 1; }
 # The traversal itself must not materialize owned Expr snapshots. Count only

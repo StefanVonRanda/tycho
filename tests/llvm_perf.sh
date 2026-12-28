@@ -207,7 +207,7 @@ echo "llvm-perf: both sides use Tycho's default optimized build: -O3 -fwrapv -ff
 echo "llvm-perf: C backend command: $TY --cc $CC FILE -o OUT"
 echo "llvm-perf: LLVM backend command: $TY --backend=llvm --cc $CC FILE -o OUT"
 for f in $NAMES; do
-    if ! "$TY" --cc "$CC" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
+    if ! "$TY" --backend=c --cc "$CC" "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "llvm-perf: FAIL $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
         exit 1

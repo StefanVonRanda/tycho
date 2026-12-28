@@ -2,8 +2,8 @@
 # Run a potentially large LLVM backend compile/run under a hard memory cap and
 # a wall-clock timeout. Usage:
 #   tools/llvm-guard.sh [--mem-mb N] [--timeout SEC] -- command [args...]
-# Uses tools/llvm_guard.py (RLIMIT_AS + process-group RSS watchdog) when
-# python3 is available; otherwise falls back to ulimit -v + timeout.
+# Uses tools/llvm_guard.py (process-group RSS watchdog) when python3 is
+# available; otherwise falls back to ulimit -v + timeout.
 set -u
 if [ -z "${TYCHO_LLVM_GUARDED:-}" ]; then
     TYCHO_LLVM_GUARDED=1

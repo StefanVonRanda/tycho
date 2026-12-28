@@ -1977,15 +1977,10 @@ fn _read(src_path: string) -> string:
 
 # --llvm lowering helper: the typed IR plus the prototype LLVM emitter's
 # diagnostics. The C path never calls this.
-fn _bypass_lower(src_path: string, argv0: string, p: inout types.Program) -> tir.Module:
-    types.load_into(src_path, argv0, &p)
-    rs := types.resolve(p)
-    if len(rs.errs) > 0:
-        out := ""
-        for e in rs.errs:
-            out = out + e + "\n"
-        eprint(out)
-        exit(1)
+fn _bypass_lower(src_path: string, argv0: string, p: inout types.Program,
+                 tgt: string, nat: bool) -> tir.Module:
+    _w := false
+    _sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &_w)
     m := types.lower(p)
     if len(m.errs) > 0:
         out2 := ""
@@ -2124,14 +2119,21 @@ fn _llvm_tgt(cc9: string, nat: bool, tgt: string) -> (string, string):
         fs = fs + feats[k]
     return (cpu, fs)
 
+# The LLVM pipeline needs a compiler that reads textual IR. Honour an explicit
+# clang in --cc; otherwise use clang even when --cc named GCC for the C path.
+fn _llvm_cc(cc9: string) -> string:
+    if _cc_is_clang(cc9):
+        return cc9
+    return "clang"
+
 # --emit-llvm: textual LLVM IR for the supported typed-IR subset, or why not.
 fn emit_llvm(src_path: string, argv0: string, out_ll: string, cc9: string,
              nat: bool, tgt: string):
     _check_tgt(cc9, tgt)
     cpu, feat := _llvm_tgt(cc9, nat, tgt)
     p := types.Program([]types.File, "", "", "", "")
-    m := _bypass_lower(src_path, argv0, &p)
-    ir, errs := llvm.emit(m, _cc_machine(cc9), cpu, feat)
+    m := _bypass_lower(src_path, argv0, &p, tgt, nat)
+    ir, errs := llvm.emit(m, _cc_machine(cc9), cpu, feat, src_path)
     if len(errs) > 0:
         _llvm_errs(errs)
     if len(out_ll) == 0:
@@ -2159,12 +2161,13 @@ fn _find_llvm_rt(argv0: string) -> string:
 fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
               xtra: [string], shim9: [string], nat: bool, dbg: bool, tgt: string, fast: bool,
               pgo_gen: string, pgo_use: string):
+    qc := _llvm_cc(cc9)
     _check_tgt(cc9, tgt)
-    pgo := Pgo(pgo_gen, pgo_use, _pgo_flags(cc9, pgo_gen, pgo_use))
+    pgo := Pgo(pgo_gen, pgo_use, _pgo_flags(qc, pgo_gen, pgo_use))
     cpu, feat := _llvm_tgt(cc9, nat, tgt)
     p := types.Program([]types.File, "", "", "", "")
-    m := _bypass_lower(src_path, argv0, &p)
-    ir, errs := llvm.emit(m, _cc_machine(cc9), cpu, feat)
+    m := _bypass_lower(src_path, argv0, &p, tgt, nat)
+    ir, errs := llvm.emit(m, _cc_machine(cc9), cpu, feat, src_path)
     if len(errs) > 0:
         _llvm_errs(errs)
     ll_path := base + ".ll"
@@ -2179,9 +2182,9 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
         opt = "-O1"
     if dbg:
         opt = "-O0"
-    argv := [cc9, "-x", "ir", opt, "-fwrapv", "-ffp-contract=off"]
+    argv := [qc, "-x", "ir", opt, "-fwrapv", "-ffp-contract=off"]
     if not dbg and not fast:
-        if cc_has_flto_auto(cc9):
+        if cc_has_flto_auto(qc):
             push(argv, "-flto")
     if nat:
         push(argv, "-march=native")

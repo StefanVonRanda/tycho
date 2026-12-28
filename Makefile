@@ -104,8 +104,8 @@ TYCHOC1_CFLAGS ?= --param inline-unit-growth=150 -static-pie -flto=auto -fPIE
 tychoc1: bootstrap-tychoc $(TYCHOC1_SRC) $(RUNTIME)
 	@set -e; s=tychoc1-stage1.$$$$; t=tychoc1.$$$$; \
 	trap 'rm -f "$$s" "$$t"' EXIT; \
-	TYCHO_CFLAGS="-O0" ./bootstrap-tychoc compiler/main.ty -o "$$s"; \
-	TYCHO_CFLAGS="$(TYCHOC1_CFLAGS)" "./$$s" compiler/main.ty -o "$$t"; \
+	TYCHO_CFLAGS="-O0" ./bootstrap-tychoc compiler/main.ty --backend=c -o "$$s"; \
+	TYCHO_CFLAGS="$(TYCHOC1_CFLAGS)" "./$$s" compiler/main.ty --backend=c -o "$$t"; \
 	mv "$$t" tychoc1
 
 tychoc: tychoc1

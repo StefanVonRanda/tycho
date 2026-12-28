@@ -147,7 +147,7 @@ short
 0
 0
 262 262' ] || fail "$comp/$cc9 direct output was '$got'"
-        TYCHO_CFLAGS="$WFLAGS" ./$comp "$T/pos/main.ty" --cc "$cc9" --fast -o "$T/run-$comp-$cc9" >/dev/null \
+        TYCHO_CFLAGS="$WFLAGS" ./$comp "$T/pos/main.ty" --backend=c --cc "$cc9" --fast -o "$T/run-$comp-$cc9" >/dev/null \
             || fail "$comp: driver build failed under $cc9 $WFLAGS"
         got=$("$T/run-$comp-$cc9")
         [ "$got" = '2 true false
@@ -170,7 +170,7 @@ short
     grep -qF '#pragma GCC unroll 4' "$p" \
         || fail "$comp: unannotated counted loop lost the automatic GCC hint"
 
-    TYCHO_CFLAGS="$WFLAGS" ./$comp "$T/ids/main.ty" --fast -o "$T/ids-$comp" >/dev/null \
+    TYCHO_CFLAGS="$WFLAGS" ./$comp "$T/ids/main.ty" --backend=c --fast -o "$T/ids-$comp" >/dev/null \
         || fail "$comp: ordinary likely/unlikely/unroll names did not compile"
     got=$("$T/ids-$comp")
     [ "$got" = '3

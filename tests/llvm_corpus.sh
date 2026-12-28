@@ -123,7 +123,7 @@ for f in tests/*.ty; do
     mkdir -p "$d"
     # Same comparable flags on both sides: --fast is clang -O1 without LTO for
     # the C backend and the LLVM build alike, keeping the lane bounded.
-    if ! $TY --fast --cc "$CC" "$f" -o "$d/c.bin" >"$d/c.build" 2>&1; then
+    if ! $TY --backend=c --fast --cc "$CC" "$f" -o "$d/c.bin" >"$d/c.build" 2>&1; then
         echo "fail     $n  (C build failed)"
         sed 's/^/         /' "$d/c.build" | head -6
         failed=$((failed + 1)); fails="$fails $n"; continue

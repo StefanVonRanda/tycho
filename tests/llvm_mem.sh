@@ -40,7 +40,7 @@ fn main():
         acc = (acc * 131 + len(u) + b) % 1000000007
     println(str(acc))
 TY
-if ! "$TY" --cc "$CC" "$T/temps.ty" -o "$T/c" >"$T/c.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/temps.ty" -o "$T/c" >"$T/c.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/temps.ty" -o "$T/ll" >"$T/ll.build" 2>&1; then
     echo "FAIL llvm-mem: build failed" >&2
     cat "$T/c.build" "$T/ll.build" >&2
@@ -99,7 +99,7 @@ fn main():
     println(str(total))
 
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/workers.ty" -o "$T/wc" >"$T/wc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/workers.ty" -o "$T/wc" >"$T/wc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/workers.ty" -o "$T/wll" >"$T/wll.build" 2>&1; then
     echo "FAIL llvm-mem: worker fixture build failed" >&2
     cat "$T/wc.build" "$T/wll.build" >&2
@@ -150,7 +150,7 @@ fn main():
         total += wait(t0) + wait(t1) + wait(t2) + wait(t3) + wait(t4) + wait(t5) + wait(t6) + wait(t7)
     println(str(total))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/tasks.ty" -o "$T/tc" >"$T/tc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/tasks.ty" -o "$T/tc" >"$T/tc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tasks.ty" -o "$T/tll" >"$T/tll.build" 2>&1; then
     echo "FAIL llvm-mem: task fixture build failed" >&2
     cat "$T/tc.build" "$T/tll.build" >&2
@@ -193,7 +193,7 @@ fn main():
         total += work(r)
     println(str(total))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/funcs.ty" -o "$T/fc" >"$T/fc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/funcs.ty" -o "$T/fc" >"$T/fc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/funcs.ty" -o "$T/fll" >"$T/fll.build" 2>&1; then
     echo "FAIL llvm-mem: fn-region fixture build failed" >&2
     cat "$T/fc.build" "$T/fll.build" >&2
@@ -224,7 +224,7 @@ fn main():
         total += m.get(0, 0) + m.get(47, 0) + sm.get("k0", 0) + sm.get("k23", 0)
     println(str(total % 1000003))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/maps.ty" -o "$T/mc" >"$T/mc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/maps.ty" -o "$T/mc" >"$T/mc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maps.ty" -o "$T/mll" >"$T/mll.build" 2>&1; then
     echo "FAIL llvm-mem: map fixture build failed" >&2
     cat "$T/mc.build" "$T/mll.build" >&2
@@ -266,7 +266,7 @@ fn main():
         total += work(r)
     println(str(total))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/esc_maps.ty" -o "$T/ec" >"$T/ec.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/esc_maps.ty" -o "$T/ec" >"$T/ec.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/esc_maps.ty" -o "$T/ell" >"$T/ell.build" 2>&1; then
     echo "FAIL llvm-mem: esc-map fixture build failed" >&2
     cat "$T/ec.build" "$T/ell.build" >&2
@@ -300,7 +300,7 @@ fn main():
         total += work(r)
     println(str(total % 1000003))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/closures.ty" -o "$T/cc" >"$T/cc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/closures.ty" -o "$T/cc" >"$T/cc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closures.ty" -o "$T/cll" >"$T/cll.build" 2>&1; then
     echo "FAIL llvm-mem: closure fixture build failed" >&2
     cat "$T/cc.build" "$T/cll.build" >&2
@@ -335,7 +335,7 @@ fn main():
         total += len(s)
     println(str(sink % 1000003) + " " + str(total))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/block.ty" -o "$T/bc" >"$T/bc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/block.ty" -o "$T/bc" >"$T/bc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/block.ty" -o "$T/bll" >"$T/bll.build" 2>&1; then
     echo "FAIL llvm-mem: block fixture build failed" >&2
     cat "$T/bc.build" "$T/bll.build" >&2
@@ -367,7 +367,7 @@ fn main():
         total += f(1) + g(2)
     println(str(total % 1000003))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/closure_loop.ty" -o "$T/clc" >"$T/clc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/closure_loop.ty" -o "$T/clc" >"$T/clc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closure_loop.ty" -o "$T/clll" >"$T/clll.build" 2>&1; then
     echo "FAIL llvm-mem: closure-loop fixture build failed" >&2
     cat "$T/clc.build" "$T/clll.build" >&2
@@ -407,7 +407,7 @@ fn main():
         total += len(s)
     println(str(total % 1000003) + " " + str(sink))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/heap.ty" -o "$T/hc" >"$T/hc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/heap.ty" -o "$T/hc" >"$T/hc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/heap.ty" -o "$T/hll" >"$T/hll.build" 2>&1; then
     echo "FAIL llvm-mem: heap fixture build failed" >&2
     cat "$T/hc.build" "$T/hll.build" >&2
@@ -447,7 +447,7 @@ fn main():
         total += len(s)
     println(str(total % 1000003) + " " + str(sink))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/heap_closure.ty" -o "$T/hcc" >"$T/hcc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/heap_closure.ty" -o "$T/hcc" >"$T/hcc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/heap_closure.ty" -o "$T/hcll" >"$T/hcll.build" 2>&1; then
     echo "FAIL llvm-mem: heap-closure fixture build failed" >&2
     cat "$T/hcc.build" "$T/hcll.build" >&2
@@ -489,7 +489,7 @@ fn main():
         total += work(r)
     println(str(total))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/bigmap.ty" -o "$T/bmc" >"$T/bmc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/bigmap.ty" -o "$T/bmc" >"$T/bmc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/bigmap.ty" -o "$T/bmll" >"$T/bmll.build" 2>&1; then
     echo "FAIL llvm-mem: bigmap fixture build failed" >&2
     cat "$T/bmc.build" "$T/bmll.build" >&2
@@ -522,7 +522,7 @@ fn main():
         total += len(xs) + xs[59999]
     println(str(total % 1000003))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/grow.ty" -o "$T/grc" >"$T/grc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/grow.ty" -o "$T/grc" >"$T/grc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/grow.ty" -o "$T/grll" >"$T/grll.build" 2>&1; then
     echo "FAIL llvm-mem: grow fixture build failed" >&2
     cat "$T/grc.build" "$T/grll.build" >&2
@@ -562,7 +562,7 @@ fn main():
         total += len(m) + m.get(r, 0)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/mapgrow.ty" -o "$T/mgc" >"$T/mgc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapgrow.ty" -o "$T/mgc" >"$T/mgc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapgrow.ty" -o "$T/mgll" >"$T/mgll.build" 2>&1; then
     echo "FAIL llvm-mem: mapgrow fixture build failed" >&2
     cat "$T/mgc.build" "$T/mgll.build" >&2
@@ -604,7 +604,7 @@ fn main():
         total += len(ps) + ps[59999].a
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/soagrow.ty" -o "$T/sgc" >"$T/sgc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/soagrow.ty" -o "$T/sgc" >"$T/sgc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/soagrow.ty" -o "$T/sgll" >"$T/sgll.build" 2>&1; then
     echo "FAIL llvm-mem: soagrow fixture build failed" >&2
     cat "$T/sgc.build" "$T/sgll.build" >&2
@@ -643,7 +643,7 @@ fn main():
         total += len(m) + m.get(r, 0)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/mapdestroy.ty" -o "$T/mdc" >"$T/mdc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapdestroy.ty" -o "$T/mdc" >"$T/mdc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapdestroy.ty" -o "$T/mdll" >"$T/mdll.build" 2>&1; then
     echo "FAIL llvm-mem: mapdestroy fixture build failed" >&2
     cat "$T/mdc.build" "$T/mdll.build" >&2
@@ -681,7 +681,7 @@ fn main():
         total += len(m) + m.get(r, 0)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/maploop.ty" -o "$T/mlc" >"$T/mlc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/maploop.ty" -o "$T/mlc" >"$T/mlc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maploop.ty" -o "$T/mlll" >"$T/mlll.build" 2>&1; then
     echo "FAIL llvm-mem: maploop fixture build failed" >&2
     cat "$T/mlc.build" "$T/mlll.build" >&2
@@ -724,7 +724,7 @@ fn main():
         total += len(m) + len(m[0])
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/nestedmap.ty" -o "$T/nmc" >"$T/nmc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/nestedmap.ty" -o "$T/nmc" >"$T/nmc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/nestedmap.ty" -o "$T/nmll" >"$T/nmll.build" 2>&1; then
     echo "FAIL llvm-mem: nestedmap fixture build failed" >&2
     cat "$T/nmc.build" "$T/nmll.build" >&2
@@ -768,7 +768,7 @@ fn main():
         total += work(&z)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/loopexit.ty" -o "$T/lec" >"$T/lec.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/loopexit.ty" -o "$T/lec" >"$T/lec.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/loopexit.ty" -o "$T/lell" >"$T/lell.build" 2>&1; then
     echo "FAIL llvm-mem: loopexit fixture build failed" >&2
     cat "$T/lec.build" "$T/lell.build" >&2
@@ -808,7 +808,7 @@ fn main():
         total += work(&z)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/fnexit.ty" -o "$T/fec" >"$T/fec.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/fnexit.ty" -o "$T/fec" >"$T/fec.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/fnexit.ty" -o "$T/fell" >"$T/fell.build" 2>&1; then
     echo "FAIL llvm-mem: fnexit fixture build failed" >&2
     cat "$T/fec.build" "$T/fell.build" >&2
@@ -854,7 +854,7 @@ fn main():
         total += len(m)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/structmap.ty" -o "$T/smc" >"$T/smc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/structmap.ty" -o "$T/smc" >"$T/smc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/structmap.ty" -o "$T/smll" >"$T/smll.build" 2>&1; then
     echo "FAIL llvm-mem: structmap fixture build failed" >&2
     cat "$T/smc.build" "$T/smll.build" >&2
@@ -897,7 +897,7 @@ fn main():
         total += len(m)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/enummap.ty" -o "$T/emc" >"$T/emc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/enummap.ty" -o "$T/emc" >"$T/emc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/enummap.ty" -o "$T/emll" >"$T/emll.build" 2>&1; then
     echo "FAIL llvm-mem: enummap fixture build failed" >&2
     cat "$T/emc.build" "$T/emll.build" >&2
@@ -941,7 +941,7 @@ fn main():
         total += len(m)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/arraymap.ty" -o "$T/amc" >"$T/amc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arraymap.ty" -o "$T/amc" >"$T/amc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arraymap.ty" -o "$T/amll" >"$T/amll.build" 2>&1; then
     echo "FAIL llvm-mem: arraymap fixture build failed" >&2
     cat "$T/amc.build" "$T/amll.build" >&2
@@ -988,7 +988,7 @@ fn main():
         total += len(m)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/arrmapcomp.ty" -o "$T/acc" >"$T/acc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrmapcomp.ty" -o "$T/acc" >"$T/acc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrmapcomp.ty" -o "$T/acll" >"$T/acll.build" 2>&1; then
     echo "FAIL llvm-mem: arrmapcomp fixture build failed" >&2
     cat "$T/acc.build" "$T/acll.build" >&2
@@ -1041,7 +1041,7 @@ fn main():
         total += len(m)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/recarraymap.ty" -o "$T/rmc" >"$T/rmc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/recarraymap.ty" -o "$T/rmc" >"$T/rmc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/recarraymap.ty" -o "$T/rmll" >"$T/rmll.build" 2>&1; then
     echo "FAIL llvm-mem: recarraymap fixture build failed" >&2
     cat "$T/rmc.build" "$T/rmll.build" >&2
@@ -1088,7 +1088,7 @@ fn main():
         total += len(m)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/maplen.ty" -o "$T/mlc" >"$T/mlc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/maplen.ty" -o "$T/mlc" >"$T/mlc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maplen.ty" -o "$T/mlll" >"$T/mlll.build" 2>&1; then
     echo "FAIL llvm-mem: maplen fixture build failed" >&2
     cat "$T/mlc.build" "$T/mlll.build" >&2
@@ -1130,7 +1130,7 @@ fn main():
             total += len(a)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/arrloop.ty" -o "$T/alpc" >"$T/alpc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrloop.ty" -o "$T/alpc" >"$T/alpc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrloop.ty" -o "$T/alpll" >"$T/alpll.build" 2>&1; then
     echo "FAIL llvm-mem: arrloop fixture build failed" >&2
     cat "$T/alpc.build" "$T/alpll.build" >&2
@@ -1168,7 +1168,7 @@ fn main():
         total += work(&z)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/arrfnexit.ty" -o "$T/afc" >"$T/afc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrfnexit.ty" -o "$T/afc" >"$T/afc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrfnexit.ty" -o "$T/afll" >"$T/afll.build" 2>&1; then
     echo "FAIL llvm-mem: arrfnexit fixture build failed" >&2
     cat "$T/afc.build" "$T/afll.build" >&2
@@ -1212,7 +1212,7 @@ fi
     printf '    total += s0.get(7, 0) + m.get(7, 0)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/cowmap.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/cowmap.ty" -o "$T/cwc" >"$T/cwc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/cowmap.ty" -o "$T/cwc" >"$T/cwc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/cowmap.ty" -o "$T/cwll" >"$T/cwll.build" 2>&1; then
     echo "FAIL llvm-mem: cowmap fixture build failed" >&2
     cat "$T/cwc.build" "$T/cwll.build" >&2
@@ -1252,7 +1252,7 @@ fn main():
         total += f(1) + f(2)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/closenv.ty" -o "$T/cec" >"$T/cec.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/closenv.ty" -o "$T/cec" >"$T/cec.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closenv.ty" -o "$T/cell" >"$T/cell.build" 2>&1; then
     echo "FAIL llvm-mem: closenv fixture build failed" >&2
     cat "$T/cec.build" "$T/cell.build" >&2
@@ -1292,7 +1292,7 @@ fn main():
         total += f(1) + f(2)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/closcomp.ty" -o "$T/ccc" >"$T/ccc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/closcomp.ty" -o "$T/ccc" >"$T/ccc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closcomp.ty" -o "$T/ccill" >"$T/ccill.build" 2>&1; then
     echo "FAIL llvm-mem: closcomp fixture build failed" >&2
     cat "$T/ccc.build" "$T/ccill.build" >&2
@@ -1340,7 +1340,7 @@ fi
     printf '        total += f(1) + g(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/closcopy.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/closcopy.ty" -o "$T/clsc" >"$T/clsc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/closcopy.ty" -o "$T/clsc" >"$T/clsc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closcopy.ty" -o "$T/clsll" >"$T/clsll.build" 2>&1; then
     echo "FAIL llvm-mem: closcopy fixture build failed" >&2
     cat "$T/clsc.build" "$T/clsll.build" >&2
@@ -1380,7 +1380,7 @@ fn main():
         total += len(m)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/envmap.ty" -o "$T/emc2" >"$T/emc2.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/envmap.ty" -o "$T/emc2" >"$T/emc2.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/envmap.ty" -o "$T/emll2" >"$T/emll2.build" 2>&1; then
     echo "FAIL llvm-mem: envmap fixture build failed" >&2
     cat "$T/emc2.build" "$T/emll2.build" >&2
@@ -1423,7 +1423,7 @@ fn main():
         total += len(m)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/envmapcomp.ty" -o "$T/emcc" >"$T/emcc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/envmapcomp.ty" -o "$T/emcc" >"$T/emcc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/envmapcomp.ty" -o "$T/emccll" >"$T/emccll.build" 2>&1; then
     echo "FAIL llvm-mem: envmapcomp fixture build failed" >&2
     cat "$T/emcc.build" "$T/emccll.build" >&2
@@ -1471,7 +1471,7 @@ fi
     printf '        f := mk(i)\n        total += f(1) + f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/closret.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/closret.ty" -o "$T/clrc" >"$T/clrc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/closret.ty" -o "$T/clrc" >"$T/clrc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/closret.ty" -o "$T/clrll" >"$T/clrll.build" 2>&1; then
     echo "FAIL llvm-mem: closret fixture build failed" >&2
     cat "$T/clrc.build" "$T/clrll.build" >&2
@@ -1511,7 +1511,7 @@ fn main():
         total += len(arr)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/arrenv.ty" -o "$T/aec" >"$T/aec.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrenv.ty" -o "$T/aec" >"$T/aec.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrenv.ty" -o "$T/aell" >"$T/aell.build" 2>&1; then
     echo "FAIL llvm-mem: arrenv fixture build failed" >&2
     cat "$T/aec.build" "$T/aell.build" >&2
@@ -1561,7 +1561,7 @@ fi
     printf '        h := mk(i)\n        total += h.f(1) + h.f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/holder.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/holder.ty" -o "$T/hdc" >"$T/hdc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/holder.ty" -o "$T/hdc" >"$T/hdc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/holder.ty" -o "$T/hdll" >"$T/hdll.build" 2>&1; then
     echo "FAIL llvm-mem: holder fixture build failed" >&2
     cat "$T/hdc.build" "$T/hdll.build" >&2
@@ -1614,7 +1614,7 @@ fi
     printf '            None: total += 0\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/enumenv.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/enumenv.ty" -o "$T/enc" >"$T/enc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/enumenv.ty" -o "$T/enc" >"$T/enc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/enumenv.ty" -o "$T/enll" >"$T/enll.build" 2>&1; then
     echo "FAIL llvm-mem: enumenv fixture build failed" >&2
     cat "$T/enc.build" "$T/enll.build" >&2
@@ -1665,7 +1665,7 @@ fi
     printf '        total += work(i)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/blkenv.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/blkenv.ty" -o "$T/blkc" >"$T/blkc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/blkenv.ty" -o "$T/blkc" >"$T/blkc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/blkenv.ty" -o "$T/blkll" >"$T/blkll.build" 2>&1; then
     echo "FAIL llvm-mem: blkenv fixture build failed" >&2
     cat "$T/blkc.build" "$T/blkll.build" >&2
@@ -1717,7 +1717,7 @@ fi
     printf '        total += b[0](1) + b[0](2) + a[0](1) + a[0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/arrcopy.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/arrcopy.ty" -o "$T/acc" >"$T/acc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrcopy.ty" -o "$T/acc" >"$T/acc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrcopy.ty" -o "$T/acll" >"$T/acll.build" 2>&1; then
     echo "FAIL llvm-mem: arrcopy fixture build failed" >&2
     cat "$T/acc.build" "$T/acll.build" >&2
@@ -1769,7 +1769,7 @@ fi
     printf '        total += arr[0].f(1) + arr[0].f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/arrholder.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/arrholder.ty" -o "$T/ahc" >"$T/ahc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrholder.ty" -o "$T/ahc" >"$T/ahc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrholder.ty" -o "$T/ahll" >"$T/ahll.build" 2>&1; then
     echo "FAIL llvm-mem: arrholder fixture build failed" >&2
     cat "$T/ahc.build" "$T/ahll.build" >&2
@@ -1818,7 +1818,7 @@ fi
     printf '        total += mk(i)(1) + mk(i)(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/calltmp.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/calltmp.ty" -o "$T/ctc" >"$T/ctc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/calltmp.ty" -o "$T/ctc" >"$T/ctc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/calltmp.ty" -o "$T/ctll" >"$T/ctll.build" 2>&1; then
     echo "FAIL llvm-mem: calltmp fixture build failed" >&2
     cat "$T/ctc.build" "$T/ctll.build" >&2
@@ -1856,7 +1856,7 @@ fn main():
         total += len(m)
     println(str(total % 1000003) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/mapdesc.ty" -o "$T/mdc" >"$T/mdc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapdesc.ty" -o "$T/mdc" >"$T/mdc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapdesc.ty" -o "$T/mdll" >"$T/mdll.build" 2>&1; then
     echo "FAIL llvm-mem: mapdesc fixture build failed" >&2
     cat "$T/mdc.build" "$T/mdll.build" >&2
@@ -1907,7 +1907,7 @@ fi
     printf '        total += m[0].f(1) + m[0].f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/mapover.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/mapover.ty" -o "$T/moc" >"$T/moc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapover.ty" -o "$T/moc" >"$T/moc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapover.ty" -o "$T/moll" >"$T/moll.build" 2>&1; then
     echo "FAIL llvm-mem: mapover fixture build failed" >&2
     cat "$T/moc.build" "$T/moll.build" >&2
@@ -1958,7 +1958,7 @@ fi
     printf '        m[0] = mk(i)\n        total += m[0](1) + m[0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/mapfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/mapfun.ty" -o "$T/mfc" >"$T/mfc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapfun.ty" -o "$T/mfc" >"$T/mfc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapfun.ty" -o "$T/mfll" >"$T/mfll.build" 2>&1; then
     echo "FAIL llvm-mem: mapfun fixture build failed" >&2
     cat "$T/mfc.build" "$T/mfll.build" >&2
@@ -2009,7 +2009,7 @@ fi
     printf '        total += f(1) + f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/indexfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/indexfun.ty" -o "$T/ifc" >"$T/ifc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/indexfun.ty" -o "$T/ifc" >"$T/ifc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/indexfun.ty" -o "$T/ifll" >"$T/ifll.build" 2>&1; then
     echo "FAIL llvm-mem: indexfun fixture build failed" >&2
     cat "$T/ifc.build" "$T/ifll.build" >&2
@@ -2060,7 +2060,7 @@ fi
     printf '        total += m[0].f(1) + m[0].f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/maprhs.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/maprhs.ty" -o "$T/mrc" >"$T/mrc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/maprhs.ty" -o "$T/mrc" >"$T/mrc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maprhs.ty" -o "$T/mrll" >"$T/mrll.build" 2>&1; then
     echo "FAIL llvm-mem: maprhs fixture build failed" >&2
     cat "$T/mrc.build" "$T/mrll.build" >&2
@@ -2112,7 +2112,7 @@ fi
     printf '        total += h.a[0](1) + h.a[0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/fieldarr.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/fieldarr.ty" -o "$T/fac" >"$T/fac.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/fieldarr.ty" -o "$T/fac" >"$T/fac.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/fieldarr.ty" -o "$T/fall" >"$T/fall.build" 2>&1; then
     echo "FAIL llvm-mem: fieldarr fixture build failed" >&2
     cat "$T/fac.build" "$T/fall.build" >&2
@@ -2164,7 +2164,7 @@ fi
     printf '        total += h.m[0](1) + h.m[0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/fieldmap.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/fieldmap.ty" -o "$T/fmc" >"$T/fmc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/fieldmap.ty" -o "$T/fmc" >"$T/fmc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/fieldmap.ty" -o "$T/fmll" >"$T/fmll.build" 2>&1; then
     echo "FAIL llvm-mem: fieldmap fixture build failed" >&2
     cat "$T/fmc.build" "$T/fmll.build" >&2
@@ -2215,7 +2215,7 @@ fi
     printf '        total += f(1) + f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/fieldfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/fieldfun.ty" -o "$T/ffc" >"$T/ffc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/fieldfun.ty" -o "$T/ffc" >"$T/ffc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/fieldfun.ty" -o "$T/ffll" >"$T/ffll.build" 2>&1; then
     echo "FAIL llvm-mem: fieldfun fixture build failed" >&2
     cat "$T/ffc.build" "$T/ffll.build" >&2
@@ -2266,7 +2266,7 @@ fi
     printf '        total += f(1) + f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/mapgetfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/mapgetfun.ty" -o "$T/mgc" >"$T/mgc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapgetfun.ty" -o "$T/mgc" >"$T/mgc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapgetfun.ty" -o "$T/mgll" >"$T/mgll.build" 2>&1; then
     echo "FAIL llvm-mem: mapgetfun fixture build failed" >&2
     cat "$T/mgc.build" "$T/mgll.build" >&2
@@ -2317,7 +2317,7 @@ fi
     printf '        total += a[0].f(1) + a[0].f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/arrover.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/arrover.ty" -o "$T/aoc" >"$T/aoc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrover.ty" -o "$T/aoc" >"$T/aoc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrover.ty" -o "$T/aoll" >"$T/aoll.build" 2>&1; then
     echo "FAIL llvm-mem: arrover fixture build failed" >&2
     cat "$T/aoc.build" "$T/aoll.build" >&2
@@ -2365,7 +2365,7 @@ fi
     printf '        f = mk(i)\n        total += f(1) + f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/localset.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/localset.ty" -o "$T/lsc" >"$T/lsc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/localset.ty" -o "$T/lsc" >"$T/lsc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/localset.ty" -o "$T/lsll" >"$T/lsll.build" 2>&1; then
     echo "FAIL llvm-mem: localset fixture build failed" >&2
     cat "$T/lsc.build" "$T/lsll.build" >&2
@@ -2415,7 +2415,7 @@ fi
     printf '        total += h.f(1) + h.f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/fieldset.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/fieldset.ty" -o "$T/fsc" >"$T/fsc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/fieldset.ty" -o "$T/fsc" >"$T/fsc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/fieldset.ty" -o "$T/fsll" >"$T/fsll.build" 2>&1; then
     echo "FAIL llvm-mem: fieldset fixture build failed" >&2
     cat "$T/fsc.build" "$T/fsll.build" >&2
@@ -2466,7 +2466,7 @@ fi
     printf '        total += a[0](1) + a[0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/fixfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/fixfun.ty" -o "$T/fxc" >"$T/fxc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/fixfun.ty" -o "$T/fxc" >"$T/fxc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/fixfun.ty" -o "$T/fxll" >"$T/fxll.build" 2>&1; then
     echo "FAIL llvm-mem: fixfun fixture build failed" >&2
     cat "$T/fxc.build" "$T/fxll.build" >&2
@@ -2516,7 +2516,7 @@ fi
     printf '    for i in 0..<600000:\n        total += work(i)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/retloop.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/retloop.ty" -o "$T/rlc" >"$T/rlc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/retloop.ty" -o "$T/rlc" >"$T/rlc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/retloop.ty" -o "$T/rlll" >"$T/rlll.build" 2>&1; then
     echo "FAIL llvm-mem: retloop fixture build failed" >&2
     cat "$T/rlc.build" "$T/rlll.build" >&2
@@ -2566,7 +2566,7 @@ fi
     printf '        total += mk(i).f(1) + mk(i).f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/tmpfield.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/tmpfield.ty" -o "$T/tfc" >"$T/tfc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/tmpfield.ty" -o "$T/tfc" >"$T/tfc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tmpfield.ty" -o "$T/tfll" >"$T/tfll.build" 2>&1; then
     echo "FAIL llvm-mem: tmpfield fixture build failed" >&2
     cat "$T/tfc.build" "$T/tfll.build" >&2
@@ -2615,7 +2615,7 @@ fi
     printf '        total += [mk(i)][0](1) + [mk(i)][0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/tmparr.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/tmparr.ty" -o "$T/tac" >"$T/tac.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/tmparr.ty" -o "$T/tac" >"$T/tac.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tmparr.ty" -o "$T/tall" >"$T/tall.build" 2>&1; then
     echo "FAIL llvm-mem: tmparr fixture build failed" >&2
     cat "$T/tac.build" "$T/tall.build" >&2
@@ -2665,7 +2665,7 @@ fi
     printf '        delete m[0]\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/mapdel.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/mapdel.ty" -o "$T/mdc2" >"$T/mdc2.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapdel.ty" -o "$T/mdc2" >"$T/mdc2.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapdel.ty" -o "$T/mdll2" >"$T/mdll2.build" 2>&1; then
     echo "FAIL llvm-mem: mapdel fixture build failed" >&2
     cat "$T/mdc2.build" "$T/mdll2.build" >&2
@@ -2715,7 +2715,7 @@ fi
     printf '        total += f(1) + f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/popfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/popfun.ty" -o "$T/pfc" >"$T/pfc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/popfun.ty" -o "$T/pfc" >"$T/pfc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/popfun.ty" -o "$T/pfll" >"$T/pfll.build" 2>&1; then
     echo "FAIL llvm-mem: popfun fixture build failed" >&2
     cat "$T/pfc.build" "$T/pfll.build" >&2
@@ -2767,7 +2767,7 @@ fi
     printf '        total += h.f(1) + h.f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/poph.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/poph.ty" -o "$T/phc" >"$T/phc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/poph.ty" -o "$T/phc" >"$T/phc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/poph.ty" -o "$T/phll" >"$T/phll.build" 2>&1; then
     echo "FAIL llvm-mem: poph fixture build failed" >&2
     cat "$T/phc.build" "$T/phll.build" >&2
@@ -2816,7 +2816,7 @@ fi
     printf '        total += [0: mk(i)][0](1) + [0: mk(i)][0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/tmpmap.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/tmpmap.ty" -o "$T/tmc" >"$T/tmc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/tmpmap.ty" -o "$T/tmc" >"$T/tmc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tmpmap.ty" -o "$T/tmll" >"$T/tmll.build" 2>&1; then
     echo "FAIL llvm-mem: tmpmap fixture build failed" >&2
     cat "$T/tmc.build" "$T/tmll.build" >&2
@@ -2867,7 +2867,7 @@ fi
     printf '        total += use(mk(i))\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/tmpcall2.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/tmpcall2.ty" -o "$T/tc2c" >"$T/tc2c.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/tmpcall2.ty" -o "$T/tc2c" >"$T/tc2c.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tmpcall2.ty" -o "$T/tc2ll" >"$T/tc2ll.build" 2>&1; then
     echo "FAIL llvm-mem: tmpcall2 fixture build failed" >&2
     cat "$T/tc2c.build" "$T/tc2ll.build" >&2
@@ -2916,7 +2916,7 @@ fi
     printf '        total += use2(mk(i))\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/tmpcall3.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/tmpcall3.ty" -o "$T/tc3c" >"$T/tc3c.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/tmpcall3.ty" -o "$T/tc3c" >"$T/tc3c.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/tmpcall3.ty" -o "$T/tc3ll" >"$T/tc3ll.build" 2>&1; then
     echo "FAIL llvm-mem: tmpcall3 fixture build failed" >&2
     cat "$T/tc3c.build" "$T/tc3ll.build" >&2
@@ -2968,7 +2968,7 @@ fi
     printf '        total += f(1) + f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/localset2.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/localset2.ty" -o "$T/ls2c" >"$T/ls2c.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/localset2.ty" -o "$T/ls2c" >"$T/ls2c.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/localset2.ty" -o "$T/ls2ll" >"$T/ls2ll.build" 2>&1; then
     echo "FAIL llvm-mem: localset2 fixture build failed" >&2
     cat "$T/ls2c.build" "$T/ls2ll.build" >&2
@@ -3016,7 +3016,7 @@ fi
     printf '        total += m.get(0, mk(i))(1) + m.get(0, mk(i))(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/mapgetdef.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/mapgetdef.ty" -o "$T/mgdc" >"$T/mgdc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapgetdef.ty" -o "$T/mgdc" >"$T/mgdc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapgetdef.ty" -o "$T/mgdll" >"$T/mgdll.build" 2>&1; then
     echo "FAIL llvm-mem: mapgetdef fixture build failed" >&2
     cat "$T/mgdc.build" "$T/mgdll.build" >&2
@@ -3065,7 +3065,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        h := m.get(0, mk(i))\n        total += h.f(1) + h.f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/holddef.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/holddef.ty" -o "$T/hdc" >"$T/hdc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/holddef.ty" -o "$T/hdc" >"$T/hdc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/holddef.ty" -o "$T/hdll" >"$T/hdll.build" 2>&1; then
     echo "FAIL llvm-mem: holddef fixture build failed" >&2
     cat "$T/hdc.build" "$T/hdll.build" >&2
@@ -3113,7 +3113,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += cp[0].f(1) + arr[0].f(1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/holdarrcopy.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/holdarrcopy.ty" -o "$T/hacc" >"$T/hacc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/holdarrcopy.ty" -o "$T/hacc" >"$T/hacc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/holdarrcopy.ty" -o "$T/hacll" >"$T/hacll.build" 2>&1; then
     echo "FAIL llvm-mem: holdarrcopy fixture build failed" >&2
     cat "$T/hacc.build" "$T/hacll.build" >&2
@@ -3165,7 +3165,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        match b:\n            H(h): total += h.f(1) + h.f(2)\n            N: total += 0\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/enumhold.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/enumhold.ty" -o "$T/ehc" >"$T/ehc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/enumhold.ty" -o "$T/ehc" >"$T/ehc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/enumhold.ty" -o "$T/ehll" >"$T/ehll.build" 2>&1; then
     echo "FAIL llvm-mem: enumhold fixture build failed" >&2
     cat "$T/ehc.build" "$T/ehll.build" >&2
@@ -3215,7 +3215,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += use(f)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/passfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/passfun.ty" -o "$T/pfc" >"$T/pfc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/passfun.ty" -o "$T/pfc" >"$T/pfc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/passfun.ty" -o "$T/pfll" >"$T/pfll.build" 2>&1; then
     echo "FAIL llvm-mem: passfun fixture build failed" >&2
     cat "$T/pfc.build" "$T/pfll.build" >&2
@@ -3264,7 +3264,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        g := fn(x: int) -> int: x + f(1) + f(2)\n        total += g(1)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/capfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/capfun.ty" -o "$T/cfc" >"$T/cfc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/capfun.ty" -o "$T/cfc" >"$T/cfc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/capfun.ty" -o "$T/cfll" >"$T/cfll.build" 2>&1; then
     echo "FAIL llvm-mem: capfun fixture build failed" >&2
     cat "$T/cfc.build" "$T/cfll.build" >&2
@@ -3313,7 +3313,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        m[0] = f\n        total += f(1) + m[0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/mapfunset.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/mapfunset.ty" -o "$T/mfsc" >"$T/mfsc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapfunset.ty" -o "$T/mfsc" >"$T/mfsc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapfunset.ty" -o "$T/mfsll" >"$T/mfsll.build" 2>&1; then
     echo "FAIL llvm-mem: mapfunset fixture build failed" >&2
     cat "$T/mfsc.build" "$T/mfsll.build" >&2
@@ -3361,7 +3361,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        xs := [f]\n        total += f(1) + xs[0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/arrlitfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/arrlitfun.ty" -o "$T/alfc" >"$T/alfc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrlitfun.ty" -o "$T/alfc" >"$T/alfc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrlitfun.ty" -o "$T/alfll" >"$T/alfll.build" 2>&1; then
     echo "FAIL llvm-mem: arrlitfun fixture build failed" >&2
     cat "$T/alfc.build" "$T/alfll.build" >&2
@@ -3410,7 +3410,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        f = mk(i)\n        total += f(1) + f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/setfunloop.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/setfunloop.ty" -o "$T/sflc" >"$T/sflc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/setfunloop.ty" -o "$T/sflc" >"$T/sflc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/setfunloop.ty" -o "$T/sflll" >"$T/sflll.build" 2>&1; then
     echo "FAIL llvm-mem: setfunloop fixture build failed" >&2
     cat "$T/sflc.build" "$T/sflll.build" >&2
@@ -3459,7 +3459,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        a := m.get(0, [mk(i)])\n        total += a[0](1) + a[0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/maparrfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/maparrfun.ty" -o "$T/mafc" >"$T/mafc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/maparrfun.ty" -o "$T/mafc" >"$T/mafc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maparrfun.ty" -o "$T/mafll" >"$T/mafll.build" 2>&1; then
     echo "FAIL llvm-mem: maparrfun fixture build failed" >&2
     cat "$T/mafc.build" "$T/mafll.build" >&2
@@ -3508,7 +3508,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        arr = [mk(i)]\n        total += arr[0](1) + arr[0](2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/setarrloop.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/setarrloop.ty" -o "$T/salc" >"$T/salc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/setarrloop.ty" -o "$T/salc" >"$T/salc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/setarrloop.ty" -o "$T/salll" >"$T/salll.build" 2>&1; then
     echo "FAIL llvm-mem: setarrloop fixture build failed" >&2
     cat "$T/salc.build" "$T/salll.build" >&2
@@ -3558,7 +3558,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        h = mk(i)\n        total += h.f(1) + h.f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/setholder.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/setholder.ty" -o "$T/shc" >"$T/shc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/setholder.ty" -o "$T/shc" >"$T/shc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/setholder.ty" -o "$T/shll" >"$T/shll.build" 2>&1; then
     echo "FAIL llvm-mem: setholder fixture build failed" >&2
     cat "$T/shc.build" "$T/shll.build" >&2
@@ -3606,7 +3606,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '    for i in 0..<600000:\n        total += consume(mk(i))\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/sinkfun.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/sinkfun.ty" -o "$T/snfc" >"$T/snfc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/sinkfun.ty" -o "$T/snfc" >"$T/snfc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/sinkfun.ty" -o "$T/snfll" >"$T/snfll.build" 2>&1; then
     echo "FAIL llvm-mem: sinkfun fixture build failed" >&2
     cat "$T/snfc.build" "$T/snfll.build" >&2
@@ -3658,7 +3658,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += use(h)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/passholder.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/passholder.ty" -o "$T/phc" >"$T/phc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/passholder.ty" -o "$T/phc" >"$T/phc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/passholder.ty" -o "$T/phll" >"$T/phll.build" 2>&1; then
     echo "FAIL llvm-mem: passholder fixture build failed" >&2
     cat "$T/phc.build" "$T/phll.build" >&2
@@ -3710,7 +3710,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += g(1)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/capholder.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/capholder.ty" -o "$T/chc" >"$T/chc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/capholder.ty" -o "$T/chc" >"$T/chc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/capholder.ty" -o "$T/chll" >"$T/chll.build" 2>&1; then
     echo "FAIL llvm-mem: capholder fixture build failed" >&2
     cat "$T/chc.build" "$T/chll.build" >&2
@@ -3760,7 +3760,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        m[0] = h\n        total += h.f(1) + m[0].f(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/maphstore.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/maphstore.ty" -o "$T/mhsc" >"$T/mhsc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/maphstore.ty" -o "$T/mhsc" >"$T/mhsc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maphstore.ty" -o "$T/mhsll" >"$T/mhsll.build" 2>&1; then
     echo "FAIL llvm-mem: maphstore fixture build failed" >&2
     cat "$T/mhsc.build" "$T/mhsll.build" >&2
@@ -3810,7 +3810,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += m.get(0, f)(1) + m.get(0, f)(2)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/mapgetlocal.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/mapgetlocal.ty" -o "$T/mglc" >"$T/mglc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapgetlocal.ty" -o "$T/mglc" >"$T/mglc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapgetlocal.ty" -o "$T/mglll" >"$T/mglll.build" 2>&1; then
     echo "FAIL llvm-mem: mapgetlocal fixture build failed" >&2
     cat "$T/mglc.build" "$T/mglll.build" >&2
@@ -3862,7 +3862,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += use(arr)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/passarr.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/passarr.ty" -o "$T/pac" >"$T/pac.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/passarr.ty" -o "$T/pac" >"$T/pac.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/passarr.ty" -o "$T/pall" >"$T/pall.build" 2>&1; then
     echo "FAIL llvm-mem: passarr fixture build failed" >&2
     cat "$T/pac.build" "$T/pall.build" >&2
@@ -3913,7 +3913,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += use(m)\n'
     printf '    println(str(total %% 1000003) + " " + str(z))\n'
 } > "$T/wdir/passmap.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/passmap.ty" -o "$T/pmc" >"$T/pmc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/passmap.ty" -o "$T/pmc" >"$T/pmc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/passmap.ty" -o "$T/pmll" >"$T/pmll.build" 2>&1; then
     echo "FAIL llvm-mem: passmap fixture build failed" >&2
     cat "$T/pmc.build" "$T/pmll.build" >&2
@@ -3965,7 +3965,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '    for i in 0..<600000:\n        g := outer(i)\n        total += g(1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/capmap.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/capmap.ty" -o "$T/cmc" >"$T/cmc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/capmap.ty" -o "$T/cmc" >"$T/cmc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/capmap.ty" -o "$T/cmll" >"$T/cmll.build" 2>&1; then
     echo "FAIL llvm-mem: capmap fixture build failed" >&2
     cat "$T/cmc.build" "$T/cmll.build" >&2
@@ -4010,7 +4010,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '    for i in 0..<600000:\n        g := outer(i)\n        total += g(1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/caparr.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/caparr.ty" -o "$T/cac" >"$T/cac.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/caparr.ty" -o "$T/cac" >"$T/cac.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/caparr.ty" -o "$T/call" >"$T/call.build" 2>&1; then
     echo "FAIL llvm-mem: caparr fixture build failed" >&2
     cat "$T/cac.build" "$T/call.build" >&2
@@ -4063,7 +4063,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        m := [0: mk(i)]\n        t2 := spawn usem(m)\n        total += wait(t2)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/spawnown.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/spawnown.ty" -o "$T/spc" >"$T/spc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/spawnown.ty" -o "$T/spc" >"$T/spc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/spawnown.ty" -o "$T/spall" >"$T/spall.build" 2>&1; then
     echo "FAIL llvm-mem: spawnown fixture build failed" >&2
     cat "$T/spc.build" "$T/spall.build" >&2
@@ -4110,7 +4110,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '    for i in 0..<500000:\n        t := spawn mk(i)\n        g := wait(t)\n        total += g(1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/spawnret.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/spawnret.ty" -o "$T/src" >"$T/src.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/spawnret.ty" -o "$T/src" >"$T/src.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/spawnret.ty" -o "$T/srll" >"$T/srll.build" 2>&1; then
     echo "FAIL llvm-mem: spawnret fixture build failed" >&2
     cat "$T/src.build" "$T/srll.build" >&2
@@ -4162,7 +4162,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += acc + acc2\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/parcap.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/parcap.ty" -o "$T/pcc" >"$T/pcc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/parcap.ty" -o "$T/pcc" >"$T/pcc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/parcap.ty" -o "$T/pcll" >"$T/pcll.build" 2>&1; then
     echo "FAIL llvm-mem: parcap fixture build failed" >&2
     cat "$T/pcc.build" "$T/pcll.build" >&2
@@ -4213,7 +4213,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += acc\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/parhold.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/parhold.ty" -o "$T/phc" >"$T/phc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/parhold.ty" -o "$T/phc" >"$T/phc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/parhold.ty" -o "$T/phll" >"$T/phll.build" 2>&1; then
     echo "FAIL llvm-mem: parhold fixture build failed" >&2
     cat "$T/phc.build" "$T/phll.build" >&2
@@ -4262,7 +4262,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        for k in keys(m):\n            total += m[k](1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/keysloop.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/keysloop.ty" -o "$T/klc" >"$T/klc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/keysloop.ty" -o "$T/klc" >"$T/klc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/keysloop.ty" -o "$T/klll" >"$T/klll.build" 2>&1; then
     echo "FAIL llvm-mem: keysloop fixture build failed" >&2
     cat "$T/klc.build" "$T/klll.build" >&2
@@ -4320,7 +4320,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        match recv(chh):\n            Some(x): total += x.f(1)\n            None: total += h.tag\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/chanclo.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/chanclo.ty" -o "$T/cc_c" >"$T/cc_c.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/chanclo.ty" -o "$T/cc_c" >"$T/cc_c.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/chanclo.ty" -o "$T/cc_l" >"$T/cc_l.build" 2>&1; then
     echo "FAIL llvm-mem: chanclo fixture build failed" >&2
     cat "$T/cc_c.build" "$T/cc_l.build" >&2
@@ -4374,7 +4374,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        select:\n            recv(chh, x):\n                total += x.f(1) + x.tag\n            default:\n                total += h.tag\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/selclo.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/selclo.ty" -o "$T/slc" >"$T/slc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/selclo.ty" -o "$T/slc" >"$T/slc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/selclo.ty" -o "$T/sll" >"$T/sll.build" 2>&1; then
     echo "FAIL llvm-mem: selclo fixture build failed" >&2
     cat "$T/slc.build" "$T/sll.build" >&2
@@ -4426,7 +4426,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += 1\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/chanaband.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/chanaband.ty" -o "$T/cac" >"$T/cac.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/chanaband.ty" -o "$T/cac" >"$T/cac.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/chanaband.ty" -o "$T/call" >"$T/call.build" 2>&1; then
     echo "FAIL llvm-mem: chanaband fixture build failed" >&2
     cat "$T/cac.build" "$T/call.build" >&2
@@ -4474,7 +4474,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '    for i in 0..<200000:\n        m := [0: [1: mk(i)]]\n        total += m[0][1](1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/mapmap.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/mapmap.ty" -o "$T/mmc" >"$T/mmc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapmap.ty" -o "$T/mmc" >"$T/mmc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapmap.ty" -o "$T/mmll" >"$T/mmll.build" 2>&1; then
     echo "FAIL llvm-mem: mapmap fixture build failed" >&2
     cat "$T/mmc.build" "$T/mmll.build" >&2
@@ -4521,7 +4521,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '    for i in 0..<400000:\n        m := [0: [mk(i)]]\n        total += m[0][0](1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/maparr.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/maparr.ty" -o "$T/mac" >"$T/mac.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/maparr.ty" -o "$T/mac" >"$T/mac.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maparr.ty" -o "$T/mall" >"$T/mall.build" 2>&1; then
     echo "FAIL llvm-mem: maparr fixture build failed" >&2
     cat "$T/mac.build" "$T/mall.build" >&2
@@ -4569,7 +4569,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '    for i in 0..<400000:\n        m := [0: [1: mk(i)]]\n        f := m[0][1]\n        total += f(1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/mapbind.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/mapbind.ty" -o "$T/mbc" >"$T/mbc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/mapbind.ty" -o "$T/mbc" >"$T/mbc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/mapbind.ty" -o "$T/mbll" >"$T/mbll.build" 2>&1; then
     echo "FAIL llvm-mem: mapbind fixture build failed" >&2
     cat "$T/mbc.build" "$T/mbll.build" >&2
@@ -4619,7 +4619,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        m := [[0: mk(i)]][0]\n        total += m[0](1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/arrbind.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/arrbind.ty" -o "$T/abc" >"$T/abc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrbind.ty" -o "$T/abc" >"$T/abc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrbind.ty" -o "$T/abll" >"$T/abll.build" 2>&1; then
     echo "FAIL llvm-mem: arrbind fixture build failed" >&2
     cat "$T/abc.build" "$T/abll.build" >&2
@@ -4673,7 +4673,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += mkbox(i).m[0](1) + mkbox(i).a[0](1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/freshfield.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/freshfield.ty" -o "$T/ffc" >"$T/ffc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/freshfield.ty" -o "$T/ffc" >"$T/ffc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/freshfield.ty" -o "$T/ffll" >"$T/ffll.build" 2>&1; then
     echo "FAIL llvm-mem: freshfield fixture build failed" >&2
     cat "$T/ffc.build" "$T/ffll.build" >&2
@@ -4726,7 +4726,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += mkpair(i).0[0](1) + mkpair(i).1[0](1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/freshtup.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/freshtup.ty" -o "$T/ftc" >"$T/ftc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/freshtup.ty" -o "$T/ftc" >"$T/ftc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/freshtup.ty" -o "$T/ftll" >"$T/ftll.build" 2>&1; then
     echo "FAIL llvm-mem: freshtup fixture build failed" >&2
     cat "$T/ftc.build" "$T/ftll.build" >&2
@@ -4782,7 +4782,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += useb(mkbox(i))\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/temparg.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/temparg.ty" -o "$T/tac" >"$T/tac.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/temparg.ty" -o "$T/tac" >"$T/tac.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/temparg.ty" -o "$T/tall" >"$T/tall.build" 2>&1; then
     echo "FAIL llvm-mem: temparg fixture build failed" >&2
     cat "$T/tac.build" "$T/tall.build" >&2
@@ -4828,7 +4828,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '    for i in 0..<200000:\n        f := [mk(i), mk(i + 1)][0:1][0]\n        total += f(1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/freshslice.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/freshslice.ty" -o "$T/fsc" >"$T/fsc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/freshslice.ty" -o "$T/fsc" >"$T/fsc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/freshslice.ty" -o "$T/fsll" >"$T/fsll.build" 2>&1; then
     echo "FAIL llvm-mem: freshslice fixture build failed" >&2
     cat "$T/fsc.build" "$T/fsll.build" >&2
@@ -4883,7 +4883,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += usem([0: i])\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/sliceview.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/sliceview.ty" -o "$T/svc" >"$T/svc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/sliceview.ty" -o "$T/svc" >"$T/svc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/sliceview.ty" -o "$T/svll" >"$T/svll.build" 2>&1; then
     echo "FAIL llvm-mem: sliceview fixture build failed" >&2
     cat "$T/svc.build" "$T/svll.build" >&2
@@ -4936,7 +4936,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '    parallel for f in ch:\n        total += f(1)\n'
     printf '    println(str(total %% 1000003) + " " + str(wait(t)))\n'
 } > "$T/wdir/parchan.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/parchan.ty" -o "$T/pcc" >"$T/pcc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/parchan.ty" -o "$T/pcc" >"$T/pcc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/parchan.ty" -o "$T/pcll" >"$T/pcll.build" 2>&1; then
     echo "FAIL llvm-mem: parchan fixture build failed" >&2
     cat "$T/pcc.build" "$T/pcll.build" >&2
@@ -4987,7 +4987,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '            None: total += 0\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/optarr.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/optarr.ty" -o "$T/oac" >"$T/oac.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/optarr.ty" -o "$T/oac" >"$T/oac.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/optarr.ty" -o "$T/oall" >"$T/oall.build" 2>&1; then
     echo "FAIL llvm-mem: optarr fixture build failed" >&2
     cat "$T/oac.build" "$T/oall.build" >&2
@@ -5042,7 +5042,7 @@ echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
     printf '        total += a[0](1)\n'
     printf '    println(str(total %% 1000003))\n'
 } > "$T/wdir/matchval.ty"
-if ! "$TY" --cc "$CC" "$T/wdir/matchval.ty" -o "$T/mvc" >"$T/mvc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/matchval.ty" -o "$T/mvc" >"$T/mvc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/matchval.ty" -o "$T/mvll" >"$T/mvll.build" 2>&1; then
     echo "FAIL llvm-mem: matchval fixture build failed" >&2
     cat "$T/mvc.build" "$T/mvll.build" >&2
@@ -5091,7 +5091,7 @@ fn main():
         total += work(i, &total)
     println(str(total % 1000003))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/holdermap.ty" -o "$T/hmc" >"$T/hmc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/holdermap.ty" -o "$T/hmc" >"$T/hmc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/holdermap.ty" -o "$T/hmll" >"$T/hmll.build" 2>&1; then
     echo "FAIL llvm-mem: holdermap fixture build failed" >&2
     cat "$T/hmc.build" "$T/hmll.build" >&2
@@ -5131,7 +5131,7 @@ fn main():
         total += work(1000, &z)
     println(str(total) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/soapush.ty" -o "$T/spc" >"$T/spc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/soapush.ty" -o "$T/spc" >"$T/spc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/soapush.ty" -o "$T/spll" >"$T/spll.build" 2>&1; then
     echo "FAIL llvm-mem: soapush fixture build failed" >&2
     cat "$T/spc.build" "$T/spll.build" >&2
@@ -5175,7 +5175,7 @@ fn main():
         total += work(1000, &z)
     println(str(total) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/soaholder.ty" -o "$T/shc" >"$T/shc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/soaholder.ty" -o "$T/shc" >"$T/shc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/soaholder.ty" -o "$T/shll" >"$T/shll.build" 2>&1; then
     echo "FAIL llvm-mem: soaholder fixture build failed" >&2
     cat "$T/shc.build" "$T/shll.build" >&2
@@ -5213,7 +5213,7 @@ fn main():
         total += work(&z)
     println(str(total) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/arrmap.ty" -o "$T/amc" >"$T/amc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrmap.ty" -o "$T/amc" >"$T/amc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrmap.ty" -o "$T/amll" >"$T/amll.build" 2>&1; then
     echo "FAIL llvm-mem: arrmap fixture build failed" >&2
     cat "$T/amc.build" "$T/amll.build" >&2
@@ -5254,7 +5254,7 @@ fn main():
         total += work(100, &z)
     println(str(total) + " " + str(z))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/arrmap_push.ty" -o "$T/ampc" >"$T/ampc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/arrmap_push.ty" -o "$T/ampc" >"$T/ampc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/arrmap_push.ty" -o "$T/amppll" >"$T/amppll.build" 2>&1; then
     echo "FAIL llvm-mem: arrmap_push fixture build failed" >&2
     cat "$T/ampc.build" "$T/amppll.build" >&2
@@ -5299,7 +5299,7 @@ fn main():
         total += work(100, &s)
     println(str(total) + " " + str(s.n))
 TY
-if ! "$TY" --cc "$CC" "$T/wdir/soamaprow.ty" -o "$T/smrc" >"$T/smrc.build" 2>&1 ||
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/soamaprow.ty" -o "$T/smrc" >"$T/smrc.build" 2>&1 ||
         ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/soamaprow.ty" -o "$T/smrll" >"$T/smrll.build" 2>&1; then
     echo "FAIL llvm-mem: soamaprow fixture build failed" >&2
     cat "$T/smrc.build" "$T/smrll.build" >&2
@@ -5315,6 +5315,258 @@ SMRLIMIT_KB=$((CSMR_KB + 65536))
 echo "llvm-mem: soamaprow peak RSS C ${CSMR_KB} KiB vs LLVM ${LSMR_KB} KiB (limit ${SMRLIMIT_KB} KiB)"
 if [ "$LSMR_KB" -gt "$SMRLIMIT_KB" ]; then
     echo "FAIL llvm-mem: LLVM soamaprow peak RSS ${LSMR_KB} KiB exceeds limit ${SMRLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Region-context map growth recycling: a map built inside a scalar function
+# region allocates malloc-header key/value buffers and side indexes owned by
+# the region frame, so geometric growth reallocs and frees dead generations
+# instead of abandoning bump prefixes until function return. 3 calls building
+# 1M-entry int maps: 55.6 MiB vs 110.4 MiB before (C 51.9 MiB, limit C+32 MiB).
+cat > "$T/wdir/regmap.ty" <<'TY'
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn work(k: int) -> int:
+    z := 0
+    m := []int: int
+    for i in 0..<1000000:
+        z = bump(&z)
+        m[i + k] = i
+    acc := 0
+    for i in 0..<1000000:
+        acc += m.get(i + k, 0)
+    return (acc + z) % 1000003
+fn main():
+    total := 0
+    for r in 0..<3:
+        total += work(r)
+    println(str(total))
+TY
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/regmap.ty" -o "$T/rmc" >"$T/rmc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/regmap.ty" -o "$T/rmll" >"$T/rmll.build" 2>&1; then
+    echo "FAIL llvm-mem: regmap fixture build failed" >&2
+    cat "$T/rmc.build" "$T/rmll.build" >&2
+    exit 1
+fi
+CR_KB=$(rss_kb "$T/rmc" rmc)
+LR_KB=$(rss_kb "$T/rmll" rmll)
+if ! cmp -s "$T/rmc.out" "$T/rmll.out"; then
+    echo "FAIL llvm-mem: regmap output parity mismatch" >&2
+    exit 1
+fi
+RLIMIT_KB=$((CR_KB + 32768))
+echo "llvm-mem: regmap peak RSS C ${CR_KB} KiB vs LLVM ${LR_KB} KiB (limit ${RLIMIT_KB} KiB)"
+if [ "$LR_KB" -gt "$RLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM regmap peak RSS ${LR_KB} KiB exceeds limit ${RLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Region-context SoA field growth recycling: SoA field buffers in a function
+# region use the same owned malloc-header path so each field grows by realloc
+# and the region frees the final header. 3 calls building 8-field 500k-element
+# SoA: 41.7 MiB vs 94.0 MiB before (C 66.0 MiB, limit C+16 MiB).
+cat > "$T/wdir/regsoa.ty" <<'TY'
+struct P:
+    a: int
+    b: int
+    c: int
+    d: int
+    e: int
+    f: int
+    g: int
+    h: int
+fn bump(v: inout int) -> int:
+    v += 1
+    return v
+fn work(k: int) -> int:
+    z := 0
+    ps := soa []P
+    for i in 0..<500000:
+        z = bump(&z)
+        push(ps, P(i + k, i + 1, i + 2, i + 3, i + 4, i + 5, i + 6, i + 7))
+    acc := 0
+    for i in 0..<500000:
+        acc += ps[i].a + ps[i].h
+    return (acc + z) % 1000003
+fn main():
+    total := 0
+    for r in 0..<3:
+        total += work(r)
+    println(str(total))
+TY
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/regsoa.ty" -o "$T/rsc" >"$T/rsc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/regsoa.ty" -o "$T/rsll" >"$T/rsll.build" 2>&1; then
+    echo "FAIL llvm-mem: regsoa fixture build failed" >&2
+    cat "$T/rsc.build" "$T/rsll.build" >&2
+    exit 1
+fi
+CSR_KB=$(rss_kb "$T/rsc" rsc)
+LSR_KB=$(rss_kb "$T/rsll" rsll)
+if ! cmp -s "$T/rsc.out" "$T/rsll.out"; then
+    echo "FAIL llvm-mem: regsoa output parity mismatch" >&2
+    exit 1
+fi
+RSLIMIT_KB=$((CSR_KB + 16384))
+echo "llvm-mem: regsoa peak RSS C ${CSR_KB} KiB vs LLVM ${LSR_KB} KiB (limit ${RSLIMIT_KB} KiB)"
+if [ "$LSR_KB" -gt "$RSLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM regsoa peak RSS ${LSR_KB} KiB exceeds limit ${RSLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Ineligible by-ref heap functions now carry a plain function region with
+# by-ref heap writes promoted to escape blocks, and heap-returning callee
+# copy-out targets the active caller region instead of accumulating durable
+# escape blocks. 20000 calls that clone a 64-child recursive Tree and call a
+# heap-returning mk(): 5.9 MiB vs 46.6 MiB before (C 1.97 MiB, limit C+16 MiB).
+cat > "$T/wdir/areg_fn.ty" <<'TY'
+struct Tree:
+    v: int
+    kids: [Tree]
+struct Box:
+    roots: [Tree]
+    tick: int
+fn mk(n: int) -> Tree:
+    return Tree(n, [Tree(n + 1, []Tree), Tree(n + 2, []Tree)])
+fn work(g: inout Box, k: int) -> int:
+    g.tick += 1
+    t := g.roots[0]
+    m := mk(k)
+    return t.v + len(t.kids) + m.v + len(m.kids) + g.tick
+fn main():
+    kids := []Tree
+    for i in 0..<64:
+        push(kids, Tree(i, []Tree))
+    box := Box([Tree(7, kids)], 0)
+    total := 0
+    for i in 0..<20000:
+        total += work(&box, i % 9)
+    println(str(total % 1000003))
+TY
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/areg_fn.ty" -o "$T/afc" >"$T/afc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/areg_fn.ty" -o "$T/afll" >"$T/afll.build" 2>&1; then
+    echo "FAIL llvm-mem: areg_fn fixture build failed" >&2
+    cat "$T/afc.build" "$T/afll.build" >&2
+    exit 1
+fi
+CAF_KB=$(rss_kb "$T/afc" afc)
+LAF_KB=$(rss_kb "$T/afll" afll)
+if ! cmp -s "$T/afc.out" "$T/afll.out"; then
+    echo "FAIL llvm-mem: areg_fn output parity mismatch" >&2
+    exit 1
+fi
+AFLIMIT_KB=$((CAF_KB + 16384))
+echo "llvm-mem: areg_fn peak RSS C ${CAF_KB} KiB vs LLVM ${LAF_KB} KiB (limit ${AFLIMIT_KB} KiB)"
+if [ "$LAF_KB" -gt "$AFLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM areg_fn peak RSS ${LAF_KB} KiB exceeds limit ${AFLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# Map value replacement in main (ineligible function): overwriting string
+# map values, string-array map values, holders and enum payloads must release
+# displaced strings/buffers instead of retaining them. 20000 string writes +
+# 15000 array/holder/payload writes: ~1.1 MiB vs >96 MiB OOM before (C 1.1 MiB,
+# limit C+8 MiB).
+cat > "$T/wdir/maprep_scale.ty" <<'TY'
+struct Box:
+    items: [string]
+enum Payload:
+    Empty
+    Items([string])
+fn make_value() -> string:
+    value := ""
+    for i := 0; i < 1024; i += 1:
+        value += "x"
+    return value
+fn main():
+    m := []string: string
+    value := make_value()
+    for i := 0; i < 20000; i += 1:
+        m["same"] = value
+    values := [value, value, value, value]
+    nested := []string: [string]
+    for i := 0; i < 15000; i += 1:
+        nested["same"] = values
+    boxes := []int: Box
+    for i := 0; i < 15000; i += 1:
+        boxes[0] = Box(values)
+    payloads := []int: Payload
+    for i := 0; i < 15000; i += 1:
+        payloads[0] = Items(values)
+    match payloads[0]:
+        Items(items):
+            println(str(len(m)) + " " + str(len(m["same"])) + " " +
+                str(len(nested["same"])) + " " + str(len(boxes[0].items)) + " " +
+                str(len(items)))
+        Empty:
+            println("empty")
+TY
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/maprep_scale.ty" -o "$T/msc" >"$T/msc.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/maprep_scale.ty" -o "$T/msll" >"$T/msll.build" 2>&1; then
+    echo "FAIL llvm-mem: maprep_scale fixture build failed" >&2
+    cat "$T/msc.build" "$T/msll.build" >&2
+    exit 1
+fi
+CMS_KB=$(rss_kb "$T/msc" msc)
+LMS_KB=$(rss_kb "$T/msll" msll)
+if ! cmp -s "$T/msc.out" "$T/msll.out"; then
+    echo "FAIL llvm-mem: maprep_scale output parity mismatch" >&2
+    exit 1
+fi
+MSLIMIT_KB=$((CMS_KB + 8192))
+echo "llvm-mem: maprep_scale peak RSS C ${CMS_KB} KiB vs LLVM ${LMS_KB} KiB (limit ${MSLIMIT_KB} KiB)"
+if [ "$LMS_KB" -gt "$MSLIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM maprep_scale peak RSS ${LMS_KB} KiB exceeds limit ${MSLIMIT_KB} KiB" >&2
+    exit 1
+fi
+echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"
+# In-place field/struct replacement in an inout helper: replacing arrays and
+# structs-of-arrays every iteration releases displaced buffers. 20000 steps:
+# ~1.1 MiB vs 18.4 MiB before (C 1.1 MiB, limit C+8 MiB).
+cat > "$T/wdir/repl_scale.ty" <<'TY'
+struct List:
+    verts: [float]
+    idx: [int]
+struct Session:
+    args: [int]
+    cur: List
+    other: List
+fn make(n: int) -> List:
+    l := List([]float, []int)
+    for i := 0; i < n; i += 1:
+        push(l.verts, to_float(i))
+        push(l.idx, i)
+    return l
+fn step(s: inout Session, k: int):
+    s.args = []int
+    for i := 0; i < 1 + k % 9; i += 1:
+        push(s.args, i)
+    s.cur = make(10 + k % 37)
+    s.other = s.cur
+fn main():
+    s := Session([]int, make(1), make(1))
+    t := 0
+    for k := 0; k < 20000; k += 1:
+        step(&s, k)
+        t += len(s.args) + len(s.other.idx)
+    println(str(t))
+TY
+if ! "$TY" --backend=c --cc "$CC" "$T/wdir/repl_scale.ty" -o "$T/rsc2" >"$T/rsc2.build" 2>&1 ||
+        ! "$TY" --backend=llvm --cc "$CC" "$T/wdir/repl_scale.ty" -o "$T/rsll2" >"$T/rsll2.build" 2>&1; then
+    echo "FAIL llvm-mem: repl_scale fixture build failed" >&2
+    cat "$T/rsc2.build" "$T/rsll2.build" >&2
+    exit 1
+fi
+CRS2_KB=$(rss_kb "$T/rsc2" rsc2)
+LRS2_KB=$(rss_kb "$T/rsll2" rsll2)
+if ! cmp -s "$T/rsc2.out" "$T/rsll2.out"; then
+    echo "FAIL llvm-mem: repl_scale output parity mismatch" >&2
+    exit 1
+fi
+RS2LIMIT_KB=$((CRS2_KB + 8192))
+echo "llvm-mem: repl_scale peak RSS C ${CRS2_KB} KiB vs LLVM ${LRS2_KB} KiB (limit ${RS2LIMIT_KB} KiB)"
+if [ "$LRS2_KB" -gt "$RS2LIMIT_KB" ]; then
+    echo "FAIL llvm-mem: LLVM repl_scale peak RSS ${LRS2_KB} KiB exceeds limit ${RS2LIMIT_KB} KiB" >&2
     exit 1
 fi
 echo "llvm-mem: PASS (output parity; LLVM peak RSS bounded)"

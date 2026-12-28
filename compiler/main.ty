@@ -37,7 +37,7 @@ fn _help() -> string:
         "  --emit-c           stop at the C; to stdout unless -o names a file\n" +
         "  --emit-tir         print the typed IR of the script subset (compiler/tir)\n" +
         "  --emit-llvm        print the LLVM IR of the typed-IR subset (prototype)\n" +
-        "  --backend=<name>   backend: c (default) or llvm (prototype IR via clang)\n" +
+        "  --backend=<name>   backend: llvm (default) or c (C emitter)\n" +
         "  -g                 build with debug information\n" +
         "  --fast             build at -O1 without LTO for faster iteration\n" +
         "  --cache <dir>      incremental per-package build with cached .o files in <dir>\n" +
@@ -114,7 +114,8 @@ fn main():
     rt := "runtime/tycho_rt.c"
     emit_c := false
     emit_llvm_flag := false
-    backend := "c"
+    backend := "llvm"
+    backend_set := false
     cc_set := false
     cc9 := "cc"
     xtra := []string
@@ -153,6 +154,7 @@ fn main():
                 backend = av[i]
             else:
                 backend = a[10:]
+            backend_set = true
             if backend != "c" and backend != "llvm":
                 die("tychoc: --backend: unknown backend '" + backend + "' (want one of: c llvm)")
         elif a == "--dump-tokens":
@@ -325,6 +327,10 @@ fn main():
         die("tychoc: --cache-explain requires --cache <dir>")
     if emit_c and emit_llvm_flag:
         die("tychoc: --emit-c and --emit-llvm cannot be combined")
+    if emit_c and backend_set and backend != "c":
+        die("tychoc: --emit-c cannot be combined with --backend=" + backend)
+    if len(cache_dir) > 0 and backend_set and backend != "c":
+        die("tychoc: --cache requires --backend=c")
     if cache_explain:
         match os.set_env("TYCHO_CACHE_EXPLAIN", "1"):
             Ok: pass
@@ -402,7 +408,7 @@ fn main():
         else:
             driver.emit_llvm(src, av[0], out + ".ll", cc9, nat, tgt)
         return
-    if backend == "llvm":
+    if backend == "llvm" and not emit_c and len(cache_dir) == 0:
         base := out
         if len(base) == 0:
             base = _strip_ext(src)

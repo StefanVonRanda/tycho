@@ -312,6 +312,8 @@ struct Func:
     body: Node                # a BLOCK
     file: string
     line: int
+    inl: int                  # `inline(...)`: 0 none, 1 always, 2 never
+    cold: bool                # `cold` declaration attribute
 
 struct Field:
     name: string

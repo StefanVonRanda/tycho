@@ -148,6 +148,8 @@ struct FSig:
     bsteps: int                        # `budget(max_steps=N)`: 0 unset
     ballocs: int                       # `budget(max_heap_allocs=N)`: 0 unset
     bcopies: int                       # `budget(max_buffer_copies=N)`: 0 unset
+    inl: int                            # `inline(...)`: 0 none, 1 always, 2 never
+    cold: bool                          # `cold` declaration attribute
 
 struct VBind:
     name: string
@@ -944,7 +946,8 @@ fn _sig_of(cs: inout C, prefix: string, fd: ast.Fn) -> FSig:
     return FSig(nm, fd.lib, cs.file, fd.line, pn, pt, pf, pl, rt,
                 gen, false,
                 pats, fd.ret, tps, fd.wheres, prefix, szs, bd, fd.err, outt, opos, rawret,
-                fd.requires, fd.reqsrc, fd.ovw, fd.bsteps, fd.ballocs, fd.bcopies)
+                fd.requires, fd.reqsrc, fd.ovw, fd.bsteps, fd.ballocs, fd.bcopies,
+                fd.inl, fd.cold)
 
 fn _addsig(cs: inout C, s: FSig):
     if s.name in cs.sindex:
@@ -958,7 +961,7 @@ fn _bsig(cs: inout C, name: string, ret: string, ps: [string]):
     for i := 0; i < len(ps); i += 1:
         push(pn, "x")
         push(pf, "")
-    _addsig(&cs, FSig(name, "", "", 0, pn, ps, pf, []int, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, "", "", -1, ret, []ast.Expr, []string, false, 0, 0, 0))
+    _addsig(&cs, FSig(name, "", "", 0, pn, ps, pf, []int, ret, false, true, []ast.Ty, []ast.Ty, []string, []string, "", []string, []ast.Stmt, "", "", -1, ret, []ast.Expr, []string, false, 0, 0, 0, 0, false))
 
 # src/tychoc.c@register_builtins, verbatim: the fixed-signature table, and ONLY
 # that table. The shape-directed builtins (len/push/keys/str/to_*/...) bypass it

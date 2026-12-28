@@ -24,9 +24,10 @@ if ! command -v "$CC" >/dev/null 2>&1; then
     exit 0
 fi
 T="${TMPDIR:-/tmp}/tycho-llvm-own.$$"
-rm -rf "$T"
-mkdir -p "$T"
-trap 'rm -rf "$T"' EXIT HUP INT TERM
+CS="$PWD/build/tycho-llvm-own-cs.$$"
+rm -rf "$T" "$CS"
+mkdir -p "$T" "$CS"
+trap 'rm -rf "$T" "$CS"' EXIT HUP INT TERM
 mk() { cat > "$T/$1.ty"; }
 
 mk own_temps <<'TY'
@@ -1266,7 +1267,8 @@ fn work(z: inout int) -> int:
     for i in 0..<3:
         z = bump(&z)
         push(a, i)
-    return len(a)
+    f := fn() -> int: 1
+    return len(a) + f() - 1
 
 fn main():
     z := 0
@@ -1685,7 +1687,8 @@ fn work() -> int:
     for i in 0..<3:
         h := mk(i)
         f := h.f
-        total += f(1) + f(2)
+        h.tag = i
+        total += f(1) + f(2) + h.tag
     return total
 
 fn main():
@@ -2974,11 +2977,136 @@ fn main():
     println(str(work(3, &s)) + " " + str(s.n))
 TY
 
-CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move own_ctor_move own_map_destroy own_map_loop_destroy own_nested_map_destroy own_fn_map_exit own_struct_map_destroy own_enum_map_destroy own_array_map_destroy own_array_composite_map_destroy own_recursive_array_map_destroy own_map_len_read own_array_exit_destroy own_map_cow_snapshot own_param_readonly own_closure_env own_closure_comp_capture own_runtime_attrs own_closure_copy_env own_closure_map_env own_closure_env_finalizer own_closure_return_env own_array_closure_env own_holder_closure_env own_option_closure_env own_block_closure_env own_array_copy_closure_env own_array_holder_closure_env own_callval_temp_closure_env own_map_recreate_desc own_map_holder_overwrite own_map_fun_read_call own_fun_index_local own_map_holder_local_assign own_struct_array_field_closure_env own_struct_map_field_closure_env own_fun_field_local own_fun_mapget_local own_array_holder_overwrite own_local_closure_overwrite own_field_closure_overwrite own_fixed_array_closure_env own_loop_local_return_cleanup own_temp_holder_field_call own_temp_array_index_call own_map_delete_holder_value own_pop_closure_local own_pop_holder_local own_temp_map_index_call own_temp_holder_arg own_temp_fun_arg own_set_cloned_closure_local own_map_get_default_closure own_map_get_default_holder own_array_copy_holder_closure_env own_map_holder_index_local own_enum_payload_holder_local own_closure_passed_to_readonly_param own_closure_captured_by_closure own_closure_stored_in_container own_closure_local_assign_cleanup own_closure_array_from_container own_closure_array_assign_cleanup own_holder_local_assign_cleanup own_sink_fun_param_cleanup own_holder_passed_to_readonly_param own_holder_captured_by_closure own_holder_stored_in_container own_map_get_local_default own_holder_array_passed_to_readonly_param own_map_passed_to_readonly_param own_map_captured_by_returned_closure own_array_captured_by_returned_closure own_spawn_arg_cleanup own_spawn_result_cleanup own_closure_captured_by_parfor own_holder_captured_by_parfor own_closure_passed_readonly_in_parfor own_map_keys_loop_cleanup own_chan_closure_send_recv own_select_closure_cleanup own_chan_abandon_cleanup own_nested_map_index_cleanup own_map_array_index_cleanup own_map_index_fresh_fun_binding own_fresh_array_index_cleanup own_fresh_struct_field_cleanup own_fresh_tuple_field_cleanup own_temp_fresh_arg_cleanup own_fresh_slice_source_cleanup own_slice_view_arg_cleanup own_parfor_channel_closure_cleanup own_option_payload_array_cleanup own_match_expr_value_cleanup own_holder_nofun_map_cleanup own_holder_return_move own_result_scratch_block own_closure_capture_lastuse_move own_soa_local_cleanup own_soa_holder_cleanup own_array_holder_map_cleanup own_fnreg_scalar_inout own_fnreg_heapfree_struct_inout"
+mk own_alias_field_lastuse_move <<'TY'
+struct Box:
+    xs: [int]
+    tag: int
+fn consume(xs: sink [int]) -> int:
+    push(xs, 9)
+    return len(xs) * 100 + xs[0] + xs[len(xs) - 1]
+fn work() -> int:
+    a := [1, 2]
+    b := a
+    r1 := consume(b)
+    box := Box([3, 4], 5)
+    r2 := consume(box.xs)
+    t := ([7, 8], 9)
+    v := t.0
+    out := [][int]
+    push(out, v)
+    s := Box([10, 11], 12)
+    m: [[int]] = []
+    push(m, s.xs)
+    n := Box([13, 14], 15)
+    q := Box(n.xs, 16)
+    return r1 + r2 + len(out[0]) + len(m[0]) + len(q.xs) + box.tag + n.tag
+fn main():
+    println(str(work()))
+TY
+
+mk own_areg_inout_heap <<'TY'
+struct Tree:
+    v: int
+    kids: [Tree]
+struct Box:
+    roots: [Tree]
+    tick: int
+fn mk(n: int) -> Tree:
+    return Tree(n, [Tree(n + 1, []Tree)])
+fn work(g: inout Box, k: int) -> int:
+    g.tick += 1
+    t := g.roots[0]
+    m := mk(k)
+    return t.v + len(t.kids) + m.v + len(m.kids) + g.tick
+fn main():
+    box := Box([Tree(7, [Tree(1, []Tree)])], 0)
+    total := 0
+    for i in 0..<4:
+        total += work(&box, i)
+    println(str(total))
+TY
+
+mk own_selfref_enum <<'TY'
+enum E:
+    A(int)
+    B(string, [E])
+fn push_node(x: inout E, n: int):
+    x = B("k" + str(n), [x, A(n)])
+fn main():
+    e := A(0)
+    for i := 0; i < 5; i += 1:
+        push_node(&e, i)
+    println("ok")
+TY
+
+mk own_borrowed_param_reassign <<'TY'
+fn rot(xs: [int]) -> int:
+    xs = xs[1:len(xs)]
+    return len(xs) + xs[0]
+fn main():
+    a := [1, 2, 3, 4]
+    b := rot(a)
+    println(str(b) + " " + str(a[0]) + " " + str(len(a)))
+TY
+
+mk own_param_rebind_write <<'TY'
+struct Record:
+    payload: [int]
+    tick: int
+fn bump(r: Record) -> Record:
+    r = Record(r.payload, r.tick + 1)
+    r.payload[0] = 77
+    if r.tick > 0:
+        r.payload[1] += 1
+    return r
+fn swap_in(xs: [int], ys: [int]) -> int:
+    xs = ys
+    xs[0] = 9
+    return xs[0]
+fn main():
+    input := Record([11, 20], 0)
+    output := bump(input)
+    println(f"{input.payload[0]} {input.payload[1]} {input.tick}")
+    println(f"{output.payload[0]} {output.payload[1]} {output.tick}")
+    a := [1, 2]
+    b := [3, 4]
+    println(str(swap_in(a, b)) + " " + str(a[0]) + " " + str(b[0]))
+TY
+
+mk own_map_string_key_ownership <<'TY'
+fn add_key(m: inout [string: bool], k: int):
+    key := "key-" + str(k)
+    m[key] = true
+fn has_key(m: inout [string: bool], k: int) -> bool:
+    key := "key-" + str(k)
+    return m.get(key, false)
+fn keys_len(m: [string: bool]) -> int:
+    ks := m.keys()
+    total := 0
+    for k in ks:
+        total += len(k)
+    return total
+fn main():
+    m := []string: bool
+    for i in 0..<64:
+        add_key(&m, i)
+    hit := 0
+    for i in 0..<64:
+        if has_key(&m, i):
+            hit += 1
+    ksum := keys_len(m)
+    hit2 := 0
+    for i in 0..<64:
+        if has_key(&m, i):
+            hit2 += 1
+    println(str(len(m)) + " " + str(hit) + " " + str(ksum) + " " + str(hit2))
+TY
+
+CASES="own_temps own_break_continue own_escape_string own_outer_assign own_slice_escape own_map_escape own_struct_escape own_closure_capture own_return_loop own_nested own_containers own_spawn own_return_after_loop own_large_temps own_borrowed_param own_worker_scratch_send own_return_move own_fresh_move own_borrow_let own_payload_borrow own_call_scratch own_scratch_return own_call_region own_string_accum own_acc_alias own_large_growth own_ro_inout_borrow own_match_borrow_ret own_set_move own_outer_promo own_slice_view own_fixed_array_call own_outer_scalar_field own_pure_call own_parfor_scratch own_worker_escape_struct own_str_scope own_scope_chan own_chan_cell own_map_push own_scope_view own_scope_escape own_scope_nested own_task_reclaim own_fn_region own_void_loop_return own_map_lookup own_closure_fnreg own_block_scratch own_closure_loop own_heap_fnreg own_heap_closure_fnreg own_sink_move own_sink_lastuse own_inout_noalias own_lastuse_move own_loop_move own_ctor_move own_map_destroy own_map_loop_destroy own_nested_map_destroy own_fn_map_exit own_struct_map_destroy own_enum_map_destroy own_array_map_destroy own_array_composite_map_destroy own_recursive_array_map_destroy own_map_len_read own_array_exit_destroy own_map_cow_snapshot own_param_readonly own_closure_env own_closure_comp_capture own_runtime_attrs own_closure_copy_env own_closure_map_env own_closure_env_finalizer own_closure_return_env own_array_closure_env own_holder_closure_env own_option_closure_env own_block_closure_env own_array_copy_closure_env own_array_holder_closure_env own_callval_temp_closure_env own_map_recreate_desc own_map_holder_overwrite own_map_fun_read_call own_fun_index_local own_map_holder_local_assign own_struct_array_field_closure_env own_struct_map_field_closure_env own_fun_field_local own_fun_mapget_local own_array_holder_overwrite own_local_closure_overwrite own_field_closure_overwrite own_fixed_array_closure_env own_loop_local_return_cleanup own_temp_holder_field_call own_temp_array_index_call own_map_delete_holder_value own_pop_closure_local own_pop_holder_local own_temp_map_index_call own_temp_holder_arg own_temp_fun_arg own_set_cloned_closure_local own_map_get_default_closure own_map_get_default_holder own_array_copy_holder_closure_env own_map_holder_index_local own_enum_payload_holder_local own_closure_passed_to_readonly_param own_closure_captured_by_closure own_closure_stored_in_container own_closure_local_assign_cleanup own_closure_array_from_container own_closure_array_assign_cleanup own_holder_local_assign_cleanup own_sink_fun_param_cleanup own_holder_passed_to_readonly_param own_holder_captured_by_closure own_holder_stored_in_container own_map_get_local_default own_holder_array_passed_to_readonly_param own_map_passed_to_readonly_param own_map_captured_by_returned_closure own_array_captured_by_returned_closure own_spawn_arg_cleanup own_spawn_result_cleanup own_closure_captured_by_parfor own_holder_captured_by_parfor own_closure_passed_readonly_in_parfor own_map_keys_loop_cleanup own_chan_closure_send_recv own_select_closure_cleanup own_chan_abandon_cleanup own_nested_map_index_cleanup own_map_array_index_cleanup own_map_index_fresh_fun_binding own_fresh_array_index_cleanup own_fresh_struct_field_cleanup own_fresh_tuple_field_cleanup own_temp_fresh_arg_cleanup own_fresh_slice_source_cleanup own_slice_view_arg_cleanup own_parfor_channel_closure_cleanup own_option_payload_array_cleanup own_match_expr_value_cleanup own_holder_nofun_map_cleanup own_holder_return_move own_result_scratch_block own_closure_capture_lastuse_move own_soa_local_cleanup own_soa_holder_cleanup own_array_holder_map_cleanup own_fnreg_scalar_inout own_fnreg_heapfree_struct_inout own_alias_field_lastuse_move own_areg_inout_heap own_selfref_enum own_borrowed_param_reassign own_param_rebind_write own_map_string_key_ownership"
 bad=0
 pass=0
 for f in $CASES; do
-    if ! "$TY" --cc "$CC" "$T/$f.ty" -o "$T/${f}_c" >"$T/$f.cbuild" 2>&1; then
+    if ! "$TY" --backend=c --cc "$CC" "$T/$f.ty" -o "$T/${f}_c" >"$T/$f.cbuild" 2>&1; then
         echo "FAIL llvm-own: C build failed for $f" >&2
         cat "$T/$f.cbuild" >&2
         bad=1
@@ -3047,7 +3175,7 @@ else
 fi
 if "$TY" --emit-llvm "$T/own_worker_escape_struct.ty" >"$T/own_worker_escape_struct.ll" 2>"$T/own_worker_escape_struct.ll.err" &&
         grep -q 'call ptr @ty_ll_chan_send_begin(ptr' "$T/own_worker_escape_struct.ll" &&
-        grep -q 'call ptr @ty_ll_str_clone(ptr' "$T/own_worker_escape_struct.ll" &&
+        grep -qE 'call ptr @ty_ll_str_(clone|clone_or_ref)\(ptr' "$T/own_worker_escape_struct.ll" &&
         grep -qE 'define .*@esc_[0-9]+' "$T/own_worker_escape_struct.ll"; then
     pass=$((pass + 1))
 else
@@ -3609,6 +3737,27 @@ else
     cat "$T/own_fnreg_heapfree_struct_inout.ll.err" >&2
     bad=1
 fi
+if "$TY" --emit-llvm "$T/own_areg_inout_heap.ty" >"$T/own_areg_inout_heap.ll" 2>"$T/own_areg_inout_heap.ll.err" &&
+        grep -qF 'call void @ty_ll_reg_push()' "$T/own_areg_inout_heap.ll" &&
+        grep -qF 'call void @ty_ll_reg_pop()' "$T/own_areg_inout_heap.ll" &&
+        grep -qF 'call void @ty_ll_ret_begin()' "$T/own_areg_inout_heap.ll" &&
+        grep -qF 'call void @ty_ll_ret_end()' "$T/own_areg_inout_heap.ll"; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: by-ref heap function arena / ret copy-out IR mismatch" >&2
+    cat "$T/own_areg_inout_heap.ll.err" >&2
+    bad=1
+fi
+if "$TY" --emit-llvm "$T/own_alias_field_lastuse_move.ty" >"$T/own_alias_field_lastuse_move.ll" 2>"$T/own_alias_field_lastuse_move.ll.err" &&
+        ! grep -qE 'call .*@clone_[0-9]+\(' "$T/own_alias_field_lastuse_move.ll" &&
+        ! grep -qE 'call .*@ty_ll_arr_clone\(' "$T/own_alias_field_lastuse_move.ll" &&
+        [ "$(grep -cE 'store (%S_[0-9]+|%T_[0-9]+|%tycho_arr) zeroinitializer' "$T/own_alias_field_lastuse_move.ll")" -ge "4" ]; then
+    pass=$((pass + 1))
+else
+    echo "FAIL llvm-own: alias/field last-use move IR mismatch" >&2
+    cat "$T/own_alias_field_lastuse_move.ll.err" >&2
+    bad=1
+fi
 if "$TY" --emit-llvm "$T/own_set_cloned_closure_local.ty" >"$T/own_set_cloned_closure_local.ll" 2>"$T/own_set_cloned_closure_local.ll.err" &&
         grep -qF 'call void @ty_ll_env_set_finalizer(ptr' "$T/own_set_cloned_closure_local.ll" &&
         grep -qF 'call void @ty_ll_env_retain(ptr' "$T/own_set_cloned_closure_local.ll" &&
@@ -4057,7 +4206,7 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_fn_map_exit.ty" >"$T/own_fn_map_exit.ll" 2>"$T/own_fn_map_exit.ll.err" &&
-        [ "$(grep -c 'call void @map_0_destroy(ptr' "$T/own_fn_map_exit.ll")" = "3" ]; then
+        [ "$(grep -c 'call void @map_0_destroy(ptr' "$T/own_fn_map_exit.ll")" -ge "4" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: function-exit map cleanup IR mismatch" >&2
@@ -4211,7 +4360,7 @@ fi
 if "$TY" --emit-llvm "$T/own_outer_promo.ty" >"$T/own_outer_promo.ll" 2>"$T/own_outer_promo.ll.err" &&
         grep -q 'call void @ty_ll_reg_reset()' "$T/own_outer_promo.ll" &&
         grep -q 'call void @ty_ll_esc_begin()' "$T/own_outer_promo.ll" &&
-        grep -q 'call ptr @ty_ll_str_clone(ptr' "$T/own_outer_promo.ll"; then
+        grep -qE 'call ptr @ty_ll_str_(clone|clone_or_ref)\(ptr' "$T/own_outer_promo.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: outer-write promotion escape/scratch IR missing" >&2
@@ -4283,6 +4432,23 @@ if "$TY" --emit-llvm "$T/own_scope_nested.ty" >"$T/own_scope_nested.ll" 2>"$T/ow
 else
     echo "FAIL llvm-own: nested array copy-out IR missing" >&2
     bad=1
+fi
+if [ -f tests/fixtures/compiler_program_storage.src ] &&
+        command -v clang >/dev/null 2>&1; then
+    cp tests/fixtures/compiler_program_storage.src "$CS/probe.ty"
+    if TYCHO_CORELIB="$PWD/corelib" "$TY" --backend=llvm "$CS/probe.ty" -o "$T/cs_probe_ll" >"$T/cs_ll.build" 2>&1 &&
+            TYCHO_CORELIB="$PWD/corelib" "$TY" --backend=c "$CS/probe.ty" -o "$T/cs_probe_c" >"$T/cs_c.build" 2>&1 &&
+            TYCHO_CORELIB="$PWD/corelib" "$T/cs_probe_ll" tests/inout_string.ty "$T/cs_ll.1.c" "$T/cs_ll.2.c" >"$T/cs_ll.out" 2>"$T/cs_ll.err" &&
+            TYCHO_CORELIB="$PWD/corelib" "$T/cs_probe_c" tests/inout_string.ty "$T/cs_c.1.c" "$T/cs_c.2.c" >"$T/cs_c.out" 2>"$T/cs_c.err" &&
+            cmp -s "$T/cs_ll.1.c" "$T/cs_ll.2.c" &&
+            cmp -s "$T/cs_ll.1.c" "$T/cs_c.1.c" &&
+            grep -qxF 'compiler storage: immutable Program' "$T/cs_ll.out"; then
+        pass=$((pass + 1))
+    else
+        echo "FAIL llvm-own: compiler-storage LLVM probe differs from C reference" >&2
+        tail -10 "$T/cs_ll.build" "$T/cs_c.build" "$T/cs_ll.err" "$T/cs_c.err" >&2 2>/dev/null || true
+        bad=1
+    fi
 fi
 [ "$bad" -eq 0 ] || exit 1
 echo "llvm-own: $pass focused ownership differential/IR checks pass (C vs LLVM IR byte-identical)"

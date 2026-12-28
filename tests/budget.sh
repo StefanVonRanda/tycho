@@ -244,14 +244,14 @@ PY
             || fail "$comp: emitted C failed $cc9 $WFLAGS"
         got=$("$T/ok/direct-$comp-$cc9")
         [ "$got" = "$want_ok" ] || fail "$comp/$cc9 direct got '$got' want '$want_ok'"
-        TYCHO_CFLAGS="$WFLAGS" ./$comp "$T/ok/main.ty" --cc "$cc9" --fast -o "$T/ok/run-$comp-$cc9" >/dev/null \
+        TYCHO_CFLAGS="$WFLAGS" ./$comp "$T/ok/main.ty" --backend=c --cc "$cc9" --fast -o "$T/ok/run-$comp-$cc9" >/dev/null \
             || fail "$comp: driver build failed under $cc9 $WFLAGS"
         got=$("$T/ok/run-$comp-$cc9")
         [ "$got" = "$want_ok" ] || fail "$comp/$cc9 driver got '$got' want '$want_ok'"
     done
 
     # Contextual identifiers stay ordinary names outside the attribute position.
-    ./$comp "$T/ids/main.ty" --fast -o "$T/ids/$comp" >/dev/null \
+    ./$comp "$T/ids/main.ty" --backend=c --fast -o "$T/ids/$comp" >/dev/null \
         || fail "$comp: ordinary overflow/budget names did not compile"
     [ "$("$T/ids/$comp")" = "40" ] || fail "$comp: contextual overflow/budget names changed behaviour"
 
@@ -274,7 +274,7 @@ budget(max_steps=2) fn limited() -> int:
     return 3
 TY
     ./$comp "$T/par/main.ty" --emit-c -o "$T/par/b-$comp" >/dev/null
-    ./$comp "$T/par/main.ty" --fast -o "$T/par/bin-$comp" >/dev/null
+    ./$comp "$T/par/main.ty" --backend=c --fast -o "$T/par/bin-$comp" >/dev/null
     [ "$("$T/par/bin-$comp")" = "6 3" ] || fail "$comp: parity fixture output changed"
     python3 - "$T/par/a-$comp.c" "$T/par/b-$comp.c" <<'PY' || exit 1
 import re, sys
@@ -305,7 +305,7 @@ fn main():
 TY
 
     # Runtime abort modes, deterministic messages and exit status.
-    ./$comp "$T/bad/main.ty" --fast -o "$T/bad/bin-$comp" >/dev/null
+    ./$comp "$T/bad/main.ty" --backend=c --fast -o "$T/bad/bin-$comp" >/dev/null
     [ "$("$T/bad/bin-$comp")" = "ok" ] || fail "$comp: bad fixture baseline output changed"
     check_abort() {
         mode="$1"; pat="$2"
@@ -411,19 +411,19 @@ done
 TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc "$T/ok/main.ty" --emit-c -o "$T/ok/noelide" >/dev/null
 grep -qF 'tycho_budget_enter(&_tycho_budget, "steps_ok",' "$T/ok/noelide.c" \
     || fail "TYCHOC_NO_BOUNDS_ELISION=1 dropped budget instrumentation"
-TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc "$T/ok/main.ty" --fast -o "$T/ok/noelide-bin" >/dev/null
+TYCHOC_NO_BOUNDS_ELISION=1 ./tychoc "$T/ok/main.ty" --backend=c --fast -o "$T/ok/noelide-bin" >/dev/null
 [ "$("$T/ok/noelide-bin")" = "$want_ok" ] || fail "TYCHOC_NO_BOUNDS_ELISION=1 runtime changed"
-TYCHO_NO_BOUNDS_ELISION=1 ./tychoc "$T/ok/main.ty" --fast -o "$T/ok/noelide-bin2" >/dev/null
+TYCHO_NO_BOUNDS_ELISION=1 ./tychoc "$T/ok/main.ty" --backend=c --fast -o "$T/ok/noelide-bin2" >/dev/null
 [ "$("$T/ok/noelide-bin2")" = "$want_ok" ] || fail "TYCHO_NO_BOUNDS_ELISION=1 runtime changed"
 
 # Compile/cache parity, including an aborting budget through the split build.
-./tychoc --cache "$T/cache/c" "$T/ok/main.ty" --fast -o "$T/cache/ok1" >/dev/null \
+./tychoc --backend=c --cache "$T/cache/c" "$T/ok/main.ty" --fast -o "$T/cache/ok1" >/dev/null \
     || fail "--cache build failed"
-./tychoc --cache "$T/cache/c" "$T/ok/main.ty" --fast -o "$T/cache/ok2" >/dev/null \
+./tychoc --backend=c --cache "$T/cache/c" "$T/ok/main.ty" --fast -o "$T/cache/ok2" >/dev/null \
     || fail "second --cache build failed"
 [ "$("$T/cache/ok1")" = "$want_ok" ] || fail "--cache first output changed"
 [ "$("$T/cache/ok2")" = "$want_ok" ] || fail "--cache second output changed"
-./tychoc --cache "$T/cache/ab" "$T/bad/main.ty" --fast -o "$T/cache/bad" >/dev/null \
+./tychoc --backend=c --cache "$T/cache/ab" "$T/bad/main.ty" --fast -o "$T/cache/bad" >/dev/null \
     || fail "--cache bad fixture build failed"
 rc=0
 out=$("$T/cache/bad" steps 2>&1 >/dev/null) || rc=$?

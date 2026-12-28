@@ -31,6 +31,9 @@
 #include <sys/mman.h>
 #include <malloc.h>
 #endif
+#if defined(__linux__) || defined(__APPLE__)
+#include <execinfo.h>
+#endif
 
 #if defined(__linux__) && defined(M_ARENA_MAX)
 __attribute__((constructor)) static void ty_ll_rt_init(void) {
@@ -68,8 +71,16 @@ typedef struct TyBlk {
     size_t pad;
     struct TyBlk *own_next;
     int owned;
+    /* TYCHO_ARENA_STATS: who holds the block now (NULL while pooled), the
+     * allocating thread, every OS block on one list, and bumped bytes. */
+    const char *owner;
+    uintptr_t thr;
+    struct TyBlk *all_prev, *all_next;
+    size_t used;
 } TyBlk;
 #define TY_BLK_HDR ((size_t)sizeof(TyBlk))
+static TyBlk *ty_all_blocks = NULL;
+static pthread_mutex_t ty_all_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static _Atomic int ty_bump_mt = 0;
 static char *ty_bump_gcur;
@@ -92,16 +103,33 @@ static __thread char *ty_esc_cur;
 static __thread char *ty_esc_end;
 static __thread TyBlk *ty_esc_blk;
 
+/* Malloc-header owner records. Function scopes register large owner buffers
+ * here for return pinning; scratch/region frames also register their
+ * malloc-backed map/SoA buffers so growth reallocs and reset frees them. */
+typedef struct TyOwnRec {
+    struct TyOwnRec *next;
+    void *data;
+    void *base;
+    void **ownslot;
+    long long bytes;
+    int escaped;
+} TyOwnRec;
+
 typedef struct TyReg {
     char *cur;
     char *end;
     TyBlk *blk;
     TyBlk *extra;
+    TyOwnRec *own;
     int tls;                    /* 0 global stack entry, 1 TLS entry, 2 noop */
     int fnreg;
+    int touched;
     char *esc_cur;
     char *esc_end;
     TyBlk *esc_blk;
+    char *ret_cur;
+    char *ret_end;
+    TyBlk *ret_blk;
 } TyReg;
 #define TY_MAX_REG 256
 static TyReg ty_regs_g[TY_MAX_REG];
@@ -111,11 +139,339 @@ static __thread TyReg ty_regs_t[TY_MAX_REG];
 static __thread int ty_reg_tn = 0;
 static __thread int ty_reg_tovf = 0;
 
+/* Return copy-out targeting: when a heap-returning callee copies its result
+ * out to its caller and the caller has an active region, the copy lands in a
+ * reusable block owned by that parent region instead of the durable escape
+ * arena, so loop/function regions reclaim temporary returned values. */
+static __thread TyReg *ty_ret_stk[16];
+static __thread int ty_ret_n = 0;
+static inline int ty_ret_target_active(void) {
+    return ty_ret_n > 0 && ty_ret_stk[ty_ret_n - 1] != NULL;
+}
+static inline int ty_escape_mh_ok(void) {
+    return !ty_task_scrub;
+}
+
 static int ty_bump_is_mt(void) {
     return atomic_load_explicit(&ty_bump_mt, memory_order_acquire) != 0;
 }
 
+/* ---- arena stats (TYCHO_ARENA_STATS) -------------------------------------
+ * Same opt-in report and exact line formats as runtime/tycho_rt.c, adapted to
+ * this runtime's bump blocks/regions: allocations charge the current function
+ * label (the proc prologue emits ty_ll_label_push/pop), counters stay
+ * per-thread and publish at task end, and every OS block is on one list so
+ * "blocks held now, by arena" reports live owners and pooled bytes. All
+ * counters are guarded by g_arena_stats, so a stats-off run pays one branch
+ * per allocation and nothing else. */
+static int g_arena_stats = 0;
+static uint64_t st_t0_ns;
+static _Atomic long long st_live;
+static atomic_size_t st_peak_live, st_alloc_calls, st_alloc_bytes,
+                     st_alloc_reqs, st_recycle_hits, st_recycle_bytes,
+                     st_os_bytes, st_os_blocks, st_block_gets,
+                     st_arenas, st_arena_frees;
+static atomic_size_t st_ns_os, st_ns_teardown, st_arena_free_noop;
+
+static uint64_t st_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
+static void st_peak_up(atomic_size_t *pk, long long cur) {
+    if (cur <= 0) return;
+    size_t p = atomic_load_explicit(pk, memory_order_relaxed);
+    while ((size_t)cur > p && !atomic_compare_exchange_weak_explicit(
+            pk, &p, (size_t)cur, memory_order_relaxed, memory_order_relaxed)) {}
+}
+static void st_pub_live(long long d) {
+    if (d) st_peak_up(&st_peak_live, atomic_fetch_add_explicit(&st_live, d, memory_order_relaxed) + d);
+}
+#define TYCHO_NLBL 4096
+#define TYCHO_LBL_PROBE 24
+typedef struct { _Atomic(const char *) key; _Atomic long long live; atomic_size_t peak, bytes, calls; } StLbl;
+static StLbl st_lbl[TYCHO_NLBL];
+static atomic_size_t st_lbl_lost;
+static const char st_anon[] = "(unlabeled)";
+
+static StLbl *st_slot(const char *name) {
+    size_t h = (size_t)(const void *)name;
+    h = (h >> 4) * (size_t)0x9e3779b1u;
+    for (int i = 0; i < TYCHO_LBL_PROBE; i++) {
+        StLbl *s = &st_lbl[(h + (size_t)i) & (TYCHO_NLBL - 1)];
+        const char *k = atomic_load_explicit(&s->key, memory_order_acquire);
+        if (k == name) return s;
+        if (!k) {
+            const char *empty = NULL;
+            if (atomic_compare_exchange_strong_explicit(&s->key, &empty, name,
+                    memory_order_acq_rel, memory_order_acquire)) return s;
+            if (empty == name) return s;
+        }
+    }
+    return NULL;
+}
+#define ST_BATCH (4 * 1024)
+#define ST_TL_NLBL 1024
+typedef struct { const char *key; StLbl *g; long long dlive, own, hi; size_t bytes, calls; } StTlLbl;
+typedef struct {
+    size_t alloc_calls, alloc_bytes, alloc_reqs, recycle_hits, recycle_bytes,
+           os_bytes, os_blocks, block_gets, arenas, arena_frees, arena_free_noop,
+           ns_os, ns_teardown;
+    long long dlive, own, hi;
+    StTlLbl *lbl;
+} StTl;
+static __thread StTl st_tl;
+
+static void st_pub_lbl(StLbl *s, size_t calls, size_t bytes, long long d) {
+    if (calls) atomic_fetch_add_explicit(&s->calls, calls, memory_order_relaxed);
+    if (bytes) atomic_fetch_add_explicit(&s->bytes, bytes, memory_order_relaxed);
+    if (d) st_peak_up(&s->peak, atomic_fetch_add_explicit(&s->live, d, memory_order_relaxed) + d);
+}
+static void st_tl_lbl_flush(StTlLbl *t) {
+    if (t->g) st_pub_lbl(t->g, t->calls, t->bytes, t->dlive);
+    else if (t->calls) atomic_fetch_add_explicit(&st_lbl_lost, t->calls, memory_order_relaxed);
+    t->calls = 0; t->bytes = 0; t->dlive = 0;
+}
+static void st_lbl_charge(const char *name, size_t calls, size_t bytes, long long d) {
+    if (!st_tl.lbl) st_tl.lbl = (StTlLbl *)calloc(ST_TL_NLBL, sizeof(StTlLbl));
+    if (st_tl.lbl) {
+        size_t h = ((size_t)(const void *)name >> 4) * (size_t)0x9e3779b1u;
+        for (int i = 0; i < 8; i++) {
+            StTlLbl *t = &st_tl.lbl[(h + (size_t)i) & (ST_TL_NLBL - 1)];
+            if (!t->key) { t->key = name; t->g = st_slot(name); }
+            if (t->key != name) continue;
+            t->calls += calls; t->bytes += bytes; t->dlive += d;
+            t->own += d;
+            int high = t->own > t->hi;
+            if (high) t->hi = t->own;
+            if (t->g && (high || t->dlive >= ST_BATCH || t->dlive <= -ST_BATCH)) {
+                st_pub_lbl(t->g, 0, 0, t->dlive);
+                t->dlive = 0;
+            }
+            return;
+        }
+    }
+    StLbl *s = st_slot(name);
+    if (s) st_pub_lbl(s, calls, bytes, d);
+    else if (calls) atomic_fetch_add_explicit(&st_lbl_lost, calls, memory_order_relaxed);
+}
+static void st_live_add(long long d) {
+    st_tl.dlive += d;
+    st_tl.own += d;
+    int high = st_tl.own > st_tl.hi;
+    if (high) st_tl.hi = st_tl.own;
+    if (high || st_tl.dlive >= ST_BATCH || st_tl.dlive <= -ST_BATCH) { st_pub_live(st_tl.dlive); st_tl.dlive = 0; }
+}
+static void st_tl_flush(void) {
+    if (!g_arena_stats) return;
+    StTl *t = &st_tl;
+#define ST_PUB(f, g) if (t->f) { atomic_fetch_add_explicit(&g, t->f, memory_order_relaxed); t->f = 0; }
+    ST_PUB(alloc_calls, st_alloc_calls) ST_PUB(alloc_bytes, st_alloc_bytes)
+    ST_PUB(alloc_reqs, st_alloc_reqs) ST_PUB(recycle_hits, st_recycle_hits)
+    ST_PUB(recycle_bytes, st_recycle_bytes) ST_PUB(os_bytes, st_os_bytes)
+    ST_PUB(os_blocks, st_os_blocks) ST_PUB(block_gets, st_block_gets)
+    ST_PUB(arenas, st_arenas) ST_PUB(arena_frees, st_arena_frees)
+    ST_PUB(arena_free_noop, st_arena_free_noop) ST_PUB(ns_os, st_ns_os)
+    ST_PUB(ns_teardown, st_ns_teardown)
+#undef ST_PUB
+    st_pub_live(t->dlive); t->dlive = 0;
+    if (t->lbl) for (int i = 0; i < ST_TL_NLBL; i++) if (t->lbl[i].key) st_tl_lbl_flush(&t->lbl[i]);
+}
+
+#define TY_LBL_MAX 1024
+typedef struct { const char *name; int touched; } TyLblFrame;
+static __thread TyLblFrame ty_lbl_stk[TY_LBL_MAX];
+static __thread int ty_lbl_n = 0;
+static __thread int ty_lbl_ovf = 0;
+
+static inline const char *ty_stats_label(void) {
+    return ty_lbl_n > 0 ? ty_lbl_stk[ty_lbl_n - 1].name : NULL;
+}
+void ty_ll_label_push(const char *name) {
+    if (!g_arena_stats) return;
+    if (ty_lbl_ovf > 0 || ty_lbl_n >= TY_LBL_MAX) { ty_lbl_ovf++; return; }
+    TyLblFrame *f = &ty_lbl_stk[ty_lbl_n++];
+    f->name = name;
+    f->touched = 0;
+    st_tl.arenas++;
+}
+void ty_ll_label_pop(void) {
+    if (!g_arena_stats) return;
+    if (ty_lbl_ovf > 0) { ty_lbl_ovf--; return; }
+    if (ty_lbl_n <= 0) return;
+    TyLblFrame *f = &ty_lbl_stk[--ty_lbl_n];
+    if (f->touched) st_tl.arena_frees++;
+    else st_tl.arena_free_noop++;
+}
+static inline void ty_stats_touch(void) {
+    if (ty_lbl_n > 0) ty_lbl_stk[ty_lbl_n - 1].touched = 1;
+    if (ty_bump_mt) {
+        if (ty_reg_tn > 0 && ty_reg_tovf == 0) ty_regs_t[ty_reg_tn - 1].touched = 1;
+    } else if (ty_reg_gn > 0 && ty_reg_govf == 0) {
+        ty_regs_g[ty_reg_gn - 1].touched = 1;
+    }
+}
+static void ty_stats_charge(size_t bytes, int is_call) {
+    if (!g_arena_stats) return;
+    const char *lbl = ty_stats_label();
+    if (is_call) { st_tl.alloc_calls++; st_tl.alloc_reqs++; }
+    st_tl.alloc_bytes += bytes;
+    st_live_add((long long)bytes);
+    st_lbl_charge(lbl ? lbl : st_anon, is_call ? 1 : 0, bytes, (long long)bytes);
+    ty_stats_touch();
+}
+static void ty_stats_live_drop(size_t bytes) {
+    if (!g_arena_stats || !bytes) return;
+    const char *lbl = ty_stats_label();
+    st_live_add(-(long long)bytes);
+    st_lbl_charge(lbl ? lbl : st_anon, 0, 0, -(long long)bytes);
+}
+static inline void ty_stats_alloc(size_t a) {
+    if (__builtin_expect(g_arena_stats != 0, 0)) ty_stats_charge(a, 1);
+}
+static void ty_blk_unuse(TyBlk *b) {
+    if (g_arena_stats && b->used) {
+        size_t u = b->used;
+        b->used = 0;
+        ty_stats_live_drop(u);
+    }
+}
+static void st_fmt(size_t n, char *out, size_t outsz) {
+    const char *u[] = { "B", "KiB", "MiB", "GiB", "TiB" };
+    double v = (double)n; int i = 0;
+    while (v >= 1024.0 && i < 4) { v /= 1024.0; i++; }
+    if (i == 0) snprintf(out, outsz, "%zu B", n);
+    else        snprintf(out, outsz, "%.1f %s", v, u[i]);
+}
+#define TYCHO_LBL_SHOW 20
+static int st_cmp(const void *x, const void *y) {
+    StLbl *const *a = (StLbl *const *)x, *const *b = (StLbl *const *)y;
+    size_t pa = atomic_load(&(*a)->peak), pb = atomic_load(&(*b)->peak);
+    return pa < pb ? 1 : pa > pb ? -1 : 0;
+}
+size_t tycho_arena_owners(const char **names, uint64_t *bytes, uint64_t *used, uint64_t *blocks, size_t cap) {
+    size_t k = 0;
+    pthread_mutex_lock(&ty_all_mu);
+    for (TyBlk *b = ty_all_blocks; b; b = b->all_next) {
+        const char *o = b->owner ? b->owner : "(pool)";
+        size_t i = 0;
+        while (i < k && strcmp(names[i], o) != 0) i++;
+        if (i == k) {
+            if (k == cap) continue;
+            names[k] = o;
+            bytes[k] = used[k] = blocks[k] = 0;
+            k++;
+        }
+        bytes[i] += b->cap;
+        used[i] += b->owner ? b->used : 0;
+        blocks[i] += 1;
+    }
+    pthread_mutex_unlock(&ty_all_mu);
+    return k;
+}
+static void stats_dump(void) {
+    st_tl_flush();
+    char live[32], bump[32], os[32], rc_b[32], rc_byte[32], now[32];
+    size_t gets = atomic_load(&st_block_gets), osbl = atomic_load(&st_os_blocks);
+    size_t reuse = gets - osbl;
+    size_t reqs = atomic_load(&st_alloc_reqs), hits = atomic_load(&st_recycle_hits);
+    size_t hitb = atomic_load(&st_recycle_bytes), allocb = atomic_load(&st_alloc_bytes);
+    st_fmt(atomic_load(&st_peak_live), live, sizeof live);
+    long long lv = atomic_load(&st_live);
+    st_fmt(lv > 0 ? (size_t)lv : 0, now, sizeof now);
+    st_fmt(allocb, bump, sizeof bump);
+    st_fmt(atomic_load(&st_os_bytes), os, sizeof os);
+    st_fmt(hitb, rc_b, sizeof rc_b);
+    st_fmt(allocb, rc_byte, sizeof rc_byte);
+    fprintf(stderr,
+        "\n[tycho arena stats]\n"
+        "  peak live:   %s   (working-set high-water)\n"
+        "  live now:    %s\n"
+        "  bump-alloc:  %s over %zu allocations\n"
+        "  recycle:     %zu of %zu allocs from free lists (%.1f%%), %s reused, %s bumped\n"
+        "  OS reserved: %s over %zu blocks\n"
+        "  block reuse: %zu of %zu requests from pool (%.1f%%)\n"
+        "  arenas:      %zu created, %zu torn down, %zu already empty\n",
+        live, now, bump, (size_t)atomic_load(&st_alloc_calls),
+        hits, reqs, reqs ? 100.0 * (double)hits / (double)reqs : 0.0, rc_b, rc_byte,
+        os, osbl,
+        reuse, gets, gets ? 100.0 * (double)reuse / (double)gets : 0.0,
+        (size_t)atomic_load(&st_arenas), (size_t)atomic_load(&st_arena_frees),
+        (size_t)atomic_load(&st_arena_free_noop));
+    {
+        uint64_t wall = st_t0_ns ? (st_now_ns() - st_t0_ns) : 0;
+        double os_ns = (double)atomic_load(&st_ns_os);
+        double td_ns = (double)atomic_load(&st_ns_teardown);
+        double w = (double)wall;
+        const char *note = (w > 0.0 && os_ns + td_ns > w) ? "   (summed across threads; exceeds wall)" : "";
+        fprintf(stderr,
+            "  time:        %.3f ms wall\n"
+            "               %.3f ms in malloc from the OS (%.1f%%)\n"
+            "               %.3f ms in arena teardown (%.1f%%)%s\n"
+            "               the bump path is deliberately not timed -- see the note\n"
+            "               beside st_ns_os in the runtime; %zu allocations happened\n",
+            w / 1e6, os_ns / 1e6, w > 0.0 ? 100.0 * os_ns / w : 0.0,
+            td_ns / 1e6, w > 0.0 ? 100.0 * td_ns / w : 0.0, note,
+            (size_t)atomic_load(&st_alloc_calls));
+    }
+    StLbl *rows[TYCHO_NLBL]; int n = 0;
+    for (int i = 0; i < TYCHO_NLBL; i++)
+        if (atomic_load(&st_lbl[i].key) && atomic_load(&st_lbl[i].bytes)) rows[n++] = &st_lbl[i];
+    if (n) {
+        qsort(rows, (size_t)n, sizeof rows[0], st_cmp);
+        int show = (g_arena_stats > 1 || n < TYCHO_LBL_SHOW) ? n : TYCHO_LBL_SHOW;
+        fprintf(stderr, "\n  by function (%d of %d shown, by peak):\n", show, n);
+        for (int i = 0; i < show; i++) {
+            char pk[32], by[32];
+            st_fmt(atomic_load(&rows[i]->peak), pk, sizeof pk);
+            st_fmt(atomic_load(&rows[i]->bytes), by, sizeof by);
+            fprintf(stderr, "    %-24s %10s peak  %10s bump  %zu allocs\n",
+                atomic_load(&rows[i]->key), pk, by, (size_t)atomic_load(&rows[i]->calls));
+        }
+        if (show < n)
+            fprintf(stderr, "    ... %d more (TYCHO_ARENA_STATS=full lists every function)\n", n - show);
+    }
+    {
+        const char *nm[64]; size_t kb[64], nb[64]; int k = 0; size_t pooled = 0;
+        pthread_mutex_lock(&ty_all_mu);
+        for (TyBlk *b = ty_all_blocks; b; b = b->all_next) {
+            if (!b->owner) { pooled += b->cap; continue; }
+            int i = 0;
+            while (i < k && strcmp(nm[i], b->owner) != 0) i++;
+            if (i == k) { if (k == 64) continue; nm[k] = b->owner; kb[k] = 0; nb[k] = 0; k++; }
+            kb[i] += b->cap; nb[i]++;
+        }
+        pthread_mutex_unlock(&ty_all_mu);
+        for (int i = 1; i < k; i++)
+            for (int j = i; j > 0 && kb[j] > kb[j - 1]; j--) {
+                const char *tn = nm[j]; nm[j] = nm[j - 1]; nm[j - 1] = tn;
+                size_t t1 = kb[j]; kb[j] = kb[j - 1]; kb[j - 1] = t1;
+                size_t t2 = nb[j]; nb[j] = nb[j - 1]; nb[j - 1] = t2;
+            }
+        char pb[32];
+        st_fmt(pooled, pb, sizeof pb);
+        fprintf(stderr, "\n  blocks held now, by arena (%s pooled):\n", pb);
+        for (int i = 0; i < k && i < 12; i++) {
+            char hb[32];
+            st_fmt(kb[i], hb, sizeof hb);
+            fprintf(stderr, "    %-24s %10s in %zu blocks\n", nm[i], hb, nb[i]);
+        }
+    }
+    size_t lost = atomic_load(&st_lbl_lost);
+    if (lost)
+        fprintf(stderr, "  %zu allocations unattributed (label table full at %d entries)\n", lost, TYCHO_NLBL);
+}
+__attribute__((constructor)) static void ty_ll_stats_init(void) {
+    const char *e = getenv("TYCHO_ARENA_STATS");
+    if (e && *e && *e != '0') {
+        st_t0_ns = st_now_ns();
+        g_arena_stats = (*e == 'f' || *e == 'a') ? 2 : 1;
+        atexit(stats_dump);
+    }
+}
+
 static TyBlk *ty_bump_block_new(size_t a) {
+    uint64_t t_os = g_arena_stats ? st_now_ns() : 0;
     size_t cap = a > (size_t)(1u << 20) ? a : (size_t)(1u << 20);
     size_t total = TY_BLK_HDR + cap;
     char *p = NULL;
@@ -144,11 +500,26 @@ static TyBlk *ty_bump_block_new(size_t a) {
     b->pad = 0;
     b->own_next = NULL;
     b->owned = 0;
+    b->owner = NULL;
+    b->thr = (uintptr_t)pthread_self();
+    b->used = 0;
+    pthread_mutex_lock(&ty_all_mu);
+    b->all_prev = NULL;
+    b->all_next = ty_all_blocks;
+    if (ty_all_blocks) ty_all_blocks->all_prev = b;
+    ty_all_blocks = b;
+    pthread_mutex_unlock(&ty_all_mu);
+    if (g_arena_stats) {
+        st_tl.ns_os += (size_t)(st_now_ns() - t_os);
+        st_tl.os_bytes += TY_BLK_HDR + b->cap;
+        st_tl.os_blocks++;
+    }
     return b;
 }
 
 static TyBlk *ty_bump_block_get(size_t a) {
     TyBlk *b = NULL;
+    if (g_arena_stats) st_tl.block_gets++;
     if (!ty_bump_is_mt()) {
         if (ty_pool_g && ty_pool_g->cap >= a) {
             b = ty_pool_g;
@@ -185,6 +556,11 @@ static TyBlk *ty_bump_block_get(size_t a) {
         }
     }
     b->next = NULL;
+    if (g_arena_stats) {
+        const char *lbl = ty_stats_label();
+        b->owner = lbl ? lbl : st_anon;
+        b->used = 0;
+    }
     return b;
 }
 
@@ -204,6 +580,13 @@ static void ty_own_remove(TyBlk *b) {
 
 static void ty_bump_block_free_os(TyBlk *b) {
     ty_own_remove(b);
+    ty_blk_unuse(b);
+    pthread_mutex_lock(&ty_all_mu);
+    if (b->all_prev) b->all_prev->all_next = b->all_next;
+    else if (ty_all_blocks == b) ty_all_blocks = b->all_next;
+    if (b->all_next) b->all_next->all_prev = b->all_prev;
+    b->all_prev = b->all_next = NULL;
+    pthread_mutex_unlock(&ty_all_mu);
 #if defined(__linux__)
     if (b->mapped) {
         munmap((void *)b, TY_BLK_HDR + b->cap);
@@ -214,8 +597,16 @@ static void ty_bump_block_free_os(TyBlk *b) {
 }
 
 static void ty_bump_block_put(TyBlk *b) {
+    ty_blk_unuse(b);
+    b->owner = NULL;
     /* A one-off oversized block is not worth keeping in a thread pool. */
     if (b->cap > ((size_t)16u << 20)) {
+        ty_bump_block_free_os(b);
+        return;
+    }
+    /* A block freed on another thread must not stay in this thread's pool
+     * forever (FRICTION 289). */
+    if (b->thr != (uintptr_t)pthread_self()) {
         ty_bump_block_free_os(b);
         return;
     }
@@ -272,6 +663,7 @@ static __attribute__((noinline)) void *ty_bump_refill(size_t a) {
         }
         void *p = ty_bump_gcur;
         ty_bump_gcur += a;
+        if (g_arena_stats) b->used = a;
         return p;
     }
     TyBlk *b = ty_bump_block_get(a);
@@ -284,6 +676,7 @@ static __attribute__((noinline)) void *ty_bump_refill(size_t a) {
     }
     void *p = ty_bump_cur;
     ty_bump_cur += a;
+    if (g_arena_stats) b->used = a;
     return p;
 }
 
@@ -305,11 +698,21 @@ typedef struct {
 static __thread TyCellArena *ty_cell_arena;
 
 static void ty_cell_reset(TyCellArena *a) {
+    if (g_arena_stats) {
+        size_t drop = 0;
+        for (TyCellBlk *b = a->first; b; b = b->next) { drop += b->used; b->used = 0; }
+        ty_stats_live_drop(drop);
+    }
     for (TyCellBlk *b = a->first; b; b = b->next) b->used = 0;
     a->cur = a->first;
 }
 
 static void ty_cell_free(TyCellArena *a) {
+    if (g_arena_stats) {
+        size_t drop = 0;
+        for (TyCellBlk *b = a->first; b; b = b->next) drop += b->used;
+        ty_stats_live_drop(drop);
+    }
     TyCellBlk *b = a->first;
     while (b) {
         TyCellBlk *nx = b->next;
@@ -347,11 +750,29 @@ static void *ty_cell_alloc(TyCellArena *a, size_t n) {
 static inline void *ty_bump(size_t n) {
     size_t a = (n + 15u) & ~(size_t)15u;
     if (a < n) ty_ll_oom();
+    ty_stats_alloc(a);
     if (ty_cell_arena) return ty_cell_alloc(ty_cell_arena, a);
+    if (ty_ret_n > 0) {
+        TyReg *rr = ty_ret_stk[ty_ret_n - 1];
+        if (rr) {
+            if (!rr->ret_blk || (size_t)(rr->ret_end - rr->ret_cur) < a) {
+                TyBlk *b = ty_bump_block_get(a);
+                b->next = rr->extra;
+                rr->extra = b;
+                rr->ret_blk = b;
+                rr->ret_cur = (char *)(b + 1);
+                rr->ret_end = rr->ret_cur + b->cap;
+            }
+            void *p = rr->ret_cur;
+            rr->ret_cur += a;
+            return p;
+        }
+    }
     if (ty_esc_on) {
         if (ty_esc_blk && (size_t)(ty_esc_end - ty_esc_cur) >= a) {
             void *p = ty_esc_cur;
             ty_esc_cur += a;
+            if (g_arena_stats) ty_esc_blk->used += a;
             return p;
         }
         TyBlk *b = ty_bump_block_get(a);
@@ -361,12 +782,14 @@ static inline void *ty_bump(size_t n) {
         ty_esc_end = ty_esc_cur + b->cap;
         void *p = ty_esc_cur;
         ty_esc_cur += a;
+        if (g_arena_stats) b->used = a;
         return p;
     }
     if (!atomic_load_explicit(&ty_bump_mt, memory_order_acquire)) {
         if (ty_blk_g && (size_t)(ty_bump_gend - ty_bump_gcur) >= a) {
             void *p = ty_bump_gcur;
             ty_bump_gcur += a;
+            if (g_arena_stats) ty_blk_g->used += a;
             return p;
         }
         return ty_bump_refill(a);
@@ -374,6 +797,7 @@ static inline void *ty_bump(size_t n) {
     if (ty_blk_t && (size_t)(ty_bump_end - ty_bump_cur) >= a) {
         void *p = ty_bump_cur;
         ty_bump_cur += a;
+        if (g_arena_stats) ty_blk_t->used += a;
         return p;
     }
     return ty_bump_refill(a);
@@ -392,13 +816,19 @@ static void ty_reg_push_impl(int fnreg) {
         r->end = ty_bump_gend;
         r->blk = ty_blk_g;
         r->extra = NULL;
+        r->own = NULL;
         r->tls = 0;
         r->fnreg = fnreg;
+        r->touched = 0;
+        r->ret_cur = NULL;
+        r->ret_end = NULL;
+        r->ret_blk = NULL;
         if (fnreg) {
             r->esc_cur = ty_esc_cur;
             r->esc_end = ty_esc_end;
             r->esc_blk = ty_esc_blk;
         }
+        if (g_arena_stats) st_tl.arenas++;
         return;
     }
     if (ty_reg_tn >= TY_MAX_REG) { ty_reg_tovf++; return; }
@@ -407,17 +837,38 @@ static void ty_reg_push_impl(int fnreg) {
     r->end = ty_bump_end;
     r->blk = ty_blk_t;
     r->extra = NULL;
+    r->own = NULL;
     r->tls = 1;
     r->fnreg = fnreg;
+    r->touched = 0;
+    r->ret_cur = NULL;
+    r->ret_end = NULL;
+    r->ret_blk = NULL;
     if (fnreg) {
         r->esc_cur = ty_esc_cur;
         r->esc_end = ty_esc_end;
         r->esc_blk = ty_esc_blk;
     }
+    if (g_arena_stats) st_tl.arenas++;
 }
 
 void ty_ll_reg_push(void) { ty_reg_push_impl(0); }
 void ty_ll_fnreg_push(void) { ty_reg_push_impl(1); }
+
+static void ty_blk_rewind_to(TyBlk *b, char *cur) {
+    if (!g_arena_stats || !b) return;
+    size_t save = 0;
+    if (cur) {
+        char *base = (char *)(b + 1);
+        if (cur >= base && (size_t)(cur - base) <= b->used) save = (size_t)(cur - base);
+        else save = b->used;
+    }
+    if (b->used > save) {
+        size_t d = b->used - save;
+        b->used = save;
+        ty_stats_live_drop(d);
+    }
+}
 
 static void ty_reg_esc_release(TyReg *r) {
     TyBlk *b = ty_esc_blk;
@@ -427,6 +878,7 @@ static void ty_reg_esc_release(TyReg *r) {
         ty_bump_block_put(b);
         b = nx;
     }
+    ty_blk_rewind_to(r->esc_blk, r->esc_cur);
     ty_esc_blk = r->esc_blk;
     ty_esc_cur = r->esc_cur;
     ty_esc_end = r->esc_end;
@@ -440,6 +892,18 @@ static void ty_reg_release(TyReg *r, int is_tls) {
         ty_bump_block_put(e);
         e = nx;
     }
+    ty_blk_rewind_to(r->blk, r->cur);
+    TyOwnRec *o = r->own;
+    r->own = NULL;
+    while (o) {
+        TyOwnRec *nx = o->next;
+        if (o->base) free(o->base);
+        free(o);
+        o = nx;
+    }
+    r->ret_cur = NULL;
+    r->ret_end = NULL;
+    r->ret_blk = NULL;
     if (!is_tls) {
         ty_bump_gcur = r->cur;
         ty_bump_gend = r->end;
@@ -473,6 +937,10 @@ static void ty_reg_pop_impl(int mode) {
         if (r->tls == 0) {
             if (mode == 1 && r->fnreg) ty_reg_esc_release(r);
             ty_reg_release(r, 0);
+            if (g_arena_stats) {
+                if (r->touched) st_tl.arena_frees++;
+                else st_tl.arena_free_noop++;
+            }
         }
         ty_reg_gn--;
         return;
@@ -483,6 +951,10 @@ static void ty_reg_pop_impl(int mode) {
     if (r->tls == 1) {
         if (mode == 1 && r->fnreg) ty_reg_esc_release(r);
         ty_reg_release(r, 1);
+        if (g_arena_stats) {
+            if (r->touched) st_tl.arena_frees++;
+            else st_tl.arena_free_noop++;
+        }
     }
     ty_reg_tn--;
 }
@@ -493,6 +965,31 @@ void ty_ll_fnreg_pop_keep(void) { ty_reg_pop_impl(2); }
 
 void ty_ll_esc_begin(void) { ty_esc_on++; }
 void ty_ll_esc_end(void) { if (ty_esc_on > 0) ty_esc_on--; }
+
+void ty_ll_ret_begin(void) {
+    TyReg *target = NULL;
+    if (ty_esc_on == 0) {
+        if (ty_bump_is_mt()) {
+            if (ty_reg_tovf == 0 && ty_reg_tn >= 2 &&
+                    ty_regs_t[ty_reg_tn - 1].tls == 1 &&
+                    ty_regs_t[ty_reg_tn - 2].tls == 1) {
+                target = &ty_regs_t[ty_reg_tn - 2];
+            }
+        } else if (ty_reg_govf == 0 && ty_reg_gn >= 2 &&
+                ty_regs_g[ty_reg_gn - 1].tls == 0 &&
+                ty_regs_g[ty_reg_gn - 2].tls == 0) {
+            target = &ty_regs_g[ty_reg_gn - 2];
+        }
+    }
+    if (ty_ret_n < 16) {
+        ty_ret_stk[ty_ret_n] = target;
+        ty_ret_n++;
+    }
+}
+
+void ty_ll_ret_end(void) {
+    if (ty_ret_n > 0) ty_ret_n--;
+}
 
 void *ty_ll_alloc(long long n) {
     if (n < 1) n = 1;
@@ -517,14 +1014,6 @@ void *ty_ll_alloc(long long n) {
  * scope ends the backend pins every value reachable from the return; pinned
  * records move to the parent scope (or are kept alive at the root) and
  * unpinned blocks are freed. Untracked allocations keep the bump lifetime. */
-typedef struct TyOwnRec {
-    struct TyOwnRec *next;
-    void *data;
-    void *base;
-    void **ownslot;
-    long long bytes;
-    int escaped;
-} TyOwnRec;
 typedef struct {
     TyOwnRec *head;
 } TyOwnScope;
@@ -657,6 +1146,61 @@ typedef struct {
 } TyBufHdr;
 #define TY_BUF_HDR ((size_t)sizeof(TyBufHdr))
 
+static int ty_region_heap_ctx(void) {
+    if (ty_cell_arena || ty_esc_on) return 0;
+    if (ty_bump_is_mt()) return ty_reg_tovf == 0 && ty_reg_tn > 0;
+    return ty_reg_govf == 0 && ty_reg_gn > 0;
+}
+
+/* Region-scoped malloc-header buffers (map key/value arrays, SoA fields, and
+ * side indexes): geometric growth reallocs in place and the owning region
+ * frame frees the final header on reset/pop, instead of abandoning fixed
+ * bump generations inside the region. */
+static void *ty_buf_alloc_region_h(size_t bytes, int zero) {
+    TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + bytes);
+    if (!h) ty_ll_oom();
+    h->magic = TY_BUF_MAGIC_M;
+    h->bytes = (uint64_t)bytes;
+    h->own = NULL;
+    atomic_init(&h->pad, 0);
+    TyOwnRec *r = (TyOwnRec *)malloc(sizeof(TyOwnRec));
+    if (!r) ty_ll_oom();
+    r->data = (char *)h + TY_BUF_HDR;
+    r->base = h;
+    r->ownslot = &h->own;
+    r->bytes = (long long)bytes;
+    r->escaped = 0;
+    r->next = NULL;
+    int tracked = 0;
+    if (ty_bump_is_mt()) {
+        if (ty_reg_tovf == 0 && ty_reg_tn > 0 &&
+                ty_regs_t[ty_reg_tn - 1].tls == 1) {
+            r->next = ty_regs_t[ty_reg_tn - 1].own;
+            ty_regs_t[ty_reg_tn - 1].own = r;
+            tracked = 1;
+        }
+    } else {
+        if (ty_reg_govf == 0 && ty_reg_gn > 0 &&
+                ty_regs_g[ty_reg_gn - 1].tls == 0) {
+            r->next = ty_regs_g[ty_reg_gn - 1].own;
+            ty_regs_g[ty_reg_gn - 1].own = r;
+            tracked = 1;
+        }
+    }
+    if (tracked) h->own = r;
+    else free(r);
+    void *d = (char *)h + TY_BUF_HDR;
+    if (zero) memset(d, 0, bytes);
+    return d;
+}
+
+static void *ty_buf_alloc(size_t bytes, int zero);
+
+static void *ty_buf_alloc_map(size_t bytes, int zero) {
+    if (ty_region_heap_ctx()) return ty_buf_alloc_region_h(bytes, zero);
+    return ty_buf_alloc(bytes, zero);
+}
+
 static int ty_in_scratch(void) {
     if (ty_cell_arena) return 1;
     if (ty_esc_on) return 0;
@@ -671,7 +1215,8 @@ static int ty_buf_root_ctx(void) {
 }
 
 static void *ty_buf_alloc(size_t bytes, int zero) {
-    if (bytes < TY_LARGE_MIN && !ty_buf_root_ctx()) {
+    if (bytes < TY_LARGE_MIN && !ty_buf_root_ctx() &&
+            (!ty_esc_on || ty_ret_target_active() || !ty_escape_mh_ok())) {
         void *p = ty_bump(bytes);
         if (zero && p) memset(p, 0, bytes);
         return p;
@@ -680,6 +1225,7 @@ static void *ty_buf_alloc(size_t bytes, int zero) {
     if (!ty_in_scratch()) {
         TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + bytes);
         if (!h) ty_ll_oom();
+        ty_stats_charge(TY_BUF_HDR + bytes, 1);
         h->magic = TY_BUF_MAGIC_M;
         h->bytes = (uint64_t)bytes;
         h->own = NULL;
@@ -701,8 +1247,9 @@ static void *ty_buf_alloc(size_t bytes, int zero) {
 }
 
 static int ty_buf_alloc_is_heap(size_t bytes) {
+    if (ty_region_heap_ctx()) return 1;
     if (ty_buf_root_ctx()) return 1;
-    if (bytes >= TY_LARGE_MIN && ty_esc_on) return 1;
+    if (ty_esc_on && !ty_ret_target_active() && ty_escape_mh_ok()) return 1;
     return 0;
 }
 
@@ -722,6 +1269,7 @@ static void *ty_buf_extend_raw(void *old, size_t oldbytes, size_t newbytes) {
         if ((char *)old + olda == base + c->used &&
                 c->cap - c->used >= grow) {
             c->used += grow;
+            if (g_arena_stats) ty_stats_charge(grow, 0);
             return old;
         }
         return NULL;
@@ -730,6 +1278,7 @@ static void *ty_buf_extend_raw(void *old, size_t oldbytes, size_t newbytes) {
         if (ty_esc_blk && (char *)old + olda == ty_esc_cur &&
                 (size_t)(ty_esc_end - ty_esc_cur) >= grow) {
             ty_esc_cur += grow;
+            if (g_arena_stats) { ty_esc_blk->used += grow; ty_stats_charge(grow, 0); }
             return old;
         }
         return NULL;
@@ -738,6 +1287,7 @@ static void *ty_buf_extend_raw(void *old, size_t oldbytes, size_t newbytes) {
         if (ty_blk_t && (char *)old + olda == ty_bump_cur &&
                 (size_t)(ty_bump_end - ty_bump_cur) >= grow) {
             ty_bump_cur += grow;
+            if (g_arena_stats) { ty_blk_t->used += grow; ty_stats_charge(grow, 0); }
             return old;
         }
         return NULL;
@@ -745,13 +1295,14 @@ static void *ty_buf_extend_raw(void *old, size_t oldbytes, size_t newbytes) {
     if (ty_blk_g && (char *)old + olda == ty_bump_gcur &&
             (size_t)(ty_bump_gend - ty_bump_gcur) >= grow) {
         ty_bump_gcur += grow;
+        if (g_arena_stats) { ty_blk_g->used += grow; ty_stats_charge(grow, 0); }
         return old;
     }
     return NULL;
 }
 
-static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
-                         size_t copylen) {
+static void *ty_buf_grow_ex(void *old, size_t oldbytes, size_t newbytes,
+                            size_t copylen, int reg_heap) {
     TyBufHdr *h = NULL;
     int is_b = 0;
     if (old && !ty_cell_arena && (((uintptr_t)old & 15u) == 0)) {
@@ -780,9 +1331,95 @@ static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
             return nd;
         }
     }
-    void *nd = ty_buf_alloc(newbytes, 0);
+    void *nd = NULL;
+    if (reg_heap && ty_region_heap_ctx()) nd = ty_buf_alloc_region_h(newbytes, 0);
+    else nd = ty_buf_alloc(newbytes, 0);
     if (old && copylen > 0) memcpy(nd, old, copylen);
     return nd;
+}
+
+static void *ty_buf_grow(void *old, size_t oldbytes, size_t newbytes,
+                         size_t copylen) {
+    return ty_buf_grow_ex(old, oldbytes, newbytes, copylen, 0);
+}
+
+/* Malloc-backed strings for escaping copies: 16-byte aligned data (offset 48)
+ * distinguishes them from bump/literal strings (8-byte aligned data at offset
+ * 8), so ty_ll_str_release can free only owned copies on replacement. */
+static char *ty_ll_str_mh(long long n, long long cap) {
+    if (cap < n) cap = n;
+    TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + 16u + (size_t)cap + 1u);
+    if (!h) ty_ll_oom();
+    h->magic = TY_BUF_MAGIC_M;
+    h->bytes = (uint64_t)(cap + 1);
+    h->own = NULL;
+    atomic_init(&h->pad, 1);
+    char *base = (char *)h;
+    *(long long *)(base + TY_BUF_HDR + 8u) = n;
+    char *data = base + TY_BUF_HDR + 16u;
+    if (n > 0) memset(data, 0, (size_t)n);
+    data[n] = '\0';
+    return data;
+}
+
+static TyBufHdr *ty_str_hdr(const char *s) {
+    if (!s || ((uintptr_t)s & 15u) != 0) return NULL;
+    long long n = ((const long long *)s)[-1];
+    if (n < 0) return NULL;
+    TyBufHdr *h = (TyBufHdr *)(s - (TY_BUF_HDR + 16u));
+    return h->magic == TY_BUF_MAGIC_M ? h : NULL;
+}
+
+char *ty_ll_str_ref(const char *p) {
+    if (!p) return (char *)p;
+    TyBufHdr *h = ty_str_hdr(p);
+    if (h) {
+        if (!ty_bump_is_mt()) {
+            uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+            atomic_store_explicit(&h->pad, c + 1, memory_order_relaxed);
+        } else {
+            atomic_fetch_add_explicit(&h->pad, 1, memory_order_relaxed);
+        }
+    }
+    return (char *)p;
+}
+
+char *ty_ll_str_clone_or_ref(const char *s) {
+    if (!s) return NULL;
+    long long raw = ((const long long *)s)[-1];
+    if (raw < 0) return (char *)s;
+    TyBufHdr *h = ty_str_hdr(s);
+    if (h) return ty_ll_str_ref(s);
+    if (ty_ret_target_active() || !ty_escape_mh_ok()) {
+        char *base = (char *)ty_bump((size_t)raw + 8u);
+        *(long long *)base = raw;
+        char *r = base + 8;
+        if (raw > 0) memcpy(r, s, (size_t)raw);
+        r[raw] = '\0';
+        return r;
+    }
+    char *r = ty_ll_str_mh(raw, raw);
+    if (raw > 0) memcpy(r, s, (size_t)raw);
+    r[raw] = '\0';
+    return r;
+}
+
+void ty_ll_str_release(void *p) {
+    if (!p) return;
+    const char *s = (const char *)p;
+    TyBufHdr *h = ty_str_hdr(s);
+    if (!h) return;
+    if (!ty_bump_is_mt()) {
+        uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+        if (c > 1) {
+            atomic_store_explicit(&h->pad, c - 1, memory_order_relaxed);
+            return;
+        }
+    } else if (atomic_fetch_sub_explicit(&h->pad, 1, memory_order_acq_rel) > 1) {
+        return;
+    }
+    h->magic = 0;
+    free(h);
 }
 
 /* Closure environment allocation: scratch/regional contexts keep raw bump
@@ -798,6 +1435,7 @@ void *ty_ll_alloc_env(long long n) {
     }
     TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + (size_t)n);
     if (!h) ty_ll_oom();
+    ty_stats_charge(TY_BUF_HDR + (size_t)n, 1);
     h->magic = TY_BUF_MAGIC_M;
     h->bytes = (uint64_t)n;
     h->own = NULL;
@@ -877,15 +1515,19 @@ static char *ty_ll_str_alloc(long long n) {
     if (ty_cell_arena) {
         char *base = (char *)malloc((size_t)n + 9u);
         if (!base) ty_ll_oom();
+        ty_stats_charge((size_t)n + 9u, 1);
         *(long long *)base = n;
         char *data = base + 8;
         data[n] = '\0';
         return data;
     }
+    if (ty_esc_on && !ty_ret_target_active() && ty_escape_mh_ok())
+        return ty_ll_str_mh(n, n);
     if ((size_t)n + 1u >= TY_LARGE_MIN && !ty_esc_on &&
             ty_scope_active()) {
         char *base = (char *)malloc((size_t)n + 9u);
         if (!base) ty_ll_oom();
+        ty_stats_charge((size_t)n + 9u, 1);
         *(long long *)base = n;
         char *data = base + 8;
         data[n] = '\0';
@@ -1052,11 +1694,20 @@ static long long ty_ll_str_append_room(char **slot, LLStrAppend *st, long long e
             if (nc > INT64_MAX / 2) { nc = need; break; }
             nc *= 2;
         }
-        char *base = (char *)ty_bump((size_t)nc + 8u);
-        char *data = base + 8;
-        *(long long *)base = len;
-        if (len > 0 && s) memcpy(data, s, (size_t)len);
-        data[len] = '\0';
+        char *data = NULL;
+        if (ty_esc_on && !ty_ret_target_active() && ty_escape_mh_ok()) {
+            data = ty_ll_str_mh(len, nc);
+        } else {
+            char *base = (char *)ty_bump((size_t)nc + 8u);
+            data = base + 8;
+            *(long long *)base = len;
+            if (len > 0 && s) memcpy(data, s, (size_t)len);
+            data[len] = '\0';
+        }
+        if (ty_esc_on && !ty_ret_target_active() && ty_escape_mh_ok() && len > 0 && s) {
+            memcpy(data, s, (size_t)len);
+            data[len] = '\0';
+        }
         *slot = data;
         st->data = data;
         st->cap = nc;
@@ -1293,6 +1944,30 @@ int ty_ll_str_cmp(const char *a, const char *b) {
 
 static void ty_ll_at(const char *file, long long line) {
     if (file) fprintf(stderr, "  at %s:%lld\n", file, line);
+#if defined(__linux__) || defined(__APPLE__)
+    if (getenv("TYCHO_BACKTRACE")) {
+        void *frames[64];
+        int n = backtrace(frames, 64);
+        fprintf(stderr, "  backtrace (%d frame(s); resolve with addr2line):\n", n);
+        backtrace_symbols_fd(frames, n, 2);
+    }
+#endif
+}
+
+void ty_ll_reserve_guard(long long n, long long elem) {
+    if (elem < 1) elem = 1;
+    if (n < 0 || (uint64_t)n > (uint64_t)(size_t)-1 / (uint64_t)elem) {
+        fprintf(stderr, "tycho: reserve capacity %lld out of range\n", n);
+        exit(1);
+    }
+}
+
+void ty_ll_map_cap_guard(long long cap) {
+    if (cap < 0 || cap > 2147483000LL ||
+            (uint64_t)cap > (uint64_t)((size_t)-1) / (4u * sizeof(int))) {
+        fprintf(stderr, "tycho: map capacity %lld out of range\n", cap);
+        exit(1);
+    }
 }
 
 void ty_ll_str_oob(long long i, long long n, const char *file, long long line) {
@@ -1942,7 +2617,9 @@ void ty_ll_exit(long long code) { exit((int)code); }
  * possible. */
 static void *ty_buf_alloc_soa(size_t bytes) {
     if (bytes == 0) return NULL;
-    if (ty_buf_root_ctx()) return ty_buf_alloc(bytes, 0);
+    if (ty_region_heap_ctx()) return ty_buf_alloc_region_h(bytes, 0);
+    if (ty_buf_root_ctx() || (ty_esc_on && !ty_ret_target_active() && ty_escape_mh_ok()))
+        return ty_buf_alloc(bytes, 0);
     return ty_bump(bytes);
 }
 
@@ -1962,11 +2639,16 @@ void *ty_ll_buf_grow(const void *old, long long len, long long nc,
     if (old && !ty_cell_arena && (((uintptr_t)old & 15u) == 0)) {
         TyBufHdr *h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
         if (h->magic == TY_BUF_MAGIC_M) {
-            return ty_buf_grow((void *)old, oldbytes, newbytes, oldbytes);
+            return ty_buf_grow_ex((void *)old, oldbytes, newbytes, oldbytes, 1);
         }
     }
     if (ty_buf_root_ctx()) {
-        return ty_buf_grow((void *)old, oldbytes, newbytes, oldbytes);
+        return ty_buf_grow_ex((void *)old, oldbytes, newbytes, oldbytes, 1);
+    }
+    if (ty_region_heap_ctx()) {
+        void *p = ty_buf_alloc_region_h(newbytes, 0);
+        if (old && oldbytes > 0) memcpy(p, old, oldbytes);
+        return p;
     }
     if (old) {
         void *nd = ty_buf_extend_raw((void *)old, oldbytes, newbytes);
@@ -2042,6 +2724,14 @@ static int ty_map_in_region(void) {
 static void *ty_map_idx_alloc(long long n, int *bump) {
     if (n < 1 || (uint64_t)n > (uint64_t)(SIZE_MAX / sizeof(long long))) ty_ll_oom();
     size_t bytes = (size_t)n * sizeof(long long);
+    if (ty_region_heap_ctx()) {
+        *bump = 2;
+        return ty_buf_alloc_region_h(bytes, 1);
+    }
+    if (ty_esc_on && !ty_ret_target_active() && ty_escape_mh_ok()) {
+        *bump = 2;
+        return ty_buf_alloc(bytes, 1);
+    }
     if (ty_map_in_region()) {
         *bump = 1;
         void *p = ty_bump(bytes);
@@ -2055,7 +2745,11 @@ static void *ty_map_idx_alloc(long long n, int *bump) {
 }
 
 static void ty_map_idx_free(void *p, int bump) {
-    if (!p || bump) return;
+    if (!p || bump == 1) return;
+    if (bump == 2) {
+        ty_ll_buf_release(p);
+        return;
+    }
     free(p);
 }
 
@@ -2065,7 +2759,8 @@ void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
     if (vsz < 1) vsz = 1;
     TyMapData *m = NULL;
     int desc_heap = 0;
-    if (ty_buf_root_ctx()) {
+    if (ty_buf_root_ctx() ||
+            (ty_esc_on && !ty_ret_target_active() && ty_escape_mh_ok())) {
         TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + sizeof(TyMapData));
         if (!h) ty_ll_oom();
         h->magic = TY_BUF_MAGIC_M;
@@ -2085,8 +2780,8 @@ void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
         size_t vb = (size_t)cap * (size_t)vsz;
         m->keys_heap = ty_buf_alloc_is_heap(kb);
         m->vals_heap = ty_buf_alloc_is_heap(vb);
-        m->keys = ty_buf_alloc(kb, 1);
-        m->vals = ty_buf_alloc(vb, 1);
+        m->keys = ty_buf_alloc_map(kb, 1);
+        m->vals = ty_buf_alloc_map(vb, 1);
         m->cap = cap;
     }
     return m;
@@ -2193,10 +2888,10 @@ static void ty_ll_map_grow(TyMapData *m, long long ksz, long long vsz) {
     void *oldv = m->vals;
     size_t nkb = (size_t)nc * (size_t)ksz;
     size_t nvb = (size_t)nc * (size_t)vsz;
-    void *nk = ty_buf_grow(oldk, (size_t)m->cap * (size_t)ksz,
-        nkb, (size_t)m->len * (size_t)ksz);
-    void *nv = ty_buf_grow(oldv, (size_t)m->cap * (size_t)vsz,
-        nvb, (size_t)m->len * (size_t)vsz);
+    void *nk = ty_buf_grow_ex(oldk, (size_t)m->cap * (size_t)ksz,
+        nkb, (size_t)m->len * (size_t)ksz, 1);
+    void *nv = ty_buf_grow_ex(oldv, (size_t)m->cap * (size_t)vsz,
+        nvb, (size_t)m->len * (size_t)vsz, 1);
     int kh = m->keys_heap;
     int vh = m->vals_heap;
     if (nk != oldk) kh = kh || ty_buf_alloc_is_heap(nkb);
@@ -2519,7 +3214,7 @@ void *ty_ll_map_slot_s(void *mvp, const char *k, long long ksz, long long vsz,
     if (i >= 0) return (char *)m->vals + (size_t)i * (size_t)vsz;
     if (m->len >= m->cap) ty_ll_map_grow(m, ksz, vsz);
     i = m->len;
-    ((const char **)m->keys)[i] = k;
+    ((const char **)m->keys)[i] = ty_ll_str_clone_or_ref(k);
     memcpy((char *)m->vals + (size_t)i * (size_t)vsz, zero, (size_t)vsz);
     m->len = i + 1;
     if (!m->sidx || (m->len + m->sitomb + 1) * 2 > m->sicap)
@@ -2537,6 +3232,7 @@ void ty_ll_map_del_s(void *p, long long i, long long ksz, long long vsz) {
     if (vsz < 1) vsz = 1;
     TyMapData *m = (TyMapData *)p;
     if (i < 0 || i >= m->len) return;
+    if (ksz == 8) ty_ll_str_release((void *)((const char **)m->keys)[i]);
     long long tail = m->len - i - 1;
     if (tail > 0) {
         memmove((char *)m->keys + (size_t)i * (size_t)ksz,
@@ -2981,6 +3677,7 @@ static void *ty_ll_task_trampoline(void *p) {
     }
     ty_task_scrub = 0;
     ty_task_keep = 0;
+    st_tl_flush();
     return r;
 }
 
@@ -3090,12 +3787,6 @@ void ty_ll_task_finish(void *p) {
  * enabling TYCHO_MEMFS fails closed rather than touching the real filesystem.
  * When disabled the shims never call the other stubs. Weak symbols keep a full
  * runtime authoritative if one is ever linked beside this one. */
-__attribute__((weak)) unsigned long tycho_arena_owners(const char **names, unsigned long long *bytes,
-        unsigned long long *used, unsigned long long *blocks, unsigned long cap) {
-    (void)names; (void)bytes; (void)used; (void)blocks; (void)cap;
-    return 0;
-}
-
 __attribute__((weak)) int tycho_memfs_enabled(void) {
     const char *e = getenv("TYCHO_MEMFS");
     if (e && *e && strcmp(e, "0") != 0) {

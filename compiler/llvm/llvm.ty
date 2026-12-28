@@ -121,6 +121,7 @@ struct G:
     tameok: [int: int]
     fnreg: bool
     fnreg_heap: bool
+    areg: bool
     sinkmove: [int: bool]
     dstidx: [string: int]
     dsttypes: [string]
@@ -150,7 +151,7 @@ fn _newg(m: tir.Module) -> G:
         -1, false, false, []int: bool, []int: bool, []string: [string], []string: [string],
         []int: bool, []string: int, []string: int, []string: int, []string: int,
         []string: int, []string: int, []string: bool, []string: string, false, []int: int,
-        false, false, []int: bool, []string: int, []string, []string: int, []int: bool)
+        false, false, false, []int: bool, []string: int, []string, []string: int, []int: bool)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -839,11 +840,15 @@ fn _prep(g: inout G):
         for v in e.variants:
             for p in v.payload:
                 _reg_type(&g, p)
-    for f in g.m.funcs:
-        _reg_type(&g, f.ret)
-        for l in f.locals:
-            _reg_type(&g, l.ty)
-        _reg_node(&g, f.body)
+    fi := 0
+    for fi < len(g.m.funcs):
+        _reg_type(&g, g.m.funcs[fi].ret)
+        li := 0
+        for li < len(g.m.funcs[fi].locals):
+            _reg_type(&g, g.m.funcs[fi].locals[li].ty)
+            li += 1
+        _reg_node(&g, g.m.funcs[fi].body)
+        fi += 1
 
 fn _field_llidx(g: inout G, si: int, fi: int) -> int:
     s := g.m.structs[si]
@@ -1122,12 +1127,11 @@ fn _emit_structs(g: inout G) -> string:
             cb = "i8"
         out = out + "%C_" + str(si) + " = type { " + cb + " }\n"
     for fi := 0; fi < len(g.m.funcs); fi += 1:
-        f := g.m.funcs[fi]
-        if f.ncaps > 0:
+        if g.m.funcs[fi].ncaps > 0:
             body := ""
             first := true
-            for i := 0; i < f.ncaps; i += 1:
-                body = _addf(body, _lty(&g, f.locals[i].ty), first)
+            for i := 0; i < g.m.funcs[fi].ncaps; i += 1:
+                body = _addf(body, _lty(&g, g.m.funcs[fi].locals[i].ty), first)
                 first = false
             if first:
                 body = "i8"
@@ -1280,12 +1284,21 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_fnreg_push()\n" +
         "declare void @ty_ll_fnreg_pop()\n" +
         "declare void @ty_ll_fnreg_pop_keep()\n" +
+        "declare void @ty_ll_label_push(ptr)\n" +
+        "declare void @ty_ll_label_pop()\n" +
         "declare void @ty_ll_esc_begin()\n" +
+        "declare void @ty_ll_ret_begin()\n" +
+        "declare void @ty_ll_ret_end()\n" +
         "declare void @ty_ll_scope_begin()\n" +
         "declare void @ty_ll_scope_end()\n" +
         "declare void @ty_ll_scope_pin(ptr)\n" +
+        "declare void @ty_ll_reserve_guard(i64, i64)\n" +
+        "declare void @ty_ll_map_cap_guard(i64)\n" +
         "declare void @ty_ll_esc_end()\n" +
         "declare noalias nonnull ptr @ty_ll_str_clone(ptr)\n" +
+        "declare ptr @ty_ll_str_ref(ptr)\n" +
+        "declare ptr @ty_ll_str_clone_or_ref(ptr)\n" +
+        "declare void @ty_ll_str_release(ptr)\n" +
         "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n" +
         "declare void @llvm.dbg.value(metadata, metadata, metadata)\n"
 
@@ -1335,6 +1348,20 @@ fn _new_string_global(g: inout G, s0: string) -> string:
     name := "@.str" + str(len(g.globs))
     gl := name + " = private unnamed_addr constant [" + str(total) + " x i8] c\"" + bs + "\", align 8"
     push(g.globs, gl)
+    return name
+
+fn _lblptr(g: inout G, nm: string) -> string:
+    key := "@" + nm
+    if key in g.filed:
+        return g.filed[key]
+    esc := ""
+    for i := 0; i < len(nm); i += 1:
+        esc = esc + _esc_byte(nm[i])
+    esc = esc + _esc_byte(0)
+    name := "@.lbl" + str(len(g.globs))
+    gl := name + " = private unnamed_addr constant [" + str(len(nm) + 1) + " x i8] c\"" + esc + "\", align 1"
+    push(g.globs, gl)
+    g.filed[key] = name
     return name
 
 fn _fileptr(g: inout G) -> string:
@@ -1548,22 +1575,21 @@ fn _dbg_type(g: inout G, t0: string) -> int:
     return id
 
 fn _dbg_subr(g: inout G, fi: int) -> int:
-    f := g.m.funcs[fi]
     first := 0
-    if f.ncaps >= 0:
-        first = f.ncaps
-    sig := f.ret + "("
-    for i := first; i < f.nparams; i += 1:
-        sig = sig + f.locals[i].ty + ","
+    if g.m.funcs[fi].ncaps >= 0:
+        first = g.m.funcs[fi].ncaps
+    sig := g.m.funcs[fi].ret + "("
+    for i := first; i < g.m.funcs[fi].nparams; i += 1:
+        sig = sig + g.m.funcs[fi].locals[i].ty + ","
     if sig in g.dbgsub:
         return g.dbgsub[sig]
     ts := "!{"
-    if f.ret == "void":
+    if g.m.funcs[fi].ret == "void":
         ts = ts + "null"
     else:
-        ts = ts + "!" + str(_dbg_type(&g, f.ret))
-    for i := first; i < f.nparams; i += 1:
-        ts = ts + ", !" + str(_dbg_type(&g, f.locals[i].ty))
+        ts = ts + "!" + str(_dbg_type(&g, g.m.funcs[fi].ret))
+    for i := first; i < g.m.funcs[fi].nparams; i += 1:
+        ts = ts + ", !" + str(_dbg_type(&g, g.m.funcs[fi].locals[i].ty))
     ts = ts + "}"
     lid := _mnode(&g, ts)
     id := _mnode(&g, "!DISubroutineType(types: !" + str(lid) + ")")
@@ -2455,13 +2481,12 @@ fn _str_scope_node(g: inout G, fi: int, n: tir.Node, depth: int) -> bool:
 fn _str_scope_ok(g: inout G, fi: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if f.name == "main" or f.ncaps >= 0:
+    if g.m.funcs[fi].name == "main" or g.m.funcs[fi].ncaps >= 0:
         return false
-    for pi := 0; pi < f.nparams; pi += 1:
-        if f.locals[pi].by_ref:
+    for pi := 0; pi < g.m.funcs[fi].nparams; pi += 1:
+        if g.m.funcs[fi].locals[pi].by_ref:
             return false
-    if f.ret != "void" and not _pin_supported(&g, f.ret, 0):
+    if g.m.funcs[fi].ret != "void" and not _pin_supported(&g, g.m.funcs[fi].ret, 0):
         return false
     vis := []int: bool
     if not _fn_tame(&g, fi, &vis, 0):
@@ -2469,7 +2494,7 @@ fn _str_scope_ok(g: inout G, fi: int) -> bool:
     av := []int: bool
     if not _fn_alloc_ok(&g, fi, &av, true, 0):
         return false
-    return _str_scope_node(&g, fi, f.body, 0)
+    return _str_scope_node(&g, fi, g.m.funcs[fi].body, 0)
 
 fn _slot_closure_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int,
         found: inout [int]) -> bool:
@@ -2522,13 +2547,12 @@ fn _region_no_ext(g: inout G, n: tir.Node, depth: int) -> bool:
 fn _region_lambda_ok(g: inout G, fi: int, depth: int) -> bool:
     if depth > 60 or fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if f.ncaps < 0:
+    if g.m.funcs[fi].ncaps < 0:
         return false
-    for pi := f.ncaps; pi < f.nparams; pi += 1:
-        if f.locals[pi].by_ref:
+    for pi := g.m.funcs[fi].ncaps; pi < g.m.funcs[fi].nparams; pi += 1:
+        if g.m.funcs[fi].locals[pi].by_ref:
             return false
-    return _region_node(&g, fi, f.body, 0)
+    return _region_node(&g, fi, g.m.funcs[fi].body, 0)
 
 fn _region_node(g: inout G, fi: int, n: tir.Node, depth: int) -> bool:
     if depth > 200:
@@ -2612,21 +2636,86 @@ fn _sink_ref_scan(g: inout G, n: tir.Node, slot: int, refs: inout [int],
             depth + 1)
 
 fn _sink_last_use_arg(g: inout G, fi: int, arg: tir.Node) -> bool:
+    if arg.op == tir.FIELD or arg.op == tir.TUPIDX:
+        return _sink_field_last_use(&g, fi, arg)
     if arg.op != tir.LOCAL:
         return false
     slot := arg.i
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if slot < f.nparams or slot < f.ncaps:
+    if slot < g.m.funcs[fi].nparams or slot < g.m.funcs[fi].ncaps:
         return false
-    if _addr_mentions_slot(f.body, slot, 0):
+    if _addr_mentions_slot(g.m.funcs[fi].body, slot, 0):
         return false
     refs := [0, 0, 0]
     let_path := [""]
     ref_path := [""]
     counter := [0]
-    _sink_ref_scan(&g, f.body, slot, &refs, &let_path, &ref_path, "", &counter, 0)
+    _sink_ref_scan(&g, g.m.funcs[fi].body, slot, &refs, &let_path, &ref_path, "", &counter, 0)
+    if refs[0] != 1 or refs[1] != 1 or refs[2] != 0:
+        return false
+    return let_path[0] == ref_path[0]
+
+fn _field_place_is(n: tir.Node, root: int, fop: int, fidx: int) -> bool:
+    return (n.op == tir.FIELD or n.op == tir.TUPIDX) and len(n.kids) == 1 and
+        n.kids[0].op == tir.LOCAL and n.kids[0].i == root and n.op == fop and n.i == fidx
+
+fn _field_place_other(n: tir.Node, root: int) -> bool:
+    return (n.op == tir.FIELD or n.op == tir.TUPIDX) and len(n.kids) == 1 and
+        n.kids[0].op == tir.LOCAL and n.kids[0].i == root
+
+fn _field_ref_scan(g: inout G, n: tir.Node, root: int, fop: int, fidx: int,
+        refs: inout [int], let_path: inout [string], ref_path: inout [string],
+        path: string, counter: inout [int], depth: int):
+    if depth > 300:
+        refs[2] = refs[2] + 1
+        return
+    op := n.op
+    if op == tir.LOOP:
+        counter[0] = counter[0] + 1
+        np := path + "/" + str(counter[0])
+        for k in n.kids:
+            _field_ref_scan(&g, k, root, fop, fidx, &refs, &let_path, &ref_path,
+                np, &counter, depth + 1)
+        return
+    if op == tir.LET and n.i == root:
+        refs[1] = refs[1] + 1
+        let_path[0] = path
+    if op == tir.SET and len(n.kids) >= 1 and _place_root(n.kids[0]) == root:
+        refs[2] = refs[2] + 1
+    if _field_place_is(n, root, fop, fidx):
+        refs[0] = refs[0] + 1
+        ref_path[0] = path
+        return
+    if _field_place_other(n, root):
+        return
+    if op == tir.LOCAL and n.i == root:
+        refs[2] = refs[2] + 1
+        return
+    for k in n.kids:
+        _field_ref_scan(&g, k, root, fop, fidx, &refs, &let_path, &ref_path,
+            path, &counter, depth + 1)
+
+fn _sink_field_last_use(g: inout G, fi: int, arg: tir.Node) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    if len(arg.kids) != 1 or arg.kids[0].op != tir.LOCAL or arg.i < 0:
+        return false
+    if not _destroy_needed(&g, arg.ty, 0):
+        return false
+    root := arg.kids[0].i
+    if root < g.m.funcs[fi].nparams or root < g.m.funcs[fi].ncaps or root >= len(g.m.funcs[fi].locals):
+        return false
+    if _addr_mentions_slot(g.m.funcs[fi].body, root, 0):
+        return false
+    if not _slot_fresh_let(&g, fi, root):
+        return false
+    refs := [0, 0, 0]
+    let_path := [""]
+    ref_path := [""]
+    counter := [0]
+    _field_ref_scan(&g, g.m.funcs[fi].body, root, arg.op, arg.i, &refs, &let_path,
+        &ref_path, "", &counter, 0)
     if refs[0] != 1 or refs[1] != 1 or refs[2] != 0:
         return false
     return let_path[0] == ref_path[0]
@@ -2659,15 +2748,14 @@ fn _spawn_args_ok(g: inout G, n: tir.Node, slot: int) -> bool:
     if not (n.s in g.fmap):
         return not _map_slot_mentioned(n, slot, 0)
     ci := g.fmap[n.s]
-    cf := g.m.funcs[ci]
-    if len(n.kids) != cf.nparams:
+    if len(n.kids) != g.m.funcs[ci].nparams:
         return not _map_slot_mentioned(n, slot, 0)
     for i := 0; i < len(n.kids); i += 1:
         k := n.kids[i]
         if _map_slot_mentioned(k, slot, 0):
             if k.op != tir.LOCAL or k.i != slot:
                 return false
-            if cf.locals[i].by_ref:
+            if g.m.funcs[ci].locals[i].by_ref:
                 return false
     return true
 
@@ -2681,20 +2769,19 @@ fn _map_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
         if not (n.s in g.fmap):
             return not _map_slot_mentioned(n, slot, 0)
         ci := g.fmap[n.s]
-        cf := g.m.funcs[ci]
-        if len(n.kids) != cf.nparams:
+        if len(n.kids) != g.m.funcs[ci].nparams:
             return not _map_slot_mentioned(n, slot, 0)
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
             if _map_slot_mentioned(k, slot, 0):
                 if k.op != tir.LOCAL or k.i != slot:
                     return false
-                l := cf.locals[i]
+                l := g.m.funcs[ci].locals[i]
                 if l.by_ref or l.sink:
                     return false
                 if _head(_base_ty(&g, l.ty, 0)) != "map":
                     return false
-                if not _param_map_read_ok(&g, cf.body, i, 0):
+                if not _param_map_read_ok(&g, g.m.funcs[ci].body, i, 0):
                     return false
             elif not _map_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
@@ -2807,12 +2894,11 @@ fn _map_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
 fn _map_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if slot < f.nparams or slot < f.ncaps:
+    if slot < g.m.funcs[fi].nparams or slot < g.m.funcs[fi].ncaps:
         return false
     if slot in g.reg_locals:
         return false
-    return _map_let_uses_ok(&g, fi, f.body, slot, 0)
+    return _map_let_uses_ok(&g, fi, g.m.funcs[fi].body, slot, 0)
 
 fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> bool:
     if depth > 300:
@@ -2834,18 +2920,17 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
         if not (n.s in g.fmap):
             return not _map_slot_mentioned(n, slot, 0)
         ci := g.fmap[n.s]
-        cf := g.m.funcs[ci]
-        if len(n.kids) != cf.nparams:
+        if len(n.kids) != g.m.funcs[ci].nparams:
             return not _map_slot_mentioned(n, slot, 0)
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
             if _map_slot_mentioned(k, slot, 0):
                 if k.op != tir.LOCAL or k.i != slot:
                     return false
-                l := cf.locals[i]
+                l := g.m.funcs[ci].locals[i]
                 if l.by_ref or l.sink:
                     return false
-                if not _param_arr_read_ok(&g, cf.body, i, 0):
+                if not _param_arr_read_ok(&g, g.m.funcs[ci].body, i, 0):
                     return false
             elif not _arr_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
@@ -2963,12 +3048,11 @@ fn _arr_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> 
 fn _arr_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if slot < f.nparams or slot < f.ncaps:
+    if slot < g.m.funcs[fi].nparams or slot < g.m.funcs[fi].ncaps:
         return false
     if slot in g.reg_locals:
         return false
-    return _arr_let_uses_ok(&g, fi, f.body, slot, 0)
+    return _arr_let_uses_ok(&g, fi, g.m.funcs[fi].body, slot, 0)
 
 fn _parfor_clos_body_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) -> bool:
     if depth > 200:
@@ -2995,20 +3079,19 @@ fn _parfor_clos_body_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int)
         if not (n.s in g.fmap):
             return not _map_slot_mentioned(n, slot, 0)
         ci := g.fmap[n.s]
-        cf := g.m.funcs[ci]
-        if len(n.kids) != cf.nparams:
+        if len(n.kids) != g.m.funcs[ci].nparams:
             return not _map_slot_mentioned(n, slot, 0)
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
             if _map_slot_mentioned(k, slot, 0):
                 if k.op != tir.LOCAL or k.i != slot:
                     return false
-                l := cf.locals[i]
+                l := g.m.funcs[ci].locals[i]
                 if l.by_ref or l.sink:
                     return false
                 if _head(_base_ty(&g, l.ty, 0)) != "fun":
                     return false
-                if not _param_holder_read_ok(&g, cf.body, i, 0):
+                if not _param_holder_read_ok(&g, g.m.funcs[ci].body, i, 0):
                     return false
             elif not _parfor_clos_body_ok(&g, fi, k, slot, depth + 1):
                 return false
@@ -3071,20 +3154,19 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
         if not (n.s in g.fmap):
             return not _map_slot_mentioned(n, slot, 0)
         ci := g.fmap[n.s]
-        cf := g.m.funcs[ci]
-        if len(n.kids) != cf.nparams:
+        if len(n.kids) != g.m.funcs[ci].nparams:
             return not _map_slot_mentioned(n, slot, 0)
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
             if _map_slot_mentioned(k, slot, 0):
                 if k.op != tir.LOCAL or k.i != slot:
                     return false
-                l := cf.locals[i]
+                l := g.m.funcs[ci].locals[i]
                 if l.by_ref or l.sink:
                     return false
                 if _head(_base_ty(&g, l.ty, 0)) != "fun":
                     return false
-                if not _param_holder_read_ok(&g, cf.body, i, 0):
+                if not _param_holder_read_ok(&g, g.m.funcs[ci].body, i, 0):
                     return false
             elif not _clos_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
@@ -3170,14 +3252,13 @@ fn _clos_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) ->
 fn _clos_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if slot < f.nparams or slot < f.ncaps:
+    if slot < g.m.funcs[fi].nparams or slot < g.m.funcs[fi].ncaps:
         return false
     if slot in g.reg_locals:
         return false
     if _slot_borrowed_let(&g, fi, slot):
         return false
-    return _clos_let_uses_ok(&g, fi, f.body, slot, 0)
+    return _clos_let_uses_ok(&g, fi, g.m.funcs[fi].body, slot, 0)
 
 fn _holder_ok(g: inout G, ty0: string, depth: int, path: string) -> bool:
     if depth > 16:
@@ -3338,18 +3419,17 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
         if not (n.s in g.fmap):
             return not _map_slot_mentioned(n, slot, 0)
         ci := g.fmap[n.s]
-        cf := g.m.funcs[ci]
-        if len(n.kids) != cf.nparams:
+        if len(n.kids) != g.m.funcs[ci].nparams:
             return not _map_slot_mentioned(n, slot, 0)
         for i := 0; i < len(n.kids); i += 1:
             k := n.kids[i]
             if _map_slot_mentioned(k, slot, 0):
                 if k.op != tir.LOCAL or k.i != slot:
                     return false
-                l := cf.locals[i]
+                l := g.m.funcs[ci].locals[i]
                 if l.by_ref or l.sink:
                     return false
-                if not _param_holder_read_ok(&g, cf.body, i, 0):
+                if not _param_holder_read_ok(&g, g.m.funcs[ci].body, i, 0):
                     return false
             elif not _holder_let_uses_ok(&g, fi, k, slot, depth + 1):
                 return false
@@ -3429,12 +3509,11 @@ fn _holder_let_uses_ok(g: inout G, fi: int, n: tir.Node, slot: int, depth: int) 
 fn _holder_let_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if slot < f.nparams or slot < f.ncaps:
+    if slot < g.m.funcs[fi].nparams or slot < g.m.funcs[fi].ncaps:
         return false
     if slot in g.reg_locals:
         return false
-    return _holder_let_uses_ok(&g, fi, f.body, slot, 0)
+    return _holder_let_uses_ok(&g, fi, g.m.funcs[fi].body, slot, 0)
 
 fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
     if k.op != tir.LET or len(k.kids) == 0:
@@ -3476,8 +3555,7 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         return _arr_let_destroy_ok(&g, fi, k.i)
     if h == "fun":
         if k.kids[0].op == tir.CLOSURE and k.kids[0].s in g.fmap:
-            lf := g.m.funcs[g.fmap[k.kids[0].s]]
-            if lf.ncaps <= 0:
+            if g.m.funcs[g.fmap[k.kids[0].s]].ncaps <= 0:
                 return false
             return _clos_let_destroy_ok(&g, fi, k.i)
         if k.kids[0].op == tir.FNVAL:
@@ -3520,13 +3598,12 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
 fn _map_destroy_slot_addr(g: inout G, slot: int):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return
-    f := g.m.funcs[g.cfi]
     addr := _local_addr(&g, slot)
     oldm := _newtmp(&g)
     _line(&g, oldm + " = load %tycho_map, ptr " + addr + ", align 8")
     oldp := _newtmp(&g)
     _line(&g, oldp + " = extractvalue %tycho_map " + oldm + ", 0")
-    mi := _map_reg(&g, _base_ty(&g, f.locals[slot].ty, 0))
+    mi := _map_reg(&g, _base_ty(&g, g.m.funcs[g.cfi].locals[slot].ty, 0))
     if mi >= 0:
         _line(&g, "call void @map_" + str(mi) + "_destroy(ptr " + oldp + ")")
     else:
@@ -3536,11 +3613,10 @@ fn _map_destroy_slot_addr(g: inout G, slot: int):
 fn _arr_destroy_slot_addr(g: inout G, slot: int):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return
-    f := g.m.funcs[g.cfi]
     addr := _local_addr(&g, slot)
     v := _newtmp(&g)
     _line(&g, v + " = load %tycho_arr, ptr " + addr + ", align 8")
-    _destroy_val(&g, f.locals[slot].ty, v, 0)
+    _destroy_val(&g, g.m.funcs[g.cfi].locals[slot].ty, v, 0)
     _line(&g, "store %tycho_arr zeroinitializer, ptr " + addr + ", align 8")
 
 fn _clos_destroy_slot_addr(g: inout G, slot: int):
@@ -3559,19 +3635,17 @@ fn _clos_destroy_slot_addr(g: inout G, slot: int):
 fn _holder_destroy_slot_addr(g: inout G, slot: int):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return
-    f := g.m.funcs[g.cfi]
-    lt := _lty(&g, f.locals[slot].ty)
+    lt := _lty(&g, g.m.funcs[g.cfi].locals[slot].ty)
     addr := _local_addr(&g, slot)
     v := _newtmp(&g)
     _line(&g, v + " = load " + lt + ", ptr " + addr + ", align 8")
-    _destroy_val(&g, f.locals[slot].ty, v, 0)
+    _destroy_val(&g, g.m.funcs[g.cfi].locals[slot].ty, v, 0)
     _line(&g, "store " + lt + " zeroinitializer, ptr " + addr + ", align 8")
 
 fn _owned_destroy_slot(g: inout G, slot: int):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return
-    f := g.m.funcs[g.cfi]
-    bt := _base_ty(&g, f.locals[slot].ty, 0)
+    bt := _base_ty(&g, g.m.funcs[g.cfi].locals[slot].ty, 0)
     h := _head(bt)
     if h == "map":
         _map_destroy_slot_addr(&g, slot)
@@ -3588,8 +3662,7 @@ fn _owned_destroy_slot(g: inout G, slot: int):
 fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
     if g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return
-    f := g.m.funcs[g.cfi]
-    if slot < f.nparams or slot < f.ncaps:
+    if slot < g.m.funcs[g.cfi].nparams or slot < g.m.funcs[g.cfi].ncaps:
         return
     if slot in g.reg_locals:
         return
@@ -3600,14 +3673,13 @@ fn _map_slot_destroy(g: inout G, slot: int, rhs: tir.Node):
 fn _select_slot_destroy_ok(g: inout G, fi: int, slot: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if slot < 0 or slot >= len(f.locals):
+    if slot < 0 or slot >= len(g.m.funcs[fi].locals):
         return false
-    if slot < f.nparams or slot < f.ncaps:
+    if slot < g.m.funcs[fi].nparams or slot < g.m.funcs[fi].ncaps:
         return false
     if slot in g.reg_locals:
         return false
-    bt := _base_ty(&g, f.locals[slot].ty, 0)
+    bt := _base_ty(&g, g.m.funcs[fi].locals[slot].ty, 0)
     h := _head(bt)
     if h == "map":
         return _map_let_destroy_ok(&g, fi, slot)
@@ -3666,18 +3738,16 @@ fn _collect_fn_map_exits_rec(g: inout G, fi: int, n: tir.Node,
 fn _collect_fn_map_exits(g: inout G, fi: int, out: inout [int]):
     if fi < 0 or fi >= len(g.m.funcs):
         return
-    f := g.m.funcs[fi]
-    if f.body.op != tir.BLOCK:
+    if g.m.funcs[fi].body.op != tir.BLOCK:
         return
-    for k in f.body.kids:
+    for k in g.m.funcs[fi].body.kids:
         _collect_fn_map_exits_rec(&g, fi, k, &out, 0)
 
 fn _emit_fn_map_cleanup(g: inout G, fi: int):
     slots := []int
     if fi >= 0 and fi < len(g.m.funcs):
-        f := g.m.funcs[fi]
-        for pi := 0; pi < f.nparams; pi += 1:
-            if f.locals[pi].sink and not f.locals[pi].by_ref:
+        for pi := 0; pi < g.m.funcs[fi].nparams; pi += 1:
+            if g.m.funcs[fi].locals[pi].sink and not g.m.funcs[fi].locals[pi].by_ref:
                 push(slots, pi)
     _collect_fn_map_exits(&g, fi, &slots)
     for s in slots:
@@ -3687,6 +3757,37 @@ fn _last_use_local(g: inout G, n: tir.Node) -> bool:
     if g.cfi < 0 or g.cfi >= len(g.m.funcs) or n.op != tir.LOCAL:
         return false
     return _sink_last_use_arg(&g, g.cfi, n) and _slot_fresh_let(&g, g.cfi, n.i)
+
+fn _last_use_field(g: inout G, n: tir.Node) -> bool:
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return false
+    if n.op != tir.FIELD and n.op != tir.TUPIDX:
+        return false
+    return _sink_last_use_arg(&g, g.cfi, n)
+
+fn _last_use_value(g: inout G, n: tir.Node) -> bool:
+    if n.op == tir.LOCAL:
+        return _last_use_local(&g, n)
+    if n.op == tir.FIELD or n.op == tir.TUPIDX:
+        return _last_use_field(&g, n)
+    return false
+
+fn _clear_moved_value(g: inout G, n: tir.Node):
+    if n.op == tir.LOCAL:
+        if g.cfi < 0 or g.cfi >= len(g.m.funcs) or n.i < 0 or
+                n.i >= len(g.m.funcs[g.cfi].locals):
+            return
+        ty := g.m.funcs[g.cfi].locals[n.i].ty
+        addr := _local_addr(&g, n.i)
+        _line(&g, "store " + _lty(&g, ty) + " zeroinitializer, ptr " + addr +
+            ", align 8" + _tbaa(&g, ty))
+        return
+    if n.op == tir.FIELD or n.op == tir.TUPIDX:
+        ty := n.ty
+        p := _addr(&g, n)
+        _line(&g, "store " + _lty(&g, ty) + " zeroinitializer, ptr " + p + ", align " +
+            str(_place_align(&g, n)) + _tbaa_lhs(&g, n, ty))
+        return
 
 fn _sink_scan_node(g: inout G, n: tir.Node, name: string, pi: int,
         fi: int, state: inout [int], depth: int):
@@ -3712,14 +3813,13 @@ fn _sink_scan_node(g: inout G, n: tir.Node, name: string, pi: int,
 fn _sink_can_move(g: inout G, fi: int, pi: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if f.name == "main" or f.ncaps >= 0 or pi >= f.nparams:
+    if g.m.funcs[fi].name == "main" or g.m.funcs[fi].ncaps >= 0 or pi >= g.m.funcs[fi].nparams:
         return false
-    if not f.locals[pi].sink:
+    if not g.m.funcs[fi].locals[pi].sink:
         return false
     state := [0, 0]
     for i := 0; i < len(g.m.funcs); i += 1:
-        _sink_scan_node(&g, g.m.funcs[i].body, f.name, pi, i, &state, 0)
+        _sink_scan_node(&g, g.m.funcs[i].body, g.m.funcs[fi].name, pi, i, &state, 0)
     return state[1] == 0 and state[0] > 0
 
 fn _fn_has_fnval(g: inout G, n: tir.Node, name: string, depth: int) -> bool:
@@ -3919,71 +4019,68 @@ fn _param_ro_read_ok(g: inout G, n: tir.Node, slot: int, depth: int) -> bool:
 fn _param_ro_ok(g: inout G, fi: int, slot: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if slot < 0 or slot >= f.nparams or slot >= len(f.locals):
+    if slot < 0 or slot >= g.m.funcs[fi].nparams or slot >= len(g.m.funcs[fi].locals):
         return false
-    l := f.locals[slot]
+    l := g.m.funcs[fi].locals[slot]
     if l.by_ref:
         return false
     b := _base_ty(&g, l.ty, 0)
     if not (b == "string" or b == "bytes" or b == "ptr"):
         return false
-    return _param_ro_read_ok(&g, f.body, slot, 0)
+    return _param_ro_read_ok(&g, g.m.funcs[fi].body, slot, 0)
 
 fn _inout_noalias_ok(g: inout G, fi: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    for pi := 0; pi < f.nparams; pi += 1:
-        t := _base_ty(&g, f.locals[pi].ty, 0)
+    for pi := 0; pi < g.m.funcs[fi].nparams; pi += 1:
+        t := _base_ty(&g, g.m.funcs[fi].locals[pi].ty, 0)
         if t == "ptr" or _is_handle_ty(&g, t):
             return false
         h := _head(t)
         if h == "chan" or h == "task":
             return false
-        if not f.locals[pi].by_ref and _owns_heap(&g, t, 0):
+        if not g.m.funcs[fi].locals[pi].by_ref and _owns_heap(&g, t, 0):
             return false
     for i := 0; i < len(g.m.funcs); i += 1:
-        if _fn_has_fnval(&g, g.m.funcs[i].body, f.name, 0):
+        if _fn_has_fnval(&g, g.m.funcs[i].body, g.m.funcs[fi].name, 0):
             return false
     return true
 
 fn _fn_heapreg_ok(g: inout G, fi: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if f.name == "main" or f.ncaps >= 0:
+    if g.m.funcs[fi].name == "main" or g.m.funcs[fi].ncaps >= 0:
         return false
-    if not _owns_heap(&g, f.ret, 0):
+    if not _owns_heap(&g, g.m.funcs[fi].ret, 0):
         return false
-    if not _esc_supported(&g, f.ret, 0):
+    if not _esc_supported(&g, g.m.funcs[fi].ret, 0):
         return false
-    for pi := 0; pi < f.nparams; pi += 1:
-        if f.locals[pi].by_ref and _owns_heap(&g, f.locals[pi].ty, 0):
+    for pi := 0; pi < g.m.funcs[fi].nparams; pi += 1:
+        if g.m.funcs[fi].locals[pi].by_ref and
+                _owns_heap(&g, g.m.funcs[fi].locals[pi].ty, 0):
             return false
     av := []int: bool
     if not _fn_alloc_ok(&g, fi, &av, true, 0):
         return false
-    return _region_node(&g, fi, f.body, 0)
+    return _region_node(&g, fi, g.m.funcs[fi].body, 0)
 
 fn _fn_region_ok(g: inout G, fi: int, sstr: bool) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if f.name == "main" or f.ncaps >= 0:
+    if g.m.funcs[fi].name == "main" or g.m.funcs[fi].ncaps >= 0:
         return false
-    if _owns_heap(&g, f.ret, 0):
+    if _owns_heap(&g, g.m.funcs[fi].ret, 0):
         return false
-    for pi := 0; pi < f.nparams; pi += 1:
-        if f.locals[pi].by_ref:
-            if _owns_heap(&g, f.locals[pi].ty, 0):
+    for pi := 0; pi < g.m.funcs[fi].nparams; pi += 1:
+        if g.m.funcs[fi].locals[pi].by_ref:
+            if _owns_heap(&g, g.m.funcs[fi].locals[pi].ty, 0):
                 return false
     if sstr:
         return true
     av := []int: bool
     if not _fn_alloc_ok(&g, fi, &av, true, 0):
         return false
-    return _region_node(&g, fi, f.body, 0)
+    return _region_node(&g, fi, g.m.funcs[fi].body, 0)
 
 fn _closure_val_ok(g: inout G, fi: int, ck: tir.Node) -> bool:
     if ck.op == tir.CLOSURE:
@@ -4060,6 +4157,143 @@ fn _block_scratch_ok(g: inout G, n: tir.Node) -> bool:
     vis := []int: bool
     return _block_scratch_node(&g, fi, n, locals, &vis, 0)
 
+fn _areg_param_addr(g: inout G, fi: int, n: tir.Node, depth: int) -> bool:
+    if depth > 200:
+        return true
+    if n.op == tir.ADDR and len(n.kids) > 0:
+        r := _place_root(n.kids[0])
+        if r >= 0 and r < g.m.funcs[fi].nparams:
+            return true
+    for k in n.kids:
+        if _areg_param_addr(&g, fi, k, depth + 1):
+            return true
+    return false
+
+fn _areg_needs(g: inout G, fi: int) -> bool:
+    for pi := 0; pi < g.m.funcs[fi].nparams; pi += 1:
+        if g.m.funcs[fi].locals[pi].by_ref and _owns_heap(&g, g.m.funcs[fi].locals[pi].ty, 0):
+            return true
+    return _areg_param_addr(&g, fi, g.m.funcs[fi].body, 0)
+
+fn _areg_addr_ok(g: inout G, fi: int, n: tir.Node, visiting: inout [int: bool],
+        cyc: inout [int], depth: int) -> bool:
+    if depth > 200:
+        return false
+    if n.op == tir.LOCAL:
+        return true
+    if n.op == tir.FIELD or n.op == tir.TUPIDX or n.op == tir.ADDR:
+        if len(n.kids) < 1:
+            return false
+        return _areg_addr_ok(&g, fi, n.kids[0], &visiting, &cyc, depth + 1)
+    if n.op == tir.INDEX:
+        if len(n.kids) < 1:
+            return false
+        if not _areg_addr_ok(&g, fi, n.kids[0], &visiting, &cyc, depth + 1):
+            return false
+        for i := 1; i < len(n.kids); i += 1:
+            if not _areg_node(&g, fi, n.kids[i], &visiting, &cyc, depth + 1):
+                return false
+        return true
+    return _areg_node(&g, fi, n, &visiting, &cyc, depth + 1)
+
+fn _areg_node(g: inout G, fi: int, n: tir.Node, visiting: inout [int: bool],
+        cyc: inout [int], depth: int) -> bool:
+    if depth > 200:
+        return false
+    op := n.op
+    if op == tir.SPAWN or op == tir.PARFOR or op == tir.SELECT or
+            op == tir.EXTERN or op == tir.CLOSURE or op == tir.CALLVAL or
+            op == tir.ADDR:
+        return false
+    if op == tir.CALL:
+        if not (n.s in g.fmap):
+            return false
+        cfi := g.fmap[n.s]
+        if g.m.funcs[cfi].ncaps >= 0 or len(n.kids) != g.m.funcs[cfi].nparams:
+            return false
+        tv := []int: bool
+        if not _fn_tame(&g, cfi, &tv, 0):
+            return false
+        if not _region_no_ext(&g, g.m.funcs[cfi].body, 0):
+            return false
+        for i := 0; i < len(n.kids); i += 1:
+            k := n.kids[i]
+            if k.op == tir.ADDR:
+                if len(k.kids) < 1 or i >= len(g.m.funcs[cfi].locals) or
+                        not g.m.funcs[cfi].locals[i].by_ref:
+                    return false
+                r := _place_root(k.kids[0])
+                if r < 0:
+                    return false
+                if r < g.m.funcs[fi].nparams and
+                        not g.m.funcs[fi].locals[r].by_ref:
+                    return false
+                if not _areg_addr_ok(&g, fi, k.kids[0], &visiting, &cyc, depth + 1):
+                    return false
+            elif not _areg_node(&g, fi, k, &visiting, &cyc, depth + 1):
+                return false
+        return true
+    if op == tir.BUILTIN:
+        nm := n.s
+        if nm == "channel" or nm == "send" or nm == "recv" or
+                nm == "try_recv" or nm == "close" or nm == "wait":
+            return false
+        if (nm == "push" or nm == "pop" or nm == "reserve") and len(n.kids) >= 1:
+            tgt := n.kids[0]
+            r := _place_root(tgt)
+            if r >= 0 and r < g.m.funcs[fi].nparams:
+                if not g.m.funcs[fi].locals[r].by_ref:
+                    return false
+                if nm == "push" and
+                        (_place_has_map(&g, tgt, 0) or not _push_esc_ok(&g, tgt)):
+                    return false
+    if op == tir.SET and len(n.kids) >= 1:
+        lhs := n.kids[0]
+        r := _place_root(lhs)
+        if r < 0:
+            return false
+        if r < g.m.funcs[fi].nparams:
+            if not g.m.funcs[fi].locals[r].by_ref:
+                return false
+            if _owns_heap(&g, lhs.ty, 0) or _place_has_map(&g, lhs, 0):
+                if not _place_esc_ok(&g, lhs, 0):
+                    return false
+    for k in n.kids:
+        if not _areg_node(&g, fi, k, &visiting, &cyc, depth + 1):
+            return false
+    return true
+
+fn _fn_areg_ok(g: inout G, fi: int, visiting: inout [int: bool], cache: bool,
+        cyc: inout [int], depth: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    key := -1000000 - fi
+    if key in g.scratchok:
+        return g.scratchok[key] == 1
+    if g.m.funcs[fi].name == "main" or g.m.funcs[fi].ncaps >= 0:
+        return false
+    if not _areg_needs(&g, fi):
+        return false
+    if not _esc_supported(&g, g.m.funcs[fi].ret, 0):
+        return false
+    if depth > 80:
+        return false
+    if fi in visiting and visiting[fi]:
+        cyc[0] = 1
+        return true
+    av := []int: bool
+    if not _fn_alloc_ok(&g, fi, &av, true, 0):
+        return false
+    visiting[fi] = true
+    ok := _areg_node(&g, fi, g.m.funcs[fi].body, &visiting, &cyc, 0)
+    visiting[fi] = false
+    if cache and cyc[0] == 0:
+        if ok:
+            g.scratchok[key] = 1
+        else:
+            g.scratchok[key] = 2
+    return ok
+
 fn _pin_emit(g: inout G, ty: string, v: string, depth: int):
     if depth > 24:
         return
@@ -4134,31 +4368,33 @@ fn _pin_emit(g: inout G, ty: string, v: string, depth: int):
         return
 
 fn _emit_fn(g: inout G, fi: int) -> string:
-    f := g.m.funcs[fi]
     g.tmp = 0
     g.lbl = 0
     g.term = false
-    g.file = f.file
-    g.line = f.line
+    g.file = g.m.funcs[fi].file
+    g.line = g.m.funcs[fi].line
     g.cfi = fi
     g.lreg = []bool
     g.sinkmove = []int: bool
-    for pi := 0; pi < f.nparams; pi += 1:
-        if f.locals[pi].sink and _sink_can_move(&g, fi, pi):
+    for pi := 0; pi < g.m.funcs[fi].nparams; pi += 1:
+        if g.m.funcs[fi].locals[pi].sink and _sink_can_move(&g, fi, pi):
             g.sinkmove[pi] = true
-    g.dbgscope = _dbg_fn(&g, fi, f.name, f.file, f.line)
+    g.dbgscope = _dbg_fn(&g, fi, g.m.funcs[fi].name, g.m.funcs[fi].file, g.m.funcs[fi].line)
     g.dbgblk = []string: int
     g.dbgslotscope = []int: int
     if g.dbgscope > 0:
-        _dbg_scan_block(&g, f.body, f.file, g.dbgscope, true)
-    g.ret = f.ret
+        _dbg_scan_block(&g, g.m.funcs[fi].body, g.m.funcs[fi].file, g.dbgscope, true)
+    g.ret = g.m.funcs[fi].ret
     g.brk = []string
     g.cont = []string
     g.addrs = []string
     g.addral = []int
+    g.in_reg = false
+    g.areg = false
+    g.reg_locals = []int: bool
     g.blocked = []int: bool
     g.escaped = []int: bool
-    _blocked_scan(&g, f.body, 0)
+    _blocked_scan(&g, g.m.funcs[fi].body, 0)
     g.accslots = _acc_find(&g, fi)
     g.accstate = []string: string
     g.hs = []int
@@ -4166,10 +4402,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.bmarks = []int
     g.lmarks = []int
     first_arg := 0
-    if f.ncaps >= 0:
-        first_arg = f.ncaps
+    if g.m.funcs[fi].ncaps >= 0:
+        first_arg = g.m.funcs[fi].ncaps
     llines := []string: int
-    _scan_locals(f.body, &llines)
+    _scan_locals(g.m.funcs[fi].body, &llines)
     g.cur = "entry"
     g.code = []string
     g.pre = []string
@@ -4177,40 +4413,56 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.strscope = use_sstr
     use_freg := _fn_region_ok(&g, fi, use_sstr)
     use_heapreg := false
-    if not use_freg and _owns_heap(&g, f.ret, 0) and
+    if not use_freg and _owns_heap(&g, g.m.funcs[fi].ret, 0) and
             (use_sstr or _fn_heapreg_ok(&g, fi)):
         use_freg = true
         use_heapreg = true
+    use_areg := false
+    if not use_freg:
+        av := []int: bool
+        cyc := [0]
+        if _fn_areg_ok(&g, fi, &av, true, &cyc, 0):
+            use_areg = true
+            if _owns_heap(&g, g.m.funcs[fi].ret, 0):
+                use_heapreg = true
     g.fnreg = use_freg
     g.fnreg_heap = use_heapreg
-    if use_freg:
+    g.areg = use_areg
+    lp := _lblptr(&g, g.m.funcs[fi].name)
+    _line(&g, "call void @ty_ll_label_push(ptr " + lp + ")")
+    if use_areg:
+        g.reg_locals = []int: bool
+        for i := g.m.funcs[fi].nparams; i < len(g.m.funcs[fi].locals); i += 1:
+            g.reg_locals[i] = true
+        _line(&g, "call void @ty_ll_reg_push()")
+    elif use_freg:
         _line(&g, "call void @ty_ll_fnreg_push()")
     if use_sstr:
         _line(&g, "call void @ty_ll_scope_begin()")
     fscope := g.dbgscope
-    for i := 0; i < len(f.locals); i += 1:
-        l := f.locals[i]
+    for i := 0; i < len(g.m.funcs[fi].locals); i += 1:
+        l := g.m.funcs[fi].locals[i]
         if l.ty == "void":
             push(g.addrs, "null")
             push(g.addral, 1)
             continue
-        lline := f.line
+        lline := g.m.funcs[fi].line
         k := str(i)
         if l.line > 0:
             lline = l.line
-        elif i >= f.nparams and k in llines:
+        elif i >= g.m.funcs[fi].nparams and k in llines:
             lline = llines[k]
         nm := l.name
         if len(nm) == 0:
             nm = "tmp" + str(i)
         argno := 0
-        if i >= first_arg and i < f.nparams:
+        if i >= first_arg and i < g.m.funcs[fi].nparams:
             argno = i - first_arg + 1
         g.line = lline
         g.dbgscope = fscope
         if i in g.dbgslotscope:
             g.dbgscope = g.dbgslotscope[i]
-        if f.ncaps >= 0 and i < f.ncaps:
+        if g.m.funcs[fi].ncaps >= 0 and i < g.m.funcs[fi].ncaps:
             lt := _lty(&g, l.ty)
             an := "%slot" + str(i)
             _alloca(&g, an + " = alloca " + lt + ", align 8")
@@ -4223,19 +4475,19 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             _line(&g, "store " + lt + " " + cv + ", ptr " + an + ", align 8" + _tbaa(&g, l.ty))
             push(g.addrs, an)
             push(g.addral, 8)
-            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an, i)
+            _dbg_local(&g, nm, g.m.funcs[fi].file, lline, l.ty, argno, an, i)
             _dbg_val(&g, i, l.ty, cv)
-        elif i < f.nparams and l.by_ref:
+        elif i < g.m.funcs[fi].nparams and l.by_ref:
             an := "%arg" + str(i)
             push(g.addrs, an)
             push(g.addral, 1)
-            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an, i)
+            _dbg_local(&g, nm, g.m.funcs[fi].file, lline, l.ty, argno, an, i)
         else:
             lt := _lty(&g, l.ty)
             an := "%slot" + str(i)
             _alloca(&g, an + " = alloca " + lt + ", align 8")
             bt0 := _base_ty(&g, l.ty, 0)
-            if i >= f.nparams and (_head(bt0) == "map" or _head(bt0) == "arr" or
+            if i >= g.m.funcs[fi].nparams and (_head(bt0) == "map" or _head(bt0) == "arr" or
                     _head(bt0) == "fun" or _head(bt0) == "tup" or
                     _is_enum_t(&g, bt0) or
                     (len(bt0) > 0 and bt0[0] == 64 and bt0[1:] in g.sidx and
@@ -4243,7 +4495,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
                 _line(&g, "store " + lt + " zeroinitializer, ptr " + an + ", align 8" +
                     _tbaa(&g, l.ty))
             av := ""
-            if i < f.nparams:
+            if i < g.m.funcs[fi].nparams:
                 # A plain by-value parameter is a read-only borrow (the checker
                 # forbids mutating it); only a sink parameter owns its argument.
                 av = "%arg" + str(i)
@@ -4252,46 +4504,49 @@ fn _emit_fn(g: inout G, fi: int) -> string:
                 _line(&g, "store " + lt + " " + av + ", ptr " + an + ", align 8" + _tbaa(&g, l.ty))
             push(g.addrs, an)
             push(g.addral, 8)
-            _dbg_local(&g, nm, f.file, lline, l.ty, argno, an, i)
+            _dbg_local(&g, nm, g.m.funcs[fi].file, lline, l.ty, argno, an, i)
             if len(av) > 0:
                 _dbg_val(&g, i, l.ty, av)
     g.dbgscope = fscope
-    for i := 0; i < len(f.locals); i += 1:
+    for i := 0; i < len(g.m.funcs[fi].locals); i += 1:
         if i in g.accslots:
             st := "%accstate" + str(i)
             _alloca(&g, st + " = alloca %LLStrAppend, align 8")
             _line(&g, "store %LLStrAppend zeroinitializer, ptr " + st + ", align 8")
             g.accstate[str(i)] = st
-    g.line = f.line
-    if f.body.op == tir.BLOCK:
-        _emit_block_body(&g, f.body)
+    g.line = g.m.funcs[fi].line
+    if g.m.funcs[fi].body.op == tir.BLOCK:
+        _emit_block_body(&g, g.m.funcs[fi].body)
     else:
-        _stmt(&g, f.body)
+        _stmt(&g, g.m.funcs[fi].body)
     if not g.term:
         _emit_fn_map_cleanup(&g, fi)
         if use_sstr:
             _line(&g, "call void @ty_ll_scope_end()")
-        if use_freg:
+        if use_areg:
+            _line(&g, "call void @ty_ll_reg_pop()")
+        elif use_freg:
             if use_heapreg:
                 _line(&g, "call void @ty_ll_fnreg_pop_keep()")
             else:
                 _line(&g, "call void @ty_ll_fnreg_pop()")
-        if f.ret == "void":
+        _line(&g, "call void @ty_ll_label_pop()")
+        if g.m.funcs[fi].ret == "void":
             _term(&g, "ret void")
         else:
-            lt := _lty(&g, f.ret)
+            lt := _lty(&g, g.m.funcs[fi].ret)
             _term(&g, "ret " + lt + " zeroinitializer")
     params := ""
     in_nla := _inout_noalias_ok(&g, fi)
-    if f.ncaps >= 0:
+    if g.m.funcs[fi].ncaps >= 0:
         params = "ptr %env"
-    for i := first_arg; i < f.nparams; i += 1:
-        l := f.locals[i]
+    for i := first_arg; i < g.m.funcs[fi].nparams; i += 1:
+        l := g.m.funcs[fi].locals[i]
         pt := "ptr"
         if not l.by_ref:
             if l.ty == "void":
-                _err(&g, "llvm: void-typed parameter " + str(i) + " of '" + f.name +
-                    "' is not in the LLVM backend subset (" + f.file + ":" + str(f.line) + ")")
+                _err(&g, "llvm: void-typed parameter " + str(i) + " of '" + g.m.funcs[fi].name +
+                    "' is not in the LLVM backend subset (" + g.m.funcs[fi].file + ":" + str(g.m.funcs[fi].line) + ")")
                 pt = "i64"
             else:
                 pt = _lty(&g, l.ty)
@@ -4310,15 +4565,22 @@ fn _emit_fn(g: inout G, fi: int) -> string:
                 rd = " readonly"
             params = params + pt + rd + " %arg" + str(i)
     rt := "void"
-    if f.ret != "void":
-        rt = _lty(&g, f.ret)
+    if g.m.funcs[fi].ret != "void":
+        rt = _lty(&g, g.m.funcs[fi].ret)
     dbfn := ""
     if g.dbgscope > 0:
         dbfn = " !dbg !" + str(g.dbgscope)
     al := ""
-    if _self_calls(f.body, f.name):
+    if _self_calls(g.m.funcs[fi].body, g.m.funcs[fi].name):
         al = " align 32"
-    return "define internal " + rt + " @fn_" + str(fi) + "(" + params + ") inlinehint" +
+    fh := " inlinehint"
+    if g.m.funcs[fi].inl == 1:
+        fh = " alwaysinline"
+    elif g.m.funcs[fi].inl == 2:
+        fh = " noinline"
+    if g.m.funcs[fi].cold:
+        fh = fh + " cold"
+    return "define internal " + rt + " @fn_" + str(fi) + "(" + params + ")" + fh +
         al + _tgt_attr(&g) + dbfn + " {\n" + _fncode(&g) + "}\n"
 
 fn _cond(g: inout G, v: string) -> string:
@@ -5814,9 +6076,11 @@ fn _expr_array(g: inout G, n: tir.Node) -> string:
     if not _repeat_const_array(&g, n, et, elt, data, cnt):
         for i := 0; i < cnt; i += 1:
             v := _expr(&g, n.kids[i])
-            if not _fresh_or_moved(&g, n.kids[i]) and
-                    not _last_use_local(&g, n.kids[i]):
+            lu := _last_use_value(&g, n.kids[i])
+            if not _fresh_or_moved(&g, n.kids[i]) and not lu:
                 v = _clone_val(&g, et, v)
+            elif lu:
+                _clear_moved_value(&g, n.kids[i])
             p := _newtmp(&g)
             _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
                 ", i64 " + str(i))
@@ -5838,9 +6102,11 @@ fn _expr_new(g: inout G, n: tir.Node) -> string:
     for k := 0; k < len(n.kids) and k < len(s.fields); k += 1:
         v := _expr(&g, n.kids[k])
         f := s.fields[k]
-        if not _fresh_or_moved(&g, n.kids[k]) and
-                not _last_use_local(&g, n.kids[k]):
+        lu := _last_use_value(&g, n.kids[k])
+        if not _fresh_or_moved(&g, n.kids[k]) and not lu:
             v = _clone_val(&g, f.ty, v)
+        elif lu:
+            _clear_moved_value(&g, n.kids[k])
         ft := _lty(&g, f.ty)
         li := _field_llidx(&g, si, k)
         t := _newtmp(&g)
@@ -5876,9 +6142,11 @@ fn _expr_tuple(g: inout G, n: tir.Node) -> string:
     cur := "zeroinitializer"
     for k := 0; k < len(n.kids); k += 1:
         v := _expr(&g, n.kids[k])
-        if not _fresh_or_moved(&g, n.kids[k]) and
-                not _last_use_local(&g, n.kids[k]):
+        lu := _last_use_value(&g, n.kids[k])
+        if not _fresh_or_moved(&g, n.kids[k]) and not lu:
             v = _clone_val(&g, n.kids[k].ty, v)
+        elif lu:
+            _clear_moved_value(&g, n.kids[k])
         ft := _lty(&g, n.kids[k].ty)
         li := _tuple_field_llidx(&g, t, k)
         tmp := _newtmp(&g)
@@ -5982,9 +6250,11 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
                 str(_enum_base_off(&g, et)))
             for k := 0; k < len(pays); k += 1:
                 pv := _expr(&g, n.kids[k])
-                if not _fresh_or_moved(&g, n.kids[k]) and
-                        not _last_use_local(&g, n.kids[k]):
+                lu := _last_use_value(&g, n.kids[k])
+                if not _fresh_or_moved(&g, n.kids[k]) and not lu:
                     pv = _clone_val(&g, pays[k], pv)
+                elif lu:
+                    _clear_moved_value(&g, n.kids[k])
                 plt := _lty(&g, pays[k])
                 fp := _newtmp(&g)
                 _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
@@ -6012,9 +6282,11 @@ fn _expr_variant(g: inout G, n: tir.Node) -> string:
         _line(&g, base + " = getelementptr inbounds i8, ptr " + cell + ", i64 " + str(boff))
         for k := 0; k < len(pays); k += 1:
             pv := _expr(&g, n.kids[k])
-            if not _fresh_or_moved(&g, n.kids[k]) and
-                    not _last_use_local(&g, n.kids[k]):
+            lu := _last_use_value(&g, n.kids[k])
+            if not _fresh_or_moved(&g, n.kids[k]) and not lu:
                 pv = _clone_val(&g, pays[k], pv)
+            elif lu:
+                _clear_moved_value(&g, n.kids[k])
             plt := _lty(&g, pays[k])
             fp := _newtmp(&g)
             _line(&g, fp + " = getelementptr inbounds i8, ptr " + base +
@@ -6232,7 +6504,7 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
             str(_elem_align(&g, et)) + _bool_rng(&g, et) + _tbaa(&g, et))
         base_fresh := _fresh_expr(&g, n.kids[0])
         if base_fresh:
-            if _destroy_needed(&g, et, 0):
+            if _rel_needed(&g, et, 0):
                 owned := _clone_val(&g, et, t)
                 _destroy_val(&g, bt, av, 0)
                 return owned
@@ -6261,23 +6533,37 @@ fn _call(g: inout G, n: tir.Node) -> string:
             g.file + ":" + str(n.line) + ")")
         return "0"
     fi := g.fmap[n.s]
-    f := g.m.funcs[fi]
-    if f.ncaps >= 0:
+    if g.m.funcs[fi].ncaps >= 0:
         _err(&g, "llvm: call to closure '" + n.s + "' is not in the LLVM backend subset (" +
             g.file + ":" + str(n.line) + ")")
         return "0"
-    if len(n.kids) != f.nparams:
+    if len(n.kids) != g.m.funcs[fi].nparams:
         _err(&g, "llvm: call to '" + n.s + "' passes " + str(len(n.kids)) +
-            " arguments, expected " + str(f.nparams) + " (" +
+            " arguments, expected " + str(g.m.funcs[fi].nparams) + " (" +
             g.file + ":" + str(n.line) + ")")
+    wrap_esc := false
+    if g.areg and (fi in g.fnmut) and g.cfi >= 0 and g.cfi < len(g.m.funcs):
+        has_ext := false
+        for i := 0; i < len(n.kids) and i < g.m.funcs[g.cfi].nparams; i += 1:
+            if n.kids[i].op == tir.ADDR and len(n.kids[i].kids) > 0:
+                r := _place_root(n.kids[i].kids[0])
+                if r >= 0 and r < g.m.funcs[g.cfi].nparams and g.m.funcs[g.cfi].locals[r].by_ref:
+                    has_ext = true
+        if has_ext:
+            av := []int: bool
+            cyc := [0]
+            if not _fn_areg_ok(&g, fi, &av, true, &cyc, 0):
+                wrap_esc = true
+    if wrap_esc:
+        _line(&g, "call void @ty_ll_esc_begin()")
     args := ""
     t_tys := []string
     t_vals := []string
     cnt := len(n.kids)
-    if cnt > f.nparams:
-        cnt = f.nparams
+    if cnt > g.m.funcs[fi].nparams:
+        cnt = g.m.funcs[fi].nparams
     for i := 0; i < cnt; i += 1:
-        l := f.locals[i]
+        l := g.m.funcs[fi].locals[i]
         if i > 0:
             args = args + ", "
         if l.by_ref:
@@ -6299,17 +6585,20 @@ fn _call(g: inout G, n: tir.Node) -> string:
                     view_borrow = true
             else:
                 v = _expr(&g, n.kids[i])
+            if l.sink and _last_use_value(&g, n.kids[i]) and
+                    _sink_can_move(&g, fi, i):
+                _clear_moved_value(&g, n.kids[i])
             args = args + _lty(&g, l.ty) + " " + v
             if not l.sink and not view_borrow and
                     _fresh_expr(&g, n.kids[i]) and
-                    _destroy_needed(&g, l.ty, 0) and
-                    _ret_arg_safe(&g, f.ret) and
-                    _param_holder_read_ok(&g, f.body, i, 0):
+                    _rel_needed(&g, l.ty, 0) and
+                    _ret_arg_safe(&g, g.m.funcs[fi].ret) and
+                    _param_holder_read_ok(&g, g.m.funcs[fi].body, i, 0):
                 push(t_tys, l.ty)
                 push(t_vals, v)
     rt := "void"
-    if f.ret != "void":
-        rt = _lty(&g, f.ret)
+    if g.m.funcs[fi].ret != "void":
+        rt = _lty(&g, g.m.funcs[fi].ret)
     scratch := _call_scratch_ok(&g, fi)
     if scratch:
         _line(&g, "call void @ty_ll_reg_push()")
@@ -6319,6 +6608,8 @@ fn _call(g: inout G, n: tir.Node) -> string:
             _line(&g, "call void @ty_ll_reg_pop()")
         for k := 0; k < len(t_vals); k += 1:
             _destroy_val(&g, t_tys[k], t_vals[k], 0)
+        if wrap_esc:
+            _line(&g, "call void @ty_ll_esc_end()")
         return ""
     t := _newtmp(&g)
     _line(&g, t + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
@@ -6326,6 +6617,8 @@ fn _call(g: inout G, n: tir.Node) -> string:
         _line(&g, "call void @ty_ll_reg_pop()")
     for k := 0; k < len(t_vals); k += 1:
         _destroy_val(&g, t_tys[k], t_vals[k], 0)
+    if wrap_esc:
+        _line(&g, "call void @ty_ll_esc_end()")
     return t
 
 fn _handle_kind(g: inout G, t0: string) -> string:
@@ -6432,10 +6725,9 @@ fn _handle_cleanup(g: inout G, from: int):
             lskip := _newlbl(&g)
             _term(&g, "br i1 " + cond + ", label %" + ldo + ", label %" + lskip)
             _start(&g, ldo)
-            f := g.m.funcs[g.cfi]
             hty := ""
-            if slot >= 0 and slot < len(f.locals):
-                hty = f.locals[slot].ty
+            if slot >= 0 and slot < len(g.m.funcs[g.cfi].locals):
+                hty = g.m.funcs[g.cfi].locals[slot].ty
             _emit_handle_free(&g, hty, v)
             _term(&g, "br label %" + lskip)
             _start(&g, lskip)
@@ -6466,7 +6758,6 @@ fn _mk_opt(g: inout G, ot: string, tag: int, val: string) -> string:
     return cell
 
 fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
-    f := g.m.funcs[fi]
     stmp := g.tmp
     slbl := g.lbl
     scode := g.code
@@ -6497,7 +6788,7 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
     avals := []string
     atys := []string
     for i := 0; i < len(offs); i += 1:
-        l := f.locals[i]
+        l := g.m.funcs[fi].locals[i]
         p := _newtmp(&g)
         _line(&g, p + " = getelementptr inbounds i8, ptr %arg0, i64 " + str(offs[i]))
         lt := _lty(&g, l.ty)
@@ -6509,18 +6800,18 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
         if len(args) > 0:
             args = args + ", "
         args = args + lt + " " + v
-    if f.ret == "void":
+    if g.m.funcs[fi].ret == "void":
         _line(&g, "call void @fn_" + str(fi) + "(" + args + ")")
     else:
-        rt := _lty(&g, f.ret)
+        rt := _lty(&g, g.m.funcs[fi].ret)
         r := _newtmp(&g)
         _line(&g, r + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
         rp := _newtmp(&g)
         _line(&g, rp + " = call ptr @ty_ll_task_set_ret(ptr " + t + ", i64 " +
-            str(_sizeof(&g, f.ret)) + ")")
-        _line(&g, "store " + rt + " " + r + ", ptr " + rp + ", align 1" + _tbaa(&g, f.ret))
+            str(_sizeof(&g, g.m.funcs[fi].ret)) + ")")
+        _line(&g, "store " + rt + " " + r + ", ptr " + rp + ", align 1" + _tbaa(&g, g.m.funcs[fi].ret))
     for i := 0; i < len(avals); i += 1:
-        if not (f.locals[i].sink and _sink_can_move(&g, fi, i)):
+        if not (g.m.funcs[fi].locals[i].sink and _sink_can_move(&g, fi, i)):
             _destroy_val(&g, atys[i], avals[i], 0)
     _term(&g, "ret ptr null")
     body := _fncode(&g)
@@ -6551,11 +6842,11 @@ fn _scalar_reclaim_ty(g: inout G, t0: string) -> bool:
 fn _task_reclaim_ok(g: inout G, fi: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    f := g.m.funcs[fi]
-    if f.ncaps >= 0 or not _scalar_reclaim_ty(&g, f.ret):
+    if g.m.funcs[fi].ncaps >= 0 or not _scalar_reclaim_ty(&g, g.m.funcs[fi].ret):
         return false
-    for i := 0; i < f.nparams and i < len(f.locals); i += 1:
-        if not _scalar_reclaim_ty(&g, f.locals[i].ty) or f.locals[i].by_ref:
+    for i := 0; i < g.m.funcs[fi].nparams and i < len(g.m.funcs[fi].locals); i += 1:
+        if not _scalar_reclaim_ty(&g, g.m.funcs[fi].locals[i].ty) or
+                g.m.funcs[fi].locals[i].by_ref:
             return false
     vis := []int: bool
     return _fn_tame(&g, fi, &vis, 0)
@@ -6566,20 +6857,19 @@ fn _spawn_expr(g: inout G, n: tir.Node) -> string:
             g.file + ":" + str(n.line) + ")")
         return "null"
     fi := g.fmap[n.s]
-    f := g.m.funcs[fi]
-    if f.ncaps >= 0:
+    if g.m.funcs[fi].ncaps >= 0:
         _err(&g, "llvm: spawn of closure '" + n.s + "' is not in the LLVM backend subset (" +
             g.file + ":" + str(n.line) + ")")
         return "null"
-    if len(n.kids) != f.nparams:
+    if len(n.kids) != g.m.funcs[fi].nparams:
         _err(&g, "llvm: spawn of '" + n.s + "' passes " + str(len(n.kids)) +
-            " arguments, expected " + str(f.nparams) + " (" +
+            " arguments, expected " + str(g.m.funcs[fi].nparams) + " (" +
             g.file + ":" + str(n.line) + ")")
         return "null"
     offs := []int
     cur := 8
     for i := 0; i < len(n.kids); i += 1:
-        l := f.locals[i]
+        l := g.m.funcs[fi].locals[i]
         if l.by_ref:
             _err(&g, "llvm: spawn of '" + n.s + "' with an inout parameter is not in the " +
                 "LLVM backend subset (" + g.file + ":" + str(n.line) + ")")
@@ -6594,7 +6884,7 @@ fn _spawn_expr(g: inout G, n: tir.Node) -> string:
     _line(&g, ap + " = call ptr @ty_ll_task_arg(ptr " + tk + ", i64 " + str(cur) + ")")
     _line(&g, "store ptr " + tk + ", ptr " + ap + ", align 8" + _tbaa(&g, "ptr"))
     for i := 0; i < len(offs); i += 1:
-        l := f.locals[i]
+        l := g.m.funcs[fi].locals[i]
         v := _expr(&g, n.kids[i])
         cv := v
         if not _fresh_expr(&g, n.kids[i]):
@@ -7059,14 +7349,13 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
 
 fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
         ivslot: int, body: tir.Node, chan_slot: int) -> bool:
-    f := g.m.funcs[g.cfi]
-    if ivslot < 0 or ivslot >= len(f.locals):
+    if ivslot < 0 or ivslot >= len(g.m.funcs[g.cfi].locals):
         return false
     refs := []int: bool
     decl := []int: bool
     decl[ivslot] = true
     _pf_collect(body, &refs, &decl)
-    if chan_slot >= 0 and chan_slot < len(f.locals):
+    if chan_slot >= 0 and chan_slot < len(g.m.funcs[g.cfi].locals):
         refs[chan_slot] = true
     reds_set := []int: bool
     prod_set := []int: bool
@@ -7075,9 +7364,9 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
     caps := []int
     reds := []int
     rprod := []int
-    for s := 0; s < len(f.locals); s += 1:
+    for s := 0; s < len(g.m.funcs[g.cfi].locals); s += 1:
         if s in reds_set:
-            ty := f.locals[s].ty
+            ty := g.m.funcs[g.cfi].locals[s].ty
             if ty != "int" and ty != "float" and ty != "f32":
                 return false
             push(reds, s)
@@ -7087,14 +7376,14 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
                     p = 1
             push(rprod, p)
         elif (s in refs) and not (s in decl) and s != ivslot:
-            ty := f.locals[s].ty
+            ty := g.m.funcs[g.cfi].locals[s].ty
             if ty == "void":
                 return false
             push(caps, s)
     coffs := []int
     cur := 24
     for s in caps:
-        ty := f.locals[s].ty
+        ty := g.m.funcs[g.cfi].locals[s].ty
         al := _tyalign(&g, ty)
         o := _up(cur, al)
         push(coffs, o)
@@ -7103,14 +7392,14 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
     roffs := []int
     rcur := 0
     for s in reds:
-        ty := f.locals[s].ty
+        ty := g.m.funcs[g.cfi].locals[s].ty
         al := _tyalign(&g, ty)
         o := _up(rcur, al)
         push(roffs, o)
         rcur = o + _sizeof(&g, ty)
     id := str(g.parforn)
     g.parforn += 1
-    _emit_parfor_worker(&g, id, f, body, ivslot, caps, coffs, reds, roffs, rprod,
+    _emit_parfor_worker(&g, id, g.m.funcs[g.cfi], body, ivslot, caps, coffs, reds, roffs, rprod,
         chan_slot)
     diff := "0"
     pk := _newtmp(&g)
@@ -7183,7 +7472,7 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
     _line(&g, "store i64 " + ch + ", ptr " + hip + ", align 8" + _tbaa(&g, "i64"))
     for j := 0; j < len(caps); j += 1:
         s := caps[j]
-        ty := f.locals[s].ty
+        ty := g.m.funcs[g.cfi].locals[s].ty
         lt := _lty(&g, ty)
         ad := _local_addr(&g, s)
         cv := _newtmp(&g)
@@ -7225,7 +7514,7 @@ fn _parfor_parallel(g: inout G, lo: string, hi: string, pk0: string,
         _line(&g, rb + " = call ptr @ty_ll_task_ret(ptr " + jtk + ")")
         for j := 0; j < len(reds); j += 1:
             s := reds[j]
-            ty := f.locals[s].ty
+            ty := g.m.funcs[g.cfi].locals[s].ty
             lt := _lty(&g, ty)
             rp := _newtmp(&g)
             _line(&g, rp + " = getelementptr inbounds i8, ptr " + rb + ", i64 " +
@@ -7308,10 +7597,9 @@ fn _parfor_seq(g: inout G, lo: string, hi: string, ivn: tir.Node, body: tir.Node
         _line(&g, "call void @ty_ll_reg_pop()")
 
 fn _parfor_seq_chan(g: inout G, chv: string, ivn: tir.Node, body: tir.Node):
-    f := g.m.funcs[g.cfi]
     ivslot := ivn.i
     ivaddr := _local_addr(&g, ivslot)
-    et := f.locals[ivslot].ty
+    et := g.m.funcs[g.cfi].locals[ivslot].ty
     escok := _chan_esc_ok(&g, et, 0)
     esz := _sizeof(&g, et)
     lcond := _newlbl(&g)
@@ -7464,7 +7752,9 @@ fn _needs_clone(g: inout G, t0: string) -> bool:
         return true
     if h == "tup":
         for a in _targs(t):
-            if _needs_clone(&g, a) or _head(_base_ty(&g, a, 0)) == "fun":
+            ba := _base_ty(&g, a, 0)
+            if _needs_clone(&g, a) or _head(ba) == "fun" or ba == "string" or
+                    ba == "bytes":
                 return true
         return false
     if len(t) > 0 and t[0] == 64:
@@ -7472,7 +7762,9 @@ fn _needs_clone(g: inout G, t0: string) -> bool:
         if nm in g.sidx:
             s := g.m.structs[g.sidx[nm]]
             for f in s.fields:
-                if _needs_clone(&g, f.ty) or _head(_base_ty(&g, f.ty, 0)) == "fun":
+                bf := _base_ty(&g, f.ty, 0)
+                if _needs_clone(&g, f.ty) or _head(bf) == "fun" or bf == "string" or
+                        bf == "bytes":
                     return true
             return false
         if nm in g.eidx:
@@ -7515,6 +7807,10 @@ fn _let_owned_value(g: inout G, n: tir.Node) -> bool:
         return false
     if _fresh_expr(&g, n.kids[0]):
         return true
+    r := n.kids[0]
+    if (r.op == tir.LOCAL or r.op == tir.FIELD or r.op == tir.TUPIDX) and
+            _place_root(r) != n.i and _last_use_value(&g, r):
+        return true
     if _borrow_safe(&g, n):
         return false
     return _destroy_needed(&g, n.kids[0].ty, 0)
@@ -7549,8 +7845,7 @@ fn _fresh_or_moved(g: inout G, n: tir.Node) -> bool:
         return true
     if g.retmove and n.op == tir.LOCAL and g.cfi >= 0 and
             g.cfi < len(g.m.funcs):
-        f := g.m.funcs[g.cfi]
-        if f.ncaps < 0 and n.i >= f.nparams and not (n.i in g.retmoved):
+        if g.m.funcs[g.cfi].ncaps < 0 and n.i >= g.m.funcs[g.cfi].nparams and not (n.i in g.retmoved):
             g.retmoved[n.i] = true
             return true
     return false
@@ -7702,9 +7997,8 @@ fn _blocked_scan(g: inout G, n: tir.Node, depth: int):
         calmut := false
         if known:
             calmut = g.fmap[n.s] in g.fnmut
-            cf := g.m.funcs[g.fmap[n.s]]
-            for i := 0; i < len(n.kids) and i < cf.nparams; i += 1:
-                if cf.locals[i].sink:
+            for i := 0; i < len(n.kids) and i < g.m.funcs[g.fmap[n.s]].nparams; i += 1:
+                if g.m.funcs[g.fmap[n.s]].locals[i].sink:
                     sr := _place_root(n.kids[i])
                     if sr >= 0:
                         g.blocked[sr] = true
@@ -8018,11 +8312,12 @@ fn _snap_acc_str(g: inout G, ty: string, n: tir.Node, v: string) -> string:
 fn _clone_val(g: inout G, ty: string, v: string) -> string:
     t := _base_ty(&g, ty, 0)
     if t == "string" or t == "bytes":
+        r := _newtmp(&g)
         if g.esc_mode:
-            r := _newtmp(&g)
-            _line(&g, r + " = call ptr @ty_ll_str_clone(ptr " + v + ")")
-            return r
-        return v
+            _line(&g, r + " = call ptr @ty_ll_str_clone_or_ref(ptr " + v + ")")
+        else:
+            _line(&g, r + " = call ptr @ty_ll_str_ref(ptr " + v + ")")
+        return r
     if _head(t) == "fun":
         ev := _newtmp(&g)
         _line(&g, ev + " = extractvalue %tycho_fn " + v + ", 1")
@@ -8549,7 +8844,7 @@ fn _map_del_fn(g: inout G, mi: int, k: string, v: string) -> string:
         kv := _newtmp(&g)
         _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1" + _tbaa(&g, k))
         _destroy_val(&g, k, kv, 0)
-    if _destroy_needed(&g, v, 0):
+    if _rel_needed(&g, v, 0):
         vll := _lty(&g, v)
         vp := _newtmp(&g)
         _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr " + d + ", i64 " + idx +
@@ -8608,7 +8903,7 @@ fn _map_keys_fn(g: inout G, mi: int, k: string) -> string:
     kv := _newtmp(&g)
     _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1" + _tbaa(&g, k))
     kc := _map_key_from(&g, k, kv)
-    if _map_key_kind(&g, k) == "comp":
+    if _map_key_kind(&g, k) == "str" or _map_key_kind(&g, k) == "comp":
         kc = _clone_val(&g, k, kc)
     sp := _newtmp(&g)
     _alloca(&g, sp + " = alloca " + kll_arr + ", align 8")
@@ -8664,6 +8959,46 @@ fn _destroy_needed_s(g: inout G, ty: string, depth: int, seen: inout [string: bo
 fn _destroy_needed(g: inout G, ty: string, depth: int) -> bool:
     seen := []string: bool
     return _destroy_needed_s(&g, ty, depth, &seen)
+
+fn _rel_needed_s(g: inout G, ty: string, depth: int, seen: inout [string: bool]) -> bool:
+    if depth > 16:
+        return false
+    t := _base_ty(&g, ty, 0)
+    if t == "string" or t == "bytes":
+        return true
+    h := _head(t)
+    if h == "map" or h == "arr" or h == "soa" or h == "fix" or h == "bnd" or
+            h == "fun":
+        return true
+    if h == "tup":
+        for a in _targs(t):
+            if _rel_needed_s(&g, a, depth + 1, &seen):
+                return true
+        return false
+    if len(t) > 0 and t[0] == 64:
+        nm := t[1:]
+        if nm in g.sidx:
+            if t in seen:
+                return false
+            seen[t] = true
+            s := g.m.structs[g.sidx[nm]]
+            for f in s.fields:
+                if _rel_needed_s(&g, f.ty, depth + 1, &seen):
+                    return true
+    if _is_enum_t(&g, t):
+        if t in seen:
+            return false
+        seen[t] = true
+        vn := _enum_vnames(&g, t)
+        for vi := 0; vi < len(vn); vi += 1:
+            for py in _enum_pays(&g, t, vi):
+                if _rel_needed_s(&g, py, depth + 1, &seen):
+                    return true
+    return false
+
+fn _rel_needed(g: inout G, ty: string, depth: int) -> bool:
+    seen := []string: bool
+    return _rel_needed_s(&g, ty, depth, &seen)
 
 fn _destroy_reg(g: inout G, t: string) -> int:
     if t in g.dstidx:
@@ -8726,7 +9061,7 @@ fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
         args := _targs(t)
         for k := 0; k < len(args); k += 1:
             ft := args[k]
-            if _destroy_needed(&g, ft, 0):
+            if _rel_needed(&g, ft, 0):
                 li := _tuple_field_llidx(&g, t, k)
                 fv := _newtmp(&g)
                 _line(&g, fv + " = extractvalue %T_" + str(ti) + " " + v + ", " + str(li))
@@ -8739,7 +9074,7 @@ fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
             s := g.m.structs[si]
             for k := 0; k < len(s.fields); k += 1:
                 ft := s.fields[k].ty
-                if _destroy_needed(&g, ft, 0):
+                if _rel_needed(&g, ft, 0):
                     li := _field_llidx(&g, si, k)
                     fv := _newtmp(&g)
                     _line(&g, fv + " = extractvalue %S_" + str(si) + " " + v + ", " + str(li))
@@ -8752,7 +9087,7 @@ fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
         any := false
         for vi := 0; vi < len(vn); vi += 1:
             for py in _enum_pays(&g, t, vi):
-                if _destroy_needed(&g, py, 0):
+                if _rel_needed(&g, py, 0):
                     any = true
         if not any:
             return
@@ -8771,7 +9106,7 @@ fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
             pays := _enum_pays(&g, t, vi)
             anyv := false
             for py in pays:
-                if _destroy_needed(&g, py, 0):
+                if _rel_needed(&g, py, 0):
                     anyv = true
             if anyv:
                 cmp := _newtmp(&g)
@@ -8781,7 +9116,7 @@ fn _destroy_body(g: inout G, ty: string, v: string, depth: int):
                 _term(&g, "br i1 " + cmp + ", label %" + lvi + ", label %" + lnext)
                 _start(&g, lvi)
                 for k := 0; k < len(pays); k += 1:
-                    if _destroy_needed(&g, pays[k], 0):
+                    if _rel_needed(&g, pays[k], 0):
                         fp := _variant_field_ptr(&g, t, v, vi, k)
                         plt := _lty(&g, pays[k])
                         pv := _newtmp(&g)
@@ -8800,6 +9135,9 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
         return
     t := _base_ty(&g, ty, 0)
     h := _head(t)
+    if t == "string" or t == "bytes":
+        _line(&g, "call void @ty_ll_str_release(ptr " + v + ")")
+        return
     if h == "map":
         mi := _map_reg(&g, t)
         if mi >= 0:
@@ -8828,7 +9166,7 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
         et := _arr_elt(t)
         data := _newtmp(&g)
         _line(&g, data + " = extractvalue %tycho_arr " + v + ", 0")
-        if len(et) > 0 and _destroy_needed(&g, et, 0):
+        if len(et) > 0 and _rel_needed(&g, et, 0):
             elt := _lty(&g, et)
             ln := _newtmp(&g)
             _line(&g, ln + " = extractvalue %tycho_arr " + v + ", 1")
@@ -8858,11 +9196,10 @@ fn _destroy_val(g: inout G, ty: string, v: string, depth: int):
             _start(&g, ldone)
         _line(&g, "call void @ty_ll_buf_release(ptr " + data + ")")
         return
-    if _destroy_needed(&g, t, 0):
+    if _rel_needed(&g, t, depth):
         _destroy_call(&g, t, v)
 
 fn _emit_env_destroy_fn(g: inout G, fi: int) -> string:
-    f := g.m.funcs[fi]
     _map_beg(&g, "env_destroy_" + str(fi), -1)
     g.dbgscope = 0
     isn := _newtmp(&g)
@@ -8873,8 +9210,8 @@ fn _emit_env_destroy_fn(g: inout G, fi: int) -> string:
     _start(&g, lret)
     _term(&g, "ret void")
     _start(&g, lgo)
-    for i := 0; i < f.ncaps and i < len(f.locals); i += 1:
-        l := f.locals[i]
+    for i := 0; i < g.m.funcs[fi].ncaps and i < len(g.m.funcs[fi].locals); i += 1:
+        l := g.m.funcs[fi].locals[i]
         lt := _lty(&g, l.ty)
         gp := _newtmp(&g)
         _line(&g, gp + " = getelementptr inbounds %Env_" + str(fi) + ", ptr %env, i32 0, i32 " + str(i))
@@ -8897,10 +9234,11 @@ fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _map_beg(&g, "map_" + str(mi) + "_destroy", mi)
     kll := _map_key_ll(&g, k)
     ksz := _map_ksz(&g, k)
-    kneed := _map_key_kind(&g, k) == "comp" and _destroy_needed(&g, k, 0)
+    kneed := _map_key_kind(&g, k) == "comp" and _rel_needed(&g, k, 0)
+    kstr := _map_key_kind(&g, k) == "str"
     vll := _lty(&g, v)
     vsz := _sizeof(&g, v)
-    dneed := _destroy_needed(&g, v, 0)
+    dneed := _rel_needed(&g, v, 0)
     cmp0 := _newtmp(&g)
     _line(&g, cmp0 + " = icmp eq ptr %d, null")
     lret := _newlbl(&g)
@@ -8916,7 +9254,7 @@ fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
     _line(&g, is0 + " = icmp eq i32 " + cont + ", 0")
     _term(&g, "br i1 " + is0 + ", label %" + lret + ", label %" + lgo)
     _start(&g, lgo)
-    if kneed or dneed:
+    if kneed or dneed or kstr:
         ln := _newtmp(&g)
         _line(&g, ln + " = call i64 @ty_ll_map_len(ptr %d)")
         ip := _newtmp(&g)
@@ -8939,6 +9277,12 @@ fn _map_destroy_fn(g: inout G, mi: int, k: string, v: string) -> string:
             kv := _newtmp(&g)
             _line(&g, kv + " = load " + kll + ", ptr " + kp + ", align 1" + _tbaa(&g, k))
             _destroy_val(&g, k, kv, 0)
+        if kstr:
+            kp := _newtmp(&g)
+            _line(&g, kp + " = call ptr @ty_ll_map_keyptr(ptr %d, i64 " + i + ", i64 " + str(ksz) + ")")
+            kv := _newtmp(&g)
+            _line(&g, kv + " = load ptr, ptr " + kp + ", align 1" + _tbaa(&g, k))
+            _line(&g, "call void @ty_ll_str_release(ptr " + kv + ")")
         if dneed:
             vp := _newtmp(&g)
             _line(&g, vp + " = call ptr @ty_ll_map_valptr(ptr %d, i64 " + i + ", i64 " + str(vsz) + ")")
@@ -9299,7 +9643,8 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         _line(&g, "store %tycho_arr %arg0, ptr " + sp + ", align 8")
         dp := _newtmp(&g)
         _alloca(&g, dp + " = alloca %tycho_arr, align 8")
-        if not _needs_clone(&g, et) and _head(_base_ty(&g, et, 0)) != "fun":
+        if not _needs_clone(&g, et) and _head(_base_ty(&g, et, 0)) != "fun" and
+                not _rel_needed(&g, et, 0):
             _line(&g, "call void @ty_ll_arr_clone(ptr " + dp + ", ptr " + sp +
                 ", i64 " + str(esz) + ")")
             r := _newtmp(&g)
@@ -9455,7 +9800,9 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         args := _targs(t)
         cur := "%arg0"
         for k := 0; k < len(args); k += 1:
-            if not _needs_clone(&g, args[k]) and _head(_base_ty(&g, args[k], 0)) != "fun":
+            if not _needs_clone(&g, args[k]) and
+                    _head(_base_ty(&g, args[k], 0)) != "fun" and
+                    not _rel_needed(&g, args[k], 0):
                 continue
             li := _tuple_field_llidx(&g, t, k)
             fv := _newtmp(&g)
@@ -9474,7 +9821,9 @@ fn _emit_clone_helper(g: inout G, idx: int, t: string) -> string:
         cur := "%arg0"
         for k := 0; k < len(s.fields); k += 1:
             ft := s.fields[k].ty
-            if not _needs_clone(&g, ft) and _head(_base_ty(&g, ft, 0)) != "fun":
+            if not _needs_clone(&g, ft) and
+                    _head(_base_ty(&g, ft, 0)) != "fun" and
+                    not _rel_needed(&g, ft, 0):
                 continue
             li := _field_llidx(&g, si, k)
             fv := _newtmp(&g)
@@ -9513,18 +9862,17 @@ fn _closure(g: inout G, n: tir.Node) -> string:
             g.file + ":" + str(n.line) + ")")
         return "zeroinitializer"
     fi := g.fmap[n.s]
-    f := g.m.funcs[fi]
-    if f.ncaps < 0 or len(n.kids) != f.ncaps:
+    if g.m.funcs[fi].ncaps < 0 or len(n.kids) != g.m.funcs[fi].ncaps:
         _err(&g, "llvm: closure '" + n.s + "' does not match its lambda (" +
             g.file + ":" + str(n.line) + ")")
         return "zeroinitializer"
-    for i := 0; i < f.ncaps and i < len(f.locals); i += 1:
-        if not _cap_ok(&g, f.locals[i].ty):
-            _err(&g, "llvm: closure capture of type '" + f.locals[i].ty +
+    for i := 0; i < g.m.funcs[fi].ncaps and i < len(g.m.funcs[fi].locals); i += 1:
+        if not _cap_ok(&g, g.m.funcs[fi].locals[i].ty):
+            _err(&g, "llvm: closure capture of type '" + g.m.funcs[fi].locals[i].ty +
                 "' is not in the LLVM backend subset (recursive aggregate) (" +
                 g.file + ":" + str(n.line) + ")")
             return "zeroinitializer"
-    if f.ncaps == 0:
+    if g.m.funcs[fi].ncaps == 0:
         t := _newtmp(&g)
         _line(&g, t + " = insertvalue %tycho_fn zeroinitializer, ptr @fn_" + str(fi) + ", 0")
         return t
@@ -9533,8 +9881,8 @@ fn _closure(g: inout G, n: tir.Node) -> string:
         str(fi) + ", ptr null, i32 1) to i64))")
     _line(&g, "call void @ty_ll_env_set_finalizer(ptr " + env + ", ptr @env_destroy_" + str(fi) + ")")
     moved := []int
-    for i := 0; i < f.ncaps; i += 1:
-        l := f.locals[i]
+    for i := 0; i < g.m.funcs[fi].ncaps; i += 1:
+        l := g.m.funcs[fi].locals[i]
         kid := n.kids[i]
         v := _expr(&g, kid)
         lt := _lty(&g, l.ty)
@@ -9679,19 +10027,18 @@ fn _callval(g: inout G, n: tir.Node) -> string:
     return r
 
 fn _emit_fnref(g: inout G, fi: int) -> string:
-    f := g.m.funcs[fi]
-    if f.ncaps >= 0:
-        _err(&g, "llvm: function-value adapter for closure '" + f.name + "' is not supported (" +
-            f.file + ":" + str(f.line) + ")")
+    if g.m.funcs[fi].ncaps >= 0:
+        _err(&g, "llvm: function-value adapter for closure '" + g.m.funcs[fi].name + "' is not supported (" +
+            g.m.funcs[fi].file + ":" + str(g.m.funcs[fi].line) + ")")
         return ""
     params := "ptr %env"
     args := ""
-    for i := 0; i < f.nparams; i += 1:
-        l := f.locals[i]
+    for i := 0; i < g.m.funcs[fi].nparams; i += 1:
+        l := g.m.funcs[fi].locals[i]
         if l.by_ref:
-            _err(&g, "llvm: function '" + f.name +
+            _err(&g, "llvm: function '" + g.m.funcs[fi].name +
                 "' with an inout parameter cannot be a function value (" +
-                f.file + ":" + str(f.line) + ")")
+                g.m.funcs[fi].file + ":" + str(g.m.funcs[fi].line) + ")")
             return ""
         pt := _lty(&g, l.ty)
         params = params + ", " + pt + " %a" + str(i)
@@ -9699,9 +10046,9 @@ fn _emit_fnref(g: inout G, fi: int) -> string:
             args = args + ", "
         args = args + pt + " %a" + str(i)
     rt := "void"
-    if f.ret != "void":
-        rt = _lty(&g, f.ret)
-    g.line = f.line
+    if g.m.funcs[fi].ret != "void":
+        rt = _lty(&g, g.m.funcs[fi].ret)
+    g.line = g.m.funcs[fi].line
     g.dbgscope = _dbg_helper(&g, "fnref_" + str(fi), g.line)
     dbg := _dbg_loc(&g)
     if rt == "void":
@@ -10734,24 +11081,31 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
         ln := _newtmp(&g)
         _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
         v := _expr(&g, kid1)
+        lu := _last_use_value(&g, kid1)
+        orig_v := v
         oldesc := g.esc_mode
         oldpromo := g.promo
         if promo:
             _line(&g, "call void @ty_ll_esc_begin()")
             g.esc_mode = true
             g.promo = true
-        if promo or (not _fresh_expr(&g, kid1) and
-                not _last_use_local(&g, kid1)):
+        if promo or (not _fresh_expr(&g, kid1) and not lu):
             snapped := _snap_acc_str(&g, et, kid1, v)
             if snapped == v:
                 v = _clone_val(&g, et, v)
             else:
                 v = snapped
+        elif lu and not promo:
+            _clear_moved_value(&g, kid1)
         elt := _lty(&g, et)
         p := _newtmp(&g)
         _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
             ", i64 " + ln)
         _line(&g, "store " + elt + " " + v + ", ptr " + p + ", align 1" + _tbaa(&g, et))
+        if promo and (_fresh_expr(&g, kid1) or lu):
+            _destroy_val(&g, et, orig_v, 0)
+        if promo and lu:
+            _clear_moved_value(&g, kid1)
         if promo:
             g.promo = oldpromo
             g.esc_mode = oldesc
@@ -10763,19 +11117,22 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
         _line(&g, "store %tycho_arr " + av2 + ", ptr " + ap + ", align 8")
         return ""
     v := _expr(&g, n.kids[1])
+    lu := _last_use_value(&g, n.kids[1])
+    orig_v := v
     oldesc := g.esc_mode
     oldpromo := g.promo
     if promo:
         _line(&g, "call void @ty_ll_esc_begin()")
         g.esc_mode = true
         g.promo = true
-    if promo or (not _fresh_expr(&g, n.kids[1]) and
-            not _last_use_local(&g, n.kids[1])):
+    if promo or (not _fresh_expr(&g, n.kids[1]) and not lu):
         snapped := _snap_acc_str(&g, et, n.kids[1], v)
         if snapped == v:
             v = _clone_val(&g, et, v)
         else:
             v = snapped
+    elif lu and not promo:
+        _clear_moved_value(&g, n.kids[1])
     elt := _lty(&g, et)
     tmp := _newtmp(&g)
     _alloca(&g, tmp + " = alloca " + elt + ", align 8")
@@ -10788,6 +11145,10 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
     else:
         _line(&g, "call void @ty_ll_arr_push(ptr " + ap + ", ptr " + tmp +
             ", i64 " + str(_sizeof(&g, et)) + ")")
+    if promo and (_fresh_expr(&g, n.kids[1]) or lu):
+        _destroy_val(&g, et, orig_v, 0)
+    if promo and lu:
+        _clear_moved_value(&g, n.kids[1])
     if promo:
         g.promo = oldpromo
         g.esc_mode = oldesc
@@ -11273,11 +11634,23 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
         return r
     if nm == "reserve" and len(n.kids) == 2:
         k0 := n.kids[0]
-        _expr(&g, n.kids[1])
+        cv := _expr(&g, n.kids[1])
+        ci := _conv(&g, cv, n.kids[1].ty, "int")
         if _is_place_op(k0.op):
             _addr(&g, k0)
         else:
             _expr(&g, k0)
+        bt := _base_ty(&g, k0.ty, 0)
+        if _head(bt) == "map":
+            _line(&g, "call void @ty_ll_map_cap_guard(i64 " + ci + ")")
+        else:
+            ent := _arr_elt(bt)
+            esz := 1
+            if len(ent) > 0:
+                esz = _sizeof(&g, ent)
+                if esz < 1:
+                    esz = 1
+            _line(&g, "call void @ty_ll_reserve_guard(i64 " + ci + ", i64 " + str(esz) + ")")
         return ""
     if nm == "clock" and len(n.kids) == 0:
         t := _newtmp(&g)
@@ -11636,7 +12009,8 @@ fn _slice(g: inout G, n: tir.Node, view: bool) -> string:
             ", i64 " + str(n.line) + ")")
         t := _newtmp(&g)
         _line(&g, t + " = load %tycho_arr, ptr " + oslot + ", align 1")
-        if not view and (_needs_clone(&g, et) or _head(_base_ty(&g, et, 0)) == "fun"):
+        if not view and (_needs_clone(&g, et) or _head(_base_ty(&g, et, 0)) == "fun" or
+                _rel_needed(&g, et, 0)):
             ln := _newtmp(&g)
             _line(&g, ln + " = extractvalue %tycho_arr " + t + ", 1")
             ddata := _newtmp(&g)
@@ -11847,14 +12221,13 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
                     kid.s + "' (" + g.file + ":" + str(n.line) + ")")
                 continue
             cfi := g.fmap[kid.s]
-            cf := g.m.funcs[cfi]
             ca := _targs(pt)
             cok := true
-            if cf.ncaps >= 0 or cf.ret != ca[0] or cf.nparams != len(ca) - 1:
+            if g.m.funcs[cfi].ncaps >= 0 or g.m.funcs[cfi].ret != ca[0] or g.m.funcs[cfi].nparams != len(ca) - 1:
                 cok = false
             else:
-                for ci := 0; ci < cf.nparams; ci += 1:
-                    cl := cf.locals[ci]
+                for ci := 0; ci < g.m.funcs[cfi].nparams; ci += 1:
+                    cl := g.m.funcs[cfi].locals[ci]
                     if cl.by_ref or cl.ty != ca[ci + 1]:
                         cok = false
             if not cok:
@@ -12271,9 +12644,11 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
             kk := _map_key_in(&g, k, kv)
             vv := _expr(&g, n.kids[i + 1])
             cv := vv
-            if not _fresh_or_moved(&g, n.kids[i + 1]) and
-                    not _last_use_local(&g, n.kids[i + 1]):
+            lu := _last_use_value(&g, n.kids[i + 1])
+            if not _fresh_or_moved(&g, n.kids[i + 1]) and not lu:
                 cv = _clone_val(&g, v, vv)
+            elif lu:
+                _clear_moved_value(&g, n.kids[i + 1])
             mvk := _map_key_move_arg(&g, n.kids[i], k, false)
             _line(&g, "call void @map_" + str(mi) + "_put(ptr " + slot + ", " +
                 kll + " " + kk + ", " + vll + " " + cv + mvk + ")")
@@ -12514,10 +12889,9 @@ fn _collect_loop_lets(n: tir.Node, m: inout [int: bool]):
         _collect_loop_lets(k, &m)
 
 fn _root_owns_heap(g: inout G, r: int) -> bool:
-    f := g.m.funcs[g.cfi]
-    if r < 0 or r >= len(f.locals):
+    if r < 0 or r >= len(g.m.funcs[g.cfi].locals):
         return true
-    return _owns_heap(&g, f.locals[r].ty, 0)
+    return _owns_heap(&g, g.m.funcs[g.cfi].locals[r].ty, 0)
 
 fn _fn_scratch_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
         depth: int) -> bool:
@@ -12746,7 +13120,7 @@ fn _push_esc_ok(g: inout G, target: tir.Node) -> bool:
     return _esc_supported(&g, et, 0)
 
 fn _promoted_place(g: inout G, lhs: tir.Node) -> bool:
-    if not g.in_reg:
+    if not g.in_reg and not g.areg:
         return false
     r := _place_root(lhs)
     if r < 0 or (r in g.reg_locals):
@@ -12756,7 +13130,7 @@ fn _promoted_place(g: inout G, lhs: tir.Node) -> bool:
     return false
 
 fn _promoted_push(g: inout G, target: tir.Node) -> bool:
-    if not g.in_reg:
+    if not g.in_reg and not g.areg:
         return false
     r := _place_root(target)
     if r < 0 or (r in g.reg_locals):
@@ -12782,7 +13156,9 @@ fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> 
         return false
     op := n.op
     if op == tir.SPAWN or
-            op == tir.PARFOR or op == tir.SELECT or op == tir.ADDR:
+            op == tir.PARFOR or op == tir.SELECT:
+        return false
+    if op == tir.ADDR:
         return false
     if op == tir.CALLVAL:
         if len(n.kids) < 1 or not _closure_val_ok(&g, g.cfi, n.kids[0]):
@@ -12798,8 +13174,45 @@ fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> 
     if op == tir.CALL:
         if not (n.s in g.fmap):
             return false
+        cfi := g.fmap[n.s]
+        has_addr := false
+        for k in n.kids:
+            if k.op == tir.ADDR:
+                has_addr = true
+        if has_addr:
+            if g.m.funcs[cfi].ncaps >= 0 or len(n.kids) != g.m.funcs[cfi].nparams:
+                return false
+            tv := []int: bool
+            if not _fn_tame(&g, cfi, &tv, 0):
+                return false
+            if not _region_no_ext(&g, g.m.funcs[cfi].body, 0):
+                return false
+            for i := 0; i < len(n.kids); i += 1:
+                k := n.kids[i]
+                if k.op == tir.ADDR:
+                    if len(k.kids) < 1 or i >= len(g.m.funcs[cfi].locals) or
+                            not g.m.funcs[cfi].locals[i].by_ref:
+                        return false
+                    p := k.kids[0]
+                    if p.op != tir.LOCAL and p.op != tir.FIELD and
+                            p.op != tir.TUPIDX:
+                        return false
+                    r := _place_root(p)
+                    if r < 0:
+                        return false
+                    if g.cfi >= 0 and g.cfi < len(g.m.funcs):
+                        if r < g.m.funcs[g.cfi].nparams and not g.m.funcs[g.cfi].locals[r].by_ref:
+                            return false
+                elif not _loop_safe_node(&g, k, locals, depth + 1):
+                    return false
+            if cfi in g.fnmut:
+                av := []int: bool
+                cyc := [0]
+                if not _fn_areg_ok(&g, cfi, &av, true, &cyc, 0):
+                    return false
+            return true
         vis := []int: bool
-        if not _fn_scratch_ok(&g, g.fmap[n.s], &vis, true, 0):
+        if not _fn_scratch_ok(&g, cfi, &vis, true, 0):
             return false
     if op == tir.SET and len(n.kids) >= 1:
         r := _place_root(n.kids[0])
@@ -12887,8 +13300,13 @@ fn _loop_alloc_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
     if op == tir.VARIANT:
         if not _enum_inline(&g, n.ty):
             return true
-    if op == tir.LET and _needs_clone(&g, n.ty):
-        return true
+    if op == tir.LET:
+        if _needs_clone(&g, n.ty):
+            return true
+        if len(n.kids) > 0 and
+                (_needs_clone(&g, n.kids[0].ty) or
+                    _head(_base_ty(&g, n.kids[0].ty, 0)) == "fun"):
+            return true
     if op == tir.SET and len(n.kids) >= 1:
         if _needs_clone(&g, n.kids[0].ty):
             return true
@@ -12980,7 +13398,17 @@ fn _stmt0(g: inout G, n: tir.Node):
         return
     if op == tir.EXPR:
         if len(n.kids) > 0:
-            _expr(&g, n.kids[0])
+            k := n.kids[0]
+            v := _expr(&g, k)
+            if k.op == tir.BUILTIN and k.s == "pop" and len(k.kids) == 1 and
+                    _is_place_op(k.kids[0].op):
+                bt := _base_ty(&g, k.kids[0].ty, 0)
+                hb := _head(bt)
+                et := ""
+                if hb == "arr" or hb == "fix" or hb == "bnd":
+                    et = _arr_elt(bt)
+                if len(et) > 0 and _rel_needed(&g, et, 0):
+                    _destroy_val(&g, et, v, 0)
         return
     if op == tir.MAPDEL:
         if len(n.kids) < 2:
@@ -13025,12 +13453,19 @@ fn _stmt0(g: inout G, n: tir.Node):
             v = _slice(&g, n.kids[0], true)
         else:
             v = _expr(&g, n.kids[0])
+        moved := false
         if not _fresh_expr(&g, n.kids[0]) and not _borrow_safe(&g, n):
-            snapped := _snap_acc_str(&g, _base_ty(&g, n.kids[0].ty, 0), n.kids[0], v)
-            if snapped == v:
-                v = _clone_val(&g, n.kids[0].ty, v)
+            same_local := n.kids[0].op == tir.LOCAL and n.kids[0].i == n.i
+            same_field := _place_root(n.kids[0]) == n.i and
+                (n.kids[0].op == tir.FIELD or n.kids[0].op == tir.TUPIDX)
+            if _last_use_value(&g, n.kids[0]) and not same_local and not same_field:
+                moved = true
             else:
-                v = snapped
+                snapped := _snap_acc_str(&g, _base_ty(&g, n.kids[0].ty, 0), n.kids[0], v)
+                if snapped == v:
+                    v = _clone_val(&g, n.kids[0].ty, v)
+                else:
+                    v = snapped
         lt := _lty(&g, n.kids[0].ty)
         addr := _local_addr(&g, n.i)
         if len(g.lmarks) > 0 and _head(_base_ty(&g, n.kids[0].ty, 0)) == "map" and
@@ -13038,6 +13473,8 @@ fn _stmt0(g: inout G, n: tir.Node):
             _map_slot_destroy(&g, n.i, n.kids[0])
         _line(&g, "store " + lt + " " + v + ", ptr " + addr + ", align " +
             str(_local_align(&g, n.i)) + _tbaa(&g, n.kids[0].ty))
+        if moved:
+            _clear_moved_value(&g, n.kids[0])
         _dbg_val(&g, n.i, n.kids[0].ty, v)
         hk := _handle_kind(&g, n.kids[0].ty)
         if hk == "chan" and n.kids[0].op == tir.BUILTIN and n.kids[0].s == "channel":
@@ -13119,7 +13556,16 @@ fn _stmt0(g: inout G, n: tir.Node):
         oldpromo := g.promo
         oldms := g.moveslot
         oldmu := g.moveused
-        if n.kids[0].op == tir.LOCAL and not _addr_mentions_slot(n.kids[1], n.kids[0].i, 0):
+        lhs_borrowed := false
+        if n.kids[0].op == tir.LOCAL and g.cfi >= 0 and g.cfi < len(g.m.funcs):
+            sslot := n.kids[0].i
+            if sslot >= 0 and sslot < len(g.m.funcs[g.cfi].locals):
+                byval_param := sslot < g.m.funcs[g.cfi].nparams and not g.m.funcs[g.cfi].locals[sslot].by_ref and not g.m.funcs[g.cfi].locals[sslot].sink
+                is_cap := g.m.funcs[g.cfi].ncaps >= 0 and sslot < g.m.funcs[g.cfi].ncaps
+                if byval_param or is_cap:
+                    lhs_borrowed = true
+        if n.kids[0].op == tir.LOCAL and not lhs_borrowed and
+                not _addr_mentions_slot(n.kids[1], n.kids[0].i, 0):
             g.moveslot = n.kids[0].i
             g.moveused = false
         ivs := []string
@@ -13128,13 +13574,15 @@ fn _stmt0(g: inout G, n: tir.Node):
         ty := n.kids[0].ty
         if len(ty) == 0:
             ty = n.kids[1].ty
+        lu_rhs := _last_use_value(&g, n.kids[1])
+        orig_v := v
         if promo:
             _line(&g, "call void @ty_ll_esc_begin()")
             g.esc_mode = true
             g.promo = true
-        if promo or (not _fresh_expr(&g, n.kids[1]) and
-                not _last_use_local(&g, n.kids[1])):
+        if promo or (not _fresh_expr(&g, n.kids[1]) and not lu_rhs):
             v = _clone_val(&g, ty, v)
+        self_moved := g.moveslot >= 0 and g.moveused
         pos := 0
         p := _late_addr(&g, n.kids[0], ivs, &pos)
         if n.kids[0].op == tir.LOCAL and _head(_base_ty(&g, ty, 0)) == "map" and
@@ -13146,23 +13594,27 @@ fn _stmt0(g: inout G, n: tir.Node):
             lhs_h = _head(_base_ty(&g, n.kids[0].kids[0].ty, 0))
         lhs_loc := n.kids[0].op == tir.LOCAL
         lhs_fld := n.kids[0].op == tir.FIELD or n.kids[0].op == tir.TUPIDX
-        ov_new := _fresh_expr(&g, n.kids[1])
-        if not ov_new and n.kids[1].op == tir.LOCAL:
-            if _last_use_local(&g, n.kids[1]) and _slot_fresh_let(&g, g.cfi, n.kids[1].i):
-                ov_new = true
+        ov_new := _fresh_expr(&g, n.kids[1]) or lu_rhs
         ov_al := lhs_h == "map" or lhs_h == "arr"
         ov_clone := not _fresh_expr(&g, n.kids[1]) and
-            not _last_use_local(&g, n.kids[1]) and
+            not lu_rhs and
             (_head(ty) == "fun" or _needs_clone(&g, ty))
-        ov_destroy := ov_new or (ov_clone and (ov_al or lhs_loc or lhs_fld))
-        if (ov_al or lhs_loc or lhs_fld) and not promo and not g.esc_mode and
-                _destroy_needed(&g, ty, 0) and ov_destroy:
-            if ov_al or lhs_fld or not _node_mentions(n.kids[1], n.kids[0].i, 0):
-                ov := _newtmp(&g)
-                _line(&g, ov + " = load " + lt + ", ptr " + p + ", align 1" + _tbaa(&g, ty))
-                _destroy_val(&g, ty, ov, 0)
+        tyk := _base_ty(&g, ty, 0)
+        ov_destroy := ov_new or (ov_clone and (ov_al or lhs_loc or lhs_fld)) or
+            tyk == "string" or tyk == "bytes" or
+            (ov_new and _rel_needed(&g, ty, 0))
+        if (ov_al or lhs_loc or lhs_fld) and
+                _rel_needed(&g, ty, 0) and ov_destroy and not self_moved and
+                not lhs_borrowed:
+            ov := _newtmp(&g)
+            _line(&g, ov + " = load " + lt + ", ptr " + p + ", align 1" + _tbaa(&g, ty))
+            _destroy_val(&g, ty, ov, 0)
         _line(&g, "store " + lt + " " + v + ", ptr " + p + ", align " +
             str(_place_align(&g, n.kids[0])) + _tbaa_lhs(&g, n.kids[0], ty))
+        if promo and ov_new:
+            _destroy_val(&g, ty, orig_v, 0)
+        if lu_rhs and not oldesc:
+            _clear_moved_value(&g, n.kids[1])
         if promo:
             g.promo = oldpromo
             g.esc_mode = oldesc
@@ -13313,8 +13765,11 @@ fn _stmt0(g: inout G, n: tir.Node):
                 _line(&g, "call void @ty_ll_reg_pop()")
             if g.strscope:
                 _line(&g, "call void @ty_ll_scope_end()")
-            if g.fnreg:
+            if g.areg:
+                _line(&g, "call void @ty_ll_reg_pop()")
+            elif g.fnreg:
                 _line(&g, "call void @ty_ll_fnreg_pop()")
+            _line(&g, "call void @ty_ll_label_pop()")
             _term(&g, "ret void")
             return
         oldret := g.retmove
@@ -13333,12 +13788,24 @@ fn _stmt0(g: inout G, n: tir.Node):
             li := n.kids[0].i
             if g.cfi >= 0 and g.cfi < len(g.m.funcs) and li >= g.m.funcs[g.cfi].nparams:
                 move = true
-        if not move:
+        if not move and not g.fnreg_heap:
             v = _clone_val(&g, g.ret, v)
         if g.fnreg_heap:
+            orig := v
+            _line(&g, "call void @ty_ll_ret_begin()")
             _line(&g, "call void @ty_ll_esc_begin()")
-            v = _esc_val(&g, g.ret, v)
+            v = _esc_val(&g, g.ret, orig)
             _line(&g, "call void @ty_ll_esc_end()")
+            _line(&g, "call void @ty_ll_ret_end()")
+            if move:
+                own := _fresh_expr(&g, n.kids[0])
+                if n.kids[0].op == tir.LOCAL and g.cfi >= 0 and
+                        g.cfi < len(g.m.funcs):
+                    own = _slot_fresh_let(&g, g.cfi, n.kids[0].i)
+                if own:
+                    _destroy_val(&g, g.ret, orig, 0)
+                    if n.kids[0].op == tir.LOCAL:
+                        _clear_moved_value(&g, n.kids[0])
         elif g.strscope:
             _pin_emit(&g, g.ret, v, 0)
         _emit_fn_map_cleanup(&g, g.cfi)
@@ -13352,11 +13819,14 @@ fn _stmt0(g: inout G, n: tir.Node):
             _line(&g, "call void @ty_ll_reg_pop()")
         if g.strscope:
             _line(&g, "call void @ty_ll_scope_end()")
-        if g.fnreg:
+        if g.areg:
+            _line(&g, "call void @ty_ll_reg_pop()")
+        elif g.fnreg:
             if g.fnreg_heap:
                 _line(&g, "call void @ty_ll_fnreg_pop_keep()")
             else:
                 _line(&g, "call void @ty_ll_fnreg_pop()")
+        _line(&g, "call void @ty_ll_label_pop()")
         _term(&g, "ret " + lt + " " + v)
         return
     if op == tir.SELECT:
@@ -13384,25 +13854,24 @@ fn _stmt(g: inout G, n: tir.Node):
 fn _main_wrapper(g: inout G, mi: int) -> string:
     g.accslots = []int: bool
     g.accstate = []string: string
-    f := g.m.funcs[mi]
-    g.line = f.line
+    g.line = g.m.funcs[mi].line
     g.dbgscope = _dbg_helper(&g, "main", g.line)
-    if f.nparams > 0:
+    if g.m.funcs[mi].nparams > 0:
         _err(&g, "llvm: main with parameters is not in the LLVM backend subset (" +
-            f.file + ":" + str(f.line) + ")")
+            g.m.funcs[mi].file + ":" + str(g.m.funcs[mi].line) + ")")
         return ""
     mdbg := ""
     if g.dbgscope > 0:
         mdbg = " !dbg !" + str(g.dbgscope)
     mloc := _dbg_loc(&g)
     out := "define i32 @main(i32 %argc, ptr %argv)" + _tgt_attr(&g) + mdbg + " {\nentry:\n"
-    if f.ret == "void":
+    if g.m.funcs[mi].ret == "void":
         return out + "  call void @fn_" + str(mi) + "()" + mloc + "\n  ret i32 0" + mloc + "\n}\n"
-    if _head(f.ret) == "res":
-        okp := _enum_pays(&g, f.ret, 0)
-        ep := _enum_pays(&g, f.ret, 1)
+    if _head(g.m.funcs[mi].ret) == "res":
+        okp := _enum_pays(&g, g.m.funcs[mi].ret, 0)
+        ep := _enum_pays(&g, g.m.funcs[mi].ret, 1)
         if len(okp) != 0 or len(ep) != 1 or _base_ty(&g, ep[0], 0) != "string":
-            _err(&g, "llvm: main return type '" + f.ret +
+            _err(&g, "llvm: main return type '" + g.m.funcs[mi].ret +
                 "' is not in the LLVM backend subset (only Result(void, string) is)")
             return ""
         out = out + "  %r = call ptr @fn_" + str(mi) + "()" + mloc + "\n" +
@@ -13412,14 +13881,14 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
             "ok:\n  ret i32 0" + mloc + "\n" +
             "err:\n" +
             "  %eb = getelementptr inbounds i8, ptr %r, i64 " +
-            str(_enum_base_off(&g, f.ret)) + mloc + "\n" +
+            str(_enum_base_off(&g, g.m.funcs[mi].ret)) + mloc + "\n" +
             "  %ep = load ptr, ptr %eb, align 1" + mloc + "\n" +
             "  call void @ty_ll_eprint_s(ptr %ep)" + mloc + "\n" +
             "  call void @ty_ll_eputchar(i64 10)" + mloc + "\n" +
             "  ret i32 1" + mloc + "\n}\n"
         return out
-    if f.ret == "int" or f.ret == "i64" or f.ret == "i32":
-        lt := _lty(&g, f.ret)
+    if g.m.funcs[mi].ret == "int" or g.m.funcs[mi].ret == "i64" or g.m.funcs[mi].ret == "i32":
+        lt := _lty(&g, g.m.funcs[mi].ret)
         out = out + "  %r = call " + lt + " @fn_" + str(mi) + "()" + mloc + "\n"
         if lt == "i64":
             out = out + "  %r32 = trunc i64 %r to i32" + mloc + "\n  ret i32 %r32" + mloc + "\n}\n"
@@ -13427,10 +13896,10 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
         if lt == "i32":
             out = out + "  ret i32 %r" + mloc + "\n}\n"
             return out
-    _err(&g, "llvm: main return type '" + f.ret + "' is not in the LLVM backend subset")
+    _err(&g, "llvm: main return type '" + g.m.funcs[mi].ret + "' is not in the LLVM backend subset")
     return ""
 
-fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [string]):
+fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -> (string, [string]):
     g := _newg(m)
     g.arm64_darwin = _is_arm64_darwin(target)
     g.tgtcpu = cpu
@@ -13523,8 +13992,7 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
             di += 1
         efi := 0
         for efi < len(m.funcs):
-            f := m.funcs[efi]
-            if f.ncaps > 0 and not (efi in g.envdone):
+            if m.funcs[efi].ncaps > 0 and not (efi in g.envdone):
                 g.envdone[efi] = true
                 push(defparts, _emit_env_destroy_fn(&g, efi))
                 changed = true
@@ -13561,7 +14029,11 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string) -> (string, [s
     if g.arm64_darwin:
         dl = ARM64_DARWIN_DATALAYOUT
         tr = ARM64_DARWIN_TRIPLE
-    head := "target datalayout = \"" + dl + "\"\ntarget triple = \"" + tr + "\"\n\n"
+    sf := src
+    if len(sf) == 0:
+        sf = "tycho"
+    head := "source_filename = \"" + _mstr(sf) + "\"\n" +
+        "target datalayout = \"" + dl + "\"\ntarget triple = \"" + tr + "\"\n\n"
     out := head + types + "\n" + _runtime_decls() + xdecls + "\n" + globs + "\n" +
         _join_parts(g.defs) + _join_parts(defparts) + "\n" + meta + attrs
     return (out, []string)

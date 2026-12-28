@@ -31,7 +31,7 @@ fn main():
     println(f"{s} v={v} x7={xs[7]}")
 TY
 
-./tychoc "$tmp/main.ty" -o "$tmp/single" >/dev/null
+./tychoc --backend=c "$tmp/main.ty" -o "$tmp/single" >/dev/null
 ./tychoc --cache "$tmp/cache" "$tmp/main.ty" -o "$tmp/cached1" >/dev/null
 ./tychoc --cache "$tmp/cache" "$tmp/main.ty" -o "$tmp/cached2" >/dev/null
 w=$("$tmp/single")
@@ -74,7 +74,7 @@ check_codegen_parity() { # label single.log cached.log single-basename cached-ba
 run_wrapped() { # logfile args...
     log=$1; shift
     : > "$log"
-    CCLOG="$log" REAL_CC="$REAL_CC" ./tychoc --cc "$tmp/ccwrap" "$@"
+    CCLOG="$log" REAL_CC="$REAL_CC" ./tychoc --backend=c --cc "$tmp/ccwrap" "$@"
 }
 
 run_wrapped "$tmp/single.log" "$tmp/main.ty" -o "$tmp/wsingle" >/dev/null
