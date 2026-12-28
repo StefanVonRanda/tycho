@@ -1211,6 +1211,7 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_arr_reserve_between(ptr, i64, i64, i64, i64)\n" +
         "declare void @ty_ll_bnd_push(ptr, ptr, i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_pop(ptr, ptr, i64, ptr, i64)\n" +
+        "declare void @ty_ll_arr_pop_empty(ptr, i64) cold noreturn nounwind\n" +
         "declare void @ty_ll_arr_clone(ptr, ptr, i64)\n" +
         "declare noalias ptr @ty_ll_buf_copy(ptr, i64)\n" +
         "declare noalias ptr @ty_ll_buf_grow(ptr, i64, i64, i64)\n" +
@@ -4443,11 +4444,11 @@ fn _areg_local_alloc(g: inout G, fi: int, n: tir.Node, visiting: inout [int: boo
             return true
     return false
 
-fn _fn_areg_ok(g: inout G, fi: int, visiting: inout [int: bool], cache: bool,
+fn _fn_areg_safe(g: inout G, fi: int, visiting: inout [int: bool], cache: bool,
         cyc: inout [int], depth: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
-    key := -1000000 - fi
+    key := -2000000 - fi
     if key in g.scratchok:
         return g.scratchok[key] == 1
     if g.m.funcs[fi].name == "main" or g.m.funcs[fi].ncaps >= 0:
@@ -4461,16 +4462,31 @@ fn _fn_areg_ok(g: inout G, fi: int, visiting: inout [int: bool], cache: bool,
     if fi in visiting and visiting[fi]:
         cyc[0] = 1
         return true
+    visiting[fi] = true
+    ok := _areg_node(&g, fi, g.m.funcs[fi].body, &visiting, &cyc, 0)
+    visiting[fi] = false
+    if cache and cyc[0] == 0:
+        if ok:
+            g.scratchok[key] = 1
+        else:
+            g.scratchok[key] = 2
+    return ok
+
+fn _fn_areg_ok(g: inout G, fi: int, visiting: inout [int: bool], cache: bool,
+        cyc: inout [int], depth: int) -> bool:
+    if fi < 0 or fi >= len(g.m.funcs):
+        return false
+    key := -1000000 - fi
+    if key in g.scratchok:
+        return g.scratchok[key] == 1
+    if not _fn_areg_safe(&g, fi, &visiting, cache, &cyc, depth):
+        return false
     av := []int: bool
     if not _fn_alloc_ok(&g, fi, &av, true, 0):
         return false
     lav := []int: bool
     lav[fi] = true
-    if not _areg_local_alloc(&g, fi, g.m.funcs[fi].body, &lav, 0):
-        return false
-    visiting[fi] = true
-    ok := _areg_node(&g, fi, g.m.funcs[fi].body, &visiting, &cyc, 0)
-    visiting[fi] = false
+    ok := _areg_local_alloc(&g, fi, g.m.funcs[fi].body, &lav, 0)
     if cache and cyc[0] == 0:
         if ok:
             g.scratchok[key] = 1
@@ -6876,12 +6892,13 @@ fn _call(g: inout G, n: tir.Node) -> string:
             " arguments, expected " + str(g.m.funcs[fi].nparams) + " (" +
             g.file + ":" + str(n.line) + ")")
     wrap_esc := false
-    if g.areg and (fi in g.fnmut) and g.cfi >= 0 and g.cfi < len(g.m.funcs):
+    if (g.areg or g.in_reg) and (fi in g.fnmut) and g.cfi >= 0 and g.cfi < len(g.m.funcs):
         has_ext := false
-        for i := 0; i < len(n.kids) and i < g.m.funcs[g.cfi].nparams; i += 1:
-            if n.kids[i].op == tir.ADDR and len(n.kids[i].kids) > 0:
+        for i := 0; i < len(n.kids); i += 1:
+            if i < g.m.funcs[fi].nparams and _owns_heap(&g, g.m.funcs[fi].locals[i].ty, 0) and
+                    n.kids[i].op == tir.ADDR and len(n.kids[i].kids) > 0:
                 r := _place_root(n.kids[i].kids[0])
-                if r >= 0 and r < g.m.funcs[g.cfi].nparams and g.m.funcs[g.cfi].locals[r].by_ref:
+                if r >= 0 and not (r in g.reg_locals):
                     has_ext = true
         if has_ext:
             av := []int: bool
@@ -11791,17 +11808,50 @@ fn _push_builtin(g: inout G, n: tir.Node) -> string:
     elif lu and not promo:
         _clear_moved_value(&g, n.kids[1])
     elt := _lty(&g, et)
-    tmp := _newtmp(&g)
-    _alloca(&g, tmp + " = alloca " + elt + ", align 8")
-    _line(&g, "store " + elt + " " + v + ", ptr " + tmp + ", align 1" + _tbaa(&g, et))
     if is_bnd:
+        tmp := _newtmp(&g)
+        _alloca(&g, tmp + " = alloca " + elt + ", align 8")
+        _line(&g, "store " + elt + " " + v + ", ptr " + tmp + ", align 1" + _tbaa(&g, et))
         fp := _fileptr(&g)
         _line(&g, "call void @ty_ll_bnd_push(ptr " + ap + ", ptr " + tmp +
             ", i64 " + str(_sizeof(&g, et)) + ", i64 " + str(_atoi(args[0])) +
             ", ptr " + fp + ", i64 " + str(n.line) + ")")
     else:
+        lp := _newtmp(&g)
+        _line(&g, lp + " = getelementptr inbounds %tycho_arr, ptr " + ap + ", i32 0, i32 1")
+        ln := _newtmp(&g)
+        _line(&g, ln + " = load i64, ptr " + lp + ", align 8" + _tbaa(&g, "i64"))
+        cp := _newtmp(&g)
+        _line(&g, cp + " = getelementptr inbounds %tycho_arr, ptr " + ap + ", i32 0, i32 2")
+        cap := _newtmp(&g)
+        _line(&g, cap + " = load i64, ptr " + cp + ", align 8" + _tbaa(&g, "i64"))
+        full := _newtmp(&g)
+        _line(&g, full + " = icmp sge i64 " + ln + ", " + cap)
+        lgrow := _newlbl(&g)
+        lfast := _newlbl(&g)
+        ldone := _newlbl(&g)
+        _term(&g, "br i1 " + full + ", label %" + lgrow + ", label %" + lfast + _oob_unlikely(&g))
+        _start(&g, lfast)
+        dp := _newtmp(&g)
+        _line(&g, dp + " = getelementptr inbounds %tycho_arr, ptr " + ap + ", i32 0, i32 0")
+        data := _newtmp(&g)
+        _line(&g, data + " = load ptr, ptr " + dp + ", align 8" + _tbaa(&g, "ptr"))
+        ep := _newtmp(&g)
+        _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + data + ", i64 " + ln)
+        _line(&g, "store " + elt + " " + v + ", ptr " + ep + ", align " +
+            str(_elem_align(&g, et)) + _tbaa(&g, et))
+        nln := _newtmp(&g)
+        _line(&g, nln + " = add i64 " + ln + ", 1")
+        _line(&g, "store i64 " + nln + ", ptr " + lp + ", align 8" + _tbaa(&g, "i64"))
+        _term(&g, "br label %" + ldone)
+        _start(&g, lgrow)
+        tmp := _newtmp(&g)
+        _alloca(&g, tmp + " = alloca " + elt + ", align 8")
+        _line(&g, "store " + elt + " " + v + ", ptr " + tmp + ", align 1" + _tbaa(&g, et))
         _line(&g, "call void @ty_ll_arr_push(ptr " + ap + ", ptr " + tmp +
             ", i64 " + str(_sizeof(&g, et)) + ")")
+        _term(&g, "br label %" + ldone)
+        _start(&g, ldone)
     if promo and (_fresh_expr(&g, n.kids[1]) or lu):
         _destroy_val(&g, et, orig_v, 0)
     if promo and lu:
@@ -12172,14 +12222,32 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
             return "0"
         ap := _addr(&g, target)
         elt := _lty(&g, et)
-        tmp := _newtmp(&g)
-        _alloca(&g, tmp + " = alloca " + elt + ", align 8")
+        lp := _newtmp(&g)
+        _line(&g, lp + " = getelementptr inbounds %tycho_arr, ptr " + ap + ", i32 0, i32 1")
+        ln := _newtmp(&g)
+        _line(&g, ln + " = load i64, ptr " + lp + ", align 8" + _tbaa(&g, "i64"))
+        emp := _newtmp(&g)
+        _line(&g, emp + " = icmp sle i64 " + ln + ", 0")
+        ldie := _newlbl(&g)
+        lok := _newlbl(&g)
+        _term(&g, "br i1 " + emp + ", label %" + ldie + ", label %" + lok + _oob_unlikely(&g))
+        _start(&g, ldie)
         fp := _fileptr(&g)
-        _line(&g, "call void @ty_ll_arr_pop(ptr " + ap + ", ptr " + tmp +
-            ", i64 " + str(_sizeof(&g, et)) + ", ptr " + fp + ", i64 " + str(n.line) + ")")
+        _line(&g, "call void @ty_ll_arr_pop_empty(ptr " + fp + ", i64 " + str(n.line) + ")")
+        _term(&g, "unreachable")
+        _start(&g, lok)
+        nln := _newtmp(&g)
+        _line(&g, nln + " = sub i64 " + ln + ", 1")
+        _line(&g, "store i64 " + nln + ", ptr " + lp + ", align 8" + _tbaa(&g, "i64"))
+        dp := _newtmp(&g)
+        _line(&g, dp + " = getelementptr inbounds %tycho_arr, ptr " + ap + ", i32 0, i32 0")
+        data := _newtmp(&g)
+        _line(&g, data + " = load ptr, ptr " + dp + ", align 8" + _tbaa(&g, "ptr"))
+        ep := _newtmp(&g)
+        _line(&g, ep + " = getelementptr inbounds " + elt + ", ptr " + data + ", i64 " + nln)
         r := _newtmp(&g)
-        _line(&g, r + " = load " + elt + ", ptr " + tmp + ", align 1" + _bool_rng(&g, et) +
-            _tbaa(&g, et))
+        _line(&g, r + " = load " + elt + ", ptr " + ep + ", align " +
+            str(_elem_align(&g, et)) + _bool_rng(&g, et) + _tbaa(&g, et))
         return r
     if nm == "die" and len(n.kids) == 1:
         kid := n.kids[0]
@@ -14042,7 +14110,7 @@ fn _loop_safe_node(g: inout G, n: tir.Node, locals: [int: bool], depth: int) -> 
                 if need_areg:
                     av := []int: bool
                     cyc := [0]
-                    if not _fn_areg_ok(&g, cfi, &av, true, &cyc, 0):
+                    if not _fn_areg_safe(&g, cfi, &av, true, &cyc, 0):
                         return false
             return true
         vis := []int: bool
@@ -14209,7 +14277,27 @@ fn _loop_outer_push_only(g: inout G, n: tir.Node, locals: [int: bool],
     if op == tir.CALL:
         if not (n.s in g.fmap):
             return true
-        if _fn_alloc_ok(&g, g.fmap[n.s], &visiting, false, depth + 1):
+        cfi := g.fmap[n.s]
+        if _fn_alloc_ok(&g, cfi, &visiting, false, depth + 1):
+            av := []int: bool
+            cyc := [0]
+            if _fn_areg_safe(&g, cfi, &av, true, &cyc, 0):
+                av2 := []int: bool
+                cyc2 := [0]
+                if not _fn_areg_ok(&g, cfi, &av2, true, &cyc2, 0):
+                    cf := g.m.funcs[cfi]
+                    loc_arg := false
+                    for ai := 0; ai < len(n.kids); ai += 1:
+                        if ai < cf.nparams and cf.locals[ai].by_ref:
+                            ar := _place_root(n.kids[ai])
+                            if ar < 0 or (ar in locals) or _place_has_map(&g, n.kids[ai], 0):
+                                loc_arg = true
+                                break
+                    if not loc_arg:
+                        for k in n.kids:
+                            if _loop_outer_push_only(&g, k, locals, &visiting, depth + 1):
+                                return true
+                        return false
             return true
     if op == tir.EXTERN or op == tir.SLICE or op == tir.MAPLIT or op == tir.CLOSURE:
         return true

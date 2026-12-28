@@ -2580,13 +2580,16 @@ void ty_ll_arr_view(TyArr *out, const TyArr *src, long long has_start,
     out->data = n > 0 ? (void *)((char *)src->data + lo * esz) : NULL;
 }
 
+__attribute__((cold, noreturn))
+void ty_ll_arr_pop_empty(const char *file, long long line) {
+    fprintf(stderr, "tycho: pop from an empty array\n");
+    ty_ll_at(file, line);
+    exit(1);
+}
+
 void ty_ll_arr_pop(TyArr *a, void *out, long long esz,
                    const char *file, long long line) {
-    if (a->len == 0) {
-        fprintf(stderr, "tycho: pop from an empty array\n");
-        ty_ll_at(file, line);
-        exit(1);
-    }
+    if (a->len == 0) ty_ll_arr_pop_empty(file, line);
     a->len -= 1;
     if (esz < 1) esz = 1;
     memcpy(out, (char *)a->data + a->len * esz, (size_t)esz);
