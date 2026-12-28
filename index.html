@@ -275,22 +275,18 @@
 
   <section id="built">
     <h2>Built with Tycho</h2>
-    <p class="section-intro">Real programs written in Tycho — from a 4K Vulkan/Slang game engine to the self-hosted compiler itself.</p>
+    <p class="section-intro">Programs written in Tycho and included in the repository so you can read the source and run them directly.</p>
     <div class="showcase-lead">
-      <div>
-        <h3>Urani — 4K virtual-mesh game engine</h3>
-        <p>A real-time Vulkan and Slang renderer written in Tycho, streaming multi-gigabyte virtual-mesh worlds with bindless texturing, virtual shadow maps, and deterministic per-frame arena memory.</p>
-      </div>
       <div>
         <h3><a href="https://github.com/StefanVonRanda/tycho/tree/main/compiler">Self-hosted <code>tychoc</code> compiler</a></h3>
         <p>The Tycho compiler — lexer, parser, typechecker, IR, LLVM and C backends, and incremental build cache — is written in Tycho and bootstraps cleanly.</p>
       </div>
-    </div>
-    <div class="showcase-more">
       <div>
         <h3><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-scheme">Scheme interpreter &amp; compiler</a></h3>
-        <p>A Scheme interpreter and bytecode compiler with closures and recursive AST evaluation.</p>
+        <p>A Scheme interpreter and bytecode compiler with closures and recursive AST evaluation over scope-bound arenas.</p>
       </div>
+    </div>
+    <div class="showcase-more">
       <div>
         <h3><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-kvsrv">HTTP key-value server</a></h3>
         <p>A multi-worker HTTP key-value service using Tycho’s concurrency channels and per-request arenas.</p>
@@ -298,6 +294,10 @@
       <div>
         <h3><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-chess">Chess engine</a></h3>
         <p>Legal move generation and game-tree search written in plain value-semantic Tycho.</p>
+      </div>
+      <div>
+        <h3><a href="https://github.com/StefanVonRanda/tycho/tree/main/tools/tycho-docs">Documentation generator</a></h3>
+        <p>The static site generator (<code>tycho-docs</code>) that builds this documentation and search index is written in Tycho.</p>
       </div>
     </div>
   </section>
