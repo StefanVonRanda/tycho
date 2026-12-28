@@ -388,13 +388,17 @@ and pass the receiver's address implicitly.
   (`ty_ll_chan_send_begin`), resets/reuses its payload arena, deep-copies the
   payload into it, commits the element bytes (`ty_ll_chan_send_commit`) and
   publishes; `recv`/`select` claim the cell (`ty_ll_chan_recv_claim` /
-  `ty_ll_chan_try_claim`), clone the payload out of
+  `ty_ll_chan_try_claim`), deep-copy the payload out of
   `ty_ll_chan_cell_val` into the receiver's current arena or scratch region
-  (`_clone_val`: arrays/maps/structs/tuples/enums get fresh storage while
-  immutable strings/bytes pointers are shared), and release the cell
-  (`ty_ll_chan_cell_done`) before the next send can recycle its arena.
-  Channel-form parallel loops clone their loop variable out before releasing
-  the cell so the body owns receiver-side storage. On send, non-scratch
+  with `_esc_val` (`@esc_clone` helpers: arrays/maps/structs/tuples/enums and
+  inline fixed arrays get fresh storage; strings/bytes are copied to a durable
+  header or retained when already durable), and release the cell
+  (`ty_ll_chan_cell_done`) only after the copy-out. Receivers never adopt
+  cell-arena pointers because the sender may reset and reuse that cell's arena
+  for the next message as soon as the cell is dequeued; the copy-out is what
+  keeps values read after `recv`/`select` (and their cleanup) independent of
+  later sends. Channel-form parallel loops copy their loop variable out before
+  releasing the cell so the body owns receiver-side storage. On send, non-scratch
   callers clone mutable storage into the cell arena and share durable
   strings/bytes from their own arena (fresh expressions keep the legacy move
   into the cell value); scratch-worker senders deep-copy arrays into the cell
@@ -1361,9 +1365,13 @@ release, wait adoption and local cleanup IR plus parity. Channel element
 ownership balances: send moves fresh expressions or clones local values into
 the channel cell (cleanup scanners admit local closure/holder/map/array
 `send` arguments via `_fresh_expr`/scanner branches), while `recv`, `select`
-and `_chan_copy_out` adopt the channel-held value instead of cloning it
-again; Option values bound from `recv` are fresh and cleanup-eligible, so
-match/Option destruction releases closure/holder payloads. New `llvm-mem`
+and `_chan_copy_out` deep-copy the channel-held value out before releasing the
+cell (the sender may recycle its payload arena immediately; adopting
+cell-arena pointers let a later send overwrite a held receiver value); Option
+values bound from `recv` are fresh and cleanup-eligible, so match/Option
+destruction releases receiver-owned closure/holder payloads. New `llvm-own`
+`own_chan_cell_reuse` holds a received string/array/fixed-array value while
+reusing the same channel cell and checks parity. New `llvm-mem`
 chanclo fixture (200k iterations of fresh closure, local closure and local
 holder send/recv) holds **~4.1 MiB** vs **>84 MiB** before (C 2.0 MiB, limit
 C+64 MiB); `own_chan_closure_send_recv` checks send/recv/finalizer/destroy/
@@ -2324,7 +2332,11 @@ runtime and `TYCHOC1_CFLAGS`. Large repeated scalar constant fixed
 arrays now lower to a compact constant-fill loop with `llvm.loop.unroll.disable`
 instead of unrolling every element; Urani engine IR dropped from 118 MB/2.13M
 lines to 77 MB/1.39M lines (the 394k-line `compress___raw_deflate_impl` fell to
-normal size). A guarded `--backend=llvm --fast` engine build under 8 GiB/300 s
+normal size). Direct indexing of a constant fixed array literal of integers or
+bools (`_const_array_index`) emits one private module constant global
+(`@.carrN`) and an indexed load instead of allocating and filling a fresh
+array at each access; package constant tables (e.g. `core:hash` CRC tables
+indexed inside byte-wise loops) stay compact module data. A guarded `--backend=llvm --fast` engine build under 8 GiB/300 s
 now succeeds and produces a 59 MB `urani` binary; guarded smoke tests pass
 (`--version` prints `urani 0.0.1`, `help` prints the usage and exits 2). Two
 link blockers were fixed on the way: TIR lowering now recognizes an extern call
