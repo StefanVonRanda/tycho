@@ -1,6 +1,6 @@
 # Contributing to Tycho
 
-**Tycho is 0.9.2 — pre-1.0** (see the status note in the [README](README.md)):
+**Tycho is 0.10.0 — pre-1.0** (see the status note in the [README](README.md)):
 the language surface and the corelib API can still change, so the most useful
 thing you can send is a **bug report, a repro, or design feedback** — much more
 than a big feature. What 1.0 is waiting on is real programs written by someone

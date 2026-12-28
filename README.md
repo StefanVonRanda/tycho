@@ -125,7 +125,7 @@ returns. The full list of losses, a worked pool sample, and the workloads that
 want a different tool are in
 **[docs/internals/value-semantics-limits.md](docs/internals/value-semantics-limits.md)**.
 
-> **Status: 0.9.3 — pre-1.0. Expect breaking changes.** Until 1.0, the
+> **Status: 0.10.0 — pre-1.0. Expect breaking changes.** Until 1.0, the
 > language surface and the corelib API can change with a changelog entry
 > and no deprecation window. The [spec](docs/spec/) describes the current
 > behavior. Performance numbers, emitted C shape, and arena sizes are

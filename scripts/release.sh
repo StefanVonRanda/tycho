@@ -83,7 +83,7 @@ if [ "$mingw" -eq 1 ]; then
     # Same reason as the native leg below: tychoc1 COPIES the runtime in at emit
     # time instead of embedding it, so the file travels with the binary.
     mkdir -p "$stage"/runtime
-    cp runtime/tycho_rt.c "$stage"/runtime/
+    cp runtime/tycho_rt.c runtime/tycho_llvm_rt.c "$stage"/runtime/
     cp README.md LICENSE "$stage"/
     mkdir -p "$stage"/examples
     cp examples/hello.ty "$stage"/examples/ 2>/dev/null || true
@@ -131,7 +131,7 @@ else
     # program a user compiles. The mingw archive ships tychoc1 too, and stages
     # the runtime for the same reason.
     mkdir -p "$stage"/runtime
-    cp runtime/tycho_rt.c "$stage"/runtime/
+    cp runtime/tycho_rt.c runtime/tycho_llvm_rt.c "$stage"/runtime/
     cp README.md LICENSE "$stage"/
     mkdir -p "$stage"/examples
     cp examples/hello.ty "$stage"/examples/ 2>/dev/null || true

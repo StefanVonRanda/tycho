@@ -84,6 +84,11 @@ check_layout() {
             && ok "$tag: runtime/tycho_rt.c identical to the repo's" \
             || bad "$tag: runtime/tycho_rt.c DIFFERS from runtime/tycho_rt.c"
     fi
+    if [ -f "$st/runtime/tycho_llvm_rt.c" ]; then
+        cmp -s "$st/runtime/tycho_llvm_rt.c" "$root/runtime/tycho_llvm_rt.c" \
+            && ok "$tag: runtime/tycho_llvm_rt.c identical to the repo's" \
+            || bad "$tag: runtime/tycho_llvm_rt.c DIFFERS from runtime/tycho_llvm_rt.c"
+    fi
 }
 
 # ---------------------------------------------------- native portability legs
@@ -186,7 +191,7 @@ check_native_darwin() {
 
 check_native() {
     st="$1"; ver="$2"
-    check_layout "$st" native tychoc tychofmt tycho-lsp tycho-debug corelib runtime/tycho_rt.c README.md LICENSE
+    check_layout "$st" native tychoc tychofmt tycho-lsp tycho-debug corelib runtime/tycho_rt.c runtime/tycho_llvm_rt.c README.md LICENSE
     check_native_start "$st" native
     case "$(uname -s)" in
         Darwin) check_native_darwin "$st" native "$(uname -m)" ;;
@@ -228,7 +233,7 @@ check_native() {
 
 check_mingw() {
     st="$1"; ver="$2"
-    check_layout "$st" mingw tychoc.exe tychofmt.exe tycho-lsp.exe tycho-debug.exe corelib runtime/tycho_rt.c README.md LICENSE
+    check_layout "$st" mingw tychoc.exe tychofmt.exe tycho-lsp.exe tycho-debug.exe corelib runtime/tycho_rt.c runtime/tycho_llvm_rt.c README.md LICENSE
     check_imports "$st" mingw
 
     # An import the loader cannot satisfy is exit 53 under wine, and that is what

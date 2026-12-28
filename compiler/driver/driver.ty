@@ -2194,18 +2194,23 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
         push(argv, "-g")
     for pf in pgo.flags:
         push(argv, pf)
+    for f in split(getenv("TYCHO_CFLAGS"), " "):
+        if len(f) > 0:
+            push(argv, f)
     push(argv, "-Wno-override-module")
     push(argv, ll_path)
     push(argv, "-x")
     push(argv, "c")
     push(argv, rtp)
-    push(argv, "-x")
-    push(argv, "none")
+    pshims := _shims(p)
+    if len(pshims) > 0 or len(shim9) > 0:
+        push(argv, "-x")
+        push(argv, "none")
     root := types.corelib_root(argv0)
     if len(root) > 0:
         push(argv, "-I" + root)
     push(argv, "-pthread")
-    for sh in _shims(p):
+    for sh in pshims:
         push(argv, sh)
     for sh in shim9:
         push(argv, sh)

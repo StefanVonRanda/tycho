@@ -57,6 +57,9 @@
 #include <dirent.h>
 #ifdef _WIN32
 #include <windows.h>    /* GetActiveProcessorCount (tycho_ncpu), the stack guard's vectored handler */
+#ifdef h_addr
+#undef h_addr           /* <winsock.h> macro collides with Tycho C-mangled local `addr` */
+#endif
 #include <io.h>         /* _setmode/_fileno: binary stdout/stderr so \n stays \n (goldens are LF) */
 #include <fcntl.h>      /* _O_BINARY for the same */
 #endif

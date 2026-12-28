@@ -7,6 +7,44 @@ builtins and corelib signatures.
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-28
+
+### Compiler & Backend
+
+- **Direct LLVM IR backend is now the default (`--backend=llvm`)**, with the C emitter kept
+  available as `--backend=c` (and used by `--cache` / bootstrap). Supports full language
+  semantics: value/arena ownership, closures, FFI callbacks, typed handles, generics, maps,
+  SoA, `vector[N]T`, `parallel for` + channels, and self-hosted bootstrap fixpoint.
+- **LLVM codegen & ownership optimizations**:
+  - Inlined typed `arr_push` / `arr_pop` fast paths, `to_int(float)`, `str_eq` pointer fast
+    path, and `map_slot` / `chr` / string bounds checks.
+  - Pointer-borrowed large structs (`_sizeof > 32`), readonly-ptr large params, field-disjoint
+    borrows, zero-copy `map.get` local borrowing, and non-allocating wrapper `fnreg` elision.
+  - Loop bounds-check elimination on `for i := 0; i < len(arr); i += 1:` loops, plus
+    prover-verified safe-load elision for `pos + N <= len(data)` guards.
+  - Physical-slot compact maps with tombstone-free scanning and live-byte compaction,
+    bounded `wrap_esc` argument escaping, and escape-promoted `reserve()` in regions.
+- **Runtime & memory model (`runtime/tycho_llvm_rt.c`)**:
+  - Halved `TyBufHdr` from 32 B to **16 B** with an 80 B slab class.
+  - Geometric 64 KiB → 256 KiB arena blocks with per-region power-of-two free-list recycling
+    and automatic **2 MiB huge-page (`MADV_HUGEPAGE`)** graduation for large working sets.
+  - Peak RSS geomean vs C improved from `1.31x` to **0.91x** (vs Rust **0.94x**, vs Go **0.50x**).
+- **macOS ARM64 fixes**: `ty_ll_args` uses `_NSGetArgc()`/`_NSGetArgv()` on Darwin, and
+  `driver.ty` resets `-x none` after `tycho_llvm_rt.c` so `.m` (Objective-C Metal) and `.cpp`
+  shims compile cleanly.
+- **Packaging**: `scripts/release.sh` and `scripts/release_content.sh` now bundle and verify
+  `runtime/tycho_llvm_rt.c` beside `runtime/tycho_rt.c`.
+
+### Corelib & Language
+
+- **`core:simd` byte-vector and scan primitives**: `find_byte`, `count_byte`, `equals_bytes`,
+  `find_seq`, and packed `U8x16` / `U8x32` with zero-allocation SSE2/AVX2/NEON shim and
+  scalar fallbacks.
+- **Bounded readers**: `bufio.Cursor` and `varint.get_i64_range` for fail-closed binary parsing.
+- **Typed effects/capabilities & substitution**: lint-only `needs`, deterministic clock
+  substitution (`TYCHO_FIXED_CLOCK_NS`), and `TYCHO_MEMFS`.
+- **Work-stealing `parallel for`**: multi-worker range, collection, and channel-form execution.
+
 ## [0.9.3] — 2026-12-11
 
 ### Language
