@@ -477,16 +477,21 @@ __attribute__((constructor)) static void ty_ll_stats_init(void) {
 }
 
 static size_t ty_blk_next_g = (size_t)1u << 16;
+static size_t ty_blk_cnt_g = 0;
 static __thread size_t ty_blk_next_t = (size_t)1u << 16;
+static __thread size_t ty_blk_cnt_t = 0;
 
 static TyBlk *ty_bump_block_new(size_t a) {
     uint64_t t_os = g_arena_stats ? st_now_ns() : 0;
     const size_t hp = (size_t)2u << 20;
-    const size_t max_blk = (size_t)256u << 10;
-    size_t want = ty_bump_is_mt() ? ty_blk_next_t : ty_blk_next_g;
+    int mt = ty_bump_is_mt();
+    size_t cnt = mt ? ++ty_blk_cnt_t : ++ty_blk_cnt_g;
+    const size_t max_blk = cnt >= 32u ? hp : ((size_t)256u << 10);
+    size_t want = mt ? ty_blk_next_t : ty_blk_next_g;
     if (want < ((size_t)1u << 16)) want = (size_t)1u << 16;
+    if (cnt >= 32u && want < hp) want = hp;
     size_t next_want = want < max_blk ? (want << 1) : max_blk;
-    if (ty_bump_is_mt()) ty_blk_next_t = next_want;
+    if (mt) ty_blk_next_t = next_want;
     else ty_blk_next_g = next_want;
     size_t cap = a > want ? a : want;
     size_t total = TY_BLK_HDR + cap;

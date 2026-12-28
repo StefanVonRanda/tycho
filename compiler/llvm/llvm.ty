@@ -12403,8 +12403,14 @@ fn _builtin(g: inout G, n: tir.Node) -> string:
                     esz = 1
             _line(&g, "call void @ty_ll_reserve_guard(i64 " + ci + ", i64 " + str(esz) + ")")
             if isplace and _head(bt) == "arr":
+                rr := _place_root(k0)
+                rpromo := (g.areg or g.in_reg) and (rr < 0 or not (rr in g.reg_locals))
+                if rpromo:
+                    _line(&g, "call void @ty_ll_esc_begin()")
                 _line(&g, "call void @ty_ll_arr_reserve_to(ptr " + ap + ", i64 " +
                     str(esz) + ", i64 " + ci + ")")
+                if rpromo:
+                    _line(&g, "call void @ty_ll_esc_end()")
         return ""
     if nm == "clock" and len(n.kids) == 0:
         t := _newtmp(&g)
@@ -13698,7 +13704,7 @@ fn _emit_loop_reserve(g: inout G, n: tir.Node, rl: int):
     bt := _base_ty(&g, g.m.funcs[g.cfi].locals[rl].ty, 0)
     et := _targs(bt)[0]
     ap := _local_addr(&g, rl)
-    promo := g.in_reg and not (rl in g.reg_locals)
+    promo := (g.areg or g.in_reg) and not (rl in g.reg_locals)
     if promo:
         _line(&g, "call void @ty_ll_esc_begin()")
     _line(&g, "call void @ty_ll_arr_reserve_between(ptr " + ap + ", i64 " +
