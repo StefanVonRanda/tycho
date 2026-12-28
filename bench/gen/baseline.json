@@ -1,635 +1,635 @@
 {
  "cc": {
-  "generated": "2026-12-28 03:14 UTC",
+  "generated": "2026-12-28 12:27 UTC",
   "rows": {
    "arr/default/large": {
-    "ms": 63,
-    "rss": 8.890625
+    "ms": 65,
+    "rss": 9.046875
    },
    "arr/default/medium": {
     "ms": 16,
-    "rss": 4.8984375
+    "rss": 4.7734375
    },
    "arr/default/small": {
     "ms": 4,
-    "rss": 4.3203125
+    "rss": 4.25390625
    },
    "binary/arena/large": {
-    "ms": 769,
-    "rss": 132.03125
+    "ms": 540,
+    "rss": 68.265625
    },
    "binary/arena/medium": {
-    "ms": 174,
-    "rss": 36.0859375
+    "ms": 126,
+    "rss": 19.99609375
    },
    "binary/arena/small": {
-    "ms": 8,
-    "rss": 6.08984375
+    "ms": 6,
+    "rss": 4.26953125
    },
    "binary/default/large": {
-    "ms": 774,
-    "rss": 132.0390625
+    "ms": 537,
+    "rss": 67.9765625
    },
    "binary/default/medium": {
-    "ms": 171,
-    "rss": 36.0390625
+    "ms": 119,
+    "rss": 20.0703125
    },
    "binary/default/small": {
-    "ms": 8,
-    "rss": 6.08984375
+    "ms": 6,
+    "rss": 4.23046875
    },
    "dbquery/default/large": {
-    "ms": 912,
-    "rss": 10.49609375
+    "ms": 908,
+    "rss": 10.60546875
    },
    "dbquery/default/medium": {
     "ms": 227,
-    "rss": 6.42578125
+    "rss": 6.25
    },
    "dbquery/default/small": {
     "ms": 56,
-    "rss": 5.58984375
+    "rss": 5.5
    },
    "dijkstra/default/large": {
-    "ms": 149,
-    "rss": 135.26953125
+    "ms": 118,
+    "rss": 121.82421875
    },
    "dijkstra/default/medium": {
-    "ms": 41,
-    "rss": 47.703125
+    "ms": 29,
+    "rss": 42.58984375
    },
    "dijkstra/default/small": {
-    "ms": 10,
-    "rss": 17.76953125
+    "ms": 6,
+    "rss": 16.29296875
    },
    "dispatch/default/large": {
-    "ms": 208,
-    "rss": 4.46484375
+    "ms": 30,
+    "rss": 3.98828125
    },
    "dispatch/default/medium": {
-    "ms": 49,
-    "rss": 4.15234375
+    "ms": 7,
+    "rss": 4.23046875
    },
    "dispatch/default/small": {
-    "ms": 12,
-    "rss": 4.12109375
+    "ms": 2,
+    "rss": 4.0234375
    },
    "dispatch/expert/large": {
-    "ms": 27,
-    "rss": 4.31640625
+    "ms": 26,
+    "rss": 4.26953125
    },
    "dispatch/expert/medium": {
     "ms": 7,
-    "rss": 4.1015625
+    "rss": 3.8515625
    },
    "dispatch/expert/small": {
     "ms": 2,
-    "rss": 4.1171875
+    "rss": 4.2890625
    },
    "gcscan/default/large": {
-    "ms": 46,
-    "rss": 65.04296875
+    "ms": 44,
+    "rss": 64.96875
    },
    "gcscan/default/medium": {
-    "ms": 14,
-    "rss": 19.0390625
+    "ms": 15,
+    "rss": 19.25
    },
    "gcscan/default/small": {
     "ms": 9,
-    "rss": 7.8359375
+    "rss": 7.75390625
    },
    "interp/default/large": {
-    "ms": 721,
-    "rss": 1368.03515625
+    "ms": 736,
+    "rss": 1367.96484375
    },
    "interp/default/medium": {
-    "ms": 183,
-    "rss": 344.03515625
+    "ms": 186,
+    "rss": 343.96484375
    },
    "interp/default/small": {
-    "ms": 7,
-    "rss": 24.08984375
+    "ms": 6,
+    "rss": 24.078125
    },
    "invindex/map-count-fill/large": {
-    "ms": 921,
-    "rss": 87.83984375
+    "ms": 943,
+    "rss": 170.27734375
    },
    "invindex/map-count-fill/medium": {
-    "ms": 301,
-    "rss": 32.81640625
+    "ms": 312,
+    "rss": 60.71875
    },
    "invindex/map-count-fill/small": {
-    "ms": 73,
-    "rss": 12.31640625
+    "ms": 77,
+    "rss": 19.46875
    },
    "invindex/map-growth/large": {
-    "ms": 554,
-    "rss": 136.55859375
+    "ms": 576,
+    "rss": 217.48828125
    },
    "invindex/map-growth/medium": {
-    "ms": 175,
-    "rss": 40.52734375
+    "ms": 184,
+    "rss": 68.46875
    },
    "invindex/map-growth/small": {
-    "ms": 45,
-    "rss": 15.6015625
+    "ms": 48,
+    "rss": 23.21875
    },
    "invindex/side-count-fill/large": {
-    "ms": 1114,
-    "rss": 171.07421875
+    "ms": 1117,
+    "rss": 498.953125
    },
    "invindex/side-count-fill/medium": {
-    "ms": 373,
-    "rss": 61.3203125
+    "ms": 353,
+    "rss": 169.3671875
    },
    "invindex/side-count-fill/small": {
-    "ms": 84,
-    "rss": 20.07421875
+    "ms": 85,
+    "rss": 46.171875
    },
    "invindex/side-growth/large": {
-    "ms": 813,
-    "rss": 186.53125
+    "ms": 780,
+    "rss": 186.734375
    },
    "invindex/side-growth/medium": {
-    "ms": 263,
-    "rss": 76.8046875
+    "ms": 251,
+    "rss": 76.7265625
    },
    "invindex/side-growth/small": {
-    "ms": 66,
-    "rss": 35.546875
+    "ms": 68,
+    "rss": 35.52734375
    },
    "iter/default/large": {
-    "ms": 849,
-    "rss": 15.16015625
+    "ms": 737,
+    "rss": 12.046875
    },
    "iter/default/medium": {
-    "ms": 215,
-    "rss": 7.56640625
+    "ms": 185,
+    "rss": 5.5078125
    },
    "iter/default/small": {
-    "ms": 48,
-    "rss": 6.0390625
+    "ms": 44,
+    "rss": 4.26171875
    },
    "json/default/large": {
-    "ms": 2290,
-    "rss": 204.12109375
+    "ms": 2040,
+    "rss": 204.04296875
    },
    "json/default/medium": {
-    "ms": 566,
-    "rss": 52.015625
+    "ms": 498,
+    "rss": 52.09765625
    },
    "json/default/small": {
-    "ms": 134,
-    "rss": 16.1640625
+    "ms": 118,
+    "rss": 16.04296875
    },
    "json_tree/default/large": {
-    "ms": 235,
-    "rss": 358.48046875
+    "ms": 46,
+    "rss": 93.13671875
    },
    "json_tree/default/medium": {
-    "ms": 86,
-    "rss": 123.24609375
+    "ms": 13,
+    "rss": 34.953125
    },
    "json_tree/default/small": {
-    "ms": 20,
-    "rss": 32.70703125
+    "ms": 4,
+    "rss": 10.63671875
    },
    "latency/default/large": {
-    "ms": 338,
-    "rss": 4.03515625
+    "ms": 341,
+    "rss": 3.97265625
    },
    "latency/default/medium": {
-    "ms": 86,
-    "rss": 3.828125
+    "ms": 85,
+    "rss": 3.9609375
    },
    "latency/default/small": {
-    "ms": 30,
-    "rss": 4.03125
+    "ms": 26,
+    "rss": 3.96484375
    },
    "lru/default/large": {
-    "ms": 233,
-    "rss": 18.41015625
+    "ms": 197,
+    "rss": 18.6484375
    },
    "lru/default/medium": {
-    "ms": 115,
-    "rss": 18.20703125
+    "ms": 105,
+    "rss": 18.11328125
    },
    "lru/default/small": {
-    "ms": 27,
-    "rss": 18.0390625
+    "ms": 23,
+    "rss": 18.45703125
    },
    "maptree/arena/large": {
-    "ms": 264,
-    "rss": 36.03125
+    "ms": 219,
+    "rss": 36.2734375
    },
    "maptree/arena/medium": {
-    "ms": 63,
-    "rss": 12.0390625
+    "ms": 53,
+    "rss": 11.7734375
    },
    "maptree/arena/small": {
-    "ms": 16,
-    "rss": 6.1015625
+    "ms": 13,
+    "rss": 6.0625
    },
    "maptree/default/large": {
-    "ms": 258,
-    "rss": 36.03515625
+    "ms": 227,
+    "rss": 36.26953125
    },
    "maptree/default/medium": {
-    "ms": 63,
-    "rss": 11.828125
+    "ms": 53,
+    "rss": 11.98046875
    },
    "maptree/default/small": {
-    "ms": 16,
-    "rss": 6.03515625
+    "ms": 14,
+    "rss": 5.77734375
    },
    "string/default/large": {
-    "ms": 5,
-    "rss": 4.08984375
+    "ms": 7,
+    "rss": 4.2734375
    },
    "string/default/medium": {
-    "ms": 1,
-    "rss": 4.1328125
+    "ms": 2,
+    "rss": 4.0703125
    },
    "string/default/small": {
     "ms": 0,
-    "rss": 4.13671875
+    "rss": 4.26953125
    },
    "trie/default/large": {
-    "ms": 199,
-    "rss": 260.2734375
+    "ms": 114,
+    "rss": 125.47265625
    },
    "trie/default/medium": {
-    "ms": 63,
-    "rss": 114.04296875
+    "ms": 32,
+    "rss": 52.4375
    },
    "trie/default/small": {
-    "ms": 21,
-    "rss": 49.0859375
+    "ms": 10,
+    "rss": 21.99609375
    },
    "winagg/count-fill/large": {
-    "ms": 358,
-    "rss": 10.71484375
+    "ms": 317,
+    "rss": 18.828125
    },
    "winagg/count-fill/medium": {
-    "ms": 107,
-    "rss": 6.9765625
+    "ms": 90,
+    "rss": 6.71484375
    },
    "winagg/count-fill/small": {
-    "ms": 38,
+    "ms": 33,
     "rss": 4.8046875
    },
    "winagg/default/large": {
-    "ms": 240,
-    "rss": 24.546875
+    "ms": 235,
+    "rss": 32.38671875
    },
    "winagg/default/medium": {
-    "ms": 79,
-    "rss": 8.27734375
+    "ms": 76,
+    "rss": 10.37109375
    },
    "winagg/default/small": {
-    "ms": 30,
-    "rss": 4.55078125
+    "ms": 31,
+    "rss": 4.4921875
    },
    "window/int/large": {
     "ms": 6,
-    "rss": 4.40625
+    "rss": 4.3671875
    },
    "window/int/medium": {
     "ms": 1,
-    "rss": 4.4140625
+    "rss": 4.3515625
    },
    "window/int/small": {
-    "ms": 0,
-    "rss": 4.49609375
+    "ms": 1,
+    "rss": 4.453125
    },
    "window/string/large": {
-    "ms": 158,
-    "rss": 7.9765625
+    "ms": 134,
+    "rss": 7.34375
    },
    "window/string/medium": {
-    "ms": 41,
-    "rss": 8.171875
+    "ms": 34,
+    "rss": 7.34765625
    },
    "window/string/small": {
-    "ms": 11,
-    "rss": 8.171875
+    "ms": 9,
+    "rss": 7.34375
    }
   }
  },
  "clang": {
-  "generated": "2026-12-28 03:34 UTC",
+  "generated": "2026-12-28 12:47 UTC",
   "rows": {
    "arr/default/large": {
-    "ms": 62,
-    "rss": 8.89453125
+    "ms": 63,
+    "rss": 9.03125
    },
    "arr/default/medium": {
     "ms": 16,
-    "rss": 4.80078125
+    "rss": 4.75
    },
    "arr/default/small": {
-    "ms": 5,
-    "rss": 4.27734375
+    "ms": 4,
+    "rss": 4.4609375
    },
    "binary/arena/large": {
-    "ms": 774,
-    "rss": 132.02734375
+    "ms": 541,
+    "rss": 68.07421875
    },
    "binary/arena/medium": {
-    "ms": 170,
-    "rss": 36.08984375
+    "ms": 121,
+    "rss": 19.96484375
    },
    "binary/arena/small": {
-    "ms": 8,
-    "rss": 6.078125
+    "ms": 5,
+    "rss": 4.265625
    },
    "binary/default/large": {
-    "ms": 769,
-    "rss": 132.0390625
+    "ms": 541,
+    "rss": 67.9765625
    },
    "binary/default/medium": {
-    "ms": 171,
-    "rss": 36.04296875
+    "ms": 120,
+    "rss": 20.06640625
    },
    "binary/default/small": {
-    "ms": 8,
-    "rss": 6.08984375
+    "ms": 6,
+    "rss": 3.9609375
    },
    "dbquery/default/large": {
-    "ms": 918,
-    "rss": 10.10546875
+    "ms": 909,
+    "rss": 10.23046875
    },
    "dbquery/default/medium": {
-    "ms": 236,
-    "rss": 6.5234375
+    "ms": 227,
+    "rss": 6.4375
    },
    "dbquery/default/small": {
-    "ms": 57,
-    "rss": 5.5859375
+    "ms": 56,
+    "rss": 5.6796875
    },
    "dijkstra/default/large": {
-    "ms": 150,
-    "rss": 135.1796875
+    "ms": 121,
+    "rss": 121.8203125
    },
    "dijkstra/default/medium": {
-    "ms": 40,
-    "rss": 47.734375
+    "ms": 27,
+    "rss": 42.63671875
    },
    "dijkstra/default/small": {
-    "ms": 9,
-    "rss": 17.71875
+    "ms": 6,
+    "rss": 16.29296875
    },
    "dispatch/default/large": {
-    "ms": 209,
-    "rss": 4.65625
+    "ms": 30,
+    "rss": 3.984375
    },
    "dispatch/default/medium": {
-    "ms": 49,
-    "rss": 4.19140625
+    "ms": 7,
+    "rss": 3.98828125
    },
    "dispatch/default/small": {
-    "ms": 12,
-    "rss": 3.90625
+    "ms": 2,
+    "rss": 4.26953125
    },
    "dispatch/expert/large": {
-    "ms": 27,
-    "rss": 3.96484375
+    "ms": 26,
+    "rss": 4.12109375
    },
    "dispatch/expert/medium": {
-    "ms": 7,
-    "rss": 4.17578125
+    "ms": 8,
+    "rss": 4.27734375
    },
    "dispatch/expert/small": {
     "ms": 2,
-    "rss": 4.09375
+    "rss": 4.2890625
    },
    "gcscan/default/large": {
-    "ms": 42,
+    "ms": 44,
     "rss": 65.03125
    },
    "gcscan/default/medium": {
-    "ms": 15,
-    "rss": 19.3046875
+    "ms": 16,
+    "rss": 19.2421875
    },
    "gcscan/default/small": {
-    "ms": 9,
-    "rss": 7.796875
+    "ms": 10,
+    "rss": 7.7421875
    },
    "interp/default/large": {
-    "ms": 721,
-    "rss": 1368.0390625
+    "ms": 734,
+    "rss": 1367.98046875
    },
    "interp/default/medium": {
-    "ms": 179,
-    "rss": 344.0390625
+    "ms": 183,
+    "rss": 343.9765625
    },
    "interp/default/small": {
     "ms": 6,
-    "rss": 24.125
+    "rss": 24.07421875
    },
    "invindex/map-count-fill/large": {
-    "ms": 920,
-    "rss": 87.8359375
+    "ms": 948,
+    "rss": 170.48046875
    },
    "invindex/map-count-fill/medium": {
-    "ms": 298,
-    "rss": 33.078125
+    "ms": 318,
+    "rss": 60.734375
    },
    "invindex/map-count-fill/small": {
-    "ms": 73,
-    "rss": 12.29296875
+    "ms": 76,
+    "rss": 19.45703125
    },
    "invindex/map-growth/large": {
-    "ms": 559,
-    "rss": 136.3359375
+    "ms": 578,
+    "rss": 217.45703125
    },
    "invindex/map-growth/medium": {
-    "ms": 180,
-    "rss": 40.31640625
+    "ms": 185,
+    "rss": 69.0234375
    },
    "invindex/map-growth/small": {
-    "ms": 46,
-    "rss": 15.05078125
+    "ms": 49,
+    "rss": 22.9921875
    },
    "invindex/side-count-fill/large": {
-    "ms": 1135,
-    "rss": 170.83984375
+    "ms": 1093,
+    "rss": 499.26171875
    },
    "invindex/side-count-fill/medium": {
-    "ms": 362,
-    "rss": 61.3203125
+    "ms": 358,
+    "rss": 169.390625
    },
    "invindex/side-count-fill/small": {
-    "ms": 83,
-    "rss": 20.12109375
+    "ms": 86,
+    "rss": 46.171875
    },
    "invindex/side-growth/large": {
-    "ms": 808,
-    "rss": 186.53125
+    "ms": 773,
+    "rss": 186.21484375
    },
    "invindex/side-growth/medium": {
-    "ms": 260,
-    "rss": 76.59375
+    "ms": 263,
+    "rss": 76.7421875
    },
    "invindex/side-growth/small": {
-    "ms": 73,
-    "rss": 35.55859375
+    "ms": 68,
+    "rss": 35.515625
    },
    "iter/default/large": {
-    "ms": 847,
-    "rss": 14.96484375
+    "ms": 738,
+    "rss": 12.05078125
    },
    "iter/default/medium": {
-    "ms": 215,
-    "rss": 7.5703125
+    "ms": 183,
+    "rss": 5.50390625
    },
    "iter/default/small": {
-    "ms": 48,
-    "rss": 6.234375
+    "ms": 46,
+    "rss": 4.1875
    },
    "json/default/large": {
-    "ms": 2289,
-    "rss": 203.9140625
+    "ms": 2052,
+    "rss": 203.92578125
    },
    "json/default/medium": {
-    "ms": 569,
-    "rss": 52.1171875
+    "ms": 498,
+    "rss": 52.0546875
    },
    "json/default/small": {
-    "ms": 135,
-    "rss": 16.16015625
+    "ms": 121,
+    "rss": 16.34765625
    },
    "json_tree/default/large": {
-    "ms": 236,
-    "rss": 358.4609375
+    "ms": 43,
+    "rss": 93.14453125
    },
    "json_tree/default/medium": {
-    "ms": 84,
-    "rss": 123.35546875
+    "ms": 13,
+    "rss": 34.85546875
    },
    "json_tree/default/small": {
-    "ms": 19,
-    "rss": 32.70703125
+    "ms": 3,
+    "rss": 10.61328125
    },
    "latency/default/large": {
-    "ms": 339,
-    "rss": 4.05859375
+    "ms": 340,
+    "rss": 3.984375
    },
    "latency/default/medium": {
-    "ms": 88,
-    "rss": 4.03125
+    "ms": 84,
+    "rss": 4.23828125
    },
    "latency/default/small": {
-    "ms": 22,
-    "rss": 4.02734375
+    "ms": 21,
+    "rss": 4.2578125
    },
    "lru/default/large": {
-    "ms": 229,
-    "rss": 18.16015625
+    "ms": 203,
+    "rss": 18.453125
    },
    "lru/default/medium": {
-    "ms": 112,
-    "rss": 18.10546875
+    "ms": 102,
+    "rss": 18.234375
    },
    "lru/default/small": {
-    "ms": 27,
-    "rss": 18.52734375
+    "ms": 26,
+    "rss": 18.2890625
    },
    "maptree/arena/large": {
-    "ms": 263,
-    "rss": 35.83984375
+    "ms": 227,
+    "rss": 35.96875
    },
    "maptree/arena/medium": {
-    "ms": 64,
-    "rss": 12.0390625
+    "ms": 62,
+    "rss": 11.98828125
    },
    "maptree/arena/small": {
-    "ms": 15,
-    "rss": 6.03515625
+    "ms": 13,
+    "rss": 6.07421875
    },
    "maptree/default/large": {
-    "ms": 269,
-    "rss": 36.02734375
+    "ms": 215,
+    "rss": 35.98046875
    },
    "maptree/default/medium": {
-    "ms": 63,
-    "rss": 12.0390625
+    "ms": 52,
+    "rss": 11.96875
    },
    "maptree/default/small": {
-    "ms": 15,
-    "rss": 6.03125
+    "ms": 13,
+    "rss": 5.97265625
    },
    "string/default/large": {
-    "ms": 5,
-    "rss": 4.109375
+    "ms": 11,
+    "rss": 3.99609375
    },
    "string/default/medium": {
     "ms": 2,
-    "rss": 4.1015625
+    "rss": 4.26953125
    },
    "string/default/small": {
-    "ms": 0,
-    "rss": 4.08984375
+    "ms": 1,
+    "rss": 4.234375
    },
    "trie/default/large": {
-    "ms": 201,
-    "rss": 260.34375
+    "ms": 120,
+    "rss": 125.65234375
    },
    "trie/default/medium": {
-    "ms": 65,
-    "rss": 114.03515625
+    "ms": 32,
+    "rss": 52.83203125
    },
    "trie/default/small": {
-    "ms": 19,
-    "rss": 49.35546875
+    "ms": 10,
+    "rss": 22.26953125
    },
    "winagg/count-fill/large": {
-    "ms": 361,
-    "rss": 10.77734375
+    "ms": 316,
+    "rss": 18.94140625
    },
    "winagg/count-fill/medium": {
-    "ms": 101,
-    "rss": 6.76171875
+    "ms": 89,
+    "rss": 6.61328125
    },
    "winagg/count-fill/small": {
-    "ms": 37,
-    "rss": 4.59765625
+    "ms": 33,
+    "rss": 4.7265625
    },
    "winagg/default/large": {
-    "ms": 249,
-    "rss": 24.546875
+    "ms": 231,
+    "rss": 32.4765625
    },
    "winagg/default/medium": {
-    "ms": 78,
-    "rss": 8.515625
+    "ms": 76,
+    "rss": 10.3828125
    },
    "winagg/default/small": {
-    "ms": 29,
-    "rss": 4.55078125
+    "ms": 30,
+    "rss": 4.265625
    },
    "window/int/large": {
     "ms": 6,
-    "rss": 4.50390625
+    "rss": 4.36328125
    },
    "window/int/medium": {
-    "ms": 1,
-    "rss": 4.46484375
+    "ms": 3,
+    "rss": 4.453125
    },
    "window/int/small": {
     "ms": 0,
-    "rss": 4.22265625
+    "rss": 4.359375
    },
    "window/string/large": {
-    "ms": 167,
-    "rss": 8.1640625
+    "ms": 137,
+    "rss": 7.375
    },
    "window/string/medium": {
-    "ms": 42,
-    "rss": 8.171875
+    "ms": 34,
+    "rss": 7.40625
    },
    "window/string/small": {
-    "ms": 11,
-    "rss": 8.16015625
+    "ms": 9,
+    "rss": 7.45703125
    }
   }
  }

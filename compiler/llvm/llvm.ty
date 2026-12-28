@@ -9236,7 +9236,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         _line(&g, p + " = call ptr @ty_ll_map_slot_i(ptr %mvp, i64 %k, i64 8, i64 " +
             str(vsz) + ", ptr " + zp + ")")
         _term(&g, "ret ptr " + p)
-        return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
+        return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) inlinehint {\n" + _fncode(&g) + "}\n")
     if _map_key_kind(&g, k) == "str":
         _map_beg(&g, "map_" + str(mi) + "_slot", mi)
         _line(&g, "call void @map_" + str(mi) + "_ensure(ptr %mvp)")
@@ -9249,7 +9249,7 @@ fn _map_slot_fn(g: inout G, mi: int, k: string, v: string) -> string:
         _line(&g, p + " = call ptr @ty_ll_map_slot_s(ptr %mvp, ptr %k, i64 8, i64 " +
             str(vsz) + ", ptr " + zp + ")")
         _term(&g, "ret ptr " + p)
-        return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) {\n" + _fncode(&g) + "}\n")
+        return _tag_def(&g, "define ptr " + tname + "(ptr %mvp, " + kll + " %k) inlinehint {\n" + _fncode(&g) + "}\n")
     _map_beg(&g, "map_" + str(mi) + "_slot", mi)
     _line(&g, "call void @map_" + str(mi) + "_ensure(ptr %mvp)")
     d0 := _newtmp(&g)
@@ -14719,6 +14719,13 @@ fn _stmt0(g: inout G, n: tir.Node):
                 _line(&g, "call void @ty_ll_label_pop()")
             _term(&g, "ret void")
             return
+        pre_pop_lbl := false
+        if g.use_lbl and not g.fnreg and not g.areg and not g.strscope and
+                len(g.lreg) == 0 and len(g.hs) == 0 and g.cfi >= 0 and
+                g.cfi < len(g.m.funcs) and n.kids[0].op == tir.CALL and
+                n.kids[0].s == g.m.funcs[g.cfi].name:
+            _line(&g, "call void @ty_ll_label_pop()")
+            pre_pop_lbl = true
         oldret := g.retmove
         oldused := g.retmoved
         g.retmove = true
@@ -14775,7 +14782,7 @@ fn _stmt0(g: inout G, n: tir.Node):
                 _line(&g, "call void @ty_ll_fnreg_pop_keep()")
             else:
                 _line(&g, "call void @ty_ll_fnreg_pop()")
-        if g.use_lbl:
+        if g.use_lbl and not pre_pop_lbl:
             _line(&g, "call void @ty_ll_label_pop()")
         _term(&g, "ret " + lt + " " + v)
         return
