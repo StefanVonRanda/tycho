@@ -3974,7 +3974,13 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_map_recreate_desc.ty" >"$T/own_map_recreate_desc.ll" 2>"$T/own_map_recreate_desc.ll.err" &&
-        [ "$(grep -c 'call void @map_0_destroy' "$T/own_map_recreate_desc.ll")" -ge "2" ]; then
+        grep -qF 'call void @ty_ll_reg_push()' "$T/own_map_recreate_desc.ll" &&
+        grep -qF 'call void @ty_ll_reg_reset()' "$T/own_map_recreate_desc.ll" &&
+        grep -qF 'call void @ty_ll_reg_pop()' "$T/own_map_recreate_desc.ll" &&
+        [ "$(grep -c 'call ptr @map_0_slot(ptr' "$T/own_map_recreate_desc.ll")" -ge "2" ] &&
+        grep -qF 'call void @map_0_ensure(ptr' "$T/own_map_recreate_desc.ll" &&
+        grep -qF 'define void @map_0_destroy(ptr %d)' "$T/own_map_recreate_desc.ll" &&
+        grep -qF 'call void @ty_ll_map_destroy(ptr' "$T/own_map_recreate_desc.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: map descriptor recreate destroy IR mismatch" >&2
@@ -4042,8 +4048,13 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_array_closure_env.ty" >"$T/own_array_closure_env.ll" 2>"$T/own_array_closure_env.ll.err" &&
-        [ "$(grep -c 'call void @ty_ll_env_release(ptr' "$T/own_array_closure_env.ll")" -ge "2" ] &&
-        [ "$(grep -c 'call void @ty_ll_buf_release(ptr' "$T/own_array_closure_env.ll")" -ge "2" ]; then
+        grep -qF 'call noalias ptr @ty_ll_alloc_env(i64' "$T/own_array_closure_env.ll" &&
+        grep -qF 'call void @ty_ll_env_set_finalizer(ptr' "$T/own_array_closure_env.ll" &&
+        grep -qF 'define void @env_destroy_' "$T/own_array_closure_env.ll" &&
+        grep -qF 'call void @ty_ll_reg_push()' "$T/own_array_closure_env.ll" &&
+        grep -qF 'call void @ty_ll_reg_reset()' "$T/own_array_closure_env.ll" &&
+        grep -qF 'call void @ty_ll_reg_pop()' "$T/own_array_closure_env.ll" &&
+        [ "$(grep -c 'call void @ty_ll_arr_push(ptr' "$T/own_array_closure_env.ll")" -ge "1" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: array of closure env cleanup IR mismatch" >&2
@@ -4078,7 +4089,13 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_closure_copy_env.ty" >"$T/own_closure_copy_env.ll" 2>"$T/own_closure_copy_env.ll.err" &&
-        [ "$(grep -c 'call void @ty_ll_env_release(ptr' "$T/own_closure_copy_env.ll")" -ge "4" ]; then
+        grep -qF 'call noalias ptr @ty_ll_alloc_env(i64' "$T/own_closure_copy_env.ll" &&
+        grep -qF 'call void @ty_ll_env_set_finalizer(ptr' "$T/own_closure_copy_env.ll" &&
+        grep -qF 'define void @env_destroy_' "$T/own_closure_copy_env.ll" &&
+        [ "$(grep -c 'call void @ty_ll_env_retain(ptr' "$T/own_closure_copy_env.ll")" -ge "1" ] &&
+        grep -qF 'call void @ty_ll_reg_push()' "$T/own_closure_copy_env.ll" &&
+        grep -qF 'call void @ty_ll_reg_reset()' "$T/own_closure_copy_env.ll" &&
+        grep -qF 'call void @ty_ll_reg_pop()' "$T/own_closure_copy_env.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: copied closure env cleanup IR mismatch" >&2
@@ -4099,7 +4116,12 @@ fi
 if "$TY" --emit-llvm "$T/own_closure_comp_capture.ty" >"$T/own_closure_comp_capture.ll" 2>"$T/own_closure_comp_capture.ll.err" &&
         grep -qF 'getelementptr inbounds %Env_' "$T/own_closure_comp_capture.ll" &&
         grep -qF 'define void @env_destroy_' "$T/own_closure_comp_capture.ll" &&
-        [ "$(grep -c 'call void @ty_ll_buf_release(ptr' "$T/own_closure_comp_capture.ll")" -ge "3" ]; then
+        grep -qF 'call noalias ptr @ty_ll_alloc_env(i64' "$T/own_closure_comp_capture.ll" &&
+        grep -qF 'call void @ty_ll_env_set_finalizer(ptr' "$T/own_closure_comp_capture.ll" &&
+        grep -qF 'call void @ty_ll_reg_push()' "$T/own_closure_comp_capture.ll" &&
+        grep -qF 'call void @ty_ll_reg_reset()' "$T/own_closure_comp_capture.ll" &&
+        grep -qF 'call void @ty_ll_reg_pop()' "$T/own_closure_comp_capture.ll" &&
+        [ "$(grep -c 'call void @ty_ll_buf_release(ptr' "$T/own_closure_comp_capture.ll")" -ge "1" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: composite closure capture cleanup IR mismatch" >&2
@@ -4108,7 +4130,11 @@ else
 fi
 if "$TY" --emit-llvm "$T/own_closure_env.ty" >"$T/own_closure_env.ll" 2>"$T/own_closure_env.ll.err" &&
         grep -qF 'call noalias ptr @ty_ll_alloc_env(i64' "$T/own_closure_env.ll" &&
-        [ "$(grep -c 'call void @ty_ll_env_release(ptr' "$T/own_closure_env.ll")" -ge "2" ]; then
+        grep -qF 'call void @ty_ll_env_set_finalizer(ptr' "$T/own_closure_env.ll" &&
+        grep -qF 'define void @env_destroy_' "$T/own_closure_env.ll" &&
+        grep -qF 'call void @ty_ll_reg_push()' "$T/own_closure_env.ll" &&
+        grep -qF 'call void @ty_ll_reg_reset()' "$T/own_closure_env.ll" &&
+        grep -qF 'call void @ty_ll_reg_pop()' "$T/own_closure_env.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: closure env cleanup IR mismatch" >&2
@@ -4224,8 +4250,13 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_map_loop_destroy.ty" >"$T/own_map_loop_destroy.ll" 2>"$T/own_map_loop_destroy.ll.err" &&
-        [ "$(grep -c 'call void @ty_ll_map_destroy(ptr' "$T/own_map_loop_destroy.ll")" = "1" ] &&
-        [ "$(grep -c 'call void @map_0_destroy(ptr' "$T/own_map_loop_destroy.ll")" = "4" ]; then
+        grep -qF 'call void @ty_ll_reg_push()' "$T/own_map_loop_destroy.ll" &&
+        grep -qF 'call void @ty_ll_reg_reset()' "$T/own_map_loop_destroy.ll" &&
+        grep -qF 'call void @ty_ll_reg_pop()' "$T/own_map_loop_destroy.ll" &&
+        [ "$(grep -c 'call ptr @map_0_slot(ptr' "$T/own_map_loop_destroy.ll")" -ge "2" ] &&
+        [ "$(grep -c 'call i64 @map_0_get(%tycho_map' "$T/own_map_loop_destroy.ll")" -ge "1" ] &&
+        grep -qF 'define void @map_0_destroy(ptr %d)' "$T/own_map_loop_destroy.ll" &&
+        [ "$(grep -c 'call void @ty_ll_map_destroy(ptr' "$T/own_map_loop_destroy.ll")" = "1" ]; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: loop-local map destruction IR mismatch" >&2

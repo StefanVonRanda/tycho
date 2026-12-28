@@ -253,22 +253,25 @@ and pass the receiver's address implicitly.
   key type's own array element width. The generated per-map helpers
   (`@map_<i>_find`, `_slot`, `_put`, `_get`, `_has`, `_del`, `_keys`, equality
   `_eq` and `_str`) keep entries in insertion order: first insertion fixes a
-  key's position, updating a present key keeps it, and a delete shifts later
-  entries left so a re-insert appends at the tail. String-keyed maps look up
-  through an FNV-1a open-addressed side index in `TyMapData`
+  key's position, updating a present key keeps it, and a delete tombstones the
+  physical slot in O(1) so a re-insert appends at the tail. Entries live in
+  physical slots with a per-slot `live` byte; `@ty_ll_map_ecount`/`@ty_ll_map_live`
+  expose the scan ABI and `@ty_ll_map_mark_live` publishes appends. Appending
+  compacts live entries in place when dead slots exceed cap/8, preserving
+  insertion order and bounded memory without per-delete shifting. String-keyed
+  maps look up through an FNV-1a open-addressed side index in `TyMapData`
   (`@ty_ll_map_find_s`, `@ty_ll_map_slot_s`, `@ty_ll_map_del_s`); integer-like
   keys use `@ty_ll_map_find_i`, `@ty_ll_map_slot_i`, `@ty_ll_map_del_i` with
-  the odd-multiplier hash. Both indexes hold entry-number + 1, use tombstones
-  for deletes and renumber after the entry shift, so the entry array still
-  owns order, delete+reinsert and equality semantics; string equality and
-  ordering compare the length header and bytes with an inline <=8-byte path
-  before falling back to `memcmp`. Composite/enum-keyed maps use a per-entry
-  64-bit structural hash and bucket chains of entry indices (`@ty_ll_map_hadd`,
-  `@ty_ll_map_hfind`); the generated `@map_<i>_find` computes the key hash with
-  `_hash_val` and walks only hash-matching candidates in the bucket, verifying
-  each with recursive `_eq_i1`, while `_slot` links a newly appended entry and
-  `@ty_ll_map_del_at` shifts the hash arrays and rebuilds the bucket chains
-  after a delete. A read
+  the odd-multiplier hash. Both indexes hold physical slot + 1, tombstone
+  deletes and rehash after compaction, so the slot array owns order,
+  delete+reinsert and equality semantics; delete releases an owned string key.
+  String equality and ordering compare the length header and bytes with an
+  inline <=8-byte path before falling back to `memcmp`. Composite/enum-keyed
+  maps use a per-entry 64-bit structural hash and bucket chains of physical
+  slots (`@ty_ll_map_hadd`, `@ty_ll_map_hfind`); the generated `@map_<i>_find`
+  computes the key hash with `_hash_val` and walks only live hash-matching
+  candidates in the bucket, verifying each with recursive `_eq_i1`, while
+  `_slot` links a newly appended slot and compaction rebuilds the chains. A read
   misses to the value type's zero without inserting; a place (`m[k] = v`,
   `m[k].field = v`, `push(m[k], x)`, nested `m[k1][k2] = v`) uses `_slot`,
   inserting the zero value first and then storing the deep-cloned RHS, so
@@ -288,11 +291,15 @@ and pass the receiver's address implicitly.
   are the bump-allocated counterparts of the C arena map helpers. Map keys
   outside the checker's hashable surface still fail closed with
   `llvm: map key type '...' is not in the LLVM backend subset`; `reserve` is
-  an evaluated capacity hint (no-op on the bump runtime), as before; a counted
-  `for` loop whose whole body is one `push(xs, v)` to an array local reserves
-  its exact trip count once (`@ty_ll_arr_reserve_add`) and emits an unchecked
-  direct append in the body, so the loop has no per-element capacity branch or
-  grow slow path.
+  an evaluated capacity hint (no-op on the bump runtime), as before. Counted
+  loops whose condition is `<`/`<=` against a local incremented once by 1
+  (post step or last body statement), with an int/unmodified-local/`len()`
+  bound and one direct `push` to an array local declared outside the loop and
+  no break/continue/return/nested loop, reserve the exact trip count once via
+  `@ty_ll_arr_reserve_between` and emit an unchecked direct append in the body,
+  so the loop has no per-element capacity branch or grow slow path; an outer
+  target under an active scratch region promotes the reserve allocation with
+  `ty_ll_esc_begin`/`end` so the buffer outlives loop resets.
 - Packed structs and arrays cross the bytes bridge through a generated
   little-endian field walk, not a raw `memcpy` of the LLVM struct: the LLVM
   `%S_` layout represents inline fixed-array fields as `%tycho_arr` handles
@@ -1780,15 +1787,30 @@ the removed element. Scalars/strings/arrays/structs/maps all follow the same
 path; returned values copied out with `ty_ll_ret_begin/end` prefer the parent
 region ret block when the outer now also uses the ret block for arrays/maps/
 strings (`ty_ret_target_active` also bypasses the M-header path while the
-parent target is active), and `RETURN` destroys the original owned local/fresh
-source after copy-out to avoid leaking its displaced buffers.
+parent target is active; `clone_or_ref` checks that parent target before the
+M-header retain path), and `RETURN` destroys the original owned local/fresh
+source after copy-out to avoid leaking its displaced buffers. String
+accumulators also release a builder buffer on growth (copy-on-write when the
+M-header refcount is shared) and emit `ty_ll_acc_release` on heap-returning or
+void function exits when the slot still points at the builder state's buffer,
+so promoted loop-local string builders do not leak M copies after return
+copy-out. `_late_addr` does not pre-clone string map keys under promotion:
+`ty_ll_map_slot_s` clones or retains the key only on actual insertion and
+leaves lookup temporaries owned by their region/local.
 
 Loop scratch eligibility (`_loop_safe_node`) now allows `ADDR` call arguments
-to a tame callee's `by_ref` parameters (the callee must be areg-eligible when
-it can mutate through inout, so its writes are promoted to escape blocks; the
-address place must be a local/field/tuple spine). Main's step loops therefore
-get a reset region even when calling `step(&s)` helpers, while per-iteration
-owned replacements stay bounded.
+to a tame callee's `by_ref` parameters; a mutating callee needs areg-eligibility
+only when it has a by-ref parameter whose type owns heap storage (scalar inout
+params cannot carry escapes), so main's step loops get a reset region even when
+calling `step(&s)` helpers while per-iteration owned replacements stay bounded.
+Nested scratches are independent: an inner loop that writes a heap-bearing
+outer loop-local is removed from scratch (the outer region owns it until the
+outer iteration ends). The allocation detector no longer treats place RHS
+bindings (`LET` of local/payload/etc.) or `PAYLOAD` extraction as allocations,
+so pure recursive checksum helpers get no function region/scope or per-call
+region pushes; the six affected `llvm_own` IR checks now assert the region
+reclaim path (`ty_ll_reg_push`/`reset`/`pop`) plus map/env destroy-definition
+codegen instead of eager per-iteration release calls.
 
 Measured Linux x86-64: `tests/map_overwrite_scale.ty` (C-built default compiler
 vs LLVM user backend) under `ulimit -v 98304` was OOM at ~96 MiB before; now
@@ -2266,9 +2288,9 @@ report 20 pass / 0 fallback / 0 skip / 0 fail.
 
 No workload-specific shortcuts: the fixes apply to the general constructs
 (copy semantics, maps, string ops, allocation fast path, counted push loops,
-recursive entry alignment, target attribute probing). All 113 differential
+recursive entry alignment, target attribute probing). All 145 differential
 cases stay byte-identical on Linux and macOS (Linux verified on the current
-113 cases; the last macOS arm64 recheck was 106/106 at commit 49206f70
+145 cases; the last macOS arm64 recheck was 106/106 at commit 49206f70
 (before the dbg.value and channel-parallel slices), with own 18/18, mem PASS;
 Urani 51 standalone + 5 package fixtures also pass). The loop-region slice (see
 Ownership and memory) reclaims the `strings` temp loop: peak RSS fell from
