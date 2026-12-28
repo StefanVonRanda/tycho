@@ -3548,6 +3548,8 @@ fn _owned_let_eligible(g: inout G, fi: int, k: tir.Node) -> bool:
         return false
     h := _head(_base_ty(&g, k.kids[0].ty, 0))
     if h == "map":
+        if _borrow_safe(&g, k):
+            return false
         return _map_let_destroy_ok(&g, fi, k.i)
     if h == "soa":
         if _borrow_safe(&g, k):
@@ -4852,15 +4854,27 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     al := ""
     if _self_calls(g.m.funcs[fi].body, g.m.funcs[fi].name):
         al = " align 32"
-    fh := " inlinehint"
+    fh := ""
     if g.m.funcs[fi].inl == 1:
         fh = " alwaysinline"
     elif g.m.funcs[fi].inl == 2:
         fh = " noinline"
+    elif _tir_nodes_left(g.m.funcs[fi].body, 24) > 0:
+        fh = " inlinehint"
     if g.m.funcs[fi].cold:
         fh = fh + " cold"
     return "define internal " + rt + " @fn_" + str(fi) + "(" + params + ")" + fh +
         al + _tgt_attr(&g) + dbfn + " {\n" + _fncode(&g) + "}\n"
+
+fn _tir_nodes_left(n: tir.Node, left: int) -> int:
+    if left <= 0:
+        return 0
+    rem := left - 1
+    for k in n.kids:
+        rem = _tir_nodes_left(k, rem)
+        if rem <= 0:
+            return 0
+    return rem
 
 fn _cond(g: inout G, v: string) -> string:
     t := _newtmp(&g)
@@ -8175,6 +8189,8 @@ fn _fresh_expr(g: inout G, n: tir.Node) -> bool:
 fn _let_owned_value(g: inout G, n: tir.Node) -> bool:
     if n.op != tir.LET or len(n.kids) < 1:
         return false
+    if n.kids[0].op == tir.MAPGET and _borrow_safe(&g, n):
+        return false
     if _fresh_expr(&g, n.kids[0]):
         return true
     r := n.kids[0]
@@ -8623,6 +8639,10 @@ fn _collect_local_borrows(g: inout G, fi: int, n: tir.Node, depth: int):
                     r = _place_root(rhs)
                 elif rhs.op == tir.PAYLOAD and len(rhs.kids) >= 1:
                     r = _place_root(rhs.kids[0])
+                elif rhs.op == tir.MAPGET and len(rhs.kids) >= 3 and
+                        ((rhs.kids[2].op == tir.ARRAY and len(rhs.kids[2].kids) == 0) or
+                         rhs.kids[2].op == tir.STR):
+                    r = _place_root(rhs.kids[0])
                 if r >= 0 and r != sl and (r in g.blocked) and
                         not (sl in g.blocked) and not (sl in g.escaped) and
                         _head(_base_ty(&g, rhs.ty, 0)) != "fun" and
@@ -8667,6 +8687,10 @@ fn _borrow_safe(g: inout G, n: tir.Node) -> bool:
             rhs.op == tir.TUPIDX:
         r = _place_root(rhs)
     elif rhs.op == tir.PAYLOAD and len(rhs.kids) >= 1:
+        r = _place_root(rhs.kids[0])
+    elif rhs.op == tir.MAPGET and len(rhs.kids) >= 3 and
+            ((rhs.kids[2].op == tir.ARRAY and len(rhs.kids[2].kids) == 0) or
+             rhs.kids[2].op == tir.STR):
         r = _place_root(rhs.kids[0])
     if r < 0 or r == n.i:
         return false
@@ -13387,32 +13411,7 @@ fn _expr0(g: inout G, n: tir.Node) -> string:
         _line(&g, res + " = load %tycho_map, ptr " + slot + ", align 8")
         return res
     if op == tir.MAPGET:
-        if len(n.kids) < 3:
-            _err(&g, "llvm: mapget without map/key/default (" + g.file + ":" + str(n.line) + ")")
-            return "0"
-        mt := _base_ty(&g, n.kids[0].ty, 0)
-        mi := _map_reg(&g, mt)
-        if mi < 0:
-            return "0"
-        k := g.mapk[mi]
-        v := g.mapv[mi]
-        kll := _map_key_ll(&g, k)
-        vll := _lty(&g, v)
-        mv := _expr(&g, n.kids[0])
-        kv := _expr(&g, n.kids[1])
-        dv := _expr(&g, n.kids[2])
-        kk := _map_key_in(&g, k, kv)
-        raw := _newtmp(&g)
-        _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
-            mv + ", " + kll + " " + kk + ", " + vll + " " + dv + ")")
-        _map_key_drop_fresh(&g, n.kids[1], k, kv)
-        rv := _clone_val(&g, v, raw)
-        if _fresh_expr(&g, n.kids[2]) and _destroy_needed(&g, v, 0) and
-                (_head(_base_ty(&g, v, 0)) == "fun" or _needs_clone(&g, v)):
-            _destroy_val(&g, v, dv, 0)
-        if _fresh_expr(&g, n.kids[0]) and _destroy_needed(&g, mt, 0):
-            _destroy_val(&g, mt, mv, 0)
-        return rv
+        return _expr_mapget(&g, n, false)
     if op == tir.INDEX:
         return _expr_index(&g, n)
     if op == tir.ARRAY:
@@ -14471,8 +14470,16 @@ fn _stmt0(g: inout G, n: tir.Node):
             sr := _place_root(n.kids[0].kids[0])
             if sr < 0 or (not (sr in g.blocked) and not (sr in g.escaped)):
                 slice_view = true
+        mapget_view := false
+        if n.kids[0].op == tir.MAPGET and _borrow_safe(&g, n) and
+                not _arr_fun_elt(&g, n.kids[0].ty) and
+                not _fun_env_ty(&g, n.kids[0].ty) and
+                _head(_base_ty(&g, n.kids[0].ty, 0)) != "fun":
+            mapget_view = true
         if slice_view:
             v = _slice(&g, n.kids[0], true)
+        elif mapget_view:
+            v = _expr_mapget(&g, n.kids[0], true)
         else:
             v = _expr(&g, n.kids[0])
         moved := false
@@ -14492,7 +14499,7 @@ fn _stmt0(g: inout G, n: tir.Node):
         lt := _lty(&g, n.kids[0].ty)
         addr := _local_addr(&g, n.i)
         if len(g.lmarks) > 0 and _head(_base_ty(&g, n.kids[0].ty, 0)) == "map" and
-                not g.esc_mode and _map_let_destroy_ok(&g, g.cfi, n.i):
+                not g.esc_mode and not mapget_view and _map_let_destroy_ok(&g, g.cfi, n.i):
             _map_slot_destroy(&g, n.i, n.kids[0])
         _line(&g, "store " + lt + " " + v + ", ptr " + addr + ", align " +
             str(_local_align(&g, n.i)) + _tbaa(&g, n.kids[0].ty))
@@ -14882,6 +14889,36 @@ fn _stmt0(g: inout G, n: tir.Node):
         return
     _err(&g, "llvm: TIR statement '" + tir.op_name(op) + "' is not in the LLVM backend subset (" +
         g.file + ":" + str(n.line) + ")")
+
+fn _expr_mapget(g: inout G, n: tir.Node, borrow: bool) -> string:
+    if len(n.kids) < 3:
+        _err(&g, "llvm: mapget without map/key/default (" + g.file + ":" + str(n.line) + ")")
+        return "0"
+    mt := _base_ty(&g, n.kids[0].ty, 0)
+    mi := _map_reg(&g, mt)
+    if mi < 0:
+        return "0"
+    k := g.mapk[mi]
+    v := g.mapv[mi]
+    kll := _map_key_ll(&g, k)
+    vll := _lty(&g, v)
+    mv := _expr(&g, n.kids[0])
+    kv := _expr(&g, n.kids[1])
+    dv := _expr(&g, n.kids[2])
+    kk := _map_key_in(&g, k, kv)
+    raw := _newtmp(&g)
+    _line(&g, raw + " = call " + vll + " @map_" + str(mi) + "_get(%tycho_map " +
+        mv + ", " + kll + " " + kk + ", " + vll + " " + dv + ")")
+    _map_key_drop_fresh(&g, n.kids[1], k, kv)
+    rv := raw
+    if not borrow:
+        rv = _clone_val(&g, v, raw)
+        if _fresh_expr(&g, n.kids[2]) and _destroy_needed(&g, v, 0) and
+                (_head(_base_ty(&g, v, 0)) == "fun" or _needs_clone(&g, v)):
+            _destroy_val(&g, v, dv, 0)
+        if _fresh_expr(&g, n.kids[0]) and _destroy_needed(&g, mt, 0):
+            _destroy_val(&g, mt, mv, 0)
+    return rv
 
 fn _expr(g: inout G, n: tir.Node) -> string:
     ol := g.line

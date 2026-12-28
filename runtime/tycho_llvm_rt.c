@@ -115,6 +115,7 @@ typedef struct TyOwnRec {
     int escaped;
 } TyOwnRec;
 
+#define TY_REG_NFL 16
 typedef struct TyReg {
     char *cur;
     char *end;
@@ -124,6 +125,8 @@ typedef struct TyReg {
     int tls;                    /* 0 global stack entry, 1 TLS entry, 2 noop */
     int fnreg;
     int touched;
+    uint32_t fl_mask;
+    void *fl[TY_REG_NFL];       /* power-of-two recycled bump buffers (16 B .. 512 KiB) */
     char *esc_cur;
     char *esc_end;
     TyBlk *esc_blk;
@@ -470,23 +473,36 @@ __attribute__((constructor)) static void ty_ll_stats_init(void) {
     }
 }
 
+static size_t ty_blk_next_g = (size_t)1u << 16;
+static __thread size_t ty_blk_next_t = (size_t)1u << 16;
+
 static TyBlk *ty_bump_block_new(size_t a) {
     uint64_t t_os = g_arena_stats ? st_now_ns() : 0;
-    size_t cap = a > (size_t)(1u << 20) ? a : (size_t)(1u << 20);
+    const size_t hp = (size_t)2u << 20;
+    const size_t max_blk = (size_t)256u << 10;
+    size_t want = ty_bump_is_mt() ? ty_blk_next_t : ty_blk_next_g;
+    if (want < ((size_t)1u << 16)) want = (size_t)1u << 16;
+    size_t next_want = want < max_blk ? (want << 1) : max_blk;
+    if (ty_bump_is_mt()) ty_blk_next_t = next_want;
+    else ty_blk_next_g = next_want;
+    size_t cap = a > want ? a : want;
     size_t total = TY_BLK_HDR + cap;
     char *p = NULL;
     int mapped = 0;
 #if defined(__linux__)
-    const size_t hp = (size_t)2u << 20;
-    total = (total + hp - 1u) & ~(hp - 1u);
-    void *mp = mmap(NULL, total, PROT_READ | PROT_WRITE,
-                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (mp != MAP_FAILED) {
+    if (total >= hp) {
+        total = (total + hp - 1u) & ~(hp - 1u);
+        void *mp = mmap(NULL, total, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (mp != MAP_FAILED) {
 #ifdef MADV_HUGEPAGE
-        madvise(mp, total, MADV_HUGEPAGE);
+            madvise(mp, total, MADV_HUGEPAGE);
 #endif
-        p = (char *)mp;
-        mapped = 1;
+            p = (char *)mp;
+            mapped = 1;
+        }
+    } else {
+        total = (total + 4095u) & ~(size_t)4095u;
     }
 #endif
     if (!p) {
@@ -820,6 +836,7 @@ static void ty_reg_push_impl(int fnreg) {
         r->tls = 0;
         r->fnreg = fnreg;
         r->touched = 0;
+        r->fl_mask = 0;
         r->ret_cur = NULL;
         r->ret_end = NULL;
         r->ret_blk = NULL;
@@ -844,6 +861,7 @@ static void ty_reg_push_impl(int fnreg) {
     r->ret_cur = NULL;
     r->ret_end = NULL;
     r->ret_blk = NULL;
+    r->fl_mask = 0;
     if (fnreg) {
         r->esc_cur = ty_esc_cur;
         r->esc_end = ty_esc_end;
@@ -904,6 +922,7 @@ static void ty_reg_release(TyReg *r, int is_tls) {
     r->ret_cur = NULL;
     r->ret_end = NULL;
     r->ret_blk = NULL;
+    r->fl_mask = 0;
     if (!is_tls) {
         ty_bump_gcur = r->cur;
         ty_bump_gend = r->end;
@@ -1004,9 +1023,14 @@ void *ty_ll_alloc(long long n) {
  * regions keep bump storage so reset reclaims it; untagged/interior view
  * pointers (magic mismatch) always take the fresh-copy path. */
 #define TY_LARGE_MIN ((size_t)1u << 20)
-#define TY_BUF_MAGIC_M 0x54594255464d4147ULL
-#define TY_BUF_MAGIC_B 0x545942554642554dULL
-#define TY_BUF_MAGIC_S 0x5459425546534c42ULL
+#define TY_BUF_MAGIC_M      0x54594d40u
+#define TY_BUF_MAGIC_B      0x54594240u
+#define TY_BUF_MAGIC_S_BASE 0x54595340u
+#define TY_BUF_MAGIC_S_MASK 0xfffffff0u
+#define TY_BUF_IS_SLAB(mg)  (((mg) & TY_BUF_MAGIC_S_MASK) == TY_BUF_MAGIC_S_BASE)
+#define TY_BUF_IS_HEAP(mg)  ((mg) == TY_BUF_MAGIC_M || TY_BUF_IS_SLAB(mg))
+#define TY_BUF_SLAB_CLS(mg) ((int)((mg) & 0xfu))
+#define TY_BUF_MAGIC_S(cls) (TY_BUF_MAGIC_S_BASE | (uint32_t)(cls))
 
 /* Function-scoped lifetime for large strings/bytes and owner buffers.
  * Functions the backend proves can safely carry a scope push one; large
@@ -1140,37 +1164,37 @@ void ty_ll_scope_pin(const void *p) {
 }
 
 typedef struct {
-    uint64_t magic;
-    uint64_t bytes;
+    uint32_t magic;
+    _Atomic uint32_t pad;
     void *own;
-    _Atomic uint64_t pad;
 } TyBufHdr;
 #define TY_BUF_HDR ((size_t)sizeof(TyBufHdr))
 
-#define TY_SLAB_MAX 224u
-#define TY_SLAB_NCLS 6
+#define TY_SLAB_MAX 240u
+#define TY_SLAB_NCLS 8
 #define TY_SLAB_CHUNK (64u * 1024u)
-static const size_t ty_slab_sz[TY_SLAB_NCLS] = { 48u, 64u, 96u, 128u, 192u, 256u };
+static const size_t ty_slab_sz[TY_SLAB_NCLS] = { 32u, 48u, 64u, 80u, 96u, 128u, 192u, 256u };
 static void *ty_slab_fl[TY_SLAB_NCLS];
 static char *ty_slab_cur[TY_SLAB_NCLS];
 static char *ty_slab_end[TY_SLAB_NCLS];
 
 static inline int ty_slab_cls(size_t payload) {
     size_t tot = TY_BUF_HDR + payload;
-    if (tot <= 48u) return 0;
-    if (tot <= 64u) return 1;
-    if (tot <= 96u) return 2;
-    if (tot <= 128u) return 3;
-    if (tot <= 192u) return 4;
-    return 5;
+    if (tot <= 32u) return 0;
+    if (tot <= 48u) return 1;
+    if (tot <= 64u) return 2;
+    if (tot <= 80u) return 3;
+    if (tot <= 96u) return 4;
+    if (tot <= 128u) return 5;
+    if (tot <= 192u) return 6;
+    return 7;
 }
 
 static inline size_t ty_slab_stride(int cls) {
     return ty_slab_sz[cls];
 }
 
-static inline TyBufHdr *ty_slab_alloc(size_t payload) {
-    int cls = ty_slab_cls(payload);
+static inline TyBufHdr *ty_slab_alloc_cls(int cls) {
     void *p = ty_slab_fl[cls];
     if (p) {
         ty_slab_fl[cls] = *(void **)p;
@@ -1188,8 +1212,14 @@ static inline TyBufHdr *ty_slab_alloc(size_t payload) {
     return (TyBufHdr *)p;
 }
 
-static inline void ty_slab_free(TyBufHdr *h) {
-    int cls = ty_slab_cls((size_t)h->bytes);
+static inline TyBufHdr *ty_slab_alloc(size_t payload) {
+    int cls = ty_slab_cls(payload);
+    TyBufHdr *h = ty_slab_alloc_cls(cls);
+    h->magic = TY_BUF_MAGIC_S(cls);
+    return h;
+}
+
+static inline void ty_slab_free_cls(TyBufHdr *h, int cls) {
     *(void **)h = ty_slab_fl[cls];
     ty_slab_fl[cls] = (void *)h;
 }
@@ -1208,7 +1238,6 @@ static void *ty_buf_alloc_region_h(size_t bytes, int zero) {
     TyBufHdr *h = (TyBufHdr *)malloc(TY_BUF_HDR + bytes);
     if (!h) ty_ll_oom();
     h->magic = TY_BUF_MAGIC_M;
-    h->bytes = (uint64_t)bytes;
     h->own = NULL;
     atomic_init(&h->pad, 0);
     TyOwnRec *r = (TyOwnRec *)malloc(sizeof(TyOwnRec));
@@ -1262,9 +1291,44 @@ static int ty_buf_root_ctx(void) {
     return ty_reg_gn == 0;
 }
 
+static inline TyReg *ty_active_reg(void) {
+    if (ty_cell_arena || ty_esc_on || ty_ret_target_active()) return NULL;
+    if (ty_bump_is_mt()) {
+        if (ty_reg_tovf == 0 && ty_reg_tn > 0 && ty_regs_t[ty_reg_tn - 1].tls == 1)
+            return &ty_regs_t[ty_reg_tn - 1];
+        return NULL;
+    }
+    if (ty_reg_govf == 0 && ty_reg_gn > 0 && ty_regs_g[ty_reg_gn - 1].tls == 0)
+        return &ty_regs_g[ty_reg_gn - 1];
+    return NULL;
+}
+
+static inline int ty_fl_bkt(size_t bytes) {
+    if (bytes < 16u || bytes > ((size_t)1u << 19) || (bytes & (bytes - 1u)) != 0)
+        return -1;
+    return __builtin_ctzll((unsigned long long)bytes) - 4;
+}
+
 static void *ty_buf_alloc(size_t bytes, int zero) {
     if (bytes < TY_LARGE_MIN && !ty_buf_root_ctx() &&
             (!ty_esc_on || ty_ret_target_active() || !ty_escape_mh_ok())) {
+        TyReg *r = ty_active_reg();
+        if (r && r->fl_mask) {
+            int b = ty_fl_bkt(bytes);
+            if (b >= 0 && (r->fl_mask & (1u << b))) {
+                void *p = r->fl[b];
+                void *nx = *(void **)p;
+                r->fl[b] = nx;
+                if (!nx) r->fl_mask &= ~(1u << b);
+                if (g_arena_stats) {
+                    st_tl.alloc_reqs++;
+                    st_tl.recycle_hits++;
+                    st_tl.recycle_bytes += bytes;
+                }
+                if (zero) memset(p, 0, bytes);
+                return p;
+            }
+        }
         void *p = ty_bump(bytes);
         if (zero && p) memset(p, 0, bytes);
         return p;
@@ -1274,14 +1338,12 @@ static void *ty_buf_alloc(size_t bytes, int zero) {
         TyBufHdr *h = NULL;
         if (!ty_bump_is_mt() && !ty_scope_active() && bytes <= TY_SLAB_MAX) {
             h = ty_slab_alloc(bytes);
-            h->magic = TY_BUF_MAGIC_S;
         } else {
             h = (TyBufHdr *)malloc(TY_BUF_HDR + bytes);
             if (!h) ty_ll_oom();
             h->magic = TY_BUF_MAGIC_M;
         }
         if (__builtin_expect(g_arena_stats, 0)) ty_stats_charge(TY_BUF_HDR + bytes, 1);
-        h->bytes = (uint64_t)bytes;
         h->own = NULL;
         base = (void *)h;
         if (!ty_esc_on && ty_scope_active()) {
@@ -1291,7 +1353,6 @@ static void *ty_buf_alloc(size_t bytes, int zero) {
     } else {
         TyBufHdr *h = (TyBufHdr *)ty_bump(TY_BUF_HDR + bytes);
         h->magic = TY_BUF_MAGIC_B;
-        h->bytes = (uint64_t)bytes;
         h->own = NULL;
         base = (void *)h;
     }
@@ -1361,37 +1422,34 @@ static void *ty_buf_grow_ex(void *old, size_t oldbytes, size_t newbytes,
     int is_b = 0;
     if (old && !ty_cell_arena && (((uintptr_t)old & 15u) == 0)) {
         h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
-        if (h->magic == TY_BUF_MAGIC_S) {
-            if (newbytes <= TY_SLAB_MAX &&
-                    ty_slab_cls(newbytes) == ty_slab_cls((size_t)h->bytes)) {
-                h->bytes = (uint64_t)newbytes;
+        uint32_t mg = h->magic;
+        if (TY_BUF_IS_SLAB(mg)) {
+            int ocls = TY_BUF_SLAB_CLS(mg);
+            if (newbytes <= TY_SLAB_MAX && ty_slab_cls(newbytes) == ocls) {
                 return old;
             }
             TyBufHdr *nh = NULL;
             if (!ty_bump_is_mt() && newbytes <= TY_SLAB_MAX) {
                 nh = ty_slab_alloc(newbytes);
-                nh->magic = TY_BUF_MAGIC_S;
             } else {
                 nh = (TyBufHdr *)malloc(TY_BUF_HDR + newbytes);
                 if (!nh) ty_ll_oom();
                 nh->magic = TY_BUF_MAGIC_M;
             }
             if (__builtin_expect(g_arena_stats, 0)) ty_stats_charge(TY_BUF_HDR + newbytes, 1);
-            nh->bytes = (uint64_t)newbytes;
             nh->own = NULL;
             atomic_init(&nh->pad, 0);
             void *nd = (char *)nh + TY_BUF_HDR;
             if (copylen > 0) memcpy(nd, old, copylen);
             h->magic = 0;
-            if (!ty_bump_is_mt()) ty_slab_free(h);
+            if (!ty_bump_is_mt()) ty_slab_free_cls(h, ocls);
             return nd;
         }
-        if (h->magic == TY_BUF_MAGIC_M) {
+        if (mg == TY_BUF_MAGIC_M) {
             TyOwnRec *r = (TyOwnRec *)h->own;
             TyBufHdr *nh = (TyBufHdr *)realloc(h, TY_BUF_HDR + newbytes);
             if (!nh) ty_ll_oom();
             nh->magic = TY_BUF_MAGIC_M;
-            nh->bytes = (uint64_t)newbytes;
             nh->own = r;
             if (r) {
                 r->data = (char *)nh + TY_BUF_HDR;
@@ -1401,19 +1459,27 @@ static void *ty_buf_grow_ex(void *old, size_t oldbytes, size_t newbytes,
             }
             return (char *)nh + TY_BUF_HDR;
         }
-        if (h->magic == TY_BUF_MAGIC_B) is_b = 1;
+        if (mg == TY_BUF_MAGIC_B) is_b = 1;
     }
     if (old) {
         void *nd = ty_buf_extend_raw(old, oldbytes, newbytes);
-        if (nd) {
-            if (is_b && h) h->bytes = (uint64_t)newbytes;
-            return nd;
-        }
+        if (nd) return nd;
     }
     void *nd = NULL;
     if (reg_heap && ty_region_heap_ctx()) nd = ty_buf_alloc_region_h(newbytes, 0);
     else nd = ty_buf_alloc(newbytes, 0);
     if (old && copylen > 0) memcpy(nd, old, copylen);
+    if (old && !is_b && !reg_heap && oldbytes < TY_LARGE_MIN) {
+        TyReg *r = ty_active_reg();
+        if (r) {
+            int b = ty_fl_bkt(oldbytes);
+            if (b >= 0) {
+                *(void **)old = (r->fl_mask & (1u << b)) ? r->fl[b] : NULL;
+                r->fl[b] = old;
+                r->fl_mask |= (1u << b);
+            }
+        }
+    }
     return nd;
 }
 
@@ -1431,13 +1497,11 @@ static char *ty_ll_str_mh(long long n, long long cap) {
     TyBufHdr *h = NULL;
     if (!ty_bump_is_mt() && pay <= TY_SLAB_MAX) {
         h = ty_slab_alloc(pay);
-        h->magic = TY_BUF_MAGIC_S;
     } else {
         h = (TyBufHdr *)malloc(TY_BUF_HDR + pay);
         if (!h) ty_ll_oom();
         h->magic = TY_BUF_MAGIC_M;
     }
-    h->bytes = (uint64_t)pay;
     h->own = NULL;
     atomic_init(&h->pad, 1);
     char *base = (char *)h;
@@ -1453,7 +1517,7 @@ static TyBufHdr *ty_str_hdr(const char *s) {
     long long n = ((const long long *)s)[-1];
     if (n < 0) return NULL;
     TyBufHdr *h = (TyBufHdr *)(s - (TY_BUF_HDR + 16u));
-    return (h->magic == TY_BUF_MAGIC_M || h->magic == TY_BUF_MAGIC_S) ? h : NULL;
+    return TY_BUF_IS_HEAP(h->magic) ? h : NULL;
 }
 
 char *ty_ll_str_ref(const char *p) {
@@ -1461,7 +1525,7 @@ char *ty_ll_str_ref(const char *p) {
     TyBufHdr *h = ty_str_hdr(p);
     if (h) {
         if (!ty_bump_is_mt()) {
-            uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+            uint32_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
             atomic_store_explicit(&h->pad, c + 1, memory_order_relaxed);
         } else {
             atomic_fetch_add_explicit(&h->pad, 1, memory_order_relaxed);
@@ -1496,7 +1560,7 @@ void ty_ll_str_release(void *p) {
     TyBufHdr *h = ty_str_hdr(s);
     if (!h) return;
     if (!ty_bump_is_mt()) {
-        uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+        uint32_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
         if (c > 1) {
             atomic_store_explicit(&h->pad, c - 1, memory_order_relaxed);
             return;
@@ -1504,9 +1568,9 @@ void ty_ll_str_release(void *p) {
     } else if (atomic_fetch_sub_explicit(&h->pad, 1, memory_order_acq_rel) > 1) {
         return;
     }
-    uint64_t mg = h->magic;
+    uint32_t mg = h->magic;
     h->magic = 0;
-    if (mg == TY_BUF_MAGIC_S) { if (!ty_bump_is_mt()) ty_slab_free(h); }
+    if (TY_BUF_IS_SLAB(mg)) { if (!ty_bump_is_mt()) ty_slab_free_cls(h, TY_BUF_SLAB_CLS(mg)); }
     else free(h);
 }
 
@@ -1524,14 +1588,12 @@ void *ty_ll_alloc_env(long long n) {
     TyBufHdr *h = NULL;
     if (!ty_bump_is_mt() && (size_t)n <= TY_SLAB_MAX) {
         h = ty_slab_alloc((size_t)n);
-        h->magic = TY_BUF_MAGIC_S;
     } else {
         h = (TyBufHdr *)malloc(TY_BUF_HDR + (size_t)n);
         if (!h) ty_ll_oom();
         h->magic = TY_BUF_MAGIC_M;
     }
     if (__builtin_expect(g_arena_stats, 0)) ty_stats_charge(TY_BUF_HDR + (size_t)n, 1);
-    h->bytes = (uint64_t)n;
     h->own = NULL;
     atomic_init(&h->pad, 1);
     void *d = (char *)h + TY_BUF_HDR;
@@ -1545,9 +1607,9 @@ void *ty_ll_alloc_env(long long n) {
 void ty_ll_env_retain(void *p) {
     if (!p || ((uintptr_t)p & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    if (h->magic != TY_BUF_MAGIC_M && h->magic != TY_BUF_MAGIC_S) return;
+    if (!TY_BUF_IS_HEAP(h->magic)) return;
     if (!ty_bump_is_mt()) {
-        uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+        uint32_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
         atomic_store_explicit(&h->pad, c + 1, memory_order_relaxed);
         return;
     }
@@ -1557,16 +1619,16 @@ void ty_ll_env_retain(void *p) {
 void ty_ll_env_set_finalizer(void *p, void *fin) {
     if (!p || ((uintptr_t)p & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    if (h->magic == TY_BUF_MAGIC_M || h->magic == TY_BUF_MAGIC_S) h->own = fin;
+    if (TY_BUF_IS_HEAP(h->magic)) h->own = fin;
 }
 
 int ty_ll_env_dec(void *p) {
     if (!p || ((uintptr_t)p & 15u)) return 0;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    uint64_t mg = h->magic;
-    if (mg != TY_BUF_MAGIC_M && mg != TY_BUF_MAGIC_S) return 0;
+    uint32_t mg = h->magic;
+    if (!TY_BUF_IS_HEAP(mg)) return 0;
     if (!ty_bump_is_mt()) {
-        uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+        uint32_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
         if (c > 1) {
             atomic_store_explicit(&h->pad, c - 1, memory_order_relaxed);
             return 0;
@@ -1581,10 +1643,10 @@ int ty_ll_env_dec(void *p) {
 void ty_ll_env_release(void *p) {
     if (!p || ((uintptr_t)p & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)p - TY_BUF_HDR);
-    uint64_t mg = h->magic;
-    if (mg != TY_BUF_MAGIC_M && mg != TY_BUF_MAGIC_S) return;
+    uint32_t mg = h->magic;
+    if (!TY_BUF_IS_HEAP(mg)) return;
     if (!ty_bump_is_mt()) {
-        uint64_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
+        uint32_t c = atomic_load_explicit(&h->pad, memory_order_relaxed);
         if (c > 1) {
             atomic_store_explicit(&h->pad, c - 1, memory_order_relaxed);
             return;
@@ -1599,7 +1661,7 @@ void ty_ll_env_release(void *p) {
         typedef void (*TyEnvFin)(void *);
         ((TyEnvFin)fin)(p);
     }
-    if (mg == TY_BUF_MAGIC_S) { if (!ty_bump_is_mt()) ty_slab_free(h); }
+    if (TY_BUF_IS_SLAB(mg)) { if (!ty_bump_is_mt()) ty_slab_free_cls(h, TY_BUF_SLAB_CLS(mg)); }
     else free(h);
 }
 
@@ -1610,8 +1672,8 @@ void ty_ll_env_release(void *p) {
 void ty_ll_buf_release(void *data) {
     if (!data || ((uintptr_t)data & 15u)) return;
     TyBufHdr *h = (TyBufHdr *)((char *)data - TY_BUF_HDR);
-    uint64_t mg = h->magic;
-    if (mg != TY_BUF_MAGIC_M && mg != TY_BUF_MAGIC_S) return;
+    uint32_t mg = h->magic;
+    if (!TY_BUF_IS_HEAP(mg)) return;
     if (h->own) {
         TyOwnRec *r = (TyOwnRec *)h->own;
         r->base = NULL;
@@ -1619,7 +1681,7 @@ void ty_ll_buf_release(void *data) {
         r->ownslot = NULL;
     }
     h->magic = 0;
-    if (mg == TY_BUF_MAGIC_S) { if (!ty_bump_is_mt()) ty_slab_free(h); }
+    if (TY_BUF_IS_SLAB(mg)) { if (!ty_bump_is_mt()) ty_slab_free_cls(h, TY_BUF_SLAB_CLS(mg)); }
     else free(h);
 }
 
@@ -2811,7 +2873,7 @@ void *ty_ll_buf_grow(const void *old, long long len, long long nc,
     size_t newbytes = (size_t)nc * (size_t)esz;
     if (old && !ty_cell_arena && (((uintptr_t)old & 15u) == 0)) {
         TyBufHdr *h = (TyBufHdr *)((char *)old - TY_BUF_HDR);
-        if (h->magic == TY_BUF_MAGIC_M || h->magic == TY_BUF_MAGIC_S) {
+        if (TY_BUF_IS_HEAP(h->magic)) {
             return ty_buf_grow_ex((void *)old, oldbytes, newbytes, oldbytes, 1);
         }
     }
@@ -2988,13 +3050,11 @@ void *ty_ll_map_new(long long cap, long long ksz, long long vsz) {
         TyBufHdr *h = NULL;
         if (!ty_bump_is_mt() && sizeof(TyMapData) <= TY_SLAB_MAX) {
             h = ty_slab_alloc(sizeof(TyMapData));
-            h->magic = TY_BUF_MAGIC_S;
         } else {
             h = (TyBufHdr *)malloc(TY_BUF_HDR + sizeof(TyMapData));
             if (!h) ty_ll_oom();
             h->magic = TY_BUF_MAGIC_M;
         }
-        h->bytes = (uint64_t)sizeof(TyMapData);
         h->own = NULL;
         atomic_init(&h->pad, 1);
         m = (TyMapData *)((char *)h + TY_BUF_HDR);
