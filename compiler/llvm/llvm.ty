@@ -133,6 +133,7 @@ struct G:
     local_borrow: [int: bool]
     fnval_used: [int: bool]
     roptr_cache: [string: int]
+    ptr_local: [int: bool]
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -158,7 +159,7 @@ fn _newg(m: tir.Module) -> G:
         []int: bool, []string: int, []string: int, []string: int, []string: int,
         []string: int, []string: int, []string: bool, []string: string, false, []int: int,
         false, false, false, false, []int: bool, []string: int, []string, []string: int, []int: bool,
-        []int: bool, []string: string, []int: bool, []int: bool, []string: int)
+        []int: bool, []string: string, []int: bool, []int: bool, []string: int, []int: bool)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -2029,6 +2030,10 @@ fn _start(g: inout G, l: string):
 
 fn _local_addr(g: inout G, i: int) -> string:
     if i >= 0 and i < len(g.addrs):
+        if i in g.ptr_local:
+            p := _newtmp(&g)
+            _line(&g, p + " = load ptr, ptr " + g.addrs[i] + ", align 8")
+            return p
         return g.addrs[i]
     _err(&g, "llvm: local slot " + str(i) + " is out of range (" +
         g.file + ":" + str(g.line) + ")")
@@ -4632,6 +4637,30 @@ fn _place_addr_ok(g: inout G, n: tir.Node) -> bool:
             return _place_addr_ok(&g, n.kids[0])
     return false
 
+fn _collect_ptr_locals(g: inout G, fi: int, n: tir.Node, lets: inout [int: int],
+        cands: inout [int: bool], has_par: inout [int], depth: int):
+    if depth > 200:
+        has_par[0] = 1
+        return
+    if n.op == tir.PARFOR or n.op == tir.SPAWN:
+        has_par[0] = 1
+        return
+    if n.op == tir.LET and len(n.kids) >= 1:
+        sl := n.i
+        if sl in lets:
+            lets[sl] = lets[sl] + 1
+        else:
+            lets[sl] = 1
+        f := g.m.funcs[fi]
+        if sl >= f.nparams and sl >= f.ncaps and not (sl in g.blocked) and
+                not (sl in g.escaped) and not (sl in g.accslots):
+            rhs := n.kids[0]
+            if _sizeof(&g, rhs.ty) > 32 and _place_addr_ok(&g, rhs) and
+                    _borrow_safe(&g, n):
+                cands[sl] = true
+    for k in n.kids:
+        _collect_ptr_locals(&g, fi, k, &lets, &cands, &has_par, depth + 1)
+
 fn _emit_fn(g: inout G, fi: int) -> string:
     g.tmp = 0
     g.lbl = 0
@@ -4664,6 +4693,16 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     if not (-1 in g.blocked) and not (-1 in g.escaped):
         _collect_local_borrows(&g, fi, g.m.funcs[fi].body, 0)
     g.accslots = _acc_find(&g, fi)
+    g.ptr_local = []int: bool
+    if not (-1 in g.blocked) and not (-1 in g.escaped):
+        plets := []int: int
+        pcands := []int: bool
+        hpar := [0]
+        _collect_ptr_locals(&g, fi, g.m.funcs[fi].body, &plets, &pcands, &hpar, 0)
+        if hpar[0] == 0:
+            for sl in keys(pcands):
+                if sl in plets and plets[sl] == 1:
+                    g.ptr_local[sl] = true
     g.accstate = []string: string
     g.hs = []int
     g.hsk = []string
@@ -4757,6 +4796,11 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             push(g.addrs, an)
             push(g.addral, 1)
             _dbg_local(&g, nm, g.m.funcs[fi].file, lline, l.ty, argno, an, i)
+        elif i in g.ptr_local:
+            an := "%slot" + str(i)
+            _alloca(&g, an + " = alloca ptr, align 8")
+            push(g.addrs, an)
+            push(g.addral, 1)
         else:
             lt := _lty(&g, l.ty)
             an := "%slot" + str(i)
@@ -14513,6 +14557,10 @@ fn _stmt0(g: inout G, n: tir.Node):
             return
         if n.kids[0].ty == "void":
             _expr(&g, n.kids[0])
+            return
+        if n.i in g.ptr_local:
+            ap := _addr(&g, n.kids[0])
+            _line(&g, "store ptr " + ap + ", ptr " + g.addrs[n.i] + ", align 8")
             return
         v := ""
         slice_view := false
