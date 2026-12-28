@@ -27,6 +27,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <dirent.h>
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#endif
 #if defined(__linux__)
 #include <sys/mman.h>
 #include <malloc.h>
@@ -2790,6 +2793,21 @@ char *ty_ll_read_all(void) {
 }
 
 void ty_ll_args(TyArr *out) {
+#if defined(__APPLE__)
+    int ac = *_NSGetArgc();
+    char **av = *_NSGetArgv();
+    ty_ll_arr_new(out, ac > 0 ? ac : 1, (long long)sizeof(char *));
+    for (int i = 0; i < ac; i++) {
+        const char *s = av[i] ? av[i] : "";
+        char *e = ty_ll_str_new(s, (long long)strlen(s));
+        ty_ll_arr_push(out, &e, (long long)sizeof(char *));
+    }
+    if (ac <= 0) {
+        char *e = ty_ll_str_new("", 0);
+        ty_ll_arr_push(out, &e, (long long)sizeof(char *));
+    }
+    return;
+#endif
     ty_ll_arr_new(out, 4, (long long)sizeof(char *));
     FILE *f = fopen("/proc/self/cmdline", "rb");
     if (!f) {
