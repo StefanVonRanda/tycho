@@ -2085,11 +2085,16 @@ void ty_ll_map_cap_guard(long long cap) {
     }
 }
 
-void ty_ll_str_oob(long long i, long long n, const char *file, long long line) {
-    if (i >= 0 && i < n) return;
+__attribute__((cold, noreturn))
+void ty_ll_str_oob_die(long long i, long long n, const char *file, long long line) {
     fprintf(stderr, "tycho: string index %lld out of bounds (len %lld)\n", i, n);
     ty_ll_at(file, line);
     exit(1);
+}
+
+void ty_ll_str_oob(long long i, long long n, const char *file, long long line) {
+    if (i >= 0 && i < n) return;
+    ty_ll_str_oob_die(i, n, file, line);
 }
 
 __attribute__((cold, noreturn))
@@ -3239,7 +3244,13 @@ static inline __attribute__((always_inline)) long long ty_ll_map_ifind(TyMapData
         /* Lookups never allocate: a map with no usable side index is scanned
          * linearly (insertion/slot paths maintain the index afterwards). */
         long long *ok = (long long *)m->keys;
-        for (long long i = 0; i < m->ecount; i++)
+        long long ec = m->ecount;
+        if (m->len == ec) {
+            for (long long i = 0; i < ec; i++)
+                if (ok[i] == k) return i;
+            return -1;
+        }
+        for (long long i = 0; i < ec; i++)
             if (m->live[i] && ok[i] == k) return i;
         return -1;
     }
@@ -3426,7 +3437,13 @@ static inline __attribute__((always_inline)) long long ty_ll_map_sfind(TyMapData
     TyMapAux *a = m->aux;
     if (!a || !a->sidx || a->sicap < m->len * 2) {
         const char **ok = (const char **)m->keys;
-        for (long long i = 0; i < m->ecount; i++)
+        long long ec = m->ecount;
+        if (m->len == ec) {
+            for (long long i = 0; i < ec; i++)
+                if (ty_ll_str_eq_i(ok[i], k)) return i;
+            return -1;
+        }
+        for (long long i = 0; i < ec; i++)
             if (m->live[i] && ty_ll_str_eq_i(ok[i], k)) return i;
         return -1;
     }

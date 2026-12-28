@@ -1181,6 +1181,7 @@ fn _runtime_decls() -> string:
         "declare i32 @ty_ll_str_eq(ptr, ptr) nounwind readonly\n" +
         "declare i32 @ty_ll_str_cmp(ptr, ptr) nounwind readonly\n" +
         "declare void @ty_ll_str_oob(i64, i64, ptr, i64)\n" +
+        "declare void @ty_ll_str_oob_die(i64, i64, ptr, i64) cold noreturn nounwind\n" +
         "declare void @ty_ll_arr_oob(i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_oob_die(i64, i64, ptr, i64) cold noreturn nounwind\n" +
         "declare void @ty_ll_die(ptr, ptr, i64) cold noreturn nounwind\n" +
@@ -2363,9 +2364,17 @@ fn _addr(g: inout G, n: tir.Node) -> string:
 fn _emit_str_index(g: inout G, sp: string, ip: string, line: int) -> string:
     ln := _newtmp(&g)
     _line(&g, ln + " = call i64 @ty_ll_str_len(ptr " + sp + ")")
+    oob := _newtmp(&g)
+    _line(&g, oob + " = icmp uge i64 " + ip + ", " + ln)
+    lt := _newlbl(&g)
+    lo := _newlbl(&g)
+    _term(&g, "br i1 " + oob + ", label %" + lt + ", label %" + lo + _oob_unlikely(&g))
+    _start(&g, lt)
     fp := _fileptr(&g)
-    _line(&g, "call void @ty_ll_str_oob(i64 " + ip + ", i64 " + ln +
+    _line(&g, "call void @ty_ll_str_oob_die(i64 " + ip + ", i64 " + ln +
         ", ptr " + fp + ", i64 " + str(line) + ")")
+    _term(&g, "unreachable")
+    _start(&g, lo)
     p := _newtmp(&g)
     _line(&g, p + " = getelementptr inbounds i8, ptr " + sp + ", i64 " + ip)
     b := _newtmp(&g)
@@ -4066,6 +4075,49 @@ fn _inout_noalias_ok(g: inout G, fi: int) -> bool:
             return false
     return true
 
+fn _heapreg_only_ret_scan(g: inout G, n: tir.Node, rslot: inout [int], depth: int) -> bool:
+    if depth > 200:
+        return false
+    op := n.op
+    if op == tir.CALL or op == tir.CALLVAL or op == tir.EXTERN or
+            op == tir.SLICE or op == tir.MAPLIT or op == tir.CLOSURE or
+            op == tir.SPAWN or op == tir.PARFOR:
+        return false
+    if op == tir.RETURN:
+        if len(n.kids) != 1 or n.kids[0].op != tir.LOCAL:
+            return false
+        if rslot[0] < 0:
+            rslot[0] = n.kids[0].i
+        elif rslot[0] != n.kids[0].i:
+            return false
+        return true
+    if op == tir.LET and len(n.kids) >= 1:
+        if n.kids[0].op == tir.ARRAY and _head(_base_ty(&g, n.kids[0].ty, 0)) != "vec":
+            if len(n.kids[0].kids) == 0:
+                return true
+            return false
+    if op == tir.ARRAY and _head(_base_ty(&g, n.ty, 0)) != "vec":
+        return false
+    if op == tir.BIN and n.s == "+" and (n.ty == "string" or n.ty == "bytes"):
+        return false
+    for k in n.kids:
+        if not _heapreg_only_ret_scan(&g, k, &rslot, depth + 1):
+            return false
+    return true
+
+fn _heapreg_only_ret_local(g: inout G, fi: int) -> bool:
+    f := g.m.funcs[fi]
+    rslot := [-1]
+    if not _heapreg_only_ret_scan(&g, f.body, &rslot, 0):
+        return false
+    rs := rslot[0]
+    if rs < f.nparams or rs >= len(f.locals):
+        return false
+    for i := f.nparams; i < len(f.locals); i += 1:
+        if i != rs and _owns_heap(&g, f.locals[i].ty, 0):
+            return false
+    return true
+
 fn _fn_heapreg_ok(g: inout G, fi: int) -> bool:
     if fi < 0 or fi >= len(g.m.funcs):
         return false
@@ -4074,6 +4126,8 @@ fn _fn_heapreg_ok(g: inout G, fi: int) -> bool:
     if not _owns_heap(&g, g.m.funcs[fi].ret, 0):
         return false
     if not _esc_supported(&g, g.m.funcs[fi].ret, 0):
+        return false
+    if _heapreg_only_ret_local(&g, fi):
         return false
     for pi := 0; pi < g.m.funcs[fi].nparams; pi += 1:
         if g.m.funcs[fi].locals[pi].by_ref and
@@ -4334,11 +4388,28 @@ fn _areg_node(g: inout G, fi: int, n: tir.Node, visiting: inout [int: bool],
             return false
     return true
 
+fn _const_arr_index_ok(g: inout G, n: tir.Node) -> bool:
+    if n.op != tir.INDEX or len(n.kids) < 2 or n.kids[0].op != tir.ARRAY:
+        return false
+    base := n.kids[0]
+    if len(base.kids) < 1:
+        return false
+    bt := _base_ty(&g, base.ty, 0)
+    et := _arr_elt(bt)
+    if len(et) == 0 or not (_is_int(et) or et == "bool"):
+        return false
+    for k in base.kids:
+        if len(_const_scalar_ll(&g, k, et)) == 0:
+            return false
+    return true
+
 fn _areg_local_alloc(g: inout G, fi: int, n: tir.Node, visiting: inout [int: bool],
         depth: int) -> bool:
     if depth > 200:
         return true
     op := n.op
+    if op == tir.INDEX and _const_arr_index_ok(&g, n):
+        return _areg_local_alloc(&g, fi, n.kids[1], &visiting, depth + 1)
     if op == tir.CALL and n.s in g.fmap:
         cfi := g.fmap[n.s]
         if cfi in visiting and visiting[cfi]:
@@ -4357,9 +4428,9 @@ fn _areg_local_alloc(g: inout G, fi: int, n: tir.Node, visiting: inout [int: boo
         if r >= 0 and r < g.m.funcs[fi].nparams:
             return _areg_local_alloc(&g, fi, n.kids[1], &visiting, depth + 1)
         return true
-    if op == tir.SLICE or op == tir.MAPLIT or op == tir.CLOSURE:
+    if op == tir.SLICE or op == tir.CLOSURE or (op == tir.MAPLIT and len(n.kids) > 0):
         return true
-    if op == tir.ARRAY and _head(_base_ty(&g, n.ty, 0)) != "vec":
+    if op == tir.ARRAY and len(n.kids) > 0 and _head(_base_ty(&g, n.ty, 0)) != "vec":
         return true
     if op == tir.VARIANT and len(n.kids) > 0 and not _enum_inline(&g, n.ty):
         return true
@@ -4593,6 +4664,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     use_freg := _fn_region_ok(&g, fi, use_sstr)
     use_heapreg := false
     if not use_freg and _owns_heap(&g, g.m.funcs[fi].ret, 0) and
+            not _heapreg_only_ret_local(&g, fi) and
             (use_sstr or _fn_heapreg_ok(&g, fi)):
         use_freg = true
         use_heapreg = true
@@ -14050,7 +14122,7 @@ fn _loop_alloc_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
             return true
     if op == tir.SLICE or op == tir.MAPLIT or op == tir.CLOSURE:
         return true
-    if op == tir.ARRAY and _head(_base_ty(&g, n.ty, 0)) != "vec":
+    if op == tir.ARRAY and len(n.kids) > 0 and _head(_base_ty(&g, n.ty, 0)) != "vec":
         return true
     if op == tir.NEW:
         if _needs_clone(&g, n.ty):
@@ -14077,6 +14149,8 @@ fn _loop_alloc_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
     if op == tir.SET and len(n.kids) >= 1:
         if _needs_clone(&g, n.kids[0].ty):
             return true
+    if op == tir.INDEX and _const_arr_index_ok(&g, n):
+        return _loop_alloc_node(&g, n.kids[1], &visiting, depth + 1)
     if op == tir.INDEX and len(n.kids) >= 1:
         if _head(_base_ty(&g, n.kids[0].ty, 0)) == "map" and _owns_heap(&g, n.ty, 0):
             return true
@@ -14120,6 +14194,38 @@ fn _parfor_worker_scratch(g: inout G, body: tir.Node) -> bool:
     vis := []int: bool
     return _loop_alloc_node(&g, body, &vis, 0)
 
+fn _loop_outer_push_only(g: inout G, n: tir.Node, locals: [int: bool],
+        visiting: inout [int: bool], depth: int) -> bool:
+    if depth > 200:
+        return true
+    op := n.op
+    if op == tir.INDEX and _const_arr_index_ok(&g, n):
+        return _loop_outer_push_only(&g, n.kids[1], locals, &visiting, depth + 1)
+    if op == tir.BUILTIN and n.s == "push" and len(n.kids) >= 2:
+        r := _place_root(n.kids[0])
+        if r >= 0 and not (r in locals) and not _place_has_map(&g, n.kids[0], 0):
+            return _loop_outer_push_only(&g, n.kids[1], locals, &visiting, depth + 1)
+        return true
+    if op == tir.CALL:
+        if not (n.s in g.fmap):
+            return true
+        if _fn_alloc_ok(&g, g.fmap[n.s], &visiting, false, depth + 1):
+            return true
+    if op == tir.EXTERN or op == tir.SLICE or op == tir.MAPLIT or op == tir.CLOSURE:
+        return true
+    if op == tir.ARRAY and len(n.kids) > 0 and _head(_base_ty(&g, n.ty, 0)) != "vec":
+        return true
+    if op == tir.VARIANT and len(n.kids) > 0 and not _enum_inline(&g, n.ty):
+        return true
+    if op == tir.BIN and n.s == "+" and (_base_ty(&g, n.ty, 0) == "string" or _base_ty(&g, n.ty, 0) == "bytes"):
+        return true
+    if op == tir.BUILTIN and n.s != "push" and _owns_heap(&g, n.ty, 0):
+        return true
+    for k in n.kids:
+        if _loop_outer_push_only(&g, k, locals, &visiting, depth + 1):
+            return true
+    return false
+
 fn _loop_scratch(g: inout G, n: tir.Node) -> bool:
     if n.op != tir.LOOP or len(n.kids) < 3:
         return false
@@ -14131,7 +14237,7 @@ fn _loop_scratch(g: inout G, n: tir.Node) -> bool:
             return false
     vis := []int: bool
     for k in n.kids:
-        if _loop_alloc_node(&g, k, &vis, 0):
+        if _loop_outer_push_only(&g, k, locals, &vis, 0):
             return true
     return false
 
