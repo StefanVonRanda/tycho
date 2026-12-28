@@ -134,6 +134,8 @@ struct G:
     fnval_used: [int: bool]
     roptr_cache: [string: int]
     ptr_local: [int: bool]
+    in_bounds: [string: bool]
+    next_loop_ib: string
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
@@ -159,7 +161,8 @@ fn _newg(m: tir.Module) -> G:
         []int: bool, []string: int, []string: int, []string: int, []string: int,
         []string: int, []string: int, []string: bool, []string: string, false, []int: int,
         false, false, false, false, []int: bool, []string: int, []string, []string: int, []int: bool,
-        []int: bool, []string: string, []int: bool, []int: bool, []string: int, []int: bool)
+        []int: bool, []string: string, []int: bool, []int: bool, []string: int, []int: bool,
+        []string: bool, "")
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
     for i := 0; i < len(m.structs); i += 1:
@@ -1923,6 +1926,27 @@ fn _oob_unlikely(g: inout G) -> string:
         g.prof_unlikely = _mnode(&g, "!{!\"branch_weights\", i32 1, i32 2000}")
     return ", !prof !" + str(g.prof_unlikely)
 
+fn _place_key(n: tir.Node) -> string:
+    if n.op == tir.LOCAL:
+        return "L" + str(n.i)
+    if n.op == tir.FIELD and len(n.kids) == 1:
+        pk := _place_key(n.kids[0])
+        if len(pk) > 0:
+            return pk + ".F" + str(n.i)
+    if n.op == tir.TUPIDX and len(n.kids) == 1:
+        pk := _place_key(n.kids[0])
+        if len(pk) > 0:
+            return pk + ".T" + str(n.i)
+    return ""
+
+fn _idx_in_bounds(g: inout G, arr: tir.Node, idx: tir.Node) -> bool:
+    if idx.op != tir.LOCAL or len(g.in_bounds) == 0:
+        return false
+    pk := _place_key(arr)
+    if len(pk) == 0:
+        return false
+    return (str(idx.i) + ":" + pk) in g.in_bounds
+
 fn _emit_arr_oob(g: inout G, iv: string, ln: string, line: int):
     oob := _newtmp(&g)
     _line(&g, oob + " = icmp uge i64 " + iv + ", " + ln)
@@ -2186,7 +2210,8 @@ fn _addr0(g: inout G, n: tir.Node) -> string:
         ln := _newtmp(&g)
         _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
         iv := _expr(&g, n.kids[1])
-        _emit_arr_oob(&g, iv, ln, n.line)
+        if not _idx_in_bounds(&g, n.kids[0], n.kids[1]):
+            _emit_arr_oob(&g, iv, ln, n.line)
         p := _newtmp(&g)
         _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data +
             ", i64 " + iv)
@@ -4716,9 +4741,18 @@ fn _emit_fn(g: inout G, fi: int) -> string:
     g.cur = "entry"
     g.code = []string
     g.pre = []string
+    g.in_bounds = []string: bool
+    g.next_loop_ib = ""
     use_sstr := _str_scope_ok(&g, fi)
     g.strscope = use_sstr
     use_freg := _fn_region_ok(&g, fi, use_sstr)
+    if use_freg or use_sstr:
+        sav := []int: bool
+        sav[fi] = true
+        if not _fn_self_alloc_node(&g, g.m.funcs[fi].body, &sav, 0):
+            use_freg = false
+            use_sstr = false
+            g.strscope = false
     use_heapreg := false
     if not use_freg and _owns_heap(&g, g.m.funcs[fi].ret, 0) and
             not _heapreg_only_ret_local(&g, fi) and
@@ -6930,7 +6964,8 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
         ln := _newtmp(&g)
         _line(&g, ln + " = extractvalue %tycho_arr " + av + ", 1")
         iv := _expr(&g, n.kids[1])
-        _emit_arr_oob(&g, iv, ln, n.line)
+        if not _idx_in_bounds(&g, n.kids[0], n.kids[1]):
+            _emit_arr_oob(&g, iv, ln, n.line)
         elt := _lty(&g, et)
         p := _newtmp(&g)
         _line(&g, p + " = getelementptr inbounds " + elt + ", ptr " + data + ", i64 " + iv)
@@ -14443,6 +14478,109 @@ fn _node_has_loop(n: tir.Node, depth: int) -> bool:
             return true
     return false
 
+fn _fn_self_alloc_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
+        depth: int) -> bool:
+    if depth > 200:
+        return true
+    op := n.op
+    if op == tir.CALL:
+        if not (n.s in g.fmap):
+            return true
+        cfi := g.fmap[n.s]
+        if _fn_alloc_ok(&g, cfi, &visiting, false, depth + 1):
+            if _fn_region_ok(&g, cfi, _str_scope_ok(&g, cfi)):
+                for k in n.kids:
+                    if _fn_self_alloc_node(&g, k, &visiting, depth + 1):
+                        return true
+                return false
+            return true
+    if op == tir.EXTERN or op == tir.SLICE or op == tir.MAPLIT or op == tir.CLOSURE:
+        return true
+    if op == tir.BIN and n.s == "+" and (_base_ty(&g, n.ty, 0) == "string" or _base_ty(&g, n.ty, 0) == "bytes"):
+        return true
+    if op == tir.ARRAY and len(n.kids) > 0 and _head(_base_ty(&g, n.ty, 0)) != "vec":
+        return true
+    if op == tir.NEW and _needs_clone(&g, n.ty):
+        return true
+    if op == tir.TUPLE:
+        for k in n.kids:
+            if _needs_clone(&g, k.ty):
+                return true
+    if op == tir.VARIANT and len(n.kids) > 0 and not _enum_inline(&g, n.ty):
+        return true
+    if op == tir.BUILTIN and (n.s == "push" or _owns_heap(&g, n.ty, 0)):
+        return true
+    if op == tir.MAPGET and _owns_heap(&g, n.ty, 0):
+        return true
+    if op == tir.INDEX and len(n.kids) >= 1 and
+            _head(_base_ty(&g, n.kids[0].ty, 0)) == "map" and _owns_heap(&g, n.ty, 0):
+        return true
+    for k in n.kids:
+        if _fn_self_alloc_node(&g, k, &visiting, depth + 1):
+            return true
+    return false
+
+fn _loop_step_inc1(post: tir.Node, iv: int) -> bool:
+    st := post
+    if st.op == tir.BLOCK:
+        if len(st.kids) != 1:
+            return false
+        st = st.kids[0]
+    if st.op != tir.SET or len(st.kids) < 2:
+        return false
+    if st.kids[0].op != tir.LOCAL or st.kids[0].i != iv:
+        return false
+    rhs := st.kids[1]
+    if rhs.op != tir.BIN or rhs.s != "+" or len(rhs.kids) < 2:
+        return false
+    return rhs.kids[0].op == tir.LOCAL and rhs.kids[0].i == iv and
+        rhs.kids[1].op == tir.INT and rhs.kids[1].i == 1
+
+fn _loop_in_bounds(g: inout G, init: tir.Node, lp: tir.Node) -> string:
+    if g.cfi < 0 or g.cfi >= len(g.m.funcs):
+        return ""
+    if init.op != tir.LET or len(init.kids) < 1:
+        return ""
+    if init.kids[0].op != tir.INT or init.kids[0].i < 0:
+        return ""
+    iv := init.i
+    if lp.op != tir.LOOP or len(lp.kids) < 3:
+        return ""
+    cond := lp.kids[0]
+    if cond.op != tir.BIN or cond.s != "<" or len(cond.kids) < 2:
+        return ""
+    if cond.kids[0].op != tir.LOCAL or cond.kids[0].i != iv:
+        return ""
+    hi := cond.kids[1]
+    if hi.op != tir.BUILTIN or hi.s != "len" or len(hi.kids) < 1:
+        return ""
+    arr := hi.kids[0]
+    ah := _head(_base_ty(&g, arr.ty, 0))
+    if ah != "arr" and ah != "fix" and ah != "bnd":
+        return ""
+    pk := _place_key(arr)
+    if len(pk) == 0:
+        return ""
+    if not _loop_step_inc1(lp.kids[2], iv):
+        return ""
+    f := g.m.funcs[g.cfi]
+    empty_p := []int
+    if _slot_mutated_in(&g, g.cfi, lp.kids[1], iv, empty_p, "", false, 0):
+        return ""
+    ar := _place_root(arr)
+    if ar < 0:
+        return ""
+    br := false
+    rty := ""
+    if ar < f.nparams and f.locals[ar].by_ref:
+        br = true
+        rty = _base_ty(&g, f.locals[ar].ty, 0)
+    apath := []int
+    _place_path(arr, &apath)
+    if _slot_mutated_in(&g, g.cfi, lp.kids[1], ar, apath, rty, br, 0):
+        return ""
+    return str(iv) + ":" + pk
+
 fn _emit_block_body(g: inout G, n: tir.Node):
     push(g.bmarks, len(g.hs))
     last_use := []int: int
@@ -14470,6 +14608,9 @@ fn _emit_block_body(g: inout G, n: tir.Node):
                     not _node_has_loop(n.kids[i], 0):
                 dh[sl] = true
         g.dead_after = dh
+        g.next_loop_ib = ""
+        if i > 0 and n.kids[i].op == tir.LOOP:
+            g.next_loop_ib = _loop_in_bounds(&g, n.kids[i - 1], n.kids[i])
         _stmt(&g, n.kids[i])
     g.dead_after = old_dead
     bm := g.bmarks[len(g.bmarks) - 1]
@@ -14779,6 +14920,8 @@ fn _stmt0(g: inout G, n: tir.Node):
         if len(n.kids) < 3:
             _err(&g, "llvm: loop without condition/body/post (" + g.file + ":" + str(n.line) + ")")
             return
+        ib_key := g.next_loop_ib
+        g.next_loop_ib = ""
         push(g.lmarks, len(g.hs))
         rl := _push_loop(&g, n)
         if rl >= 0:
@@ -14840,7 +14983,11 @@ fn _stmt0(g: inout G, n: tir.Node):
         prev_resv := g.resv
         if rl >= 0:
             g.resv = rl
+        old_ib := g.in_bounds
+        if len(ib_key) > 0:
+            g.in_bounds[ib_key] = true
         _stmt(&g, n.kids[1])
+        g.in_bounds = old_ib
         g.resv = prev_resv
         if not g.term:
             _term(&g, "br label %" + pl)
