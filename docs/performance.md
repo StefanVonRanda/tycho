@@ -16,9 +16,10 @@ absolute times move with machine and toolchain.
   peak-RSS bound. The in-place append (`acc = acc + x` growing one buffer) holds
   ~1.5 MB where the unoptimized path needs ~825 MB at the same N, so the 32 MB
   bound sits firmly between working and broken.
-- `make bench-backends` — the same sources under GCC and clang. Tycho emits C,
-  so a Tycho-vs-C number means something only when both use the same backend;
-  report the backend with every number.
+- `make bench-backends` — the same sources under GCC and clang for the C/native
+  ports, saved as `bench/RESULTS.md` and `bench/RESULTS-clang.md`. Tycho uses
+  the LLVM backend (clang) in both reports; `--tycho-backend c` selects the C
+  emitter for an A/B, and the C emitter remains the differential oracle.
 - `make bench-llvm` — preliminary C-backend vs LLVM-backend benchmark over the
   shared subset; method, flags and limits are in
   [internals/llvm-backend.md](internals/llvm-backend.md#performance-benchmark).
@@ -52,8 +53,10 @@ mechanisms keep that tax off the hot path:
   escaping values promote to `_parent` either way.
 - **Borrowed read-only params**: a heap-bearing struct parameter the body never
   mutates is borrowed, not deep-copied.
-- **Push-loop fusion**: a loop that only `push`es to a local array keeps the
-  descriptor in C locals across the loop.
+- **Push-loop fusion and reserve sizing**: counted loops with one direct push
+  reserve their exact trip count once and emit unchecked sequential stores;
+  explicit array `reserve(n)` grows to the requested capacity instead of
+  rediscovering it through geometric push growth.
 
 The profiler notes behind these are in
 [internals/runtime-tuning.md](internals/runtime-tuning.md).
@@ -160,14 +163,23 @@ fn main():
 
 ## Speed
 
-Against idiomatic per-node C/Rust allocation, Tycho wins the allocation-heavy
-tree workloads on time and memory; an expert C arena beats it on `binary` time
-while Tycho keeps the memory edge. Tycho trails C and Rust on flat array
-pipelines, and bounds checks are not the reason: with every index site's check
-stripped from the C, those pipelines run no faster than with every check kept
-(`TYCHOC_NO_BOUNDS_ELISION=1`), and the one check the default build keeps on
-`window int` costs nothing measurable at 200M iterations. `--bounds-report`
-lists the index sites a build keeps.
+With the LLVM backend default, Tycho beats idiomatic C/Rust allocation on the
+large tree rows: `binary/default` 774 ms vs C 3287 / Rust 5214 (the hand-written
+expert C arena is faster on time, 289 ms vs Tycho 769, while Tycho is closer on
+memory, 132 vs 98 MB); `maptree/default` 258 ms vs C 3077 / Rust 3210;
+`json` 2290 ms vs C 3386 / Rust 3001; `interp` 721 vs C 1514 / Rust 1786;
+`gcscan` 46 vs C 290 / Rust 371. It trails C/Rust on some rows: `iter` 849 vs
+C 604 / Rust 820, `dispatch` 208 vs C 13 (expert 27 vs 13), `string` 5 vs 4,
+`window/int` 6 vs Rust 1, `dijkstra` 149 vs C 100, `trie` 199 vs C 76 and
+`json_tree` 235 vs C 47. A flat array pipeline (`arr`) is 63 ms vs C 77 /
+Rust 64; bounds checks are not the reason for slower flat loops: with every
+index site's check stripped from the C, those pipelines run no faster than with
+every check kept (`TYCHOC_NO_BOUNDS_ELISION=1`), and the one check the default
+build keeps on `window int` costs nothing measurable at 200M iterations.
+`--bounds-report` lists the index sites a build keeps. Row-level winners and
+losses against every managed port are in
+[`bench/RESULTS.md`](../bench/RESULTS.md) and
+[`bench/RESULTS-clang.md`](../bench/RESULTS-clang.md).
 
 ## Incremental builds (`--cache`)
 

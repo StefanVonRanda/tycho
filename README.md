@@ -115,12 +115,14 @@ made the default.
 packages such as `gfx`, `sqlite`, `tls` and `http`.
 
 **It costs some RAM.** Value storage uses more peak memory than C on some rows:
-a sliding int window **~1.44×**, a fixed-capacity LRU **~1.22×**, JSON
-**~1.14×** ([bench/RESULTS.md](bench/RESULTS.md#relative-peak-rss-at-the-large-size)).
-The trie and the graph, written as flat pools, land at or under C. Arenas also
-reclaim at scope exit, not incrementally, so a long-lived scope holds its
-transient values until it returns. The full list of losses, a worked pool
-sample, and the workloads that want a different tool are in
+a sliding int window **~1.79×**, a fixed-capacity LRU **~1.54×**, a by-value
+trie **~3.0×**, while JSON is **0.88×** (below C)
+([bench/RESULTS.md](bench/RESULTS.md#relative-peak-rss-at-the-large-size)).
+The adjacent-index graph lands at **~1.51×** C, below Go; a flat-pool encoding
+trades more of that cost away. Arenas also reclaim at scope exit, not
+incrementally, so a long-lived scope holds its transient values until it
+returns. The full list of losses, a worked pool sample, and the workloads that
+want a different tool are in
 **[docs/internals/value-semantics-limits.md](docs/internals/value-semantics-limits.md)**.
 
 > **Status: 0.9.3 — pre-1.0. Expect breaking changes.** Until 1.0, the
@@ -303,15 +305,21 @@ Successes and gaps, together. Everything below is measured on this tree.
 
 ## Performance
 
-On the allocation-heavy tree workloads Tycho uses the least peak memory of the
-five languages in [STATUS](STATUS.md#evidence-for-the-arena-model) — 40% of
-C's on binary-trees, half on tree-rewrite — with no GC and no reference
-counting. Across the generated suite, Tycho's service-category time aggregate
-is 0.71× C, 0.50× Go, 0.48× Java and 0.35× Swift; the rows where it is slower
-are named under the tables, and against expert C/Rust arena controls the tree
-advantage shrinks, so read the row-level table rather than a headline. Parsing
-5,000,000 JSON documents in a loop holds a flat ~10 MB, and big workloads hold
-their live set within 0.1–1.3% of what they reserve from the OS. The suite is
+Tycho builds user programs with the **LLVM backend by default** (`--backend=c`
+selects the C emitter, which remains the differential oracle). On the large
+tree workloads in the generated suite, Tycho uses comparable or lower peak
+memory than the managed ports with no GC and no reference counting:
+binary-trees **132 MB** vs C 130 / Rust 130 / Go 141, tree-rewrite **36 MB** vs
+C 50 / Rust 34 / Go 71, and the tree interpreter **1368 MB** vs C 2049 / Go
+2041. Across the generated suite on the GCC run, Tycho's service-category time
+aggregate is 0.69× C, 0.82× Rust, 0.48× Go, 0.47× Java and 0.34× Swift;
+service memory is 1.05× C, 1.00× Rust and 0.51× Go. The rows where it is
+slower—notably `window/string` and `dispatch` versus Java, and `trie`,
+`dijkstra` and `json_tree`—are named under the tables, and against expert
+C/Rust arena controls the tree advantage shrinks; read the row-level table
+rather than a headline. Parsing 5,000,000 JSON documents in a loop holds a
+flat ~10 MB, and big workloads hold their live set within 0.1–1.3% of what they
+reserve from the OS. The suite is
 **[bench/RESULTS.md](bench/RESULTS.md)**; the analysis and costs are in
 **[docs/performance.md](docs/performance.md)**.
 

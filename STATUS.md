@@ -11,23 +11,26 @@ Terms used below, on first use: `surface.lock` records the frozen language surfa
 The project's question: can implicit lexical arenas under value semantics
 replace reference counting and garbage collection?
 
-Peak resident memory (MB), same checksum computed by every binary, measured
-2026-09-19 — `tycho` and `C` by `make bench-prongB` on the host, `Rust`, `Go`
-and `Koka` in containers, each using the harness's own `bench/peakrss.c` and
-flags.
+Peak resident memory (MB), large size, same checksum computed by every binary,
+from the generated suite (`bench/gen/results.json`, 2026-12-28) on the host.
+Tycho uses the LLVM backend (`--backend=llvm`, clang 23.1.8); C, Rust, Go, Java
+and Swift are compiled raw with their own optimized compilers.
 
-| workload | tycho | C | Rust | Go (GC) | Koka (Perceus) |
-|---|--:|--:|--:|--:|--:|
-| binary-trees | **13** | 33 | 34 | 32 | 16 |
-| tree-rewrite | **6** | 13 | 8 | 23 | 8 |
-| array-pipeline | 6 | 3 | 1 | 7 | 16 |
-| string-pipeline | 1 | 1 | 0 | 4 | 4 |
+| workload | Tycho | C | Rust | Go (GC) | Java (GC) | Swift (ARC) |
+|---|--:|--:|--:|--:|--:|--:|
+| binary-trees (`default`) | 132 | 130 | 130 | 141 | 702 | 201 |
+| tree-rewrite (`default`) | 36 | 50 | 34 | 71 | 702 | 72 |
+| tree-interpreter (`interp`) | **1368** | 2049 | 1574 | 2041 | 1698 | 2638 |
+| gcscan (large held set) | **65** | 307 | 429 | 385 | 564 | 132 |
 
-**On both allocation-heavy workloads Tycho uses the least memory of the five** —
-with no GC, no reference counting, and no manual management written by the
-programmer. Rust and Go ran on musl, which shifts the small-RSS rows but not the
-tree workloads; the precise log, method and hardware are in
-[`bench/prongB/RESULTS.md`](bench/prongB/RESULTS.md).
+**On allocation-heavy tree workloads Tycho is at or below both classic C
+alloc/free and GC memory**, and clearly below all five peers on `interp` and
+`gcscan`, with no GC, no reference counting and no manual management written by
+the programmer. It is not uniformly smallest: `maptree` is slightly above Rust
+and `binary-trees` is within noise of C/Rust. The measured service suite's time
+and memory aggregates and row-level losses are in
+[`bench/RESULTS.md`](bench/RESULTS.md) and
+[`bench/PERFORMANCE.md`](bench/PERFORMANCE.md).
 
 **These workloads show the approach is viable.** They do not prove that arenas
 minimize memory for every workload, that scope exit lowers RSS, or that

@@ -3,11 +3,11 @@
 
 | workload | cost vs C | idiom |
 |---|---|---|
-| value-shaped trees (`bench/json`: 37 MB vs C 35 MB) | ≈ C | none needed |
+| value-shaped trees (`bench/json`: 204 MB vs C 231 MB) | ~0.9× memory | none needed |
 | flat data + libraries (`bench/dbquery`, `bench/invindex`) | ≈ C, < Go | none needed |
-| pointer-shaped structures by value (`bench/trie`) | ~1.55× memory | flat node pool + index children (§1); `core:pool` when nodes are deleted |
-| graphs as adjacency indices (`bench/dijkstra`) | ~1.3× memory, ~1.2× wall | same pool idiom |
-| fixed-capacity LRU as index pool (`bench/lru`) | ~2.8× memory, ~2× wall, ahead of Go | same pool idiom |
+| pointer-shaped structures by value (`bench/trie`) | ~3.0× memory, ~2.6× wall | flat node pool + index children (§1); `core:pool` when nodes are deleted |
+| graphs as adjacency indices (`bench/dijkstra`) | ~1.5× memory, ~1.5× wall | same pool idiom |
+| fixed-capacity LRU as index pool (`bench/lru`) | ~1.54× memory, ~0.98× wall, ahead of Go | same pool idiom |
 | long-lived scope holding transients | arena/pool retains high-water storage | scope transients for reuse, not an RSS-drop guarantee (§2) |
 | rebuilding a long-lived value per edit (`tools/tycho-ed/`) | one full copy per operation | mutate in place; hold hot text as `[int]` (§2) |
 | read-only traversal with a reassigned subtree cursor | repeated copies of the remaining subtree | bounded read-only helper calls (§5) |
@@ -29,11 +29,12 @@ time — is the limit ordinary code with nothing graph-shaped in it is most like
 
 Measured head-to-head against hand-written C and Go (`bench/`, same checksum):
 
-- **Value-shaped trees** — `bench/json`: parse a 50k-object document into a tagged value
-  tree. tycho 37 MB vs C 35 MB vs Go 29 MB. Essentially **C's memory profile with zero
-  manual management.** This is the model at its best: data that is naturally owned in one
-  place, copied rarely, and freed all at once.
-- **Flat data + libraries** — `bench/dbquery`, `bench/invindex`: tycho ≈ C, < Go on memory.
+- **Value-shaped trees** — `bench/json`: parse a 200k-object document into a tagged value
+  tree. LLVM-backend Tycho 204 MB vs C 231 MB vs Go 435 MB (large size, generated suite).
+  **Below C's memory profile with zero manual management.** This is the model at its best:
+  data that is naturally owned in one place, copied rarely, and freed all at once.
+- **Flat data + libraries** — `bench/dbquery`, `bench/invindex`: Tycho ≈ C (0.7–1.2×),
+  below Go on memory for the map/side rows.
 
 ## Where the model wants a data-oriented representation
 
@@ -50,13 +51,14 @@ whole `Trie` structs inline; there are no pointers to share. So:
 
 Measured (`bench/trie`, a prefix tree, each node owning an `int -> child` map):
 
-| | tycho | C | Go |
+| | Tycho (LLVM) | C | Go |
 |---|--:|--:|--:|
-| peak RSS | 58.7 MB | 37.8 MB | 33.8 MB |
+| peak RSS | 260.3 MB | 86.7 MB | 71.9 MB |
+| large-size wall | 199 ms | 76 ms | 152 ms |
 
-~1.55× C, wall ~59 ms against Go's ~66 ms. The map is a **compact indexed-dict**: an
-`int32` index table pointing at dense value entries sized to the live child count. The
-residual gap is value-vs-pointer storage and is structural — see `bench/trie/RESULTS.md`.
+~3.0× C memory and ~2.6× C wall (the generated suite's per-node child map costs more than
+the old hand compact indexed-dict table). The residual gap is value-vs-pointer storage
+plus per-node map headers/table slack and is structural — see `bench/trie/RESULTS.md`.
 
 **Idiom — a flat node pool with integer-index children.** Keep all nodes in one array and
 make children indices into it, so an "edge" is an 8-byte `int`, sharing is just two indices
@@ -112,19 +114,21 @@ index) is the idiomatic Tycho representation. Use it whenever the C/Go version w
 shared pointers.
 
 Measured on `bench/dijkstra`, which runs single-source shortest paths on a
-300k-node graph stored as an **adjacency list of indices** (`[[Edge]]`), and tycho lands at
-**~1.3× C memory / ~1.2× wall, ≈ Go**. The edge arrays are flat in every language, so the
+300k-node graph stored as an **adjacency list of indices** (`[[Edge]]`), and Tycho lands at
+**~1.5× C memory / ~1.5× wall, ~1.16× Go wall** (135 MB / 149 ms vs C 90 MB / 100 ms and
+Go 98 MB / 129 ms, large size). The edge arrays are flat in every language, so the
 residual gap is a 24-byte array descriptor per node. The idiom's decisive payoff is
 expressing *sharing* (DAGs, cycles) that by-value storage cannot represent at all.
 
 `bench/lru` is a second index-pool case: a fixed-capacity LRU cache as a `[Node]` pool
 (`prev`/`next` are `int` indices) plus an `[int: int]` map, the tail slot recycled on
-eviction. It lands at **~2.8× C memory, ~2× C wall, ahead of Go on both** (32.6 MB / 303 ms
-vs Go's 21.4 MB / 336 ms). The residual ~2.8× is the index table's open-addressing
-load-factor slack, not a pointer blowup. See `bench/lru/RESULTS.md`.
+eviction. It lands at **~1.54× C memory, on par with C wall time and ahead of Go**
+(18.4 MB / 233 ms vs C 11.9 MB / 238 ms and Go 21.4 MB / 308 ms, large size). The
+residual ~1.5× is the index table's open-addressing load-factor slack, not a pointer
+blowup. See `bench/lru/RESULTS.md`.
 
-The flat-pool trie stays below the by-value version's ~59 MB by holding an 8-byte index per
-edge instead of an inline child struct; it does *not* reach C's 38 MB, because each node
+The flat-pool trie stays below the by-value version's 260 MB by holding an 8-byte index per
+edge instead of an inline child struct; it does *not* reach C's 87 MB, because each node
 keeps an `[int: int]` child map whose header + backing arrays dominate. The most compact
 tries drop the per-node map entirely for
 **first-child / next-sibling links** (each node is a handful of `int`s: child index, sibling

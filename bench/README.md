@@ -39,10 +39,11 @@ mismatches; see [RESULTS.md](RESULTS.md).
 
 ### Comparison controls
 
-- **Same backend for Tycho and C.** Tycho emits C; compare its generated C and
-  the C port under the same compiler. `sh bench/backends.sh bench/latency/run.sh`
-  runs the same source under GCC and clang. Rust is always rustc/LLVM, so the
-  clang column is the closer backend comparison for it.
+- **Backend and toolchain reported with every row.** Tycho uses the LLVM backend
+  by default (`--backend=llvm`, clang); the C emitter (`--backend=c`) remains the
+  differential oracle and A/B backend. The generated GCC and clang reports differ
+  in the C/native port compiler, while Tycho uses clang in both. Rust is always
+  rustc/LLVM, so the clang column is the closer backend comparison for it.
 - **Warm-ups and whole-process time.** `prongB` and `fair_rest` discard two
   warm-up runs before three measured runs. Time still includes input
   generation, construction and teardown. `make bench-floor` measures the
