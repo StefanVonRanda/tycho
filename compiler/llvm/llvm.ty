@@ -5004,9 +5004,22 @@ fn _conv(g: inout G, v: string, from0: string, to0: string) -> string:
             dv = e
         t := _newtmp(&g)
         if tt == "int" or tt == "char":
+            lo := _newtmp(&g)
+            _line(&g, lo + " = fcmp ult double " + dv + ", 0xC3E0000000000000")
+            hi := _newtmp(&g)
+            _line(&g, hi + " = fcmp uge double " + dv + ", 0x43E0000000000000")
+            bad := _newtmp(&g)
+            _line(&g, bad + " = or i1 " + lo + ", " + hi)
+            lok := _newlbl(&g)
+            lbad := _newlbl(&g)
+            _term(&g, "br i1 " + bad + ", label %" + lbad + ", label %" + lok + _oob_unlikely(&g))
+            _start(&g, lbad)
             fp := _fileptr(&g)
-            _line(&g, t + " = call i64 @ty_ll_f2i(double " + dv + ", ptr " + fp +
+            _line(&g, "call i64 @ty_ll_f2i(double " + dv + ", ptr " + fp +
                 ", i64 " + str(g.line) + ")")
+            _term(&g, "unreachable")
+            _start(&g, lok)
+            _line(&g, t + " = fptosi double " + dv + " to i64")
         else:
             _line(&g, t + " = call i64 @ty_ll_f2u64(double " + dv + ")")
         if tl == "i64":
@@ -5363,13 +5376,28 @@ fn _mark_eq(g: inout G, t: string):
     g.eqf[tt] = g.file
     g.eql[tt] = g.line
 
+fn _str_eq_i32(g: inout G, a: string, b: string) -> string:
+    same := _newtmp(&g)
+    _line(&g, same + " = icmp eq ptr " + a + ", " + b)
+    cur := g.cur
+    lslow := _newlbl(&g)
+    ldone := _newlbl(&g)
+    _term(&g, "br i1 " + same + ", label %" + ldone + ", label %" + lslow)
+    _start(&g, lslow)
+    r := _newtmp(&g)
+    _line(&g, r + " = call i32 @ty_ll_str_eq(ptr " + a + ", ptr " + b + ")")
+    _term(&g, "br label %" + ldone)
+    _start(&g, ldone)
+    res := _newtmp(&g)
+    _line(&g, res + " = phi i32 [ 1, %" + cur + " ], [ " + r + ", %" + lslow + " ]")
+    return res
+
 fn _eq_i1(g: inout G, t0: string, a: string, b: string) -> string:
     t := _base_ty(&g, t0, 0)
     bt := t
     h := _head(bt)
     if bt == "string" or bt == "bytes":
-        r := _newtmp(&g)
-        _line(&g, r + " = call i32 @ty_ll_str_eq(ptr " + a + ", ptr " + b + ")")
+        r := _str_eq_i32(&g, a, b)
         c := _newtmp(&g)
         _line(&g, c + " = icmp ne i32 " + r + ", 0")
         return c
@@ -5976,8 +6004,7 @@ fn _compare(g: inout G, op: string, a: string, b: string, ty: string) -> string:
             return z
     if bt == "string" or bt == "bytes":
         if op == "==" or op == "!=":
-            t := _newtmp(&g)
-            _line(&g, t + " = call i32 @ty_ll_str_eq(ptr " + a + ", ptr " + b + ")")
+            t := _str_eq_i32(&g, a, b)
             if op == "!=":
                 t2 := _newtmp(&g)
                 _line(&g, t2 + " = xor i32 " + t + ", 1")
@@ -6881,6 +6908,8 @@ fn _expr_index(g: inout G, n: tir.Node) -> string:
 fn _call_scratch_ok(g: inout G, fi: int) -> bool:
     if _owns_heap(&g, g.m.funcs[fi].ret, 0):
         return false
+    if _fn_region_ok(&g, fi, _str_scope_ok(&g, fi)):
+        return false
     np := g.m.funcs[fi].nparams
     for i := 0; i < np; i += 1:
         if g.m.funcs[fi].locals[i].by_ref:
@@ -6941,17 +6970,23 @@ fn _call(g: inout G, n: tir.Node) -> string:
             args = args + "ptr " + ap
         elif _ro_ptr_param(&g, fi, i):
             kid := n.kids[i]
-            if _place_addr_ok(&g, kid):
+            ar := _place_root(kid)
+            esc_arg := wrap_esc and (ar < 0 or (ar in g.reg_locals)) and
+                _owns_heap(&g, l.ty, 0) and _esc_supported(&g, l.ty, 0) and
+                not _param_holder_read_ok(&g, g.m.funcs[fi].body, i, 0)
+            if not esc_arg and _place_addr_ok(&g, kid):
                 ap := _addr(&g, kid)
                 args = args + "ptr " + ap
             else:
                 v := _expr(&g, kid)
+                if esc_arg:
+                    v = _esc_val(&g, l.ty, v)
                 lt := _lty(&g, l.ty)
                 sp := _newtmp(&g)
                 _alloca(&g, sp + " = alloca " + lt + ", align 8")
                 _line(&g, "store " + lt + " " + v + ", ptr " + sp + ", align 8" + _tbaa(&g, l.ty))
                 args = args + "ptr " + sp
-                if _fresh_expr(&g, kid) and _rel_needed(&g, l.ty, 0) and
+                if not esc_arg and _fresh_expr(&g, kid) and _rel_needed(&g, l.ty, 0) and
                         _ret_arg_safe(&g, g.m.funcs[fi].ret) and
                         _param_holder_read_ok(&g, g.m.funcs[fi].body, i, 0):
                     push(t_tys, l.ty)
@@ -6969,11 +7004,17 @@ fn _call(g: inout G, n: tir.Node) -> string:
                 v = _expr(&g, n.kids[i])
             if not l.sink:
                 v = _snap_acc_str(&g, l.ty, n.kids[i], v)
+            ar := _place_root(n.kids[i])
+            esc_arg := wrap_esc and (ar < 0 or (ar in g.reg_locals)) and
+                _owns_heap(&g, l.ty, 0) and _esc_supported(&g, l.ty, 0) and
+                not _param_holder_read_ok(&g, g.m.funcs[fi].body, i, 0)
+            if esc_arg:
+                v = _esc_val(&g, l.ty, v)
             if l.sink and _last_use_value(&g, n.kids[i]) and
                     _sink_can_move(&g, fi, i):
                 _clear_moved_value(&g, n.kids[i])
             args = args + _lty(&g, l.ty) + " " + v
-            if not l.sink and not view_borrow and
+            if not esc_arg and not l.sink and not view_borrow and
                     _fresh_expr(&g, n.kids[i]) and
                     _rel_needed(&g, l.ty, 0) and
                     _ret_arg_safe(&g, g.m.funcs[fi].ret) and
@@ -9146,8 +9187,7 @@ fn _map_key_from(g: inout G, k: string, v: string) -> string:
 fn _map_key_eq(g: inout G, k: string, a: string, b: string) -> string:
     kd := _map_key_kind(&g, k)
     if kd == "str":
-        r := _newtmp(&g)
-        _line(&g, r + " = call i32 @ty_ll_str_eq(ptr " + a + ", ptr " + b + ")")
+        r := _str_eq_i32(&g, a, b)
         c := _newtmp(&g)
         _line(&g, c + " = icmp ne i32 " + r + ", 0")
         return c
@@ -14284,6 +14324,11 @@ fn _loop_outer_push_only(g: inout G, n: tir.Node, locals: [int: bool],
             return true
         cfi := g.fmap[n.s]
         if _fn_alloc_ok(&g, cfi, &visiting, false, depth + 1):
+            if _fn_region_ok(&g, cfi, _str_scope_ok(&g, cfi)):
+                for k in n.kids:
+                    if _loop_outer_push_only(&g, k, locals, &visiting, depth + 1):
+                        return true
+                return false
             av := []int: bool
             cyc := [0]
             if _fn_areg_safe(&g, cfi, &av, true, &cyc, 0):
