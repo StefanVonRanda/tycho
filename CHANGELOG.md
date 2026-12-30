@@ -7,6 +7,16 @@ builtins and corelib signatures.
 
 ## [Unreleased]
 
+### Compiler & Backend
+
+- **LLVM backend parity fixes**: `requires(...)` entry checks (same first-line trap text as
+  the C oracle), full `TYCHO_MEMFS` support, tuple-destructure ownership, Option
+  payload/closure-call/scratch-worker leak fixes (ASan+UBSan+LSan clean on the
+  work-stealing fixture), slab-allocator UBSan cleanup, NUL-termination of cloned strings
+  in the LLVM runtime (out-of-bounds terminator write in `ty_ll_str_clone_or_ref`, regression
+  `own_walk_cstr/main`), and the compiler-storage probe regression covered by
+  `tests/llvm_own.sh`.
+
 ## [0.10.0] — 2026-12-28
 
 ### Compiler & Backend
