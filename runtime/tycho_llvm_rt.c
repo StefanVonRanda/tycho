@@ -1558,7 +1558,9 @@ char *ty_ll_str_clone_or_ref(const char *s) {
     long long raw = ((const long long *)s)[-1];
     if (raw < 0) return (char *)s;
     if (ty_ret_target_active() || !ty_escape_mh_ok()) {
-        char *base = (char *)ty_bump((size_t)raw + 8u);
+        /* Header + raw bytes + NUL; the bump block is 16-byte aligned, so
+         * dropping the NUL byte lets the next block's header overwrite it. */
+        char *base = (char *)ty_bump((size_t)raw + 9u);
         *(long long *)base = raw;
         char *r = base + 8;
         if (raw > 0) memcpy(r, s, (size_t)raw);
