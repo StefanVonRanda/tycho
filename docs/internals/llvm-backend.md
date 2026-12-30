@@ -1,11 +1,17 @@
-# The LLVM IR prototype backend
+# The LLVM IR backend
 
-`compiler/llvm` is the first slice of blood-roadmap Phase 3: an alternate
+`compiler/llvm` is the first slice of blood-roadmap Phase 3: the default
 backend that consumes the typed IR (`compiler/tir`) and its layout metadata and
-emits strict textual LLVM IR. The C backend stays the default, the oracle and
-the fallback; `--emit-c` and default builds keep their behaviour (the C
-emitter's element-wise expressions are emitted on one physical line so their
-source-line traps agree with the TIR line; see Traps below).
+emits strict textual LLVM IR. The C backend stays the oracle and the fallback;
+`--emit-c` and `--backend=c` builds keep their behaviour (the C emitter's
+element-wise expressions are emitted on one physical line so their source-line
+traps agree with the TIR line; see Traps below). The LLVM runtime implements
+`TYCHO_MEMFS` (exercised by the stub/twin parity fixtures `tests/memfs_full.sh`
+and `tests/memfs_os.sh`) and emits `requires(...)` entry checks matching the C
+oracle's `tycho: precondition failed at <file>:<line>: requires(<source>)`
+first line; tuple destructuring moves owned fields rather than borrowing the
+hidden temporary. `--cache` still selects the C emitter for incremental engine
+builds, and the compiler itself is built with `--backend=c`.
 
 ## CLI
 
@@ -20,14 +26,19 @@ source-line traps agree with the TIR line; see Traps below).
   probe as the C path and passed to clang. `--shim FILE.c` and the other link
   flags reach this clang command exactly as they reach the C build, so extern
   fixtures and companions link the same way through both backends.
-- `--backend=c` is the default. Any other `--backend=` value is refused;
-  `--emit-c` combined with `--emit-llvm` is refused.
+- `--backend=llvm` is the default; `--backend=c` selects the C emitter (also
+  selected by `--cache`, which refuses an explicit LLVM backend). Any other
+  `--backend=` value is refused; `--emit-c` combined with `--emit-llvm` is
+  refused.
 
 Unsupported constructs fail closed before writing anything, with
 `llvm: ... is not in the LLVM backend subset (file:line)` (or a `tir: ... is not
 in the script subset` diagnostic where the typed-IR lowering itself refuses the
-construct, as it does for foreign types outside its extern surface). The
-default C build of the same program still works.
+construct, as it does for foreign types outside its extern surface). The C
+build (`--backend=c`) of the same program still works. The compiler-storage
+probe (`tests/fixtures/compiler_program_storage.src`) emits byte-identical C
+through both backends. The LLVM backend is gated by `tests/llvm_backend.sh`,
+`tests/llvm_own.sh`, and `tests/llvm_mem.sh`.
 
 ## Supported subset
 
@@ -2405,3 +2416,10 @@ target after native parity plus a WASI sysroot/runtime port. The default
 is built with explicit `--backend=c` so `TYCHOC1_CFLAGS` and the C runtime
 still build the compiler itself; the C emitter remains the differential
 oracle and all C-specific tests pin `--backend=c`.
+
+Recent LLVM-runtime parity fixes: `requires(...)` entry checks matching the C
+oracle, full `TYCHO_MEMFS` support, tuple-destructure ownership, Option
+payload / closure-call / scratch-worker leak cleanup (work-stealing fixture
+clean under ASan+UBSan+LSan), slab-allocator UBSan cleanup, compiler-storage
+probe parity, and `ty_ll_str_clone_or_ref` reserving its NUL terminator byte
+(regression `own_walk_cstr/main`).

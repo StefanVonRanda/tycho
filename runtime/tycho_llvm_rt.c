@@ -16,6 +16,7 @@
  * helpers declared in compiler/llvm/llvm.ty.
  */
 #include <stdint.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +51,14 @@ typedef struct {
     long long cap;
 } TyArr;
 
+typedef int64_t tycho_int;
+#define TY_PRId PRId64
+
+int tycho_memfs_enabled(void);
+int tycho_memfs_read_file(const char *path, unsigned char **out, tycho_int *outlen);
+int tycho_memfs_write_file(const char *path, const unsigned char *data, tycho_int len);
+int tycho_memfs_list(const char *path, char ***names, tycho_int *count);
+
 static void ty_ll_oom(void) {
     fprintf(stderr, "tycho: out of memory\n");
     exit(1);
@@ -80,6 +89,7 @@ typedef struct TyBlk {
     uintptr_t thr;
     struct TyBlk *all_prev, *all_next;
     size_t used;
+    size_t align_pad;         /* keep sizeof(TyBlk) a multiple of 16 */
 } TyBlk;
 #define TY_BLK_HDR ((size_t)sizeof(TyBlk))
 static TyBlk *ty_all_blocks = NULL;
@@ -527,6 +537,7 @@ static TyBlk *ty_bump_block_new(size_t a) {
     b->owner = NULL;
     b->thr = (uintptr_t)pthread_self();
     b->used = 0;
+    b->align_pad = 0;
     pthread_mutex_lock(&ty_all_mu);
     b->all_prev = NULL;
     b->all_next = ty_all_blocks;
@@ -1209,7 +1220,7 @@ static inline TyBufHdr *ty_slab_alloc_cls(int cls) {
         return (TyBufHdr *)p;
     }
     size_t st = ty_slab_stride(cls);
-    if (ty_slab_cur[cls] + st > ty_slab_end[cls]) {
+    if (!ty_slab_cur[cls] || ty_slab_cur[cls] + st > ty_slab_end[cls]) {
         char *blk = (char *)malloc(TY_SLAB_CHUNK);
         if (!blk) ty_ll_oom();
         ty_slab_cur[cls] = blk;
@@ -1547,7 +1558,9 @@ char *ty_ll_str_clone_or_ref(const char *s) {
     long long raw = ((const long long *)s)[-1];
     if (raw < 0) return (char *)s;
     if (ty_ret_target_active() || !ty_escape_mh_ok()) {
-        char *base = (char *)ty_bump((size_t)raw + 8u);
+        /* Header + raw bytes + NUL; the bump block is 16-byte aligned, so
+         * dropping the NUL byte lets the next block's header overwrite it. */
+        char *base = (char *)ty_bump((size_t)raw + 9u);
         *(long long *)base = raw;
         char *r = base + 8;
         if (raw > 0) memcpy(r, s, (size_t)raw);
@@ -2214,6 +2227,13 @@ void ty_ll_die(const char *msg, const char *file, long long line) {
     exit(1);
 }
 
+__attribute__((cold, noreturn))
+void ty_ll_precondition_die(const char *file, long long line, const char *txt) {
+    fprintf(stderr, "tycho: precondition failed at %s:%lld: requires(%s)\n",
+            file ? file : "?", line, txt ? txt : "condition");
+    exit(1);
+}
+
 void ty_ll_print_s(const char *s) {
     if (!s) return;
     fwrite(s, 1, (size_t)ty_ll_str_len(s), stdout);
@@ -2677,6 +2697,13 @@ void ty_ll_arr_clone(TyArr *out, const TyArr *src, long long esz) {
 
 char *ty_ll_read_file(const char *path) {
     if (!path) return ty_ll_str_new("", 0);
+    if (tycho_memfs_enabled()) {
+        unsigned char *copy = NULL; tycho_int n = 0;
+        if (tycho_memfs_read_file(path, &copy, &n) != 1) return ty_ll_str_new("", 0);
+        char *out = ty_ll_str_new(copy ? (const char *)copy : "", (long long)n);
+        free(copy);
+        return out;
+    }
     FILE *f = fopen(path, "rb");
     if (!f) return ty_ll_str_new("", 0);
     size_t cap = 4096, n = 0;
@@ -2700,6 +2727,10 @@ char *ty_ll_read_file(const char *path) {
 
 int ty_ll_write_file(const char *path, const char *data) {
     if (!path) return 0;
+    if (tycho_memfs_enabled()) {
+        tycho_int n = ty_ll_str_len(data);
+        return tycho_memfs_write_file(path, (const unsigned char *)(data ? data : ""), n) == 1 ? 1 : 0;
+    }
     FILE *f = fopen(path, "wb");
     if (!f) return 0;
     long long n = ty_ll_str_len(data);
@@ -2717,6 +2748,17 @@ char *ty_ll_getenv(const char *name) {
 
 void ty_ll_list_dir(TyArr *out, const char *path) {
     ty_ll_arr_new(out, 4, (long long)sizeof(char *));
+    if (tycho_memfs_enabled()) {
+        char **names = NULL; tycho_int n = 0;
+        tycho_memfs_list(path ? path : "", &names, &n);
+        for (tycho_int i = 0; i < n; i++) {
+            char *e = ty_ll_str_new(names[i], (long long)strlen(names[i]));
+            ty_ll_arr_push(out, &e, (long long)sizeof(char *));
+            free(names[i]);
+        }
+        free(names);
+        return;
+    }
     DIR *d = opendir(path ? path : "");
     if (!d) return;
     struct dirent *de;
@@ -4208,45 +4250,960 @@ void ty_ll_task_finish(void *p) {
     free(t);
 }
 
-/* Corelib C shims link against the C runtime's opt-in TYCHO_MEMFS store. The
- * LLVM runtime carries no in-memory filesystem, so the shims must still link;
- * enabling TYCHO_MEMFS fails closed rather than touching the real filesystem.
- * When disabled the shims never call the other stubs. Weak symbols keep a full
- * runtime authoritative if one is ever linked beside this one. */
-__attribute__((weak)) int tycho_memfs_enabled(void) {
-    const char *e = getenv("TYCHO_MEMFS");
-    if (e && *e && strcmp(e, "0") != 0) {
-        fprintf(stderr, "tycho: TYCHO_MEMFS is not supported by the LLVM backend runtime\n");
-        exit(1);
+
+/* Process-local in-memory filesystem (TYCHO_MEMFS=1), shared with the C
+ * runtime's corelib shims and builtin file entry points. Paths resolve against
+ * a virtual cwd (initial /) and are lexically normalised (. and .. and //
+ * collapsed); / is the implicit root. Parents must exist like a real
+ * filesystem; listings sort lexicographically. Whole-file, ranged and
+ * positional writes/reads, dirs, remove, rename, copy, symlink,
+ * stat/lstat/mtime/size/same_file, sync, lock, chmod bits and deterministic
+ * temp entries under the virtual TMPDIR are covered. No real path is touched;
+ * nothing persists across processes. Initial mtimes are 0 for determinism and
+ * can be changed with set_mtime. Default off. */
+typedef struct TyMemfsEnt {
+    char *path;
+    unsigned char *data;
+    tycho_int len;
+    int kind;                 /* 0 file, 1 dir, 2 symlink */
+    char *target;             /* symlink target text */
+    tycho_int mtime;
+    tycho_int mode;           /* permission bits set by chmod (metadata only) */
+    tycho_int inode;
+    struct TyMemfsEnt *next;
+} TyMemfsEnt;
+enum { TY_MF_FILE = 0, TY_MF_DIR = 1, TY_MF_SYMLINK = 2 };
+#define TY_MF_MISS 0
+#define TY_MF_OK   1
+#define TY_MF_DIR_ST 2
+#define TY_MF_ERR  3
+#define TY_MF_EXISTS 4
+typedef struct {
+    int kind;
+    tycho_int size;
+    tycho_int mtime;
+    tycho_int mode;
+    tycho_int inode;
+    tycho_int device;
+} TyMemfsStat;
+typedef struct TyMemfsEnvEnt {
+    char *name;
+    char *value;              /* NULL is an explicit unset tombstone */
+    struct TyMemfsEnvEnt *next;
+} TyMemfsEnvEnt;
+static TyMemfsEnt *ty_memfs_head = NULL;
+static pthread_mutex_t ty_memfs_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t ty_memfs_once = PTHREAD_ONCE_INIT;
+static int ty_memfs_on = 0;
+static tycho_int ty_memfs_next_inode = 10;
+static tycho_int ty_memfs_root_mtime[2] = {0, 0};
+static tycho_int ty_memfs_root_mode = 0755;
+static pthread_mutex_t ty_memfs_cwd_mu = PTHREAD_MUTEX_INITIALIZER;
+static char ty_memfs_cwd[4096] = "/";
+static tycho_int ty_memfs_temp_seq = 0;
+static TyMemfsEnvEnt *ty_memfs_env_head = NULL;
+static pthread_mutex_t ty_memfs_env_mu = PTHREAD_MUTEX_INITIALIZER;
+static void ty_memfs_init(void) { const char *e = getenv("TYCHO_MEMFS"); ty_memfs_on = (e && *e && strcmp(e, "0") != 0); }
+int tycho_memfs_enabled(void) { pthread_once(&ty_memfs_once, ty_memfs_init); return ty_memfs_on; }
+
+static char *ty_memfs_strdup(const char *s) {
+    size_t n = strlen(s) + 1;
+    char *r = (char *)malloc(n);
+    if (r) memcpy(r, s, n);
+    return r;
+}
+
+static char *ty_memfs_norm(const char *path) {
+    if (!path || !*path) return NULL;
+    char *joined = NULL;
+    const char *src = path;
+    if (path[0] != '/') {
+        char cwd[sizeof ty_memfs_cwd];
+        pthread_mutex_lock(&ty_memfs_cwd_mu);
+        memcpy(cwd, ty_memfs_cwd, sizeof cwd);
+        pthread_mutex_unlock(&ty_memfs_cwd_mu);
+        size_t cl = strlen(cwd), pl = strlen(path);
+        joined = (char *)malloc(cl + pl + 2);
+        if (!joined) return NULL;
+        memcpy(joined, cwd, cl);
+        joined[cl] = '/';
+        memcpy(joined + cl + 1, path, pl + 1);
+        src = joined;
     }
+    int rooted = src[0] == '/';
+    size_t n = strlen(src);
+    char *buf = (char *)malloc(n + 1);
+    char **comps = (char **)malloc((n / 2 + 2) * sizeof(char *));
+    if (!buf || !comps) { free(buf); free(comps); free(joined); return NULL; }
+    memcpy(buf, src, n + 1);
+    size_t nc = 0;
+    char *p = buf;
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        char *seg = p;
+        while (*p && *p != '/') p++;
+        if (*p) *p++ = '\0';
+        if (strcmp(seg, ".") == 0) continue;
+        if (strcmp(seg, "..") == 0) {
+            if (nc > 0 && strcmp(comps[nc - 1], "..") != 0) { nc--; continue; }
+            if (rooted) continue;
+        }
+        comps[nc++] = seg;
+    }
+    char *out = (char *)malloc(n + 3);
+    if (!out) { free(buf); free(comps); free(joined); return NULL; }
+    size_t o = 0;
+    if (rooted) out[o++] = '/';
+    for (size_t i = 0; i < nc; i++) {
+        size_t cl = strlen(comps[i]);
+        if (o > 0 && out[o - 1] != '/') out[o++] = '/';
+        memcpy(out + o, comps[i], cl);
+        o += cl;
+    }
+    if (o == 0) out[o++] = '.';
+    out[o] = '\0';
+    free(buf);
+    free(comps);
+    free(joined);
+    return out;
+}
+
+static int ty_memfs_is_root(const char *key) {
+    return strcmp(key, ".") == 0 || strcmp(key, "/") == 0;
+}
+
+static char *ty_memfs_parent(const char *key) {
+    if (ty_memfs_is_root(key)) return NULL;
+    const char *slash = strrchr(key, '/');
+    if (!slash) return ty_memfs_strdup(".");
+    if (slash == key) return ty_memfs_strdup("/");
+    size_t n = (size_t)(slash - key);
+    char *r = (char *)malloc(n + 1);
+    if (!r) return NULL;
+    memcpy(r, key, n);
+    r[n] = '\0';
+    return r;
+}
+
+static int ty_memfs_is_prefix(const char *key, const char *path) {
+    size_t kl = strlen(key);
+    return strlen(path) > kl && strncmp(path, key, kl) == 0 && path[kl] == '/';
+}
+
+static TyMemfsEnt *ty_memfs_find_locked(const char *key) {
+    for (TyMemfsEnt *e = ty_memfs_head; e; e = e->next)
+        if (strcmp(e->path, key) == 0) return e;
+    return NULL;
+}
+
+static void ty_memfs_free_ent(TyMemfsEnt *e) {
+    free(e->path);
+    free(e->data);
+    free(e->target);
+    free(e);
+}
+
+static void ty_memfs_unlink_locked(TyMemfsEnt *target) {
+    TyMemfsEnt **pp = &ty_memfs_head;
+    while (*pp && *pp != target) pp = &(*pp)->next;
+    if (*pp) { *pp = target->next; ty_memfs_free_ent(target); }
+}
+
+static char *ty_memfs_join_target(const char *linkkey, const char *target) {
+    const char *t = target ? target : "";
+    if (t[0] == '/') return ty_memfs_norm(t);
+    char *par = ty_memfs_parent(linkkey);
+    if (!par) par = ty_memfs_strdup(".");
+    if (!par) return NULL;
+    size_t pl = strlen(par), tl = strlen(t);
+    char *tmp = (char *)malloc(pl + tl + 2);
+    if (!tmp) { free(par); return NULL; }
+    if (strcmp(par, ".") == 0) memcpy(tmp, t, tl + 1);
+    else if (strcmp(par, "/") == 0) { tmp[0] = '/'; memcpy(tmp + 1, t, tl + 1); }
+    else { memcpy(tmp, par, pl); tmp[pl] = '/'; memcpy(tmp + pl + 1, t, tl + 1); }
+    free(par);
+    char *r = ty_memfs_norm(tmp);
+    free(tmp);
+    return r;
+}
+
+static int ty_memfs_stat_locked(const char *key, int follow, TyMemfsStat *st, TyMemfsEnt **out) {
+    if (out) *out = NULL;
+    if (ty_memfs_is_root(key)) {
+        st->kind = TY_MF_DIR;
+        st->size = 0;
+        st->mtime = ty_memfs_root_mtime[key[0] == '/' ? 1 : 0];
+        st->mode = ty_memfs_root_mode;
+        st->inode = key[0] == '/' ? 2 : 1;
+        st->device = 1;
+        return TY_MF_OK;
+    }
+    char *owned = NULL;
+    const char *cur = key;
+    TyMemfsEnt *e = NULL;
+    int hops = 0;
+    for (;;) {
+        e = ty_memfs_find_locked(cur);
+        if (!e) { free(owned); return TY_MF_MISS; }
+        if (follow && e->kind == TY_MF_SYMLINK) {
+            if (++hops > 40) { free(owned); return TY_MF_ERR; }
+            char *nxt = ty_memfs_join_target(cur, e->target);
+            if (!nxt) { free(owned); return TY_MF_ERR; }
+            free(owned);
+            owned = nxt;
+            cur = owned;
+            continue;
+        }
+        break;
+    }
+    st->kind = e->kind;
+    st->mtime = e->mtime;
+    st->mode = e->mode;
+    st->inode = e->inode;
+    st->device = 1;
+    if (e->kind == TY_MF_FILE) st->size = e->len;
+    else if (e->kind == TY_MF_SYMLINK) st->size = e->target ? (tycho_int)strlen(e->target) : 0;
+    else st->size = 0;
+    if (out) *out = e;
+    free(owned);
+    return TY_MF_OK;
+}
+
+static int ty_memfs_parent_dir_locked(const char *key) {
+    if (ty_memfs_is_root(key)) return 1;
+    char *par = ty_memfs_parent(key);
+    if (!par) return 0;
+    TyMemfsStat st;
+    int ok = 0;
+    if (ty_memfs_stat_locked(par, 1, &st, NULL) == TY_MF_OK && st.kind == TY_MF_DIR) ok = 1;
+    free(par);
+    return ok;
+}
+
+static TyMemfsEnt *ty_memfs_new_ent_locked(const char *key, int kind) {
+    TyMemfsEnt *e = (TyMemfsEnt *)malloc(sizeof *e);
+    if (!e) return NULL;
+    e->path = ty_memfs_strdup(key);
+    e->data = NULL;
+    e->target = NULL;
+    if (!e->path) { free(e); return NULL; }
+    e->len = 0;
+    e->kind = kind;
+    e->mtime = 0;
+    e->mode = kind == TY_MF_DIR ? 0755 : (kind == TY_MF_SYMLINK ? 0777 : 0644);
+    e->inode = ty_memfs_next_inode++;
+    e->next = ty_memfs_head;
+    ty_memfs_head = e;
+    return e;
+}
+
+static int ty_memfs_set_data_locked(TyMemfsEnt *e, const unsigned char *data, tycho_int len) {
+    if (len < 0 || (len > 0 && !data)) return 0;
+    unsigned char *copy = (unsigned char *)malloc(len > 0 ? (size_t)len : 1);
+    if (!copy) return 0;
+    if (len > 0) memcpy(copy, data, (size_t)len);
+    free(e->data);
+    e->data = copy;
+    e->len = len;
+    return 1;
+}
+
+int tycho_memfs_get(const char *path, unsigned char **out, tycho_int *len) {
+    *out = NULL; *len = 0;
+    char *key = ty_memfs_norm(path);
+    if (!key) return 0;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st; TyMemfsEnt *e = NULL;
+    int r = ty_memfs_stat_locked(key, 1, &st, &e);
+    if (r != TY_MF_OK) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return r == TY_MF_MISS ? 0 : -1; }
+    if (st.kind != TY_MF_FILE) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return -1; }
+    unsigned char *copy = (unsigned char *)malloc(e->len > 0 ? (size_t)e->len : 1);
+    if (!copy) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return -1; }
+    if (e->len > 0) memcpy(copy, e->data, (size_t)e->len);
+    *out = copy; *len = e->len;
+    pthread_mutex_unlock(&ty_memfs_mu);
+    free(key);
+    return 1;
+}
+
+int tycho_memfs_write_file(const char *path, const unsigned char *data, tycho_int len);
+int tycho_memfs_put(const char *path, const unsigned char *data, tycho_int len) {
+    return tycho_memfs_write_file(path, data, len) == TY_MF_OK ? 1 : 0;
+}
+
+int tycho_memfs_read_file(const char *path, unsigned char **out, tycho_int *outlen) {
+    *out = NULL; *outlen = 0;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st; TyMemfsEnt *e = NULL;
+    int r = ty_memfs_stat_locked(key, 1, &st, &e);
+    if (r != TY_MF_OK) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return r; }
+    if (st.kind == TY_MF_DIR) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST; }
+    if (st.kind != TY_MF_FILE) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    unsigned char *copy = (unsigned char *)malloc(e->len > 0 ? (size_t)e->len : 1);
+    if (!copy) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    if (e->len > 0) memcpy(copy, e->data, (size_t)e->len);
+    *out = copy; *outlen = e->len;
+    pthread_mutex_unlock(&ty_memfs_mu);
+    free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_write_file(const char *path, const unsigned char *data, tycho_int len) {
+    if (len < 0 || (len > 0 && !data)) return TY_MF_ERR;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST; }
+    TyMemfsEnt *e = ty_memfs_find_locked(key);
+    if (e) {
+        if (e->kind == TY_MF_DIR) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST; }
+        if (e->kind == TY_MF_SYMLINK) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+        int ok = ty_memfs_set_data_locked(e, data, len);
+        pthread_mutex_unlock(&ty_memfs_mu); free(key);
+        return ok ? TY_MF_OK : TY_MF_ERR;
+    }
+    if (!ty_memfs_parent_dir_locked(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_MISS; }
+    TyMemfsEnt *ne = ty_memfs_new_ent_locked(key, TY_MF_FILE);
+    if (!ne) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    if (!ty_memfs_set_data_locked(ne, data, len)) {
+        ty_memfs_unlink_locked(ne);
+        pthread_mutex_unlock(&ty_memfs_mu); free(key);
+        return TY_MF_ERR;
+    }
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_append(const char *path, const unsigned char *data, tycho_int len) {
+    if (len < 0 || (len > 0 && !data)) return TY_MF_ERR;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST; }
+    TyMemfsEnt *e = ty_memfs_find_locked(key);
+    if (e) {
+        if (e->kind == TY_MF_DIR) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST; }
+        if (e->kind == TY_MF_SYMLINK) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+        if (len == 0) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_OK; }
+        if (e->len > INT64_MAX - len) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+        tycho_int nl = e->len + len;
+        unsigned char *copy = (unsigned char *)malloc((size_t)nl);
+        if (!copy) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+        if (e->len > 0) memcpy(copy, e->data, (size_t)e->len);
+        memcpy(copy + e->len, data, (size_t)len);
+        free(e->data); e->data = copy; e->len = nl;
+        pthread_mutex_unlock(&ty_memfs_mu); free(key);
+        return TY_MF_OK;
+    }
+    if (!ty_memfs_parent_dir_locked(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_MISS; }
+    TyMemfsEnt *ne = ty_memfs_new_ent_locked(key, TY_MF_FILE);
+    if (!ne) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    if (!ty_memfs_set_data_locked(ne, data, len)) {
+        ty_memfs_unlink_locked(ne);
+        pthread_mutex_unlock(&ty_memfs_mu); free(key);
+        return TY_MF_ERR;
+    }
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_write_at(const char *path, tycho_int off, const unsigned char *data, tycho_int len) {
+    if (off < 0 || len < 0 || (len > 0 && !data)) return TY_MF_ERR;
+    if (off > INT64_MAX - len) return TY_MF_ERR;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST; }
+    TyMemfsEnt *e = ty_memfs_find_locked(key);
+    if (!e) {
+        if (!ty_memfs_parent_dir_locked(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_MISS; }
+        e = ty_memfs_new_ent_locked(key, TY_MF_FILE);
+        if (!e) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+        e->data = (unsigned char *)malloc(1);
+        if (!e->data) { ty_memfs_unlink_locked(e); pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+        e->len = 0;
+    } else if (e->kind == TY_MF_DIR) {
+        pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST;
+    } else if (e->kind == TY_MF_SYMLINK) {
+        pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR;
+    }
+    if (len == 0) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_OK; }
+    tycho_int need = off + len;
+    tycho_int nl = e->len > need ? e->len : need;
+    unsigned char *copy = (unsigned char *)malloc(nl > 0 ? (size_t)nl : 1);
+    if (!copy) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    if (nl > 0) memset(copy, 0, (size_t)nl);
+    if (e->len > 0) memcpy(copy, e->data, (size_t)e->len);
+    if (len > 0) memcpy(copy + off, data, (size_t)len);
+    free(e->data); e->data = copy; e->len = nl;
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_read_at(const char *path, tycho_int off, tycho_int n,
+                        unsigned char **out, tycho_int *outlen) {
+    *out = NULL; *outlen = 0;
+    if (off < 0 || n < 0) return TY_MF_ERR;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st; TyMemfsEnt *e = NULL;
+    int r = ty_memfs_stat_locked(key, 1, &st, &e);
+    if (r != TY_MF_OK) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return r; }
+    if (st.kind == TY_MF_DIR) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST; }
+    if (st.kind != TY_MF_FILE) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    if (off >= e->len || n == 0) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_OK; }
+    tycho_int avail = e->len - off;
+    tycho_int want = n < avail ? n : avail;
+    unsigned char *copy = (unsigned char *)malloc((size_t)want);
+    if (!copy) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    memcpy(copy, e->data + off, (size_t)want);
+    *out = copy; *outlen = want;
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_stat_kind(const char *path) {
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st;
+    int r = ty_memfs_stat_locked(key, 1, &st, NULL);
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    if (r != TY_MF_OK) return r;
+    return st.kind == TY_MF_DIR ? TY_MF_DIR_ST : TY_MF_OK;
+}
+
+int tycho_memfs_dir_probe(const char *path) { return tycho_memfs_stat_kind(path); }
+
+int tycho_memfs_stat_mtime(const char *path, tycho_int *mtime) {
+    *mtime = 0;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st;
+    int r = ty_memfs_stat_locked(key, 1, &st, NULL);
+    if (r == TY_MF_OK) *mtime = st.mtime;
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return r;
+}
+
+int tycho_memfs_set_mtime(const char *path, tycho_int mtime) {
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(key)) {
+        ty_memfs_root_mtime[key[0] == '/' ? 1 : 0] = mtime;
+        pthread_mutex_unlock(&ty_memfs_mu); free(key);
+        return TY_MF_OK;
+    }
+    TyMemfsStat st; TyMemfsEnt *e = NULL;
+    int r = ty_memfs_stat_locked(key, 1, &st, &e);
+    if (r != TY_MF_OK) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return r; }
+    if (e) e->mtime = mtime;
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_stat_size(const char *path, tycho_int *size) {
+    *size = 0;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st;
+    int r = ty_memfs_stat_locked(key, 1, &st, NULL);
+    if (r == TY_MF_OK) {
+        if (st.kind == TY_MF_DIR) r = TY_MF_DIR_ST;
+        else if (st.kind != TY_MF_FILE) r = TY_MF_ERR;
+        else *size = st.size;
+    }
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return r;
+}
+
+int tycho_memfs_stat_info(const char *path, tycho_int follow,
+                          tycho_int *kind, tycho_int *size, tycho_int *mtime,
+                          tycho_int *inode, tycho_int *device) {
+    *kind = 0; *size = 0; *mtime = 0; *inode = 0; *device = 0;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st;
+    int r = ty_memfs_stat_locked(key, follow != 0, &st, NULL);
+    if (r == TY_MF_OK) {
+        *kind = st.kind;
+        *size = st.size;
+        *mtime = st.mtime;
+        *inode = st.inode;
+        *device = st.device;
+    }
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return r;
+}
+
+int tycho_memfs_same_file(const char *a, const char *b, tycho_int *same) {
+    *same = 0;
+    char *ka = ty_memfs_norm(a), *kb = ty_memfs_norm(b);
+    if (!ka || !kb) { free(ka); free(kb); return TY_MF_MISS; }
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat sa, sb;
+    int ra = ty_memfs_stat_locked(ka, 1, &sa, NULL);
+    int rb = TY_MF_OK;
+    if (ra == TY_MF_OK) rb = ty_memfs_stat_locked(kb, 1, &sb, NULL);
+    if (ra == TY_MF_OK && rb == TY_MF_OK)
+        *same = (sa.device == sb.device && sa.inode == sb.inode) ? 1 : 0;
+    pthread_mutex_unlock(&ty_memfs_mu);
+    free(ka); free(kb);
+    return ra != TY_MF_OK ? ra : rb;
+}
+
+int tycho_memfs_make_dir(const char *path) {
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST; }
+    TyMemfsEnt *e = ty_memfs_find_locked(key);
+    if (e) {
+        int st = e->kind == TY_MF_DIR ? TY_MF_DIR_ST : TY_MF_EXISTS;
+        pthread_mutex_unlock(&ty_memfs_mu); free(key);
+        return st;
+    }
+    if (!ty_memfs_parent_dir_locked(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_MISS; }
+    TyMemfsEnt *ne = ty_memfs_new_ent_locked(key, TY_MF_DIR);
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return ne ? TY_MF_OK : TY_MF_ERR;
+}
+
+static int ty_memfs_has_descendant_locked(const char *key) {
+    if (ty_memfs_is_root(key)) return 1;
+    for (TyMemfsEnt *e = ty_memfs_head; e; e = e->next)
+        if (ty_memfs_is_prefix(key, e->path)) return 1;
     return 0;
 }
-__attribute__((weak)) int tycho_memfs_get(const char *p, unsigned char **o, long long *l) { (void)p; (void)o; (void)l; return 0; }
-__attribute__((weak)) int tycho_memfs_put(const char *p, const unsigned char *d, long long l) { (void)p; (void)d; (void)l; return -1; }
-__attribute__((weak)) int tycho_memfs_read_file(const char *p, unsigned char **o, long long *l) { (void)p; (void)o; (void)l; return -1; }
-__attribute__((weak)) int tycho_memfs_write_file(const char *p, const unsigned char *d, long long l) { (void)p; (void)d; (void)l; return -1; }
-__attribute__((weak)) int tycho_memfs_write_at(const char *p, long long off, const unsigned char *d, long long l) { (void)p; (void)off; (void)d; (void)l; return -1; }
-__attribute__((weak)) int tycho_memfs_append(const char *p, const unsigned char *d, long long l) { (void)p; (void)d; (void)l; return -1; }
-__attribute__((weak)) int tycho_memfs_read_at(const char *p, long long off, long long n, unsigned char **o, long long *l) { (void)p; (void)off; (void)n; (void)o; (void)l; return -1; }
-__attribute__((weak)) int tycho_memfs_stat_kind(const char *p) { (void)p; return 0; }
-__attribute__((weak)) int tycho_memfs_dir_probe(const char *p) { (void)p; return 0; }
-__attribute__((weak)) int tycho_memfs_stat_mtime(const char *p, long long *m) { (void)p; (void)m; return 0; }
-__attribute__((weak)) int tycho_memfs_set_mtime(const char *p, long long m) { (void)p; (void)m; return -1; }
-__attribute__((weak)) int tycho_memfs_stat_size(const char *p, long long *s) { (void)p; (void)s; return 0; }
-__attribute__((weak)) int tycho_memfs_stat_info(const char *p, long long f, long long *k, long long *s, long long *m, long long *i, long long *d) { (void)p; (void)f; (void)k; (void)s; (void)m; (void)i; (void)d; return 0; }
-__attribute__((weak)) int tycho_memfs_same_file(const char *a, const char *b, long long *s) { (void)a; (void)b; (void)s; return 0; }
-__attribute__((weak)) int tycho_memfs_make_dir(const char *p) { (void)p; return -1; }
-__attribute__((weak)) int tycho_memfs_remove(const char *p) { (void)p; return -1; }
-__attribute__((weak)) int tycho_memfs_rename(const char *a, const char *b) { (void)a; (void)b; return -1; }
-__attribute__((weak)) int tycho_memfs_copy_file(const char *a, const char *b) { (void)a; (void)b; return -1; }
-__attribute__((weak)) int tycho_memfs_symlink(const char *t, const char *l) { (void)t; (void)l; return -1; }
-__attribute__((weak)) int tycho_memfs_read_link(const char *p, unsigned char **o, long long *l) { (void)p; (void)o; (void)l; return -1; }
-__attribute__((weak)) int tycho_memfs_sync(const char *p) { (void)p; return -1; }
-__attribute__((weak)) int tycho_memfs_lock(const char *p) { (void)p; return -1; }
-__attribute__((weak)) int tycho_memfs_chmod(const char *p, long long m) { (void)p; (void)m; return -1; }
-__attribute__((weak)) int tycho_memfs_chdir(const char *p) { (void)p; return -1; }
-__attribute__((weak)) int tycho_memfs_getcwd(char *o, long long n) { (void)o; (void)n; return 0; }
-__attribute__((weak)) int tycho_memfs_make_temp(const char *p, long long d, char *o, long long n) { (void)p; (void)d; (void)o; (void)n; return -1; }
-__attribute__((weak)) int tycho_memfs_env_get(const char *n, char *o, long long s) { (void)n; (void)o; (void)s; return 0; }
-__attribute__((weak)) int tycho_memfs_env_set(const char *n, const char *v) { (void)n; (void)v; return -1; }
-__attribute__((weak)) int tycho_memfs_env_unset(const char *n) { (void)n; return -1; }
+
+int tycho_memfs_remove(const char *path) {
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    TyMemfsEnt *e = ty_memfs_find_locked(key);
+    if (!e) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_MISS; }
+    if (e->kind == TY_MF_DIR && ty_memfs_has_descendant_locked(key)) {
+        pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR;
+    }
+    ty_memfs_unlink_locked(e);
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_rename(const char *src, const char *dst) {
+    char *ks = ty_memfs_norm(src), *kd = ty_memfs_norm(dst);
+    if (!ks || !kd) { free(ks); free(kd); return TY_MF_MISS; }
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(ks) || ty_memfs_is_root(kd)) {
+        pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR;
+    }
+    if (strcmp(ks, kd) == 0) {
+        TyMemfsEnt *same = ty_memfs_find_locked(ks);
+        int st = same ? TY_MF_OK : TY_MF_MISS;
+        pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return st;
+    }
+    TyMemfsEnt *se = ty_memfs_find_locked(ks);
+    if (!se) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_MISS; }
+    if (se->kind == TY_MF_DIR && ty_memfs_is_prefix(ks, kd)) {
+        pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR;
+    }
+    if (!ty_memfs_parent_dir_locked(kd)) {
+        pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_MISS;
+    }
+    TyMemfsEnt *de = ty_memfs_find_locked(kd);
+    if (de) {
+        if (se->kind == TY_MF_DIR) {
+            if (de->kind == TY_MF_DIR) {
+                if (ty_memfs_has_descendant_locked(kd)) {
+                    pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR;
+                }
+                ty_memfs_unlink_locked(de);
+            } else {
+                pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR;
+            }
+        } else {
+            if (de->kind == TY_MF_DIR) {
+                pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_DIR_ST;
+            }
+            ty_memfs_unlink_locked(de);
+        }
+    }
+    size_t sl = strlen(ks);
+    if (se->kind == TY_MF_DIR) {
+        for (TyMemfsEnt *e = ty_memfs_head; e; e = e->next) {
+            if (e == se || !ty_memfs_is_prefix(ks, e->path)) continue;
+            const char *suffix = e->path + sl;
+            size_t nl = strlen(kd) + strlen(suffix) + 1;
+            char *np = (char *)malloc(nl);
+            if (!np) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR; }
+            snprintf(np, nl, "%s%s", kd, suffix);
+            free(e->path);
+            e->path = np;
+        }
+    }
+    char *np = ty_memfs_strdup(kd);
+    if (!np) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR; }
+    free(se->path);
+    se->path = np;
+    pthread_mutex_unlock(&ty_memfs_mu);
+    free(ks); free(kd);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_copy_file(const char *src, const char *dst) {
+    char *ks = ty_memfs_norm(src), *kd = ty_memfs_norm(dst);
+    if (!ks || !kd) { free(ks); free(kd); return TY_MF_MISS; }
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st; TyMemfsEnt *se = NULL;
+    int r = ty_memfs_stat_locked(ks, 1, &st, &se);
+    if (r != TY_MF_OK) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return r; }
+    if (st.kind == TY_MF_DIR) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_DIR_ST; }
+    if (st.kind != TY_MF_FILE) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR; }
+    if (ty_memfs_is_root(kd)) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_DIR_ST; }
+    TyMemfsEnt *de = ty_memfs_find_locked(kd);
+    int created = 0;
+    if (de == se) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_OK; }
+    if (de) {
+        if (de->kind == TY_MF_DIR) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_DIR_ST; }
+        if (de->kind == TY_MF_SYMLINK) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR; }
+    } else {
+        if (!ty_memfs_parent_dir_locked(kd)) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_MISS; }
+        de = ty_memfs_new_ent_locked(kd, TY_MF_FILE);
+        if (!de) { pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR; }
+        created = 1;
+    }
+    if (!ty_memfs_set_data_locked(de, se->data, se->len)) {
+        if (created) ty_memfs_unlink_locked(de);
+        pthread_mutex_unlock(&ty_memfs_mu); free(ks); free(kd); return TY_MF_ERR;
+    }
+    pthread_mutex_unlock(&ty_memfs_mu);
+    free(ks); free(kd);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_symlink(const char *target, const char *linkp) {
+    if (!target || !*target) return TY_MF_ERR;
+    char *key = ty_memfs_norm(linkp);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(key) || ty_memfs_find_locked(key)) {
+        pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR;
+    }
+    if (!ty_memfs_parent_dir_locked(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_MISS; }
+    TyMemfsEnt *e = ty_memfs_new_ent_locked(key, TY_MF_SYMLINK);
+    if (!e) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    e->target = ty_memfs_strdup(target);
+    if (!e->target) { ty_memfs_unlink_locked(e); pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_read_link(const char *path, unsigned char **out, tycho_int *outlen) {
+    *out = NULL; *outlen = 0;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st; TyMemfsEnt *e = NULL;
+    int r = ty_memfs_stat_locked(key, 0, &st, &e);
+    if (r != TY_MF_OK) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return r; }
+    if (st.kind != TY_MF_SYMLINK) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    tycho_int n = e->target ? (tycho_int)strlen(e->target) : 0;
+    unsigned char *copy = (unsigned char *)malloc(n > 0 ? (size_t)n : 1);
+    if (!copy) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    if (n > 0) memcpy(copy, e->target, (size_t)n);
+    *out = copy; *outlen = n;
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_sync(const char *path) {
+    int k = tycho_memfs_stat_kind(path);
+    if (k == TY_MF_MISS) return TY_MF_MISS;
+    if (k == TY_MF_ERR) return TY_MF_ERR;
+    return TY_MF_OK;
+}
+
+int tycho_memfs_lock(const char *path) {
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_DIR_ST; }
+    TyMemfsEnt *e = ty_memfs_find_locked(key);
+    if (e) {
+        int st = e->kind == TY_MF_DIR ? TY_MF_DIR_ST : TY_MF_OK;
+        pthread_mutex_unlock(&ty_memfs_mu); free(key);
+        return st;
+    }
+    if (!ty_memfs_parent_dir_locked(key)) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_MISS; }
+    TyMemfsEnt *ne = ty_memfs_new_ent_locked(key, TY_MF_FILE);
+    if (!ne) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR; }
+    if (!ty_memfs_set_data_locked(ne, NULL, 0)) {
+        ty_memfs_unlink_locked(ne);
+        pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_ERR;
+    }
+    pthread_mutex_unlock(&ty_memfs_mu); free(key);
+    return TY_MF_OK;
+}
+
+int tycho_memfs_chmod(const char *path, tycho_int mode) {
+    char *key = ty_memfs_norm(path);
+    if (!key) return 1;
+    tycho_int bits = mode & 07777;
+    pthread_mutex_lock(&ty_memfs_mu);
+    if (ty_memfs_is_root(key)) {
+        ty_memfs_root_mode = bits;
+        pthread_mutex_unlock(&ty_memfs_mu);
+        free(key);
+        return 0;
+    }
+    TyMemfsStat st; TyMemfsEnt *e = NULL;
+    int r = ty_memfs_stat_locked(key, 1, &st, &e);
+    int rc;
+    if (r == TY_MF_OK && e) { e->mode = bits; rc = 0; }
+    else if (r == TY_MF_MISS) rc = 1;
+    else rc = 4;
+    pthread_mutex_unlock(&ty_memfs_mu);
+    free(key);
+    return rc;
+}
+
+int tycho_memfs_getcwd(char *out, tycho_int outsz) {
+    if (!out || outsz <= 0) return 0;
+    pthread_mutex_lock(&ty_memfs_cwd_mu);
+    size_t n = strlen(ty_memfs_cwd);
+    int ok = n < (size_t)outsz;
+    if (ok) memcpy(out, ty_memfs_cwd, n + 1);
+    pthread_mutex_unlock(&ty_memfs_cwd_mu);
+    return ok;
+}
+
+int tycho_memfs_chdir(const char *path) {
+    char *key = ty_memfs_norm(path);
+    if (!key) return 1;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st;
+    int r = ty_memfs_stat_locked(key, 1, &st, NULL);
+    pthread_mutex_unlock(&ty_memfs_mu);
+    int rc;
+    if (r == TY_MF_MISS) rc = 1;
+    else if (r != TY_MF_OK) rc = 4;
+    else if (st.kind != TY_MF_DIR) rc = 3;
+    else {
+        pthread_mutex_lock(&ty_memfs_cwd_mu);
+        if (strlen(key) >= sizeof ty_memfs_cwd) rc = 4;
+        else { memcpy(ty_memfs_cwd, key, strlen(key) + 1); rc = 0; }
+        pthread_mutex_unlock(&ty_memfs_cwd_mu);
+    }
+    free(key);
+    return rc;
+}
+
+static int ty_memfs_ensure_dir_locked(const char *key) {
+    if (ty_memfs_is_root(key)) return 1;
+    TyMemfsStat st;
+    int r = ty_memfs_stat_locked(key, 1, &st, NULL);
+    if (r == TY_MF_OK) return st.kind == TY_MF_DIR;
+    if (r != TY_MF_MISS) return 0;
+    char *par = ty_memfs_parent(key);
+    if (!par) return 0;
+    int ok = ty_memfs_ensure_dir_locked(par);
+    free(par);
+    if (!ok) return 0;
+    TyMemfsEnt *ne = ty_memfs_new_ent_locked(key, TY_MF_DIR);
+    if (!ne) return 0;
+    ne->mode = 0755;
+    return 1;
+}
+
+int tycho_memfs_env_get(const char *name, char *out, tycho_int outsz);
+
+int tycho_memfs_make_temp(const char *prefix, tycho_int is_dir, char *out, tycho_int outsz) {
+    if (!out || outsz <= 0) return 0;
+    char envbuf[4096];
+    const char *envbase = NULL;
+    int er = tycho_memfs_env_get("TMPDIR", envbuf, (tycho_int)sizeof envbuf);
+    if (er == 1) envbase = envbuf;
+    else if (er == 0) envbase = "/tmp";
+    else if (er == -2) return 0;
+    else envbase = getenv("TMPDIR");
+    if (!envbase || !*envbase) envbase = "/tmp";
+    char *base = ty_memfs_norm(envbase);
+    if (!base) return 0;
+    const char *pfx = (prefix && *prefix) ? prefix : "tmp"; if (strchr(pfx, '/') || strchr(pfx, '\\')) { free(base); return 0; }
+    size_t bl = strlen(base), pl = strlen(pfx);
+    size_t cap = bl + pl + 32;
+    char *cand = (char *)malloc(cap);
+    if (!cand) { free(base); return 0; }
+    pthread_mutex_lock(&ty_memfs_mu);
+    int ok = ty_memfs_ensure_dir_locked(base);
+    if (ok) {
+        ok = 0;
+        for (int i = 0; i < 1000000; i++) {
+            ty_memfs_temp_seq++;
+            char suffix[32];
+            snprintf(suffix, sizeof suffix, "%06" TY_PRId, ty_memfs_temp_seq);
+            if (strcmp(base, "/") == 0)
+                snprintf(cand, cap, "/%s%s", pfx, suffix);
+            else
+                snprintf(cand, cap, "%s/%s%s", base, pfx, suffix);
+            if (ty_memfs_find_locked(cand)) continue;
+            if (strlen(cand) >= (size_t)outsz) break;
+            TyMemfsEnt *ne = ty_memfs_new_ent_locked(cand, is_dir ? TY_MF_DIR : TY_MF_FILE);
+            if (!ne) break;
+            ne->mode = is_dir ? 0700 : 0600;
+            memcpy(out, cand, strlen(cand) + 1);
+            ok = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&ty_memfs_mu);
+    free(cand);
+    free(base);
+    return ok;
+}
+
+int tycho_memfs_env_get(const char *name, char *out, tycho_int outsz) {
+    if (!name) return -1;
+    if (!out || outsz <= 0) return -2;
+    pthread_mutex_lock(&ty_memfs_env_mu);
+    TyMemfsEnvEnt *e = ty_memfs_env_head;
+    while (e && strcmp(e->name, name) != 0) e = e->next;
+    int rc = -1;
+    if (e) {
+        if (!e->value) rc = 0;
+        else if (strlen(e->value) >= (size_t)outsz) rc = -2;
+        else { memcpy(out, e->value, strlen(e->value) + 1); rc = 1; }
+    }
+    pthread_mutex_unlock(&ty_memfs_env_mu);
+    return rc;
+}
+
+int tycho_memfs_env_set(const char *name, const char *value) {
+    if (!name || !*name || !value) return -1;
+    char *copy = ty_memfs_strdup(value);
+    if (!copy) return -1;
+    pthread_mutex_lock(&ty_memfs_env_mu);
+    TyMemfsEnvEnt *e = ty_memfs_env_head;
+    while (e && strcmp(e->name, name) != 0) e = e->next;
+    if (e) {
+        free(e->value);
+        e->value = copy;
+        pthread_mutex_unlock(&ty_memfs_env_mu);
+        return 0;
+    }
+    e = (TyMemfsEnvEnt *)malloc(sizeof *e);
+    if (!e) { pthread_mutex_unlock(&ty_memfs_env_mu); free(copy); return -1; }
+    e->name = ty_memfs_strdup(name);
+    if (!e->name) {
+        pthread_mutex_unlock(&ty_memfs_env_mu);
+        free(copy); free(e);
+        return -1;
+    }
+    e->value = copy;
+    e->next = ty_memfs_env_head;
+    ty_memfs_env_head = e;
+    pthread_mutex_unlock(&ty_memfs_env_mu);
+    return 0;
+}
+
+int tycho_memfs_env_unset(const char *name) {
+    if (!name || !*name) return -1;
+    pthread_mutex_lock(&ty_memfs_env_mu);
+    TyMemfsEnvEnt *e = ty_memfs_env_head;
+    while (e && strcmp(e->name, name) != 0) e = e->next;
+    if (e) {
+        free(e->value);
+        e->value = NULL;
+        pthread_mutex_unlock(&ty_memfs_env_mu);
+        return 0;
+    }
+    e = (TyMemfsEnvEnt *)malloc(sizeof *e);
+    if (!e) { pthread_mutex_unlock(&ty_memfs_env_mu); return -1; }
+    e->name = ty_memfs_strdup(name);
+    if (!e->name) {
+        pthread_mutex_unlock(&ty_memfs_env_mu);
+        free(e);
+        return -1;
+    }
+    e->value = NULL;
+    e->next = ty_memfs_env_head;
+    ty_memfs_env_head = e;
+    pthread_mutex_unlock(&ty_memfs_env_mu);
+    return 0;
+}
+
+static int ty_memfs_cmp_str(const void *a, const void *b) {
+    return strcmp(*(const char * const *)a, *(const char * const *)b);
+}
+
+static int ty_memfs_direct_child(const char *key, const char *path, const char **base) {
+    if (strcmp(key, ".") == 0) {
+        if (path[0] == '/' || strchr(path, '/')) return 0;
+        *base = path;
+        return 1;
+    }
+    if (strcmp(key, "/") == 0) {
+        if (path[0] != '/') return 0;
+        const char *r = path + 1;
+        if (!*r || strchr(r, '/')) return 0;
+        *base = r;
+        return 1;
+    }
+    size_t kl = strlen(key);
+    if (strncmp(path, key, kl) != 0 || path[kl] != '/') return 0;
+    const char *r = path + kl + 1;
+    if (!*r || strchr(r, '/')) return 0;
+    *base = r;
+    return 1;
+}
+
+int tycho_memfs_list(const char *path, char ***names, tycho_int *count) {
+    *names = NULL; *count = 0;
+    char *key = ty_memfs_norm(path);
+    if (!key) return TY_MF_MISS;
+    pthread_mutex_lock(&ty_memfs_mu);
+    TyMemfsStat st;
+    int r = ty_memfs_stat_locked(key, 1, &st, NULL);
+    if (r != TY_MF_OK) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return r; }
+    if (st.kind != TY_MF_DIR) { pthread_mutex_unlock(&ty_memfs_mu); free(key); return TY_MF_OK; }
+    char **arr = NULL;
+    tycho_int n = 0, cap = 0;
+    for (TyMemfsEnt *e = ty_memfs_head; e; e = e->next) {
+        const char *base = NULL;
+        if (!ty_memfs_direct_child(key, e->path, &base)) continue;
+        if (n == cap) {
+            tycho_int nc = cap ? cap * 2 : 8;
+            char **na = (char **)realloc(arr, (size_t)nc * sizeof(char *));
+            if (!na) {
+                for (tycho_int i = 0; i < n; i++) free(arr[i]);
+                free(arr);
+                pthread_mutex_unlock(&ty_memfs_mu); free(key);
+                return TY_MF_ERR;
+            }
+            arr = na; cap = nc;
+        }
+        arr[n] = ty_memfs_strdup(base);
+        if (!arr[n]) {
+            for (tycho_int i = 0; i < n; i++) free(arr[i]);
+            free(arr);
+            pthread_mutex_unlock(&ty_memfs_mu); free(key);
+            return TY_MF_ERR;
+        }
+        n++;
+    }
+    pthread_mutex_unlock(&ty_memfs_mu);
+    free(key);
+    if (n > 1) qsort(arr, (size_t)n, sizeof(char *), ty_memfs_cmp_str);
+    *names = arr;
+    *count = n;
+    return TY_MF_DIR_ST;
+}
