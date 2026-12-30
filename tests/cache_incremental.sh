@@ -142,7 +142,7 @@ hasx "cache-explain: result=hit" "$T/last.out" "warm explain"
 hasx "cache-explain: match=exact" "$T/last.out" "warm explain"
 hasx "cache-explain: reason=all-inputs-match" "$T/last.out" "warm explain"
 hasx "cache-explain: built-objects=0" "$T/last.out" "warm explain"
-hasx "cache-explain: reused-objects=5" "$T/last.out" "warm explain"
+hasx "cache-explain: reused-objects=7" "$T/last.out" "warm explain"
 nohas "cache-explain: changed=" "$T/last.out" "warm explain"
 [ ! -s "$CCLOG" ] || fail "exact hit invoked cc: $(cat "$CCLOG")"
 cmp -s "$c/build.manifest" "$T/man.before" || fail "exact hit rewrote manifest"
@@ -191,7 +191,7 @@ run "line-shift" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -
 hasx "cache-explain: result=miss" "$T/last.out" "line shift"
 hasx "cache-explain: reason=source-location-changed" "$T/last.out" "line shift"
 hasx "cache-explain: match=none" "$T/last.out" "line shift"
-grep -q '^cache-explain: built-object=.*main.o$' "$T/last.out" || fail "line shift did not rebuild main.o"
+grep -q '^cache-explain: built-object=.*main_[0-9]*\.o$' "$T/last.out" || fail "line shift did not rebuild main.o"
 [ -s "$CCLOG" ] || fail "line shift did not invoke cc"
 [ "$(out_of "$out")" = "V=15 ok" ] || fail "line shift output wrong"
 same_as_clean "$out"
@@ -207,10 +207,24 @@ grep -qx "cache-explain: changed=$fx/main.ty" "$T/last.out" || fail "token value
 same_as_clean "$out"
 
 cp "$T/base/main.ty" "$fx/main.ty"
+run "geom-baseline" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
+for f in "$c"/pkg_*_geom_*.o; do printf '%s %s\n' "$f" "$(cat "$f.hash")"; done | LC_ALL=C sort >"$T/geom-objs.before"
+: >"$CCLOG"
 sed -i 's|return sq(x) + 2|return sq(x) + 3|' "$fx/geom/b.ty"
 run "token-geom" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
 hasx "cache-explain: reason=source-token-changed" "$T/last.out" "geom token"
 grep -qx "cache-explain: changed=$fx/geom/b.ty" "$T/last.out" || fail "geom changed file"
+# Per-source-file split: only geom/b.ty's unit rebuilds; geom/a.ty's object is reused.
+hasx "cache-explain: built-objects=1" "$T/last.out" "geom body one object"
+[ "$(grep -c '^cache-explain: built-object=.*pkg_.*geom_[0-9]*\.o$' "$T/last.out" || true)" -eq 1 ] \
+    || fail "geom body did not build exactly one geom unit"
+[ "$(grep -c '^cache-explain: reused-object=.*pkg_.*geom_[0-9]*\.o$' "$T/last.out" || true)" -eq 1 ] \
+    || fail "geom sibling unit was not reused"
+[ "$(grep -c ' -c ' "$CCLOG" || true)" -eq 1 ] || { cat "$CCLOG"; fail "geom body rebuilt more than one object"; }
+grep -q 'pkg_.*geom_[0-9]*\.c' "$CCLOG" || { cat "$CCLOG"; fail "geom body did not compile a geom unit"; }
+for f in "$c"/pkg_*_geom_*.o; do printf '%s %s\n' "$f" "$(cat "$f.hash")"; done | LC_ALL=C sort >"$T/geom-objs.after"
+[ "$(comm -12 "$T/geom-objs.before" "$T/geom-objs.after" | wc -l)" -eq 1 ] \
+    || fail "unchanged sibling geom object key changed"
 [ "$(out_of "$out")" = "V=16 ok" ] || fail "geom stale binary: $(out_of "$out")"
 
 # Interface change: util.add2 becomes one-arg and main is updated to match.
@@ -483,7 +497,7 @@ hasx "cache-explain: result=miss" "$T/last.out" "garbage manifest"
 
 # ---- [10] cache pruning: missing artifacts/base/cache force rebuild ----
 run "prune-base" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
-mo=$(ls "$c"/pkg_*_main.o | head -1)
+mo=$(ls "$c"/pkg_*_main_*.o | head -1)
 rm -f "$mo"
 : >"$CCLOG"
 run "prune-obj" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
@@ -494,11 +508,11 @@ grep -q "^cache-explain: built-object=$mo$" "$T/last.out" || fail "pruned object
 [ -s "$CCLOG" ] || fail "pruned object did not invoke cc"
 [ "$(out_of "$out")" = "V=15 ok" ] || fail "pruned object output"
 
-mc=$(ls "$c"/pkg_*_main.c | head -1)
+mc=$(ls "$c"/pkg_*_main_*.c | head -1)
 rm -f "$mc"
 run "prune-csrc" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
 hasx "cache-explain: reason=artifact-missing" "$T/last.out" "pruned .c"
-grep -q '^cache-explain: built-object=.*main.o$' "$T/last.out" || fail "pruned .c did not rebuild object"
+grep -q '^cache-explain: built-object=.*main_[0-9]*\.o$' "$T/last.out" || fail "pruned .c did not rebuild object"
 [ -f "$mc" ] || fail "pruned .c not regenerated"
 run "prune-csrc-again" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
 hasx "cache-explain: match=exact" "$T/last.out" "pruned .c converge"

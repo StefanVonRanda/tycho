@@ -202,4 +202,4 @@ edge u2028raw = e2 80 a8
 edge u2028esc = e2 80 a8
 edge prefixes bad=0 n=40
 jsonedge cases=197 mismatch=0 digest=49062141
-jsonfuzz cases=1400 mismatch=0 digest=370673989
+jsonfuzz cases=1400 mismatch=0 digest=358053142

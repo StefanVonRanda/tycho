@@ -179,10 +179,10 @@ nohas "cache-explain: decl-added" "$T/last.out" "body no added"
 nohas "cache-explain: decl-removed" "$T/last.out" "body no removed"
 hasx "cache-explain: built-objects=1" "$T/last.out" "body one object"
 hasx "cache-explain: reused-objects=3" "$T/last.out" "body reuse"
-grep -q "^cache-explain: built-object=.*pkg_.*geom\.o\$" "$T/last.out" || fail "body did not build geom"
-grep -q "^cache-explain: reused-object=.*pkg_.*main\.o\$" "$T/last.out" || fail "body rebuilt dependant main"
+grep -q "^cache-explain: built-object=.*pkg_.*geom_[0-9]*\.o\$" "$T/last.out" || fail "body did not build geom"
+grep -q "^cache-explain: reused-object=.*pkg_.*main_[0-9]*\.o\$" "$T/last.out" || fail "body rebuilt dependant main"
 [ "$(grep -c ' -c ' "$CCLOG" || true)" -eq 1 ] || { cat "$CCLOG"; fail "body rebuilt more than one object"; }
-grep -q 'pkg_.*geom\.c' "$CCLOG" || { cat "$CCLOG"; fail "body did not compile geom.c"; }
+grep -q 'pkg_.*geom_[0-9]*\.c' "$CCLOG" || { cat "$CCLOG"; fail "body did not compile geom.c"; }
 [ "$(cat "$c/hdr.h.hash")" = "$hdr_before" ] || fail "body-only changed hdr.h"
 iface_after=$(grep '^Q|fn|sq|' "$c/build.manifest" | cut -d'|' -f1-4)
 [ "$iface_before" = "$iface_after" ] || fail "sq iface changed"
@@ -232,8 +232,8 @@ hasx "cache-explain: interface=changed" "$T/last.out" "iface"
 grep -qx "cache-explain: interface-changed-pkg=$fx/geom" "$T/last.out" || fail "iface changed pkg"
 grep -qx "cache-explain: decl-interface-changed=$fx/geom/a.ty:fn:mix" "$T/last.out" || fail "iface decl event"
 hasx "cache-explain: early-cutoff=interface-changed" "$T/last.out" "iface early"
-grep -q "^cache-explain: built-object=.*pkg_.*main\.o\$" "$T/last.out" || fail "iface did not rebuild main"
-grep -q "^cache-explain: built-object=.*pkg_.*geom\.o\$" "$T/last.out" || fail "iface did not rebuild geom"
+grep -q "^cache-explain: built-object=.*pkg_.*main_[0-9]*\.o\$" "$T/last.out" || fail "iface did not rebuild main"
+grep -q "^cache-explain: built-object=.*pkg_.*geom_[0-9]*\.o\$" "$T/last.out" || fail "iface did not rebuild geom"
 [ "$(grep -c ' -c ' "$CCLOG" || true)" -ge 2 ] || fail "iface rebuild did not invoke cc twice"
 same_as_clean "$out"
 

@@ -1332,10 +1332,9 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
     pkg_names := []string
     pkg_chunks := [][string]
     pkg_idx := []string: int
-    gen_chunks := []string
     for i := 0; i < len(program.files); i += 1:
         cs.cf = i
-        unm := _pkg_unit_name(program.files[i].prefix)
+        unm := _pkg_unit_name(program.files[i].prefix) + "_" + str(i)
         for f in program.files[i].unit.fns:
             if len(f.typarams) > 0:
                 continue
@@ -1361,7 +1360,13 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         pc3, bc3 := _fnbody(&cs, cs.own_fd[k], cs.own_fns[k].body)
         protos = protos + pc3
         if split_mode:
-            push(gen_chunks, bc3)
+            of := cs.own_cf[k]
+            ok3 := _pkg_unit_name(program.files[of].prefix) + "_" + str(of)
+            if not (ok3 in pkg_idx):
+                pkg_idx[ok3] = len(pkg_names)
+                push(pkg_names, ok3)
+                push(pkg_chunks, []string)
+            push(pkg_chunks[pkg_idx[ok3]], bc3)
         else:
             push(fns_parts, bc3)
     cs.cf = -1
@@ -1390,7 +1395,13 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         _unbind(&cs, mb)
         protos = protos + pc2
         if split_mode:
-            push(gen_chunks, bc2)
+            gf := cs.gff[gi]
+            gk2 := _pkg_unit_name(program.files[gf].prefix) + "_" + str(gf)
+            if not (gk2 in pkg_idx):
+                pkg_idx[gk2] = len(pkg_names)
+                push(pkg_names, gk2)
+                push(pkg_chunks, []string)
+            push(pkg_chunks[pkg_idx[gk2]], bc2)
         else:
             push(fns_parts, bc2)
 
@@ -1403,8 +1414,6 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         for i := 0; i < len(pkg_chunks); i += 1:
             for j := 0; j < len(pkg_chunks[i]); j += 1:
                 pkg_chunks[i][j] = _req_patch(&cs, pkg_chunks[i][j])
-        for i := 0; i < len(gen_chunks); i += 1:
-            gen_chunks[i] = _req_patch(&cs, gen_chunks[i])
         _req_record(&cs)
     fns := _join_code(fns_parts)
 
@@ -1786,8 +1795,5 @@ fn _program_core(program: types.Program, sigs: [types.FSig], dbgf: string, brep:
         bodies := []string
         for pi9 := 0; pi9 < len(pkg_chunks); pi9 += 1:
             push(bodies, _strip_static_lines(_join_code(pkg_chunks[pi9]), false))
-        if len(gen_chunks) > 0:
-            push(pkg_names, "gen")
-            push(bodies, _strip_static_lines(_join_code(gen_chunks), false))
         return ("", SplitProg(hdr_s, sup_s, pkg_names, bodies))
     return (head + xpro + protos + cpr + lpr + "\n" + hfd + chd + spd + cbd + lbd + fns + entry, empty_sp)

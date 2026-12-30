@@ -681,7 +681,9 @@ fn rnd_num(x: inout int) -> string:
         if jr(&x, 8) == 0:
             out = out + "0"
         else:
-            out = out + chr(49 + jr(&x, 9)) + rnd_digits(&x, nd - 1)
+            lead := chr(49 + jr(&x, 9))
+            rest := rnd_digits(&x, nd - 1)
+            out = out + lead + rest
         k := jr(&x, 4)
         if k == 0:
             out = out + "." + rnd_digits(&x, 1 + jr(&x, 4))
@@ -710,22 +712,35 @@ fn rnd_json(x: inout int, depth: int) -> string:
     if k == 4:
         return rnd_json_str(&x)
     if k == 5 and depth < 3:
-        out := "[" + rnd_ws(&x)
+        w0 := rnd_ws(&x)
+        out := "[" + w0
         n := jr(&x, 4)
         for i := 0; i < n; i += 1:
             if i > 0:
-                out = out + rnd_ws(&x) + ","
-            out = out + rnd_ws(&x) + rnd_json(&x, depth + 1)
-        out = out + rnd_ws(&x) + "]"
+                w1 := rnd_ws(&x)
+                out = out + w1 + ","
+            w2 := rnd_ws(&x)
+            kid := rnd_json(&x, depth + 1)
+            out = out + w2 + kid
+        w3 := rnd_ws(&x)
+        out = out + w3 + "]"
         return out
     if k == 6 and depth < 3:
-        out := "{" + rnd_ws(&x)
+        w0 := rnd_ws(&x)
+        out := "{" + w0
         n := jr(&x, 4)
         for i := 0; i < n; i += 1:
             if i > 0:
-                out = out + rnd_ws(&x) + ","
-            out = out + rnd_ws(&x) + rnd_json_str(&x) + rnd_ws(&x) + ":" + rnd_ws(&x) + rnd_json(&x, depth + 1)
-        out = out + rnd_ws(&x) + "}"
+                w1 := rnd_ws(&x)
+                out = out + w1 + ","
+            w2 := rnd_ws(&x)
+            key := rnd_json_str(&x)
+            w3 := rnd_ws(&x)
+            w4 := rnd_ws(&x)
+            kid := rnd_json(&x, depth + 1)
+            out = out + w2 + key + w3 + ":" + w4 + kid
+        w5 := rnd_ws(&x)
+        out = out + w5 + "}"
         return out
     if k == 7:
         return rnd_num(&x)
@@ -811,7 +826,13 @@ fn fuzz_json() -> (int, int, int):
             val = "\"a\\nb\""
         else:
             val = rnd_json(&x, 2)
-        doc := rnd_ws(&x) + "[{" + rnd_ws(&x) + "\"k\"" + rnd_ws(&x) + ":" + rnd_ws(&x) + val + rnd_ws(&x) + "}]" + rnd_ws(&x)
+        w0 := rnd_ws(&x)
+        w1 := rnd_ws(&x)
+        w2 := rnd_ws(&x)
+        w3 := rnd_ws(&x)
+        w4 := rnd_ws(&x)
+        w5 := rnd_ws(&x)
+        doc := w0 + "[{" + w1 + "\"k\"" + w2 + ":" + w3 + val + w4 + "}]" + w5
         bad += jcheck(doc, &dg)
         cases += 1
     for ci := 0; ci < 300; ci += 1:

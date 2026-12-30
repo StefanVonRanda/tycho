@@ -2354,8 +2354,7 @@ link blockers were fixed on the way: TIR lowering now recognizes an extern call
 by its resolved symbol (`sg.name in cs.extfn`) so package functions like
 `fmath.sin`/`detmath.sin` are not misclassified when another package declares
 `extern "m" fn sin`, and the LLVM runtime provides a weak `tycho_arena_owners`
-stub for `prof_shim.c`. The engine differential lane (`tests/engine_llvm_diff.sh`,
-11 checks) and the Zorah crop5 LLVM parity lane pass on Linux; the full engine
+stub for `prof_shim.c`. The Urani engine differential lane (11 checks) and the Zorah crop5 LLVM parity lane pass on Linux; the full engine
 test/cook differential across every Urani test and cook remains open.
 
 The LLVM test scripts re-exec under `tools/llvm-guard.sh` (`TYCHO_LLVM_GUARDED`
@@ -2423,3 +2422,12 @@ payload / closure-call / scratch-worker leak cleanup (work-stealing fixture
 clean under ASan+UBSan+LSan), slab-allocator UBSan cleanup, compiler-storage
 probe parity, and `ty_ll_str_clone_or_ref` reserving its NUL terminator byte
 (regression `own_walk_cstr/main`).
+
+LLVM runtime/backend corelib parity fixes: `_enum_epfx` takes the enum
+display head (generic enums keep their `Box__` prefix while `Result` stays
+unprefixed), `_enc` lets a declared type shadow a same-named generic parameter
+(the testing package's `eq` helper), `_fn_scratch_node` admits tame/no-extern
+inout calls so the font fuzz loop gets per-iteration region reset, the
+`corelib/sha256/sha256_shim.c` shim provides the whole-file fast path for both
+backends, and arena label tracking / block owners are kept even without
+`TYCHO_ARENA_STATS` so `prof.arena_held` reports holders.

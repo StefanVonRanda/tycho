@@ -136,8 +136,9 @@ resolve them against the binary with `addr2line -e ./program <address>`.
 
 ## Incremental cache: `--cache` and `--cache-explain`
 
-`tychoc --cache DIR file.ty -o out` caches emitted per-package C, object files,
-the runtime/support units and C shims under `DIR`. `DIR/build.manifest` is
+`tychoc --cache DIR file.ty -o out` caches emitted per-source-file C (functions
+and their owned/generic instances are grouped by declaring `.ty` file), object
+files, the runtime/support units and C shims under `DIR`. `DIR/build.manifest` is
 schema `tycho-cache-manifest/v3`: per Tycho source file it stores the exact
 content hash, a normalized token fingerprint (token kind, spelling and order;
 structural `NEWLINE`/`INDENT`/`DEDENT` tokens; attached `# deprecated:` notes —
@@ -176,7 +177,7 @@ cache-explain: result=hit          # or miss
 cache-explain: match=semantic      # exact | semantic | none
 cache-explain: reason=token-and-location-equal
 cache-explain: changed=/path/main.ty
-cache-explain: reused-object=/cache/pkg_3_main.o
+cache-explain: reused-object=/cache/pkg_3_main_6.o
 cache-explain: reused-objects=4
 cache-explain: built-objects=0
 cache-explain: interface=unchanged            # changed | unknown (cold/old)
@@ -216,10 +217,10 @@ hash and package interface stay equal (`interface=unchanged`,
 `decl-body-changed=...`, `early-cutoff=body-only`). The frontend still parses,
 resolves, typechecks and emits the whole program (iface unchanged does not
 claim incremental typechecking), but the emitted shared header content hash is
-unchanged, so only the changed package's unit is recompiled: `--cache-explain`
-lists its object under `built-object=` and every other package plus support
-under `reused-object=`; the cached header (`hdr.h.hash`) and unchanged package
-`.c`/`.o` keys stay intact, and the final binary matches a clean single-TU
+unchanged, so only the changed source file's unit is recompiled: `--cache-explain`
+lists its object under `built-object=` and every other source-file unit plus
+support under `reused-object=`; the cached header (`hdr.h.hash`) and unchanged
+file `.c`/`.o` keys stay intact, and the final binary matches a clean single-TU
 build. An interface/const/type change changes `iface`, reports
 `interface=changed` and the affected package(s), and rebuilds the `hdr.h`
 dependents.

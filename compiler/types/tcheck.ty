@@ -485,9 +485,9 @@ fn _enc(cs: inout C, t: ast.Ty) -> string:
                 _nest_aff(&cs, ok, "cont")
                 _nest_aff(&cs, er, "cont")
                 return "res(" + ok + "," + er + ")"
-            if len(q) == 0 and (n in cs.tbind):
+            if len(q) == 0 and (n in cs.tbind) and len(_lookup_type(&cs, q, n)) == 0:
                 return cs.tbind[n]
-            if len(q) == 0 and (n in cs.typarams):
+            if len(q) == 0 and (n in cs.typarams) and len(_lookup_type(&cs, q, n)) == 0:
                 return "?"
             r := _lookup_type(&cs, q, n)
             if len(targs) > 0:

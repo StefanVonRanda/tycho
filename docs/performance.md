@@ -184,7 +184,7 @@ losses against every managed port are in
 ## Incremental builds (`--cache`)
 
 `tychoc --cache DIR` splits emitted C into a shared header, one support/runtime
-unit, one C unit per Tycho package and cached shim objects, then compiles only
+unit, one C unit per Tycho source file and cached shim objects, then compiles only
 units whose content hash changed (in parallel) and skips the link when the
 objects and link line are unchanged. Since the v2 manifest, a source edit that
 only changes comments, trailing whitespace or horizontal spacing while keeping
@@ -198,8 +198,9 @@ re-emitted. The v3 manifest adds per-file declaration `iface`/`content`
 fingerprints and per-package interface hashes; `--cache-explain` reports
 `interface=unchanged|changed`, per-declaration body/interface/added/removed
 changes, `early-cutoff=body-only`, and optional JSON (`--json`). Interface-
-unchanged body edits leave `hdr.h` and every unaffected package object cached
-(only the edited package is recompiled); `comptime` evaluation results used by
+unchanged body edits leave `hdr.h` and every unaffected file object cached
+(only the edited source file is recompiled, not its sibling files in the same
+package); `comptime` evaluation results used by
 `const` initialisers also cache in-process and under `DIR/comptime`, with hits
 and misses reported. See [debugging.md](debugging.md) for the full soundness
 rules, manifest format and comptime-cache invalidation key.

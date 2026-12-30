@@ -11072,7 +11072,7 @@ fn _str_reg(g: inout G, t: string) -> int:
     return idx
 
 fn _enum_epfx(g: inout G, t: string) -> string:
-    n := _struct_disp(&g, t)
+    n := _head(_struct_disp(&g, t))
     for q := 0; q + 1 < len(n); q += 1:
         if n[q] == 95 and n[q + 1] == 95:
             return n[0:q + 2]
@@ -13991,13 +13991,47 @@ fn _fn_scratch_node(g: inout G, n: tir.Node, visiting: inout [int: bool],
         return false
     op := n.op
     if op == tir.CALLVAL or op == tir.SPAWN or
-            op == tir.PARFOR or op == tir.SELECT or op == tir.ADDR:
+            op == tir.PARFOR or op == tir.SELECT:
         return false
     if op == tir.CALL:
         if not (n.s in g.fmap):
             return false
-        if not _fn_scratch_ok(&g, g.fmap[n.s], &visiting, false, depth + 1):
+        cfi := g.fmap[n.s]
+        has_addr := false
+        for k in n.kids:
+            if k.op == tir.ADDR:
+                has_addr = true
+        if has_addr:
+            if g.m.funcs[cfi].ncaps >= 0 or len(n.kids) != g.m.funcs[cfi].nparams:
+                return false
+            tv := []int: bool
+            if not _fn_tame(&g, cfi, &tv, 0):
+                return false
+            if not _region_no_ext(&g, g.m.funcs[cfi].body, 0):
+                return false
+            for i := 0; i < len(n.kids); i += 1:
+                k := n.kids[i]
+                if k.op == tir.ADDR:
+                    if len(k.kids) < 1 or i >= len(g.m.funcs[cfi].locals) or
+                            not g.m.funcs[cfi].locals[i].by_ref:
+                        return false
+                    p := k.kids[0]
+                    if p.op != tir.LOCAL and p.op != tir.FIELD and
+                            p.op != tir.TUPIDX:
+                        return false
+                    r := _place_root(p)
+                    if r < 0:
+                        return false
+                    if g.cfi >= 0 and g.cfi < len(g.m.funcs):
+                        if r < g.m.funcs[g.cfi].nparams and not g.m.funcs[g.cfi].locals[r].by_ref:
+                            return false
+                elif not _fn_scratch_node(&g, k, &visiting, depth + 1):
+                    return false
+            return true
+        if not _fn_scratch_ok(&g, cfi, &visiting, false, depth + 1):
             return false
+    if op == tir.ADDR:
+        return false
     if op == tir.BUILTIN:
         nm := n.s
         if nm == "channel" or nm == "send" or nm == "recv" or

@@ -304,20 +304,20 @@ static inline const char *ty_stats_label(void) {
     return ty_lbl_n > 0 ? ty_lbl_stk[ty_lbl_n - 1].name : NULL;
 }
 void ty_ll_label_push(const char *name) {
-    if (__builtin_expect(!g_arena_stats, 1)) return;
     if (ty_lbl_ovf > 0 || ty_lbl_n >= TY_LBL_MAX) { ty_lbl_ovf++; return; }
     TyLblFrame *f = &ty_lbl_stk[ty_lbl_n++];
     f->name = name;
     f->touched = 0;
-    st_tl.arenas++;
+    if (g_arena_stats) st_tl.arenas++;
 }
 void ty_ll_label_pop(void) {
-    if (__builtin_expect(!g_arena_stats, 1)) return;
     if (ty_lbl_ovf > 0) { ty_lbl_ovf--; return; }
     if (ty_lbl_n <= 0) return;
     TyLblFrame *f = &ty_lbl_stk[--ty_lbl_n];
-    if (f->touched) st_tl.arena_frees++;
-    else st_tl.arena_free_noop++;
+    if (g_arena_stats) {
+        if (f->touched) st_tl.arena_frees++;
+        else st_tl.arena_free_noop++;
+    }
 }
 static inline void ty_stats_touch(void) {
     if (ty_lbl_n > 0) ty_lbl_stk[ty_lbl_n - 1].touched = 1;
@@ -591,11 +591,9 @@ static TyBlk *ty_bump_block_get(size_t a) {
         }
     }
     b->next = NULL;
-    if (g_arena_stats) {
-        const char *lbl = ty_stats_label();
-        b->owner = lbl ? lbl : st_anon;
-        b->used = 0;
-    }
+    const char *lbl = ty_stats_label();
+    b->owner = lbl ? lbl : st_anon;
+    b->used = 0;
     return b;
 }
 

@@ -16,6 +16,12 @@ builtins and corelib signatures.
   in the LLVM runtime (out-of-bounds terminator write in `ty_ll_str_clone_or_ref`, regression
   `own_walk_cstr/main`), and the compiler-storage probe regression covered by
   `tests/llvm_own.sh`.
+- **Incremental build cache and LLVM corelib parity**: `--cache` split C codegen now groups
+  bodies per source file (owned/generic instances included), so body-only edits recompile only
+  the changed file's object while sibling files in the same package reuse theirs. LLVM backend
+  fixes for the default-backend corelib gate: enum string prefix, declared type shadowing a
+  same-named generic parameter, tame inout calls in scratch analysis, LLVM runtime SHA-256,
+  and arena owner labels without `TYCHO_ARENA_STATS`.
 
 ## [0.10.0] — 2026-12-28
 
