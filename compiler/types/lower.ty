@@ -330,7 +330,7 @@ fn _lower_inst(cs: inout C, lw: inout Lw, key: string, si: int, ptypes: [string]
     # `to_float(float)` is the conversion the template needed (FRICTION 217).
     cs.instdepth += 1
     szv := _inst_sz(&cs, si, key)
-    f := _lower_into(&cs, &lw, sym, s.pnames, ptypes, s.pflags, s.plines, ret, s.body, s.line, szv, s.inl, s.cold)
+    f := _lower_into(&cs, &lw, sym, s.pnames, ptypes, s.pflags, s.plines, ret, s.body, s.line, szv, s.inl, s.cold, s.requires, s.reqsrc)
     cs.instdepth -= 1
     ok := len(lw.errs) == r0
     cs.file = sf
@@ -344,9 +344,9 @@ fn _lower_inst(cs: inout C, lw: inout Lw, key: string, si: int, ptypes: [string]
 # Enters a function as check_on2 does, then lowers its body.
 fn _lower_fn(cs: inout C, lw: inout Lw, fd: ast.Fn, si: int) -> tir.Func:
     s := cs.sg[si]
-    return _lower_into(&cs, &lw, s.name, s.pnames, s.ptypes, s.pflags, s.plines, s.ret, fd.body, fd.line, []string: int, fd.inl, fd.cold)
+    return _lower_into(&cs, &lw, s.name, s.pnames, s.ptypes, s.pflags, s.plines, s.ret, fd.body, fd.line, []string: int, fd.inl, fd.cold, fd.requires, fd.reqsrc)
 
-fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes: [string], pflags: [string], plines: [int], ret: string, body: [ast.Stmt], line: int, szv: [string: int], inl: int, cold: bool) -> tir.Func:
+fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes: [string], pflags: [string], plines: [int], ret: string, body: [ast.Stmt], line: int, szv: [string: int], inl: int, cold: bool, reqs: [ast.Expr], reqsrc: [string]) -> tir.Func:
     cs.line = line
     cs.symfn = line
     cs.symfnm = name
@@ -395,6 +395,16 @@ fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes
     cs.mbind = []string: bool
     e0 := len(cs.errs)
     r0 := len(lw.errs)
+    rq_nodes := []tir.Node
+    for i := 0; i < len(reqs); i += 1:
+        rl := ast.line_of(reqs[i])
+        cs.line = rl
+        p0 := len(lw.pre)
+        rn := _lw_ex(&cs, &lw, reqs[i], "bool")
+        if len(lw.pre) > p0:
+            lw.pre = lw.pre[0:p0]
+            _lw_err(&cs, &lw, rl, "a requires condition with prelude statements")
+        push(rq_nodes, rn)
     body_out := _lw_block(&cs, &lw, body, line)
     # A function's first refusal is its answer: past it the scope is no longer
     # the checker's (a refused statement declared nothing), so what follows is
@@ -408,7 +418,7 @@ fn _lower_into(cs: inout C, lw: inout Lw, name: string, pnames: [string], ptypes
     lw.sizes = kept
     cs.tbind = kept_tbind
     _vrestore(&cs, m)
-    out := tir.Func(name, len(pnames), -1, lw.locals, cs.ret, body_out, lw.file, line, inl, cold)
+    out := tir.Func(name, len(pnames), -1, lw.locals, cs.ret, body_out, lw.file, line, inl, cold, rq_nodes, reqsrc)
     cs.ret = "?"
     return out
 
@@ -2674,7 +2684,7 @@ fn _lw_lambda(cs: inout C, lw: inout Lw, l: int, ps: [ast.Param], rtys: [ast.Ty]
         ft = ft + ")"
     nm3 := "__lam" + str(lw.nl)
     lw.nl += 1
-    push(lw.lams, tir.Func(nm3, len(caps) + len(ps), len(caps), fl, rt, b, lw.file, l, 0, false))
+    push(lw.lams, tir.Func(nm3, len(caps) + len(ps), len(caps), fl, rt, b, lw.file, l, 0, false, []tir.Node, []string))
     n := tir.node(tir.CLOSURE, ft, l)
     n.s = nm3
     for i := 0; i < len(caps); i += 1:

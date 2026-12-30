@@ -314,6 +314,8 @@ struct Func:
     line: int
     inl: int                  # `inline(...)`: 0 none, 1 always, 2 never
     cold: bool                # `cold` declaration attribute
+    requires: [Node]          # `requires(cond)` preconditions, evaluated at entry
+    reqsrc: [string]          # each precondition's source spelling
 
 struct Field:
     name: string

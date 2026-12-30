@@ -859,6 +859,10 @@ fn _prep(g: inout G):
         for li < len(g.m.funcs[fi].locals):
             _reg_type(&g, g.m.funcs[fi].locals[li].ty)
             li += 1
+        ri := 0
+        for ri < len(g.m.funcs[fi].requires):
+            _reg_node(&g, g.m.funcs[fi].requires[ri])
+            ri += 1
         _reg_node(&g, g.m.funcs[fi].body)
         fi += 1
 
@@ -1189,6 +1193,7 @@ fn _runtime_decls() -> string:
         "declare void @ty_ll_arr_oob(i64, i64, ptr, i64)\n" +
         "declare void @ty_ll_arr_oob_die(i64, i64, ptr, i64) cold noreturn nounwind\n" +
         "declare void @ty_ll_die(ptr, ptr, i64) cold noreturn nounwind\n" +
+        "declare void @ty_ll_precondition_die(ptr, i64, ptr) cold noreturn nounwind\n" +
         "declare void @ty_ll_print_s(ptr)\n" +
         "declare void @ty_ll_eprint_s(ptr)\n" +
         "declare void @ty_ll_putchar(i64)\n" +
@@ -4686,6 +4691,27 @@ fn _collect_ptr_locals(g: inout G, fi: int, n: tir.Node, lets: inout [int: int],
     for k in n.kids:
         _collect_ptr_locals(&g, fi, k, &lets, &cands, &has_par, depth + 1)
 
+fn _emit_requires(g: inout G, fi: int):
+    f := g.m.funcs[fi]
+    for i := 0; i < len(f.requires); i += 1:
+        rq := f.requires[i]
+        txt := "condition"
+        if i < len(f.reqsrc) and len(f.reqsrc[i]) > 0:
+            txt = f.reqsrc[i]
+        g.line = rq.line
+        v := _expr(&g, rq)
+        c := _cond(&g, v)
+        okl := _newlbl(&g)
+        fl := _newlbl(&g)
+        _term(&g, "br i1 " + c + ", label %" + okl + ", label %" + fl)
+        _start(&g, fl)
+        fp := _str_const(&g, f.file)
+        tp := _str_const(&g, txt)
+        _line(&g, "call void @ty_ll_precondition_die(ptr " + fp + ", i64 " +
+            str(rq.line) + ", ptr " + tp + ")")
+        _term(&g, "unreachable")
+        _start(&g, okl)
+
 fn _emit_fn(g: inout G, fi: int) -> string:
     g.tmp = 0
     g.lbl = 0
@@ -4867,6 +4893,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
             _alloca(&g, st + " = alloca %LLStrAppend, align 8")
             _line(&g, "store %LLStrAppend zeroinitializer, ptr " + st + ", align 8")
             g.accstate[str(i)] = st
+    _emit_requires(&g, fi)
     g.line = g.m.funcs[fi].line
     if g.m.funcs[fi].body.op == tir.BLOCK:
         _emit_block_body(&g, g.m.funcs[fi].body)
@@ -7675,6 +7702,14 @@ fn _emit_parfor_worker(g: inout G, id: string, f: tir.Func, body: tir.Node,
         _alloca(&g, an + " = alloca " + lt + ", align 8")
         g.addrs[i] = an
         g.addral[i] = 8
+        bt0 := _base_ty(&g, ty, 0)
+        if i >= f.nparams and (_head(bt0) == "map" or _head(bt0) == "arr" or
+                _head(bt0) == "fun" or _head(bt0) == "tup" or
+                _is_enum_t(&g, bt0) or
+                (len(bt0) > 0 and bt0[0] == 64 and bt0[1:] in g.sidx and
+                    _destroy_needed(&g, bt0, 0))):
+            _line(&g, "store " + lt + " zeroinitializer, ptr " + an + ", align 8" +
+                _tbaa(&g, ty))
     tptr := _newtmp(&g)
     _line(&g, tptr + " = load ptr, ptr %arg0, align 8" + _tbaa(&g, "ptr"))
     lop := _newtmp(&g)
@@ -8755,7 +8790,7 @@ fn _collect_local_borrows(g: inout G, fi: int, n: tir.Node, depth: int):
                 rhs := st.kids[0]
                 r := -1
                 if rhs.op == tir.LOCAL or rhs.op == tir.FIELD or
-                        rhs.op == tir.INDEX or rhs.op == tir.TUPIDX:
+                        rhs.op == tir.INDEX:
                     r = _place_root(rhs)
                 elif rhs.op == tir.PAYLOAD and len(rhs.kids) >= 1:
                     r = _place_root(rhs.kids[0])
@@ -8803,8 +8838,7 @@ fn _borrow_safe(g: inout G, n: tir.Node) -> bool:
         return true
     rhs := n.kids[0]
     r := -1
-    if rhs.op == tir.LOCAL or rhs.op == tir.FIELD or rhs.op == tir.INDEX or
-            rhs.op == tir.TUPIDX:
+    if rhs.op == tir.LOCAL or rhs.op == tir.FIELD or rhs.op == tir.INDEX:
         r = _place_root(rhs)
     elif rhs.op == tir.PAYLOAD and len(rhs.kids) >= 1:
         r = _place_root(rhs.kids[0])

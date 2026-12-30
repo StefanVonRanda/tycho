@@ -3479,7 +3479,63 @@ fn main():
     println(str(q) + " " + str(m[1]) + " " + str(apply(g, 2)) + " " + str(total) + " " + str(r))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes parfor_hold parfor_own keys_own chan_own select_own chan_abandon optarr_own matchval_own map_struct_field map_tuple_field parchan_own sliceview_own temparg_own freshslice_own freshtup_own freshfield_own arrbind_own mapbind_own maparr_own mapmap_own spawn_own helper_dbg branch_weights fn_attrs_ll pgo_ident tbaa_struct tbaa_tuple tbaa_soa tbaa_struct_load tbaa_struct_nested_load tbaa_array_struct_load tbaa_helper_scalar tbaa_helper_extra tbaa_helper_more; do
+mk tuple_destructure_own <<'TY'
+fn make(n: int) -> ([int], [string], string, int):
+    xs := []int
+    for i := 0; i < n; i += 1:
+        push(xs, i + 10)
+    ss := []string
+    push(ss, "a" + str(n))
+    push(ss, "b" + str(n))
+    return (xs, ss, "tail" + str(n), n)
+
+fn scope_escape(seed: int) -> string:
+    xs := []int
+    push(xs, seed)
+    ss := []string
+    push(ss, "s" + str(seed))
+    t := (xs, ss)
+    a, b := t
+    p := [seed + 1, seed + 2]
+    a = p
+    b = ["over" + str(seed)]
+    return str(len(a)) + ":" + str(a[0]) + ":" + b[0]
+
+fn main():
+    total := 0
+    for k := 0; k < 3; k += 1:
+        pats, tags, name, n := make(k + 2)
+        q := [k, k + 1]
+        pats = q
+        tags = ["replaced" + str(k), name]
+        println(str(len(pats)) + ":" + str(pats[0]) + ":" + str(len(tags)) + ":" +
+            tags[0] + ":" + tags[1] + ":" + name + ":" + str(n))
+        total += pats[0] + n
+    println(str(total) + " " + scope_escape(7))
+TY
+
+mk requires_ok <<'TY'
+requires(n >= 0) fn need_nonneg(n: int) -> int:
+    return n + 1
+
+requires(lo >= 0 and lo <= hi and hi <= len(xs)) fn sl(xs: [int], lo: int, hi: int) -> int:
+    return len(xs[lo:hi])
+
+requires(i >= 0 and i < len(xs)) fn gat(xs: [$T], i: int) -> $T:
+    return xs[i]
+
+requires(n >= 0) fn rsum(n: int) -> int:
+    if n <= 0:
+        return 0
+    return n + rsum(n - 1)
+
+fn main():
+    xs := [1, 2, 3, 4]
+    println(str(need_nonneg(4)) + " " + str(sl(xs, 1, 3)) + " " + str(gat(xs, 2)) +
+        " " + str(gat(["aa", "bb"], 1)) + " " + str(rsum(4)))
+TY
+
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes parfor_hold parfor_own keys_own chan_own select_own chan_abandon optarr_own matchval_own map_struct_field map_tuple_field parchan_own sliceview_own temparg_own freshslice_own freshtup_own freshfield_own tuple_destructure_own requires_ok arrbind_own mapbind_own maparr_own mapmap_own spawn_own helper_dbg branch_weights fn_attrs_ll pgo_ident tbaa_struct tbaa_tuple tbaa_soa tbaa_struct_load tbaa_struct_nested_load tbaa_array_struct_load tbaa_helper_scalar tbaa_helper_extra tbaa_helper_more; do
     if ! "$TY" --backend=c "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
@@ -4407,6 +4463,106 @@ else
     else
         pass=$((pass + 1))
     fi
+fi
+
+# requires(cond) entry checks on the LLVM backend: valid calls pass, a violated
+# precondition prints the C backend's first diagnostic line and exits 1.
+mkdir -p "$T/req_llvm"
+cat > "$T/req_llvm/main.ty" <<'TY'
+requires(x >= 3) fn need(x: int) -> int:
+    return x * 2
+
+requires(i >= 0 and i < len(xs)) fn pick(xs: [int], i: int) -> int:
+    return xs[i]
+
+fn main():
+    a := args()
+    if len(a) > 1 and a[1] == "bad":
+        println(str(need(0)))
+    elif len(a) > 1 and a[1] == "bad2":
+        xs := [1, 2]
+        println(str(pick(xs, 5)))
+    else:
+        println(str(need(4)) + " " + str(pick([7, 8, 9], 1)))
+TY
+if ! "$TY" --backend=llvm "$T/req_llvm/main.ty" -o "$T/req_llvm/bin" >"$T/req_llvm/build.log" 2>&1; then
+    echo "FAIL llvm-backend requires: LLVM build failed" >&2
+    cat "$T/req_llvm/build.log" >&2
+    bad=1
+elif [ "$("$T/req_llvm/bin")" != "8 8" ]; then
+    echo "FAIL llvm-backend requires: valid call output mismatch" >&2
+    bad=1
+else
+    ok=1
+    for mode in bad bad2; do
+        rc=0
+        "$T/req_llvm/bin" "$mode" >"$T/req_llvm/$mode.out" 2>"$T/req_llvm/$mode.err" || rc=$?
+        if [ "$rc" != 1 ]; then
+            echo "FAIL llvm-backend requires $mode: exit $rc, expected 1" >&2
+            bad=1
+            ok=0
+        elif [ "$mode" = bad ] && ! grep -qF 'tycho: precondition failed at ' "$T/req_llvm/$mode.err"; then
+            echo "FAIL llvm-backend requires $mode: missing diagnostic" >&2
+            cat "$T/req_llvm/$mode.err" >&2
+            bad=1
+            ok=0
+        elif [ "$mode" = bad ] && ! grep -qF 'requires(x >= 3)' "$T/req_llvm/$mode.err"; then
+            echo "FAIL llvm-backend requires $mode: missing condition text" >&2
+            cat "$T/req_llvm/$mode.err" >&2
+            bad=1
+            ok=0
+        elif [ "$mode" = bad2 ] && ! grep -qF 'requires(i >= 0 and i < len(xs))' "$T/req_llvm/$mode.err"; then
+            echo "FAIL llvm-backend requires $mode: missing condition text" >&2
+            cat "$T/req_llvm/$mode.err" >&2
+            bad=1
+            ok=0
+        fi
+    done
+    if [ "$ok" = 1 ]; then
+        pass=$((pass + 1))
+    fi
+fi
+
+# TYCHO_MEMFS=1 on the LLVM runtime: builtin and core:io file entry points run
+# against the process-local in-memory store and match the real-fs twin.
+mkdir -p "$T/memfs_llvm/stub" "$T/memfs_llvm/twin"
+cat > "$T/memfs_llvm/main.ty" <<'TY'
+package main
+import "core:io"
+fn main():
+    println(str(write_file("a.txt", "hello")))
+    println(read_file("a.txt"))
+    println(str(write_file("b.txt", "x")))
+    println(str(len(list_dir("."))))
+    match io.write_text("c.txt", "core-io"):
+        Ok(): println("w-ok")
+        Err(_): println("w-err")
+    match io.read_text("c.txt"):
+        Ok(s): println("r:" + s)
+        Err(_): println("r-err")
+TY
+if ! "$TY" --backend=llvm "$T/memfs_llvm/main.ty" -o "$T/memfs_llvm/bin" >"$T/memfs_llvm/build.log" 2>&1; then
+    echo "FAIL llvm-backend memfs: LLVM build failed" >&2
+    cat "$T/memfs_llvm/build.log" >&2
+    bad=1
+elif ! ( cd "$T/memfs_llvm/stub" && TYCHO_MEMFS=1 "$T/memfs_llvm/bin" >"$T/memfs_llvm/stub.out" 2>"$T/memfs_llvm/stub.err" ); then
+    echo "FAIL llvm-backend memfs: stub run failed" >&2
+    cat "$T/memfs_llvm/stub.err" >&2
+    bad=1
+elif ! ( cd "$T/memfs_llvm/twin" && env -u TYCHO_MEMFS "$T/memfs_llvm/bin" >"$T/memfs_llvm/twin.out" 2>"$T/memfs_llvm/twin.err" ); then
+    echo "FAIL llvm-backend memfs: twin run failed" >&2
+    cat "$T/memfs_llvm/twin.err" >&2
+    bad=1
+elif ! cmp -s "$T/memfs_llvm/stub.out" "$T/memfs_llvm/twin.out"; then
+    echo "FAIL llvm-backend memfs: stub vs twin output differs" >&2
+    diff -u "$T/memfs_llvm/twin.out" "$T/memfs_llvm/stub.out" >&2
+    bad=1
+elif [ -n "$(ls -A "$T/memfs_llvm/stub")" ]; then
+    echo "FAIL llvm-backend memfs: stub run wrote real files" >&2
+    ls -A "$T/memfs_llvm/stub" >&2
+    bad=1
+else
+    pass=$((pass + 1))
 fi
 
 diff_pass=$pass
