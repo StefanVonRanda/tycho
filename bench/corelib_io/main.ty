@@ -137,6 +137,7 @@ fn main():
 
     println("digest csv=" + str(len(csvrows)) + "," + str(hash.adler32(csv.stringify(csvrows))) + "," + str(len(csvdoc)))
     println("digest json=" + str(hash.adler32(flatdoc)) + "," + str(len(json.stringify(jval(flat_tree)))) + "," + str(len(json.stringify(jval(gen_tree)))))
+    println("digest scanner=" + str(scan_sum(scandoc)))
 
     t0 = clock()
     u = 0

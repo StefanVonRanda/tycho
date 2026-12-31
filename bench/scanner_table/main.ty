@@ -1,0 +1,96 @@
+package main
+import "core:scanner"
+import "core:hash"
+
+fn pred_doc(c: int) -> bool:
+    if c >= 48 and c <= 57:
+        return true
+    if c >= 65 and c <= 90:
+        return true
+    if c >= 97 and c <= 122:
+        return true
+    if c == 95 or c == 32 or c == 9 or c == 10 or c == 13:
+        return true
+    return false
+
+fn make_table() -> bytes:
+    xs := []u8
+    reserve(xs, 256)
+    for i := 0; i < 256; i += 1:
+        if pred_doc(i):
+            push(xs, to_u8(1))
+        else:
+            push(xs, to_u8(0))
+    return to_bytes(xs)
+
+fn gen_doc(lines: int) -> string:
+    cs := []int
+    for i := 0; i < lines; i += 1:
+        for j := 0; j < 12; j += 1:
+            push(cs, 65 + ((i * 7 + j) % 26))
+        if i % 3 == 0:
+            push(cs, 32)
+            push(cs, 32)
+        else:
+            push(cs, 9)
+        for j := 0; j < 8; j += 1:
+            push(cs, 48 + ((i + j * 3) % 10))
+        push(cs, 95)
+        for j := 0; j < 10; j += 1:
+            push(cs, 97 + ((i * 11 + j) % 26))
+        push(cs, 10)
+    return to_str(to_bytes(cs))
+
+fn scan_pred(src: string) -> u64:
+    s := scanner.new(src)
+    out := scanner.read_while(&s, pred_doc)
+    h := to_u64(hash.adler32(out))
+    h = h * to_u64(131) + to_u64(scanner.pos(s))
+    h = h * to_u64(131) + to_u64(scanner.line(s))
+    h = h * to_u64(131) + to_u64(scanner.col(s))
+    return h
+
+fn scan_table(src: string, tbl: bytes) -> u64:
+    s := scanner.new(src)
+    out := scanner.read_while_table(&s, tbl)
+    h := to_u64(hash.adler32(out))
+    h = h * to_u64(131) + to_u64(scanner.pos(s))
+    h = h * to_u64(131) + to_u64(scanner.line(s))
+    h = h * to_u64(131) + to_u64(scanner.col(s))
+    return h
+
+fn main():
+    doc := gen_doc(2000)
+    tbl := make_table()
+    tp := 0
+    tt := 0
+    acc := to_u64(0)
+    bad := 0
+    for r := 0; r < 40; r += 1:
+        if r % 2 == 0:
+            t0 := clock()
+            a := scan_pred(doc)
+            t1 := clock()
+            tp += t1 - t0
+            t0 = clock()
+            b := scan_table(doc, tbl)
+            t1 = clock()
+            tt += t1 - t0
+            acc = (acc ^ a) * to_u64(1099511628211) + b
+            if a != b:
+                bad += 1
+        else:
+            t0 := clock()
+            b := scan_table(doc, tbl)
+            t1 := clock()
+            tt += t1 - t0
+            t0 = clock()
+            a := scan_pred(doc)
+            t1 = clock()
+            tp += t1 - t0
+            acc = (acc ^ a) * to_u64(1099511628211) + b
+            if a != b:
+                bad += 1
+    println("digest scanner_table=" + str(acc) + ",mismatch=" + str(bad) + ",bytes=" + str(len(doc)))
+    println("time scanner_read_while " + str(tp) + " " + str(acc))
+    println("time scanner_read_while_table " + str(tt) + " " + str(acc))

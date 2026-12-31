@@ -1223,6 +1223,7 @@
   "scanner.read_int": "(s: inout Scanner)-> Option(int)",
   "scanner.read_line": "(s: inout Scanner)-> Option(string)",
   "scanner.read_while": "(s: inout Scanner, pred: fn(int)-> bool) -> string",
+  "scanner.read_while_table": "(s: inout Scanner, table: bytes)-> string",
   "scanner.skip_ws": "(s: inout Scanner)",
   "sha256.block": "(hv: inout [u32], kt: [u32], src: bytes, base: int)",
   "sha256.digest": "(msg: string)-> [int]",

@@ -363,6 +363,8 @@ fn _parse_float_exact(s: string, neg: bool) -> (float, int):
 
 fn _parse_double_pure(s: string) -> (float, int):
     n := len(s)
+    if n == 0:
+        return (0.0, PF_SYNTAX)
     i := 0
     neg := false
     if s[i] == 43 or s[i] == 45:
@@ -372,8 +374,13 @@ fn _parse_double_pure(s: string) -> (float, int):
     ndig := 0
     dec_exp := 0
     truncated := false
-    for i < n and s[i] >= 48 and s[i] <= 57:
-        d := s[i] - 48
+    intd := 0
+    for i < n:
+        c := s[i]
+        if c < 48 or c > 57:
+            break
+        intd += 1
+        d := c - 48
         if d != 0 or ndig > 0:
             if ndig < 19:
                 sig = sig * to_u64(10) + to_u64(d)
@@ -383,10 +390,15 @@ fn _parse_double_pure(s: string) -> (float, int):
                 if d != 0:
                     truncated = true
         i += 1
+    fracd := 0
     if i < n and s[i] == 46:
         i += 1
-        for i < n and s[i] >= 48 and s[i] <= 57:
-            d := s[i] - 48
+        for i < n:
+            c := s[i]
+            if c < 48 or c > 57:
+                break
+            fracd += 1
+            d := c - 48
             if d != 0 or ndig > 0:
                 if ndig < 19:
                     sig = sig * to_u64(10) + to_u64(d)
@@ -397,6 +409,10 @@ fn _parse_double_pure(s: string) -> (float, int):
             else:
                 dec_exp -= 1
             i += 1
+        if fracd == 0:
+            return (0.0, PF_SYNTAX)
+    if intd == 0 and fracd == 0:
+        return (0.0, PF_SYNTAX)
     if i < n and (s[i] == 101 or s[i] == 69):
         i += 1
         eneg := false
@@ -404,14 +420,23 @@ fn _parse_double_pure(s: string) -> (float, int):
             eneg = s[i] == 45
             i += 1
         ev := 0
-        for i < n and s[i] >= 48 and s[i] <= 57:
+        expd := 0
+        for i < n:
+            c := s[i]
+            if c < 48 or c > 57:
+                break
+            expd += 1
             if ev < 1000000:
-                ev = ev * 10 + (s[i] - 48)
+                ev = ev * 10 + (c - 48)
             i += 1
+        if expd == 0:
+            return (0.0, PF_SYNTAX)
         if eneg:
             dec_exp -= ev
         else:
             dec_exp += ev
+    if i != n:
+        return (0.0, PF_SYNTAX)
     if sig == 0:
         if neg:
             return (bits_to_f64(to_u64(1) << 63), PF_OK)

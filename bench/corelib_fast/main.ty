@@ -45,6 +45,201 @@ fn gen_unums() -> [string]:
         push(out, str(v))
     return out
 
+fn gen_float_corpus() -> ([string], [string]):
+    out := []string
+    push(out, "")
+    push(out, "-")
+    push(out, "+")
+    push(out, ".")
+    push(out, "1.")
+    push(out, "-1.")
+    push(out, ".5")
+    push(out, "-.5")
+    push(out, "1e")
+    push(out, "1e+")
+    push(out, "1e-")
+    push(out, "1.5\r\n")
+    push(out, " 1.5")
+    push(out, "1.5\r\n")
+    push(out, "0e400")
+    push(out, "0e-400")
+    push(out, "-0e400")
+    push(out, "+0.0")
+    push(out, "-0.0")
+    push(out, "1e400")
+    push(out, "-1e400")
+    push(out, "1e-400")
+    push(out, "-1e-400")
+    push(out, "1.7976931348623157e308")
+    push(out, "1.7976931348623158e308")
+    push(out, "1.7976931348623159e308")
+    push(out, "2.2250738585072014e-308")
+    push(out, "2.2250738585072013e-308")
+    push(out, "5e-324")
+    push(out, "4.9e-324")
+    push(out, "2.4703282292062327e-324")
+    push(out, "2.4703282292062328e-324")
+    push(out, "9007199254740992")
+    push(out, "9007199254740993")
+    push(out, "9007199254740994")
+    push(out, "1234567890123456789012345")
+    push(out, "0.1000000000000000055511151231257827021181583404541015625")
+    push(out, "1.00000000000000011102230246251565404236316680908203125")
+    push(out, "1.000000000000000111022302462515654042363166809082031250")
+    push(out, "00.000000000000000000000000000000000000000001e40")
+    push(out, "12345678901234567890e0")
+    push(out, "123456789012345678901234567890e-20")
+    push(out, "000000000000000000000000000000000000001")
+    push(out, to_str(to_bytes([49, 64, 50])))
+    push(out, to_str(to_bytes([49, 255, 50])))
+    push(out, to_str(to_bytes([49, 0])))
+    push(out, "1" + chr(0) + "5")
+    push(out, "1" + to_str(to_bytes([0])) + "5")
+    push(out, "1" + to_str(to_bytes([255])))
+    push(out, "1.5\r\n")
+    push(out, "e5")
+    push(out, "1e+0000000000000000000000000000000000000000004")
+    push(out, "1e1000000")
+    push(out, "1e100000000000000000000000")
+    sign := []string
+    push(sign, "")
+    push(sign, "+")
+    push(sign, "-")
+    mant := []string
+    push(mant, "0")
+    push(mant, "1")
+    push(mant, "5")
+    push(mant, "9")
+    push(mant, "10")
+    push(mant, "123")
+    push(mant, "0.0")
+    push(mant, "1.5")
+    push(mant, "0.000000123")
+    push(mant, "000.00100")
+    push(mant, "9007199254740992")
+    push(mant, "9007199254740993")
+    push(mant, "1234567890123456789")
+    push(mant, "12345678901234567890")
+    push(mant, "123456789012345678901234567890")
+    push(mant, "2.2250738585072014")
+    push(mant, "1.7976931348623157")
+    push(mant, "4.9")
+    push(mant, "2.4703282292062327")
+    push(mant, "1.00000000000000011102230246251565404236316680908203125")
+    push(mant, "99999999999999999999999999999999999999999999999999")
+    exps := []string
+    push(exps, "")
+    push(exps, "e0")
+    push(exps, "E+0")
+    push(exps, "e-0")
+    push(exps, "e1")
+    push(exps, "e-1")
+    push(exps, "e22")
+    push(exps, "e-22")
+    push(exps, "e23")
+    push(exps, "e-23")
+    push(exps, "e308")
+    push(exps, "e309")
+    push(exps, "e-323")
+    push(exps, "e-324")
+    push(exps, "e-325")
+    push(exps, "e400")
+    push(exps, "e-400")
+    push(exps, "e999999")
+    push(exps, "e1000000")
+    push(exps, "e-999999")
+    push(exps, "e-1000000")
+    push(exps, "e+0000000005")
+    sufs := []string
+    push(sufs, "")
+    push(sufs, "x")
+    push(sufs, " ")
+    push(sufs, ".")
+    push(sufs, to_str(to_bytes([0])))
+    push(sufs, to_str(to_bytes([255])))
+    for si := 0; si < len(sign); si += 1:
+        for mi := 0; mi < len(mant); mi += 1:
+            for ei := 0; ei < len(exps); ei += 1:
+                for fi := 0; fi < len(sufs); fi += 1:
+                    push(out, sign[si] + mant[mi] + exps[ei] + sufs[fi])
+    valid := []string
+    push(valid, "0")
+    push(valid, "-0.0")
+    push(valid, "1.5")
+    push(valid, "1e3")
+    push(valid, "1E+3")
+    push(valid, "1.7976931348623157e308")
+    push(valid, "0.1000000000000000055511151231257827021181583404541015625")
+    vmant := []string
+    push(vmant, "0")
+    push(vmant, "1")
+    push(vmant, "5")
+    push(vmant, "9")
+    push(vmant, "10")
+    push(vmant, "123")
+    push(vmant, "0.0")
+    push(vmant, "1.5")
+    push(vmant, "0.000000123")
+    push(vmant, "000.00100")
+    push(vmant, "9007199254740992")
+    push(vmant, "9007199254740993")
+    push(vmant, "3.141592653589793")
+    push(vmant, "2.718281828459045")
+    vexp := []string
+    push(vexp, "")
+    push(vexp, "e0")
+    push(vexp, "E+0")
+    push(vexp, "e-0")
+    push(vexp, "e1")
+    push(vexp, "e-1")
+    push(vexp, "e22")
+    push(vexp, "e-22")
+    push(vexp, "e23")
+    push(vexp, "e-23")
+    push(vexp, "e100")
+    push(vexp, "e-100")
+    for si := 0; si < len(sign); si += 1:
+        for mi := 0; mi < len(vmant); mi += 1:
+            for ei := 0; ei < len(vexp); ei += 1:
+                push(valid, sign[si] + vmant[mi] + vexp[ei])
+    for i := 0; i < 700; i += 1:
+        sg := ""
+        if i % 3 == 0:
+            sg = "-"
+        elif i % 5 == 0:
+            sg = "+"
+        ip := (i * 7919 + 17) % 100000
+        fp := (i * 104729 + 293) % 1000000
+        ep := (i % 41) - 20
+        push(valid, sg + str(ip) + "." + str(fp) + "e" + str(ep))
+    return (out, valid)
+
+fn pf_batch(xs: [string], reps: int) -> u64:
+    h := to_u64(1469598103934665603)
+    for r := 0; r < reps; r += 1:
+        for i := 0; i < len(xs); i += 1:
+            match strings.parse_float(xs[i]):
+                Ok(v):
+                    h = (h ^ f64_to_bits(v)) * to_u64(1099511628211)
+                Err(strings.Empty):
+                    h = h * to_u64(1099511628211) + to_u64(1)
+                Err(strings.Syntax):
+                    h = h * to_u64(1099511628211) + to_u64(2)
+                Err(strings.Overflow):
+                    h = h * to_u64(1099511628211) + to_u64(3)
+                Err(strings.Underflow):
+                    h = h * to_u64(1099511628211) + to_u64(4)
+    return h
+
+fn pf_outcome(s: string) -> (u64, int):
+    match strings.parse_float(s):
+        Ok(v): return (f64_to_bits(v), 0)
+        Err(strings.Empty): return (to_u64(0), 1)
+        Err(strings.Syntax): return (to_u64(0), 2)
+        Err(strings.Overflow): return (to_u64(0), 3)
+        Err(strings.Underflow): return (to_u64(0), 4)
+    return (to_u64(0), 9)
+
 fn b2i(b: bool) -> int:
     if b:
         return 1
@@ -128,3 +323,22 @@ fn main():
                 Err(_): p += 1
     t1 = clock()
     println("time parse_u64 " + str(t1 - t0) + " " + str(p))
+
+    fpack := gen_float_corpus()
+    fcases := fpack.0
+    fvalid := fpack.1
+    dg := to_u64(1469598103934665603)
+    for i := 0; i < len(fcases); i += 1:
+        bits, code := pf_outcome(fcases[i])
+        dg = (dg ^ bits) * to_u64(1099511628211) + to_u64(code) * to_u64(97)
+    println("digest parse_float=" + str(dg))
+
+    t0 = clock()
+    fh := pf_batch(fvalid, 85)
+    t1 = clock()
+    println("time parse_float " + str(t1 - t0) + " " + str(fh))
+
+    t0 = clock()
+    fm := pf_batch(fcases, 20)
+    t1 = clock()
+    println("time parse_float_mixed " + str(t1 - t0) + " " + str(fm))

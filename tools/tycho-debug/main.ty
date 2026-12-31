@@ -958,12 +958,13 @@ fn main():
             abs = p
         None:
             die("tycho-debug: no such file: " + prog)
-    # compile with -g: #line directives + -O0 -g (stderr passes through so a
-    # compile error is visible; the "built ..." line is suppressed)
+    # compile with -g --backend=c: #line directives + -O0 -g (stderr passes
+    # through so a compile error is visible; the "built ..." line is
+    # suppressed). The debugger parses the C emitter's h_/f_ names.
     ensure_tmp_root()
     bin := with_exe(tmp_dir() + "/.tycho_dbg_" + str(dbgx_pid()))
     cc := compiler()
-    if dbgx_run(cc + " " + shq(abs) + " -g -o " + bin + " >" + null_dev()) != 0:
+    if dbgx_run(cc + " --backend=c " + shq(abs) + " -g -o " + bin + " >" + null_dev()) != 0:
         die("tycho-debug: compile failed: " + prog)
     # gdb on PATH? Fall back to lldb-mi (e.g. macOS) if gdb is absent.
     mi_bin := "gdb"

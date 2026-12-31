@@ -129,8 +129,10 @@ expression-bodied; pass a named function where you need a multi-line body.
 - **`scanner`** — a positioned byte scanner for hand-written parsers.
   `new(s)`, `pos`/`line`/`col` (1-based line/column), `peek`/`peek_at`, `next`,
   `accept(lit)` (consume only on a match), `expect`, `skip_ws`,
-  `read_while(pred)`, `read_ident`, `read_int` (optional sign; advances only on
-  success), `read_line` (LF/CRLF) and `eof`.
+  `read_while(pred)`, `read_while_table(table)` (a 256-byte byte-class table;
+  consumes while `table[byte & 255] != 0`, same `pos`/`line`/`col` updates as
+  `read_while`, without a predicate call per byte), `read_ident`, `read_int`
+  (optional sign; advances only on success), `read_line` (LF/CRLF) and `eof`.
 - **`buffer`** — a mutable binary buffer: `new`, `size`, `write` (string),
   `write_byte`, `write_bytes`, `write_u16_le`, `write_u16_be`, `write_u32_le`,
   `write_u32_be`, `write_i32_le`, `write_u64_le`, `write_u64_be`, `write_f32_le`,

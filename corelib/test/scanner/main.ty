@@ -253,6 +253,126 @@ fn fuzz_scanner() -> (int, int, int):
                 bad += 1
     return (1200, ops, bad)
 
+fn t_pred_word(c: int) -> bool:
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c == 10
+
+fn t_pred_any(c: int) -> bool:
+    return true
+
+fn t_pred_none(c: int) -> bool:
+    return false
+
+fn t_make_table(pred: fn(int) -> bool) -> bytes:
+    xs := []u8
+    reserve(xs, 256)
+    for i := 0; i < 256; i += 1:
+        if pred(i):
+            push(xs, to_u8(1))
+        else:
+            push(xs, to_u8(0))
+    return to_bytes(xs)
+
+fn t_mismatch(a: scanner.Scanner, b: scanner.Scanner, sa: string, sb: string) -> int:
+    if sa != sb:
+        return 1
+    if scanner.pos(a) != scanner.pos(b):
+        return 1
+    if scanner.line(a) != scanner.line(b):
+        return 1
+    if scanner.col(a) != scanner.col(b):
+        return 1
+    if scanner.eof(a) != scanner.eof(b):
+        return 1
+    return 0
+
+fn t_ref_read(src: string, tbl: bytes, pos: int) -> (string, int, int, int):
+    i := pos
+    line := 1
+    col := pos + 1
+    for i < len(src) and tbl[src[i] & 255] != 0:
+        c := src[i]
+        if c == 10:
+            line += 1
+            col = 1
+        else:
+            col += 1
+        i += 1
+    return (src[pos:i], i, line, col)
+
+fn t_edges() -> int:
+    xs := []int
+    for i := 0; i < 512; i += 1:
+        push(xs, i & 255)
+    sweep := to_str(to_bytes(xs))
+    srcs := []string
+    push(srcs, "")
+    push(srcs, "abc")
+    push(srcs, "abc\ndef")
+    push(srcs, "a\r\nb")
+    push(srcs, "\n\n\r\n\t")
+    push(srcs, "a" + chr(0) + "b" + chr(128) + chr(255))
+    push(srcs, sweep)
+    push(srcs, "\n" + sweep)
+    tbls := []bytes
+    push(tbls, t_make_table(t_pred_word))
+    push(tbls, t_make_table(t_pred_any))
+    push(tbls, t_make_table(t_pred_none))
+    preds := []fn(int) -> bool
+    push(preds, t_pred_word)
+    push(preds, t_pred_any)
+    push(preds, t_pred_none)
+    bad := 0
+    for ti := 0; ti < len(tbls); ti += 1:
+        for si := 0; si < len(srcs); si += 1:
+            a := scanner.new(srcs[si])
+            b := scanner.new(srcs[si])
+            sa := scanner.read_while(&a, preds[ti])
+            sb := scanner.read_while_table(&b, tbls[ti])
+            bad += t_mismatch(a, b, sa, sb)
+    return bad
+
+fn t_fuzz() -> (int, int):
+    x := 99173
+    bad := 0
+    cases := 0
+    word_tbl := t_make_table(t_pred_word)
+    for ci := 0; ci < 300; ci += 1:
+        n := srand(&x, 120)
+        cs := []int
+        for j := 0; j < n; j += 1:
+            k := srand(&x, 10)
+            if k < 4:
+                push(cs, srand(&x, 256))
+            elif k < 7:
+                push(cs, 48 + srand(&x, 10))
+            elif k == 7:
+                push(cs, 10)
+            elif k == 8:
+                push(cs, 13)
+            else:
+                push(cs, 32)
+        src := to_str(to_bytes(cs))
+        raw := []u8
+        for j := 0; j < 256; j += 1:
+            if srand(&x, 3) == 0:
+                push(raw, to_u8(1))
+            else:
+                push(raw, to_u8(0))
+        tbl := to_bytes(raw)
+        s1 := scanner.new(src)
+        got := scanner.read_while_table(&s1, tbl)
+        want, wp, wl, wc := t_ref_read(src, tbl, 0)
+        cases += 1
+        if got != want or scanner.pos(s1) != wp or scanner.line(s1) != wl or scanner.col(s1) != wc:
+            bad += 1
+        p1 := scanner.new(src)
+        p2 := scanner.new(src)
+        g1 := scanner.read_while(&p1, t_pred_word)
+        g2 := scanner.read_while_table(&p2, word_tbl)
+        cases += 1
+        bad += t_mismatch(p1, p2, g1, g2)
+    return (cases, bad)
+
 fn bp(o: Option(int)) -> string:
     match o:
         Some(v): return str(v)
@@ -319,3 +439,6 @@ fn main():
     edge_scanner()
     res := fuzz_scanner()
     println("scanfuzz cases=" + str(res.0) + " ops=" + str(res.1) + " mismatch=" + str(res.2))
+    println("table_edge mismatch=" + str(t_edges()))
+    tr := t_fuzz()
+    println("tablefuzz cases=" + str(tr.0) + " mismatch=" + str(tr.1))

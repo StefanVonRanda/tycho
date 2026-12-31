@@ -13,3 +13,5 @@ edge cr=5,2,1
 edge eof=true,none,none
 edge accept=true,3,2,2
 scanfuzz cases=1200 ops=14400 mismatch=0
+table_edge mismatch=0
+tablefuzz cases=600 mismatch=0

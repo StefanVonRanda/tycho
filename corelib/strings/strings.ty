@@ -178,40 +178,11 @@ enum FloatErr:
 const PF_OK        = 0
 const PF_OVERFLOW  = 1
 const PF_UNDERFLOW = 2
+const PF_SYNTAX    = 3
 
 fn parse_float(s: string) -> Result(float, FloatErr):
-    n := len(s)
-    if n == 0:
+    if len(s) == 0:
         return Err(Empty)
-    i := 0
-    if s[i] == 43 or s[i] == 45:                 # '+' or '-'
-        i = i + 1
-    intd := 0
-    for i < n and s[i] >= 48 and s[i] <= 57:     # digits
-        i = i + 1
-        intd = intd + 1
-    fracd := 0
-    if i < n and s[i] == 46:                     # '.'
-        i = i + 1
-        for i < n and s[i] >= 48 and s[i] <= 57:
-            i = i + 1
-            fracd = fracd + 1
-        if fracd == 0:                           # "1." and "." -- a point needs digits
-            return Err(Syntax)
-    if intd == 0 and fracd == 0:                 # "-", "+", "e5", "abc"
-        return Err(Syntax)
-    if i < n and (s[i] == 101 or s[i] == 69):    # 'e' or 'E'
-        i = i + 1
-        if i < n and (s[i] == 43 or s[i] == 45):
-            i = i + 1
-        expd := 0
-        for i < n and s[i] >= 48 and s[i] <= 57:
-            i = i + 1
-            expd = expd + 1
-        if expd == 0:                            # "1e", "1e+"
-            return Err(Syntax)
-    if i != n:                                   # trailing bytes: "1.5x", "1.5 ", a NUL
-        return Err(Syntax)
     v, st := _parse_double_pure(s)
     if st == PF_OK:
         return Ok(v)

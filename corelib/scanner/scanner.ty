@@ -161,9 +161,50 @@ fn skip_ws(s: inout Scanner):
 
 fn read_while(s: inout Scanner, pred: fn(int) -> bool) -> string:
     start := s.pos
-    for s.pos < len(s.src) and pred(s.src[s.pos]):
-        _advance(&s)
-    return s.src[start:s.pos]
+    src := s.src
+    n := len(src)
+    i := start
+    line := s.line
+    col := s.col
+    for i < n and pred(src[i]):
+        c := src[i]
+        if c == 10:
+            line += 1
+            col = 1
+        else:
+            col += 1
+        i += 1
+    s.pos = i
+    s.line = line
+    s.col = col
+    return src[start:i]
+
+# Byte-class driven read_while: `table` must be 256 bytes and a byte is
+# consumed while table[byte & 255] != 0. Same result and pos/line/col
+# bookkeeping as read_while, without a call through pred per byte.
+fn read_while_table(s: inout Scanner, table: bytes) -> string:
+    if len(table) != 256:
+        die("scanner.read_while_table: table must have 256 bytes, got " + str(len(table)))
+    start := s.pos
+    src := s.src
+    n := len(src)
+    i := start
+    line := s.line
+    col := s.col
+    for i < n:
+        c := src[i]
+        if table[c & 255] == 0:
+            break
+        if c == 10:
+            line += 1
+            col = 1
+        else:
+            col += 1
+        i += 1
+    s.pos = i
+    s.line = line
+    s.col = col
+    return src[start:i]
 
 fn read_ident(s: inout Scanner) -> string:
     n := len(s.src)
