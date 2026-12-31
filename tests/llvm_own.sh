@@ -4211,9 +4211,9 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_param_readonly.ty" >"$T/own_param_readonly.ll" 2>"$T/own_param_readonly.ll.err" &&
-        grep -qF 'define internal i64 @fn_0(ptr readonly %arg0)' "$T/own_param_readonly.ll" &&
-        grep -qF 'define internal ptr @fn_2(ptr readonly %arg0, ptr readonly %arg1)' "$T/own_param_readonly.ll" &&
-        grep -qF 'define internal i64 @fn_3(ptr %arg0)' "$T/own_param_readonly.ll"; then
+        grep -qF 'define internal i64 @h_slen(ptr readonly %arg0)' "$T/own_param_readonly.ll" &&
+        grep -qF 'define internal ptr @h_cat(ptr readonly %arg0, ptr readonly %arg1)' "$T/own_param_readonly.ll" &&
+        grep -qF 'define internal i64 @h_pass(ptr %arg0)' "$T/own_param_readonly.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: by-value readonly param metadata IR mismatch" >&2
@@ -4240,7 +4240,7 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/own_map_len_read.ty" >"$T/own_map_len_read.ll" 2>"$T/own_map_len_read.ll.err" &&
-        ! sed -n '/define internal i64 @fn_0/,/^}/p' "$T/own_map_len_read.ll" | grep -qF 'call %tycho_map @clone_' &&
+        ! sed -n '/define internal i64 @h_work/,/^}/p' "$T/own_map_len_read.ll" | grep -qF 'call %tycho_map @clone_' &&
         [ "$(grep -c 'call i64 @ty_ll_map_len(ptr' "$T/own_map_len_read.ll")" -ge "2" ]; then
     pass=$((pass + 1))
 else
@@ -4426,7 +4426,7 @@ fi
 if "$TY" --emit-llvm "$T/own_closure_fnreg.ty" >"$T/own_closure_fnreg.ll" 2>"$T/own_closure_fnreg.ll.err" &&
         [ "$(grep -c 'call void @ty_ll_fnreg_push()' "$T/own_closure_fnreg.ll")" = "1" ] &&
         [ "$(grep -c 'call void @ty_ll_fnreg_pop()' "$T/own_closure_fnreg.ll")" = "1" ] &&
-        grep -q 'define .*@fn_1' "$T/own_closure_fnreg.ll"; then
+        grep -q 'define .*@h_make_adder' "$T/own_closure_fnreg.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-own: closure local fn missing function region" >&2

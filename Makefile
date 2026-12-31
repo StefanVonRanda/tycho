@@ -26,6 +26,7 @@ RUNTIME := runtime/tycho_rt.c
 # self-hosted compiler. It is generated, not maintained; the historical C
 # compiler has been deleted (see docs/internals/archived-c-compiler.md).
 BOOTSTRAP_C     := bootstrap/tycho_compiler.c
+LLVM_RUNTIME    := runtime/tycho_llvm_rt.c
 BOOTSTRAP_SHIMS := corelib/os/os_shim.c corelib/io/io_shim.c
 
 .PHONY: type-agreement shadercross preflight prunner-check ci-linux bootstrap-check single-compiler-check fixpoint-check corpus-check packed-check vector-check align-probe status status-net status-check fstr-hole-file-check script-check builtin-qualified parity-fuzz bounds-fuzz oracle-fuzz fuzz-tsan fault-inject alloc-fail descriptor-fail mutation-check json-conformance friction-check friction-check-light surface-check net-poll-check version-check docs-counts-check all tools tools-check demo test test-fast check-fast parse-check tir-check prunner test-update conc rtparity bench bench-prongB bench-dbquery bench-conc bench-indexer bench-flat-state bench-window bench-latency bench-gcscan bench-floor bench-backends bench-llvm llvm-corpus llvm-fuzz llvm-own llvm-mem bench-suite bench-suite-report bench-suite-backends bench-suite-gate bench-ab external-check bench-guard bench-site fuzz fuzz-quick fuzz-reject fuzz-leak fuzz-newcomers corelib corelib-examples android-check ios-check shim-check shim-warn emit-warn mingw-warn source-bytes goldens-check embed-check tls-verify http-verify handle-guard format-diff math-diff traversal-check ar-check bindgen-check freestanding-check build-check debug-check q-check vm-check scheme-check kv-check db-check flow-check docs-site-check ed-check sheet-check sim-check make-check snap-check tally-check agg-check tmpl-check stat-check ledger-check fh-check dupe-check grid-check grade-check chess-check kvsrv-check sat-check locale-check glibc-check fetch weblog webserver site docs-site docs-site-check raytrace mandelbrot ffi recursion entrypoints platform-check platform-check-strict platform-list spec-check spec-fast docs-fences check-links corelib-doc-check server server-check wiki ci ci-release release-check release-content hooks ilp32 asan-self editors-check elision-diff import-check clean
@@ -61,7 +62,7 @@ BOOTSTRAP_LDFLAGS ?=
 
 bootstrap-tychoc: $(BOOTSTRAP_C) $(BOOTSTRAP_SHIMS)
 	@t=bootstrap-tychoc.$$$$; trap 'rm -f "$$t"' EXIT; \
-	$(CC) -O0 -fwrapv -std=c11 -pthread -Icorelib $(BOOTSTRAP_LDFLAGS) -o "$$t" \
+	$(CC) -O2 -fwrapv -std=c11 -pthread -Icorelib $(BOOTSTRAP_LDFLAGS) -o "$$t" \
 		$(BOOTSTRAP_C) $(BOOTSTRAP_SHIMS) -lm && mv "$$t" bootstrap-tychoc
 
 # The self-hosted compiler reads runtime/tycho_rt.c at emit time rather than
@@ -95,17 +96,17 @@ TYCHOC1_SRC := compiler/main.ty $(wildcard compiler/*/*.ty)
 # ponytail: -Wl,-w hides every ld64 warning for this one binary; Linux links still
 # show them. Keyed on Darwin, not on clang; a Linux clang still warns on --param.
 ifeq ($(shell uname -s),Darwin)
-TYCHOC1_CFLAGS ?= -flto=auto -fPIE -Wno-pass-failed -Wl,-w
+TYCHOC1_LLVM_CFLAGS ?= -fPIE -Wl,-w
 TOOL_CFLAGS ?= -fPIE
 endif
-TYCHOC1_CFLAGS ?= --param inline-unit-growth=150 -static-pie -flto=auto -fPIE
-# $(RUNTIME) too: the compiler embeds the runtime it was built with, and a
-# runtime edit left a stale ./tychoc that still crashed on what the edit fixed.
-tychoc1: bootstrap-tychoc $(TYCHOC1_SRC) $(RUNTIME)
+TYCHOC1_LLVM_CFLAGS ?= -fPIE
+# $(LLVM_RUNTIME) too: the compiler links it into itself and a runtime edit
+# must rebuild ./tychoc.
+tychoc1: bootstrap-tychoc $(TYCHOC1_SRC) $(LLVM_RUNTIME)
 	@set -e; s=tychoc1-stage1.$$$$; t=tychoc1.$$$$; \
 	trap 'rm -f "$$s" "$$t"' EXIT; \
-	TYCHO_CFLAGS="-O0" ./bootstrap-tychoc compiler/main.ty --backend=c -o "$$s"; \
-	TYCHO_CFLAGS="$(TYCHOC1_CFLAGS)" "./$$s" compiler/main.ty --backend=c -o "$$t"; \
+	TYCHO_CFLAGS="-O2" ./bootstrap-tychoc compiler/main.ty --backend=llvm --fast -o "$$s"; \
+	TYCHO_CFLAGS="$(TYCHOC1_LLVM_CFLAGS)" "./$$s" compiler/main.ty --backend=llvm -o "$$t"; \
 	mv "$$t" tychoc1
 
 tychoc: tychoc1

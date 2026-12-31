@@ -96,7 +96,7 @@ restore_all() {
 
 # A CC wrapper logs every invocation so semantic/exact hits can assert no C
 # compile or link was spawned.
-REAL_CC=$(command -v cc)
+REAL_CC=$(command -v clang)
 cat >"$T/ccwrap" <<'WRAP'
 #!/bin/sh
 printf '%s\n' "$*" >> "${CCLOG:-/dev/null}"
@@ -221,7 +221,7 @@ hasx "cache-explain: built-objects=1" "$T/last.out" "geom body one object"
 [ "$(grep -c '^cache-explain: reused-object=.*pkg_.*geom_[0-9]*\.o$' "$T/last.out" || true)" -eq 1 ] \
     || fail "geom sibling unit was not reused"
 [ "$(grep -c ' -c ' "$CCLOG" || true)" -eq 1 ] || { cat "$CCLOG"; fail "geom body rebuilt more than one object"; }
-grep -q 'pkg_.*geom_[0-9]*\.c' "$CCLOG" || { cat "$CCLOG"; fail "geom body did not compile a geom unit"; }
+grep -q 'pkg_.*geom_[0-9]*\.ll' "$CCLOG" || { cat "$CCLOG"; fail "geom body did not compile a geom unit"; }
 for f in "$c"/pkg_*_geom_*.o; do printf '%s %s\n' "$f" "$(cat "$f.hash")"; done | LC_ALL=C sort >"$T/geom-objs.after"
 [ "$(comm -12 "$T/geom-objs.before" "$T/geom-objs.after" | wc -l)" -eq 1 ] \
     || fail "unchanged sibling geom object key changed"
@@ -350,18 +350,18 @@ grep -qx "cache-explain: changed=$shd/shim.c" "$T/last.out" || fail "shim change
 grep -q '^cache-explain: built-object=.*shim_.*\.o$' "$T/last.out" || fail "shim object not rebuilt"
 [ "$(out_of "$T/shim-bin")" = "shim=9" ] || fail "shim stale output: $(out_of "$T/shim-bin")"
 
-# --runtime content change rebuilds runtime/support objects.
+# --runtime content change rebuilds the LLVM runtime support object.
 rt="$T/rt"
 mkdir -p "$rt"
-cp runtime/tycho_rt.c "$rt/tycho_rt.c"
-cp runtime/tycho_rt_split.h "$rt/tycho_rt_split.h"
+cp runtime/tycho_llvm_rt.c "$rt/tycho_llvm_rt.c"
 rc="$T/rt-cache"
-run "rt-cold" --cc "$CCW" --cache "$rc" --cache-explain --fast --runtime "$rt/tycho_rt.c" "$fx/main.ty" -o "$T/rt-bin"
+run "rt-cold" --cc "$CCW" --cache "$rc" --cache-explain --fast --runtime "$rt/tycho_llvm_rt.c" "$fx/main.ty" -o "$T/rt-bin"
 [ "$(out_of "$T/rt-bin")" = "V=15 ok" ] || fail "rt cold output"
-printf '\n/* runtime comment edit */\n' >>"$rt/tycho_rt.c"
-run "rt-change" --cc "$CCW" --cache "$rc" --cache-explain --fast --runtime "$rt/tycho_rt.c" "$fx/main.ty" -o "$T/rt-bin"
+printf '\n/* runtime comment edit */\n' >>"$rt/tycho_llvm_rt.c"
+run "rt-change" --cc "$CCW" --cache "$rc" --cache-explain --fast --runtime "$rt/tycho_llvm_rt.c" "$fx/main.ty" -o "$T/rt-bin"
 hasx "cache-explain: reason=input-changed" "$T/last.out" "runtime change"
-grep -qx "cache-explain: changed=$rt/tycho_rt.c" "$T/last.out" || fail "runtime changed file"
+grep -qx "cache-explain: changed=$rt/tycho_llvm_rt.c" "$T/last.out" || fail "runtime changed file"
+grep -q '^cache-explain: built-object=.*support\.o$' "$T/last.out" || fail "runtime change did not rebuild support.o"
 [ "$(out_of "$T/rt-bin")" = "V=15 ok" ] || fail "rt output"
 
 # ---- [6] -g debug builds honor source locations ----
@@ -508,15 +508,15 @@ grep -q "^cache-explain: built-object=$mo$" "$T/last.out" || fail "pruned object
 [ -s "$CCLOG" ] || fail "pruned object did not invoke cc"
 [ "$(out_of "$out")" = "V=15 ok" ] || fail "pruned object output"
 
-mc=$(ls "$c"/pkg_*_main_*.c | head -1)
+mc=$(ls "$c"/pkg_*_main_*.ll | head -1)
 rm -f "$mc"
 run "prune-csrc" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
-hasx "cache-explain: reason=artifact-missing" "$T/last.out" "pruned .c"
-grep -q '^cache-explain: built-object=.*main_[0-9]*\.o$' "$T/last.out" || fail "pruned .c did not rebuild object"
-[ -f "$mc" ] || fail "pruned .c not regenerated"
+hasx "cache-explain: reason=artifact-missing" "$T/last.out" "pruned .ll"
+grep -q '^cache-explain: built-object=.*main_[0-9]*\.o$' "$T/last.out" || fail "pruned .ll did not rebuild object"
+[ -f "$mc" ] || fail "pruned .ll not regenerated"
 run "prune-csrc-again" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"
-hasx "cache-explain: match=exact" "$T/last.out" "pruned .c converge"
-[ "$(out_of "$out")" = "V=15 ok" ] || fail "pruned c output"
+hasx "cache-explain: match=exact" "$T/last.out" "pruned .ll converge"
+[ "$(out_of "$out")" = "V=15 ok" ] || fail "pruned ll output"
 
 rm -f "$out"
 run "prune-basebin" --cc "$CCW" --cache "$c" --cache-explain --fast "$fx/main.ty" -o "$out"

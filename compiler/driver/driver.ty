@@ -1225,7 +1225,8 @@ fn _write_manifest(mpath: string, fkey: string, base: string, warned: bool,
     # Exact-only inputs: runtime C, split header, C shims, every package deps
     # file (present or missing, recorded as "-").
     out = out + "X|" + rt_h + "|" + rt_src + "\n"
-    out = out + "X|" + rth_h + "|" + rth_src + "\n"
+    if len(rth_src) > 0:
+        out = out + "X|" + rth_h + "|" + rth_src + "\n"
     for sh in shims:
         out = out + "X|" + _read_hash(sh) + "|" + sh + "\n"
     for d in dirs:
@@ -2143,22 +2144,372 @@ fn emit_llvm(src_path: string, argv0: string, out_ll: string, cc9: string,
         Ok: print("wrote " + out_ll + "\n")
         Err(e): die("tychoc: cannot write '" + out_ll + "'")
 
-fn _llvm_rt_candidates(argv0: string) -> [string]:
+fn _llvm_rt_candidates(path: string, argv0: string) -> [string]:
+    p := path
+    if len(p) == 0:
+        p = "runtime/tycho_llvm_rt.c"
     d := types.exe_dir_of(argv0)
-    return ["runtime/tycho_llvm_rt.c", d + "/runtime/tycho_llvm_rt.c",
-            d + "/../runtime/tycho_llvm_rt.c",
+    return [p, d + "/runtime/tycho_llvm_rt.c", d + "/../runtime/tycho_llvm_rt.c",
             d + "/../share/tycho/runtime/tycho_llvm_rt.c"]
 
-fn _find_llvm_rt(argv0: string) -> string:
-    for c in _llvm_rt_candidates(argv0):
+fn _find_llvm_rt_path(path: string, argv0: string) -> string:
+    for c in _llvm_rt_candidates(path, argv0):
         if io.exists(c):
             return c
     return ""
 
+fn _argv_cmd(argv: [string]) -> string:
+    cmd := ""
+    for ik := 0; ik < len(argv); ik += 1:
+        if ik > 0:
+            cmd = cmd + " "
+        cmd = cmd + _shq(argv[ik])
+    return cmd
+
+fn _llvm_pkg_unit_name(pfx: string) -> string:
+    if len(pfx) == 0:
+        return "main"
+    out := ""
+    for i := 0; i < len(pfx); i += 1:
+        c := pfx[i]
+        ok := (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or
+            (c >= 48 and c <= 57) or c == 95
+        if ok:
+            out = out + pfx[i:i + 1]
+    for len(out) > 0 and out[len(out) - 1] == 95:
+        out = out[0:len(out) - 1]
+    if len(out) == 0:
+        return "pkg"
+    return out
+
+fn build_llvm_cached(src_path: string, runtime_path: string, base: string, argv0: string,
+                      cc9: string, xtra: [string], shim9: [string], nat: bool, dbg: bool,
+                      tgt: string, freest: bool, entry: string, esec: string, fast: bool,
+                      cache_dir: string, req: Pgo):
+    _check_entry(entry)
+    _check_esec(esec)
+    match io.make_dir(cache_dir):
+        Ok(_): pass
+        Err(io.Exists): pass
+        Err(_): die("tychoc: cannot create cache directory '" + cache_dir + "'")
+    rt_src := _find_llvm_rt_path(runtime_path, argv0)
+    if len(rt_src) == 0:
+        die("tychoc: cannot read runtime '" + runtime_path + "'")
+    explain := len(getenv("TYCHO_CACHE_EXPLAIN")) > 0
+    mpath := cache_dir + "/build.manifest"
+    pgo := Pgo(req.gen, req.use, _pgo_flags(cc9, req.gen, req.use))
+    fkey := _build_flags_key(src_path, base, argv0, cc9, xtra, shim9, nat, dbg, tgt,
+        freest, entry, esec, fast, rt_src, "", pgo)
+    old := _parse_manifest(mpath)
+    pr := _probe_manifest(old, fkey, base)
+    if pr.hit > 0:
+        if pr.hit == 2:
+            _refresh_manifest_exact(mpath, old, pr.changed)
+        if explain:
+            _print_explain(pr.hit, pr.reason, pr.changed, pr.reused, []string,
+                _DeclDiff("unchanged", []string, []_DeclEv), 0, 0, 0)
+        print("built " + base + "\n")
+        return
+
+    qc := _llvm_cc(cc9)
+    _check_tgt(cc9, tgt)
+    cpu, feat := _llvm_tgt(cc9, nat, tgt)
+    p := types.Program([]types.File, "", "", "", "")
+    warned := false
+    match os.set_env("TYCHO_COMPTIME_CACHE", cache_dir + "/comptime"):
+        Ok: pass
+        Err(_): pass
+    _sigs := check_into(src_path, argv0, &p, _vec_tgt(tgt, nat), &warned)
+    fps := _file_fps(p, old)
+    pkgs_n := _pkg_fps(p, fps)
+    diff := _decl_diff(old, fps, pkgs_n)
+    ct_hits := 0
+    ct_pers := 0
+    ct_misses := 0
+    for f in p.files:
+        ct_hits += f.unit.ct_hits
+        ct_pers += f.unit.ct_pers
+        ct_misses += f.unit.ct_misses
+    m := types.lower(p)
+    if len(m.errs) > 0:
+        out2 := ""
+        for e in m.errs:
+            out2 = out2 + e + "\n"
+        eprint(out2)
+        exit(1)
+    unit_paths := []string
+    for f in p.files:
+        push(unit_paths, f.path)
+    irs, verrs := llvm.emit_split(m, _cc_machine(cc9), cpu, feat, src_path, unit_paths)
+    if len(verrs) > 0:
+        _llvm_errs(verrs)
+
+    use_lto := false
+    if not dbg and not fast:
+        use_lto = cc_has_flto_auto(qc)
+    opt := "-O3"
+    if fast:
+        opt = "-O1"
+    if dbg:
+        opt = "-O0"
+    cg := [opt, "-fwrapv", "-ffp-contract=off"]
+    if use_lto:
+        push(cg, "-flto")
+    if nat:
+        push(cg, "-march=native")
+    if len(tgt) > 0 and tgt != "baseline":
+        push(cg, "-march=" + tgt)
+    if dbg:
+        push(cg, "-g")
+        push(cg, "-DTYCHO_DEBUG")
+    for pf in pgo.flags:
+        push(cg, pf)
+    for f in split(getenv("TYCHO_CFLAGS"), " "):
+        if len(f) > 0:
+            push(cg, f)
+    envs := getenv("TYCHO_CFLAGS") + "|" + getenv("TYCHO_CORELIB") + "|" +
+        getenv("TYCHOC_NO_BOUNDS_ELISION") + "|" + getenv("TYCHO_NO_BOUNDS_ELISION") + "|" +
+        getenv("TYCHOC_NO_INLINE_ENUM") + "|" + getenv("TYCHOC_NO_STR_VIEW")
+    if freest:
+        envs = envs + "|F"
+    if len(entry) > 0:
+        envs = envs + "|E:" + entry
+    if len(esec) > 0:
+        envs = envs + "|S:" + esec
+    obj_env := _argv_cmd([qc]) + "|" + _argv_cmd(cg) + "|" + envs + "|" +
+        str(nat) + "|" + str(dbg) + "|" + tgt + "|" + str(fast)
+
+    root := types.corelib_root(argv0)
+    pdeps := _pkg_deps_list(p)
+    pkg_cf := ""
+    for pd in pdeps:
+        cf2 := _cached_pkg_config(cache_dir, "--cflags", pd)
+        if len(cf2) > 0:
+            pkg_cf = pkg_cf + " " + cf2
+    cargv := [qc]
+    for t in cg:
+        push(cargv, t)
+    push(cargv, "-pthread")
+    if len(root) > 0:
+        push(cargv, "-I" + root)
+    for x9 in xtra:
+        if strings.starts_with(x9, "-I") or strings.starts_with(x9, "-D"):
+            push(cargv, x9)
+    cbase := _argv_cmd(cargv)
+    pkg_sfx := ""
+    if len(pkg_cf) > 0:
+        pkg_sfx = pkg_cf
+    c_sig := obj_env + "|" + root + "|" + _argv_cmd(cargv) + "|" + pkg_cf
+
+    irargv := [qc, "-x", "ir"]
+    for t in cg:
+        push(irargv, t)
+    push(irargv, "-Wno-override-module")
+    ibase := _argv_cmd(irargv)
+
+    artifacts := []string
+    reused_objs := []string
+    built_objs := []string
+    jobs := []_ObjJob
+    objs := []string
+    okeys := []string
+
+    rt_txt := ""
+    match io.read_text(rt_src):
+        Ok(s): rt_txt = s
+        Err(_): die("tychoc: cannot read runtime '" + rt_src + "'")
+    rt_h := _fnv64_hex(rt_txt)
+    sup_o := cache_dir + "/support.o"
+    sup_key := _fnv64_hex(c_sig + "|" + rt_h)
+    push(objs, sup_o)
+    push(okeys, sup_key)
+    push(artifacts, sup_o)
+    push(artifacts, sup_o + ".hash")
+    sup_dirty := true
+    match io.read_text(sup_o + ".hash"):
+        Ok(oldh):
+            if oldh == sup_key and io.exists(sup_o):
+                sup_dirty = false
+        Err(_): pass
+    if sup_dirty:
+        push(jobs, _ObjJob(rt_src, sup_o, sup_o + ".hash", sup_key,
+            cbase + " -c " + _shq(rt_src) + " -o " + _shq(sup_o) + pkg_sfx))
+        push(built_objs, sup_o)
+    else:
+        push(reused_objs, sup_o)
+
+    unit_has := []bool
+    for _f in p.files:
+        push(unit_has, false)
+    if len(unit_has) > 0:
+        for fi := 0; fi < len(m.funcs); fi += 1:
+            u := len(unit_has) - 1
+            for j := 0; j < len(p.files); j += 1:
+                if m.funcs[fi].file == p.files[j].path:
+                    u = j
+                    break
+            unit_has[u] = true
+    ui := 0
+    for i := 0; i < len(p.files); i += 1:
+        if not unit_has[i]:
+            continue
+        un := "pkg_" + str(ui) + "_" + _llvm_pkg_unit_name(p.files[i].prefix) + "_" + str(i)
+        ll_p := cache_dir + "/" + un + ".ll"
+        o_p := cache_dir + "/" + un + ".o"
+        ir := ""
+        if i < len(irs):
+            ir = irs[i]
+        pkey := _fnv64_hex(obj_env + "|" + _fnv64_hex(ir))
+        push(objs, o_p)
+        push(okeys, pkey)
+        push(artifacts, ll_p)
+        push(artifacts, o_p)
+        push(artifacts, o_p + ".hash")
+        dirty := true
+        match io.read_text(o_p + ".hash"):
+            Ok(oldh):
+                if oldh == pkey and io.exists(o_p) and io.exists(ll_p):
+                    dirty = false
+            Err(_): pass
+        if dirty:
+            match io.write_text(ll_p, ir):
+                Ok: pass
+                Err(_): die("tychoc: cannot write '" + ll_p + "'")
+            push(jobs, _ObjJob(ll_p, o_p, o_p + ".hash", pkey,
+                ibase + " -c " + _shq(ll_p) + " -o " + _shq(o_p)))
+            push(built_objs, o_p)
+        else:
+            push(reused_objs, o_p)
+        ui += 1
+
+    all_shims := _shims(p)
+    for sh9 in shim9:
+        push(all_shims, sh9)
+    for si := 0; si < len(all_shims); si += 1:
+        sh := all_shims[si]
+        stxt := ""
+        match io.read_text(sh):
+            Ok(s): stxt = s
+            Err(_): stxt = sh
+        skey := _fnv64_hex(c_sig + "|" + sh + "|" + stxt)
+        so := cache_dir + "/shim_" + str(si) + "_" + _fnv64_hex(sh) + ".o"
+        push(objs, so)
+        push(okeys, skey)
+        push(artifacts, so)
+        push(artifacts, so + ".hash")
+        sdirty := true
+        match io.read_text(so + ".hash"):
+            Ok(oldh):
+                if oldh == skey and io.exists(so):
+                    sdirty = false
+            Err(_): pass
+        if sdirty:
+            push(jobs, _ObjJob(sh, so, so + ".hash", skey,
+                cbase + " -c " + _shq(sh) + " -o " + _shq(so) + pkg_sfx))
+            push(built_objs, so)
+        else:
+            push(reused_objs, so)
+
+    if len(jobs) > 0:
+        nj := len(jobs)
+        k := ncpu()
+        if k > nj:
+            k = nj
+        if k > 32:
+            k = 32
+        if k <= 1:
+            for ji := 0; ji < nj; ji += 1:
+                r := os.run(jobs[ji].cmd)
+                if r.code != 0:
+                    eprint("tychoc: LLVM compilation failed (" + jobs[ji].c_path + ")\n")
+                    exit(1)
+                match io.write_text(jobs[ji].h_path, jobs[ji].key):
+                    Ok: pass
+                    Err(_): pass
+        else:
+            ch := channel(_ObjRes, nj)
+            parallel(k) for wi in 0..<k:
+                lo := nj * wi / k
+                hi := nj * (wi + 1) / k
+                for ji := lo; ji < hi; ji += 1:
+                    r := os.run(jobs[ji].cmd)
+                    send(ch, _ObjRes(ji, r.code))
+            failed := false
+            for ri := 0; ri < nj; ri += 1:
+                match recv(ch):
+                    Some(res):
+                        if res.code != 0:
+                            eprint("tychoc: LLVM compilation failed (" + jobs[res.idx].c_path + ")\n")
+                            failed = true
+                        else:
+                            match io.write_text(jobs[res.idx].h_path, jobs[res.idx].key):
+                                Ok: pass
+                                Err(_): pass
+                    None:
+                        failed = true
+            if failed:
+                exit(1)
+
+    largv := [qc]
+    for t in cg:
+        push(largv, t)
+    push(largv, "-pthread")
+    push(largv, "-o")
+    push(largv, base)
+    for o in objs:
+        push(largv, o)
+    for l in _links(p):
+        push(largv, "-l" + cc_safe(l, "extern library"))
+    for x9 in xtra:
+        push(largv, x9)
+    push(largv, "-lm")
+    lcmd := _argv_cmd(largv)
+    for pd in pdeps:
+        fl2 := _cached_pkg_config(cache_dir, "--cflags --libs", pd)
+        if len(fl2) > 0:
+            lcmd = lcmd + " " + fl2
+    lkey_s := lcmd
+    for ok2 in okeys:
+        lkey_s = lkey_s + "|" + ok2
+    lkey := _fnv64_hex(lkey_s)
+    lh_path := cache_dir + "/link.hash"
+    need_link := true
+    if len(jobs) == 0 and io.exists(base):
+        match io.read_text(lh_path):
+            Ok(oldl):
+                if oldl == lkey + "|" + _stat_sig(base):
+                    need_link = false
+            Err(_): pass
+    if need_link:
+        lr := os.run(lcmd)
+        if lr.code != 0:
+            eprint("tychoc: LLVM link failed\n")
+            exit(1)
+        match io.write_text(lh_path, lkey + "|" + _stat_sig(base)):
+            Ok: pass
+            Err(_): pass
+    push(artifacts, lh_path)
+
+    all_dirs := []string
+    dir_seen := []string: bool
+    for f in p.files:
+        if not (f.dir in dir_seen):
+            dir_seen[f.dir] = true
+            push(all_dirs, f.dir)
+    pkg_dirs := []string
+    if len(p.entry_pkg) > 0:
+        pkg_dirs = all_dirs
+    _write_manifest(mpath, fkey, base, warned, p, rt_src, "", rt_h, "",
+        all_shims, all_dirs, pkg_dirs, artifacts, old, fps, pkgs_n)
+    if explain:
+        _print_explain(0, pr.reason, pr.changed, reused_objs, built_objs,
+            diff, ct_hits, ct_pers, ct_misses)
+    print("built " + base + "\n")
+
 # --backend=llvm: emit the textual IR and let clang assemble/link it beside
 # the minimal runtime. Kept separate from the C build path so the default C
 # pipeline stays byte-for-byte unchanged.
-fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
+fn build_llvm(src_path: string, runtime_path: string, base: string, argv0: string, cc9: string,
               xtra: [string], shim9: [string], nat: bool, dbg: bool, tgt: string, fast: bool,
               pgo_gen: string, pgo_use: string):
     qc := _llvm_cc(cc9)
@@ -2174,9 +2525,9 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
     match io.write_text(ll_path, ir):
         Ok: pass
         Err(e): die("tychoc: cannot write '" + ll_path + "'")
-    rtp := _find_llvm_rt(argv0)
+    rtp := _find_llvm_rt_path(runtime_path, argv0)
     if len(rtp) == 0:
-        die("tychoc: cannot read runtime 'runtime/tycho_llvm_rt.c'")
+        die("tychoc: cannot read runtime '" + runtime_path + "'")
     opt := "-O3"
     if fast:
         opt = "-O1"
@@ -2192,6 +2543,7 @@ fn build_llvm(src_path: string, base: string, argv0: string, cc9: string,
         push(argv, "-march=" + tgt)
     if dbg:
         push(argv, "-g")
+        push(argv, "-DTYCHO_DEBUG")
     for pf in pgo.flags:
         push(argv, pf)
     for f in split(getenv("TYCHO_CFLAGS"), " "):

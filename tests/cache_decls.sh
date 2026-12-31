@@ -14,7 +14,7 @@ has() { grep -q -- "$1" "$2" || { echo "--- $2"; cat "$2"; fail "missing [$1] in
 hasx() { grep -qx -- "$1" "$2" || { echo "--- $2"; cat "$2"; fail "missing line [$1] in $3"; }; }
 nohas() { ! grep -q -- "$1" "$2" || { echo "--- $2"; cat "$2"; fail "unexpected [$1] in $3"; }; }
 
-REAL_CC=$(command -v cc)
+REAL_CC=$(command -v clang)
 cat >"$T/ccwrap" <<'WRAP'
 #!/bin/sh
 printf '%s\n' "$*" >> "${CCLOG:-/dev/null}"
@@ -161,7 +161,7 @@ head -1 "$T/last.out" >"$T/j2.json"
 cmp -s "$T/j.json" "$T/j2.json" || fail "warm JSON explain not deterministic"
 
 # ---- [3] body-only change: interface unchanged, only geom object rebuilt ----
-hdr_before=$(cat "$c/hdr.h.hash")
+main_ll_before=$(cat "$c"/pkg_*_main_*.ll | cksum)
 iface_before=$(grep '^Q|fn|sq|' "$c/build.manifest" | cut -d'|' -f1-4)
 x_before=$(grep '^X|' "$c/build.manifest" | LC_ALL=C sort)
 s_before=$(grep "^S|.*|$fx/geom/a.ty\$" "$c/build.manifest" | cut -d'|' -f2,5)
@@ -182,8 +182,8 @@ hasx "cache-explain: reused-objects=3" "$T/last.out" "body reuse"
 grep -q "^cache-explain: built-object=.*pkg_.*geom_[0-9]*\.o\$" "$T/last.out" || fail "body did not build geom"
 grep -q "^cache-explain: reused-object=.*pkg_.*main_[0-9]*\.o\$" "$T/last.out" || fail "body rebuilt dependant main"
 [ "$(grep -c ' -c ' "$CCLOG" || true)" -eq 1 ] || { cat "$CCLOG"; fail "body rebuilt more than one object"; }
-grep -q 'pkg_.*geom_[0-9]*\.c' "$CCLOG" || { cat "$CCLOG"; fail "body did not compile geom.c"; }
-[ "$(cat "$c/hdr.h.hash")" = "$hdr_before" ] || fail "body-only changed hdr.h"
+grep -q 'pkg_.*geom_[0-9]*\.ll' "$CCLOG" || { cat "$CCLOG"; fail "body did not compile geom.ll"; }
+[ "$(cat "$c"/pkg_*_main_*.ll | cksum)" = "$main_ll_before" ] || fail "body-only changed main unit .ll"
 iface_after=$(grep '^Q|fn|sq|' "$c/build.manifest" | cut -d'|' -f1-4)
 [ "$iface_before" = "$iface_after" ] || fail "sq iface changed"
 x_after=$(grep '^X|' "$c/build.manifest" | LC_ALL=C sort)

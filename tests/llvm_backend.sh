@@ -4766,11 +4766,11 @@ else
             '!DIBasicType(name: "int", size: 64, encoding: DW_ATE_signed)' \
             '!DIBasicType(name: "u8", size: 8, encoding: DW_ATE_unsigned)' \
             '!DICompositeType(tag: DW_TAG_structure_type, name: "S", size: 128, align: 64' \
-            '!DIDerivedType(tag: DW_TAG_member, name: "a"' \
+            '!DIDerivedType(tag: DW_TAG_member, name: "f_a"' \
             '!DISubroutineType(types: !' \
-            '!DILocalVariable(name: "x", arg: 1, scope: !' \
-            '!DILocalVariable(name: "s", scope: !' \
-            '!DILocalVariable(name: "i", scope: !' \
+            '!DILocalVariable(name: "h_x", arg: 1, scope: !' \
+            '!DILocalVariable(name: "h_s", scope: !' \
+            '!DILocalVariable(name: "h_i", scope: !' \
             'llvm.dbg.declare(metadata ptr %slot' \
             'declare void @llvm.dbg.value(metadata, metadata, metadata)' \
             'llvm.dbg.value(metadata i64' \
@@ -4784,7 +4784,7 @@ else
             bad=1
         fi
     done
-    if ! grep -qE '!DILocalVariable\(name: "z", scope: ![0-9]+, file: ![0-9]+, line: 6,' "$T/meta.ll"; then
+    if ! grep -qE '!DILocalVariable\(name: "h_z", scope: ![0-9]+, file: ![0-9]+, line: 6,' "$T/meta.ll"; then
         echo "FAIL llvm-backend: local declaration line metadata missing/wrong" >&2
         bad=1
     fi
@@ -4796,8 +4796,8 @@ else
     fi
 fi
 if "$TY" --emit-llvm "$T/param_lines.ty" >"$T/param_lines.ll" 2>"$T/param_lines.err" &&
-        grep -qE '!DILocalVariable\(name: "a", arg: 1, scope: ![0-9]+, file: ![0-9]+, line: 2,' "$T/param_lines.ll" &&
-        grep -qE '!DILocalVariable\(name: "b", arg: 2, scope: ![0-9]+, file: ![0-9]+, line: 3,' "$T/param_lines.ll"; then
+        grep -qE '!DILocalVariable\(name: "h_a", arg: 1, scope: ![0-9]+, file: ![0-9]+, line: 2,' "$T/param_lines.ll" &&
+        grep -qE '!DILocalVariable\(name: "h_b", arg: 2, scope: ![0-9]+, file: ![0-9]+, line: 3,' "$T/param_lines.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-backend: parameter declaration lines missing/wrong" >&2
@@ -4806,7 +4806,7 @@ else
 fi
 if "$TY" --emit-llvm "$T/block_scopes.ty" >"$T/block_scopes.ll" 2>"$T/block_scopes.err"; then
     bid=$(sed -n 's/^!\([0-9]*\) = !DILexicalBlock(scope: ![0-9]*, file: ![0-9]*, line: 3,.*/\1/p' "$T/block_scopes.ll" | head -1)
-    aid=$(sed -n 's/.*!DILocalVariable(name: "a", scope: !\([0-9]*\),.*/\1/p' "$T/block_scopes.ll" | head -1)
+    aid=$(sed -n 's/.*!DILocalVariable(name: "h_a", scope: !\([0-9]*\),.*/\1/p' "$T/block_scopes.ll" | head -1)
     if [ -n "$bid" ] && [ "$aid" = "$bid" ] &&
             grep -qE "!DILocation\(line: 4, column: 0, scope: !$bid\)" "$T/block_scopes.ll" &&
             "$TY" --backend=llvm -g "$T/block_scopes.ty" -o "$T/block_scopes_g" >"$T/block_scopes_g.build" 2>&1 &&
@@ -4833,11 +4833,11 @@ else
     bad=1
 fi
 if "$TY" --emit-llvm "$T/fn_attrs_ll.ty" >"$T/fn_attrs_ll.ll" 2>"$T/fn_attrs_ll.err" &&
-        grep -qE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) alwaysinline' "$T/fn_attrs_ll.ll" &&
-        [ "$(grep -cE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) alwaysinline' "$T/fn_attrs_ll.ll")" -ge 2 ] &&
-        grep -qE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) noinline' "$T/fn_attrs_ll.ll" &&
-        grep -qE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) inlinehint cold' "$T/fn_attrs_ll.ll" &&
-        grep -qE 'define internal i64 @fn_[0-9]+\(i64 %arg0\) noinline cold' "$T/fn_attrs_ll.ll"; then
+        grep -qE 'define internal i64 @h_[A-Za-z0-9_]+\(i64 %arg0\) alwaysinline' "$T/fn_attrs_ll.ll" &&
+        [ "$(grep -cE 'define internal i64 @h_[A-Za-z0-9_]+\(i64 %arg0\) alwaysinline' "$T/fn_attrs_ll.ll")" -ge 2 ] &&
+        grep -qE 'define internal i64 @h_[A-Za-z0-9_]+\(i64 %arg0\) noinline' "$T/fn_attrs_ll.ll" &&
+        grep -qE 'define internal i64 @h_[A-Za-z0-9_]+\(i64 %arg0\) inlinehint cold' "$T/fn_attrs_ll.ll" &&
+        grep -qE 'define internal i64 @h_[A-Za-z0-9_]+\(i64 %arg0\) noinline cold' "$T/fn_attrs_ll.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-backend: function attribute metadata (inline/cold) missing" >&2
@@ -4849,8 +4849,8 @@ if mkdir -p "$T/irprof" &&
         grep -qF "source_filename = \"$T/pgo_ident.ty\"" "$T/pgo_ident_ir.ll" &&
         clang -x ir -O0 -fprofile-generate="$T/irprof" -Wno-override-module \
             -S -emit-llvm "$T/pgo_ident_ir.ll" -o "$T/pgo_ident_clang.ll" >"$T/pgo_ident_clang.log" 2>&1 &&
-        grep -qE 'profc_.*pgo_ident\.ty_fn_[0-9]+' "$T/pgo_ident_clang.ll" &&
-        ! grep -qE 'profc_.*pgo_ident_ir\.ll_fn_[0-9]+' "$T/pgo_ident_clang.ll"; then
+        grep -qE 'profc_.*pgo_ident\.ty_h_[A-Za-z0-9_]+' "$T/pgo_ident_clang.ll" &&
+        ! grep -qE 'profc_.*pgo_ident_ir\.ll_h_[A-Za-z0-9_]+' "$T/pgo_ident_clang.ll"; then
     pass=$((pass + 1))
 else
     echo "FAIL llvm-backend: IR profile identity is not keyed by stable source_filename" >&2
@@ -5060,7 +5060,7 @@ else
             '!DICompositeType(tag: DW_TAG_structure_type, name: "Box"' \
             '!DIDerivedType(tag: DW_TAG_typedef, name: "Id"' \
             '!DIDerivedType(tag: DW_TAG_typedef, name: "Meters"' \
-            '!DIDerivedType(tag: DW_TAG_member, name: "pt"'; do
+            '!DIDerivedType(tag: DW_TAG_member, name: "f_pt"'; do
         if ! grep -qF "$pat" "$T/agg_dbg.ll"; then
             echo "FAIL llvm-backend: aggregate debug IR lacks: $pat" >&2
             bad=1

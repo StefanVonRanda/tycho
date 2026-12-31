@@ -435,10 +435,17 @@ fn deref_type(ty: string) -> string:
     return t
 
 fn is_arr_type(ty: string) -> bool:
-    return strings.starts_with(strings.trim(ty), "TychoArr")
+    t := strings.trim(ty)
+    if strings.starts_with(t, "struct "):
+        t = strings.trim(substr(t, 7, len(t)))
+    return strings.starts_with(t, "TychoArr") or strings.starts_with(t, "arr(") or
+        strings.starts_with(t, "fix(") or strings.starts_with(t, "bnd(")
 
 fn is_map_type(ty: string) -> bool:
-    return strings.starts_with(strings.trim(ty), "TychoMap")
+    t := strings.trim(ty)
+    if strings.starts_with(t, "struct "):
+        t = strings.trim(substr(t, 7, len(t)))
+    return strings.starts_with(t, "TychoMap") or strings.starts_with(t, "map(")
 
 fn enum_base_type(ty: string) -> string:
     t := strings.trim(ty)
@@ -485,17 +492,31 @@ fn format_enum(s: inout Sess, cexpr: string, ty: string, raw: string) -> string:
     if not (len(body) >= 2 and body[0] == 123 and body[len(body) - 1] == 125):
         return clean_val(body)
     parts := split_top(substr(body, 1, len(body) - 1), 44)
+    tagtxt := ""
     tag := -1
     ublob := ""
     for p in parts:
         t := strings.trim(p)
         if strings.starts_with(t, "tag = "):
-            tag = strings.parse_int_prefix(substr(t, 6, len(t)))
+            tagtxt = strings.trim(substr(t, 6, len(t)))
+            tag = strings.parse_int_prefix(tagtxt)
         elif strings.starts_with(t, "u = "):
             ublob = strings.trim(substr(t, 4, len(t)))
-    if tag < 0:
+    if tagtxt == "":
         return clean_val(body)
-    vname := unquote_cstr(eval_raw(&s, "_tycho_vnames_" + ename + "[" + str(tag) + "]"))
+    numeric := tagtxt[0] >= 48 and tagtxt[0] <= 57
+    if not numeric and tagtxt[0] == 45 and len(tagtxt) > 1:
+        numeric = tagtxt[1] >= 48 and tagtxt[1] <= 57
+    if not numeric:
+        tag = -1
+    vname := ""
+    if tag >= 0:
+        vname = unquote_cstr(eval_raw(&s, "_tycho_vnames_" + ename + "[" + str(tag) + "]"))
+    if vname == "" and tag < 0:
+        vname = tagtxt
+        cut := find(vname, "::")
+        if cut >= 0:
+            vname = substr(vname, cut + 2, len(vname))
     if vname == "":
         return clean_val(body)
     # Match active payload field `V_<vname> = {f0 = ..., f1 = ...}` inside u.
@@ -958,13 +979,13 @@ fn main():
             abs = p
         None:
             die("tycho-debug: no such file: " + prog)
-    # compile with -g --backend=c: #line directives + -O0 -g (stderr passes
-    # through so a compile error is visible; the "built ..." line is
-    # suppressed). The debugger parses the C emitter's h_/f_ names.
+    # compile with -g (stderr passes through so a compile error is visible; the
+    # "built ..." line is suppressed). The debugger parses the h_/f_ names both
+    # backends emit.
     ensure_tmp_root()
     bin := with_exe(tmp_dir() + "/.tycho_dbg_" + str(dbgx_pid()))
     cc := compiler()
-    if dbgx_run(cc + " --backend=c " + shq(abs) + " -g -o " + bin + " >" + null_dev()) != 0:
+    if dbgx_run(cc + " " + shq(abs) + " -g -o " + bin + " >" + null_dev()) != 0:
         die("tycho-debug: compile failed: " + prog)
     # gdb on PATH? Fall back to lldb-mi (e.g. macOS) if gdb is absent.
     mi_bin := "gdb"

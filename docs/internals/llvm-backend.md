@@ -217,7 +217,7 @@ and pass the receiver's address implicitly.
   C callbacks (`fn(...)` extern parameters) are supported for a named Tycho
   function whose signature is C-ABI stable (int/char/sized ints/bool/float/
   f32/ptr params and result; no strings/arrays/structs/inout). The emitter
-  passes `ptr @fn_<target>` directly (its LLVM ABI matches the C wrapper
+  passes `ptr @h_<target>` directly (its LLVM ABI matches the C wrapper
   signature) after validating the function's parameter/result types and
   rejecting closures, function variables (`FNVAL` required), mismatched
   signatures or non-C-ABI callback types with a clear `llvm:` diagnostic.
@@ -359,8 +359,8 @@ and pass the receiver's address implicitly.
   matching the C emitter's `FnC` descriptor size/layout (`call`, `c0`, `c1`).
   The call pointer has the internal thunk signature `R (ptr env, P...)`:
   every named function taken as a value gets an `@fnref_<n>(ptr %env, ...)`
-  adapter that ignores `env` and calls `@fn_<n>`, and every lambda is emitted
-  as `@fn_<n>(ptr %env, ...)` with its `ncaps` leading TIR locals loaded from a
+  adapter that ignores `env` and calls `@h_<name>`, and every lambda is emitted
+  as `@h_<name>(ptr %env, ...)` with its `ncaps` leading TIR locals loaded from a
   per-lambda `%Env_<n>` capture struct. A descriptor carries its capture struct
   in `c0` (`ptrtoint`/`inttoptr`), allocated with `ty_ll_alloc`; a
   non-capturing lambda or named-function reference has `c0 = c1 = 0`. An
@@ -423,7 +423,7 @@ and pass the receiver's address implicitly.
   offsets), evaluates arguments left to right and deep-clones any owning value
   into the snapshot before starting the thread. Each spawn site gets one
   `define internal ptr @ty_spawn_<n>(ptr %arg0)` thunk that reads the block,
-  calls `@fn_<callee>` and stores the result into a task-owned result block
+  calls `@h_<callee>` and stores the result into a task-owned result block
   (`_sizeof(result)` bytes); `wait(t)` joins the thread, deep-clones the result
   out, then releases the task's argument/result blocks. A named task keeps its
   handle until its scope's finalizer (`ty_ll_task_finish`, emitting the C

@@ -1,18 +1,24 @@
-# Debugging generated C
+# Debugging Tycho programs
 
-> Tycho transpiles to C and hands the `.c` to your system `cc`, so DWARF debug
-> info flows through for free — the only missing piece is a map from the
-> generated C back to your `.ty` source. The `-g` flag adds that map.
+> `tychoc -g` emits source-level DWARF for both backends. The default LLVM
+> backend writes debug metadata (`.ty` file/line, locals, struct fields) into
+> the IR, so gdb/lldb see Tycho source directly; the C backend
+> (`--backend=c`) emits `#line N "src.ty"` directives into the generated C and
+> hands it to your system `cc`.
 
 ## `tychoc -g`
 
-`-g` does two things:
+`-g` emits `.ty` source locations and unoptimized DWARF:
 
-1. Emits `#line N "src.ty"` directives into the generated C, one before each
-   statement, so the C compiler's line table attributes the code to your Tycho
-   source instead of the `.c` file.
-2. Builds with `-O0 -g` (unoptimized + DWARF) instead of the default `-O3`, so
-   stepping is faithful and locals aren't optimized away.
+- **LLVM backend (default):** `!DIFile`/`!DILocation` records map statements
+  to TIR lines, functions get the C-style `h_<sanitized name>` symbols
+  (`h_main`, `h_lib__hi`), locals are `h_<name>`, and struct fields are
+  `f_<field>`. The build uses `-O0 -g`-equivalent IR attributes so stepping is
+  faithful and locals aren't optimized away.
+- **C backend (`--backend=c`):** emits `#line N "src.ty"` directives into the
+  generated C, one before each statement, and builds with `-O0 -g` instead of
+  the default `-O3` so the C compiler's line table attributes code to your
+  Tycho source.
 
 ```sh
 tychoc program.ty -g -o program
@@ -28,7 +34,7 @@ gdb ./program
 (gdb) break program.ty:7      # break on a Tycho source line
 (gdb) run
 (gdb) next                    # stays on program.ty lines
-(gdb) step                    # descends into the generated C and the runtime
+(gdb) step                    # descends into called functions and the runtime
 ```
 
 **macOS (lldb)** — the toolchain leaves DWARF in the intermediate objects, and
@@ -56,9 +62,10 @@ and the lldb block on macOS.)
 ## `tycho debug` — the gdb adapter
 
 `tycho debug` (the `tycho-debug` tool in `tools/tycho-debug/`) wraps the raw
-gdb workflow: it compiles the program with `-g` itself, starts gdb, and drives
-an interactive session that breaks by **source line** and shows locals under
-their Tycho names (the `h_` prefix is stripped; arena machinery is hidden):
+gdb workflow: it compiles the program with `-g` itself (default LLVM backend,
+or `--backend=c` via `TYCHOC`), starts gdb, and drives an interactive session
+that breaks by **source line** and shows locals under their Tycho names (the
+`h_` prefix is stripped; arena machinery is hidden):
 
 ```sh
 tycho debug program.ty [args...]
@@ -76,7 +83,7 @@ tycho-debug> r
 tycho-debug> loc
   x = 41
   y = 42
-tycho-debug> p x             # Tycho names/fields/indices (raw C h_x works too)
+tycho-debug> p x             # Tycho names/fields/indices (raw h_x works too)
 41
 tycho-debug> n
 [stepped]
@@ -85,10 +92,10 @@ tycho-debug> n
 
 Commands: `b <line>` break, `r` run, `n` next, `s` step, `c` continue,
 `p <expr>` print a Tycho expression (`x`, `pt.x`, `xs[0]`, `inout` params
-dereferenced; raw C spellings also work), `loc` locals formatted as Tycho values
-(structs without `f_`, strings without pointer prefixes, arrays as `[...]`,
-enums by variant name and payload, maps as `[k: v, ...]`, and `inout` params
-dereferenced), `bt` a backtrace
+dereferenced; raw `h_`/`f_` spellings also work), `loc` locals formatted as
+Tycho values (structs without `f_`, strings without pointer prefixes, arrays
+as `[...]`, enums by variant name and payload, maps as `[k: v, ...]`, and
+`inout` params dereferenced), `bt` a backtrace
 with demangled `pkg.name` symbols and `.ty` file:line, `l` source around the
 current line, `$ <gdb cmd>` raw gdb passthrough, `q` quit. Ctrl-C interrupts
 the running program (the tool forwards SIGINT to the inferior); Ctrl-D quits.
@@ -104,9 +111,9 @@ Frames whose source is not a `.ty` file are tagged `[runtime]` for Tycho glue
 or `[native]` for the C library underneath, so they cannot be mistaken for
 user code.
 
-It is a gdb adapter, not a re-implementation: expressions are the emitted C
-names (`h_x`, `*h_x` for an `inout`), and `$` hands anything gdb understands
-straight through. It needs `gdb` on `PATH`; `TYCHOC` selects the compiler and
+It is a gdb adapter, not a re-implementation: expressions are the emitted
+`h_`/`f_` names (`h_x`, and `*h_x` for an `inout` on the C backend), and `$`
+hands anything gdb understands straight through. It needs `gdb` on `PATH`; `TYCHOC` selects the compiler and
 `TYCHODEBUG` the debugger binary, same as `TYCHOFMT` does for the formatter.
 The debugger is itself a Tycho program (`make tycho-debug`) over a small
 spawn/pipe/signal shim (`debug_shim.c`), gated by `make debug-check`.
@@ -575,8 +582,13 @@ counts toward `repeated-loop-copy` on the other sites.
 
 ## What the frames look like
 
+The LLVM backend's debug info uses the same `h_`/`f_` naming for functions,
+locals and struct fields, so `tycho debug` and raw `p h_x` spellings work there
+too; LLVM frames have no hidden `Arena *_parent`, and `inout` parameters are
+shown as their value (no `*h_x` dereference needed in raw gdb).
+
 The emitted C is faithful but not idiomatic, so a few things read differently
-in a debugger:
+in a debugger with the C backend:
 
 - **Every function takes a hidden first argument `Arena *_parent`** — the arena
   that owns its return value. You'll see it on every frame; ignore it unless
@@ -823,13 +835,15 @@ video/audio driver, and no GPU device initialization.
 
 ## Limits
 
-- **Package builds.** `-g` emits a `#line` before each statement naming the
-  file that owns it. `tycho debug` accepts package builds; break with
-  `b lib/parse.ty:42`, and `l` follows whichever file the stop is in.
+- **Package builds.** Both backends attribute each statement to the file that
+  owns it (LLVM debug locations; `#line` directives in C). `tycho debug`
+  accepts package builds; break with `b lib/parse.ty:42`, and `l` follows
+  whichever file the stop is in.
 - **Synthesized glue is unmapped.** The program entry point, arena bootstrap,
-  and other compiler-generated scaffolding have no `.ty` line; a `#line`
-  directive only anchors real statements, so stepping through the glue shows the
-  nearest preceding source line. This is cosmetic.
+  and other compiler-generated scaffolding have no `.ty` line; LLVM maps them
+  to `<tycho-helper>` and the C backend only anchors real statements with
+  `#line`, so stepping through the glue shows the nearest preceding source
+  line. This is cosmetic.
 - **Relative paths resolve against the compile directory.** If you compiled with
   a relative path (`tychoc src/program.ty -g`), debug from the same working
   directory so the debugger finds the source.

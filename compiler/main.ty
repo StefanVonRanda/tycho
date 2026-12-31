@@ -112,6 +112,7 @@ fn main():
     out := ""
     out_set := false
     rt := "runtime/tycho_rt.c"
+    rt_set := false
     emit_c := false
     emit_llvm_flag := false
     backend := "llvm"
@@ -312,6 +313,7 @@ fn main():
             if i >= len(av):
                 usage()
             rt = av[i]
+            rt_set = true
         elif strings.starts_with(a, "-"):
             die("tychoc: unknown option '" + a + "'")
         else:
@@ -329,8 +331,6 @@ fn main():
         die("tychoc: --emit-c and --emit-llvm cannot be combined")
     if emit_c and backend_set and backend != "c":
         die("tychoc: --emit-c cannot be combined with --backend=" + backend)
-    if len(cache_dir) > 0 and backend_set and backend != "c":
-        die("tychoc: --cache requires --backend=c")
     if cache_explain:
         match os.set_env("TYCHO_CACHE_EXPLAIN", "1"):
             Ok: pass
@@ -408,17 +408,24 @@ fn main():
         else:
             driver.emit_llvm(src, av[0], out + ".ll", cc9, nat, tgt)
         return
-    if backend == "llvm" and not emit_c and len(cache_dir) == 0:
+    if backend == "llvm" and not emit_c:
         base := out
         if len(base) == 0:
             base = _strip_ext(src)
         lcc := cc9
         if not cc_set:
             lcc = "clang"
-        driver.build_llvm(src, base, av[0], lcc, xtra, shim9, nat, dbg, tgt, fast, pgo_gen, pgo_use)
+        lrt := rt
+        if not rt_set:
+            lrt = "runtime/tycho_llvm_rt.c"
+        if len(cache_dir) > 0:
+            driver.build_llvm_cached(src, lrt, base, av[0], lcc, xtra, shim9, nat, dbg, tgt,
+                freest, entry, esec, fast, cache_dir, driver.Pgo(pgo_gen, pgo_use, []string))
+        else:
+            driver.build_llvm(src, lrt, base, av[0], lcc, xtra, shim9, nat, dbg, tgt, fast, pgo_gen, pgo_use)
         return
     if not emit_c:
-        # The default is a BINARY: emit the C beside it, run cc, remove the C.
+        # Explicit --backend=c: emit the C beside the binary, compile it, remove the C.
         base := out
         if len(base) == 0:
             base = _strip_ext(src)

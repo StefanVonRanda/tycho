@@ -136,11 +136,29 @@ struct G:
     ptr_local: [int: bool]
     in_bounds: [string: bool]
     next_loop_ib: string
+    fsyms: [string]
+    fsymused: [string: bool]
+    split: bool
 
 const DATALAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 const TRIPLE = "x86_64-unknown-linux-gnu"
 const ARM64_DARWIN_DATALAYOUT = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128"
 const ARM64_DARWIN_TRIPLE = "arm64-apple-darwin"
+
+fn _sanitize_sym(s: string) -> string:
+    out := ""
+    for i := 0; i < len(s); i += 1:
+        c := s[i]
+        ok := (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or
+            (c >= 48 and c <= 57) or c == 95
+        if ok:
+            out = out + s[i:i + 1]
+        else:
+            out = out + "_"
+    return out
+
+fn _fsym(g: inout G, fi: int) -> string:
+    return "@" + g.fsyms[fi]
 
 fn _newg(m: tir.Module) -> G:
     g := G(m, []string, []string, []string, 0, 0, []string, "", false, []string, []string, []string,
@@ -162,9 +180,24 @@ fn _newg(m: tir.Module) -> G:
         []string: int, []string: int, []string: bool, []string: string, false, []int: int,
         false, false, false, false, []int: bool, []string: int, []string, []string: int, []int: bool,
         []int: bool, []string: string, []int: bool, []int: bool, []string: int, []int: bool,
-        []string: bool, "")
+        []string: bool, "", []string, []string: bool, false)
     for i := 0; i < len(m.funcs); i += 1:
         g.fmap[m.funcs[i].name] = i
+    for i := 0; i < len(m.funcs); i += 1:
+        base := "h_" + _sanitize_sym(m.funcs[i].name)
+        nm := base
+        if nm in g.fsymused:
+            nm = base + "_" + str(i)
+            dup := true
+            k := 1
+            for dup:
+                if nm in g.fsymused:
+                    nm = base + "_" + str(i) + "_" + str(k)
+                    k += 1
+                else:
+                    dup = false
+        g.fsymused[nm] = true
+        push(g.fsyms, nm)
     for i := 0; i < len(m.structs); i += 1:
         g.sidx[_nm(m.structs[i].name)] = i
     for i := 0; i < len(m.enums); i += 1:
@@ -1494,6 +1527,140 @@ fn _dbg_struct_die(g: inout G, key: string, name: string, size: int, align: int,
     g.dbgty[key] = id
     return id
 
+fn _dbg_enum_tag(g: inout G, t: string, name: string, bits: int) -> int:
+    key := "enumtag:" + t
+    if key in g.dbgty:
+        return g.dbgty[key]
+    vn := _enum_vnames(&g, t)
+    ids := []int
+    for i := 0; i < len(vn); i += 1:
+        push(ids, _mnode(&g, "!DIEnumerator(name: \"" + _mstr(vn[i]) +
+            "\", value: " + str(i) + ")"))
+    els := "!{"
+    for i := 0; i < len(ids); i += 1:
+        if i > 0:
+            els = els + ", "
+        els = els + "!" + str(ids[i])
+    els = els + "}"
+    elid := _mnode(&g, els)
+    id := _mnode(&g, "!DICompositeType(tag: DW_TAG_enumeration_type, name: \"" +
+        _mstr(name + "_tag") + "\", size: " + str(bits) +
+        ", elements: !" + str(elid) + ")")
+    g.dbgty[key] = id
+    return id
+
+fn _dbg_enum_cell(g: inout G, t: string, nm: string) -> int:
+    key := "enumcell:" + t
+    if key in g.dbgty:
+        return g.dbgty[key]
+    id := _mnode(&g, "!DICompositeType(tag: DW_TAG_structure_type, name: \"" +
+        _mstr(nm) + "\", size: 0, align: 8)")
+    g.dbgty[key] = id
+    inline := _enum_inline(&g, t)
+    base := _enum_base_off(&g, t)
+    maxp := _enum_maxpay(&g, t)
+    vn := _enum_vnames(&g, t)
+    tagbits := 32
+    if inline:
+        tagbits = 8
+    tagt := _dbg_enum_tag(&g, t, nm, tagbits)
+    mems := []int
+    push(mems, _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"tag\", baseType: !" +
+        str(tagt) + ", size: " + str(tagbits) + ", offset: 0)"))
+    um := []int
+    for vi := 0; vi < len(vn); vi += 1:
+        pays := _enum_pays(&g, t, vi)
+        if len(pays) == 0:
+            continue
+        psz, poffs := _payload_layout(&g, pays)
+        pm := []int
+        for pi := 0; pi < len(pays); pi += 1:
+            pt := _dbg_type(&g, pays[pi])
+            pszb := _sizeof(&g, pays[pi]) * 8
+            push(pm, _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"f" + str(pi) +
+                "\", baseType: !" + str(pt) + ", size: " + str(pszb) +
+                ", offset: " + str(poffs[pi] * 8) + ")"))
+        pl := "!{"
+        for pi := 0; pi < len(pm); pi += 1:
+            if pi > 0:
+                pl = pl + ", "
+            pl = pl + "!" + str(pm[pi])
+        pl = pl + "}"
+        plid := _mnode(&g, pl)
+        vd := _mnode(&g, "!DICompositeType(tag: DW_TAG_structure_type, name: \"" +
+            _mstr(nm + "_" + vn[vi]) + "\", size: " + str(psz * 8) +
+            ", align: 8, elements: !" + str(plid) + ")")
+        push(um, _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"V_" +
+            _mstr(vn[vi]) + "\", baseType: !" + str(vd) + ", size: " +
+            str(psz * 8) + ", offset: 0)"))
+    if len(um) > 0:
+        ul := "!{"
+        for i := 0; i < len(um); i += 1:
+            if i > 0:
+                ul = ul + ", "
+            ul = ul + "!" + str(um[i])
+        ul = ul + "}"
+        ulid := _mnode(&g, ul)
+        u := _mnode(&g, "!DICompositeType(tag: DW_TAG_union_type, name: \"" +
+            _mstr(nm + "_u") + "\", size: " + str(maxp * 8) +
+            ", align: 8, elements: !" + str(ulid) + ")")
+        push(mems, _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"u\", baseType: !" +
+            str(u) + ", size: " + str(maxp * 8) + ", offset: " + str(base * 8) + ")"))
+    ml := "!{"
+    for i := 0; i < len(mems); i += 1:
+        if i > 0:
+            ml = ml + ", "
+        ml = ml + "!" + str(mems[i])
+    ml = ml + "}"
+    mlid := _mnode(&g, ml)
+    sz := base + maxp
+    if sz < 1:
+        sz = 1
+    g.dbgnodes[id - 3] = "!" + str(id) +
+        " = !DICompositeType(tag: DW_TAG_structure_type, name: \"" + _mstr(nm) +
+        "\", size: " + str(sz * 8) + ", align: 8, elements: !" + str(mlid) + ")"
+    return id
+
+fn _dbg_map_data(g: inout G, t: string) -> int:
+    key := "mapdata:" + t
+    if key in g.dbgty:
+        return g.dbgty[key]
+    args := _targs(t)
+    kt := "u8"
+    vt := "u8"
+    if len(args) > 0:
+        kt = args[0]
+    if len(args) > 1:
+        vt = args[1]
+    kd := _dbg_type(&g, kt)
+    vd := _dbg_type(&g, vt)
+    kp := _dbg_ptr(&g, "mekeys:" + kt, "ptr", kd)
+    vp := _dbg_ptr(&g, "mevals:" + vt, "ptr", vd)
+    lp := _dbg_ptr(&g, "melive", "ptr", _dbg_basic(&g, "u8"))
+    i32t := _dbg_basic(&g, "i32")
+    mems := []int
+    push(mems, _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"ekeys\", baseType: !" +
+        str(kp) + ", size: 64, offset: 0)"))
+    push(mems, _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"evals\", baseType: !" +
+        str(vp) + ", size: 64, offset: 64)"))
+    push(mems, _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"elive\", baseType: !" +
+        str(lp) + ", size: 64, offset: 128)"))
+    push(mems, _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"len\", baseType: !" +
+        str(i32t) + ", size: 32, offset: 320)"))
+    push(mems, _mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"ecount\", baseType: !" +
+        str(i32t) + ", size: 32, offset: 352)"))
+    el := "!{"
+    for i := 0; i < len(mems); i += 1:
+        if i > 0:
+            el = el + ", "
+        el = el + "!" + str(mems[i])
+    el = el + "}"
+    elid := _mnode(&g, el)
+    id := _mnode(&g, "!DICompositeType(tag: DW_TAG_structure_type, name: \"E_mapdata_" +
+        _mstr(kt) + "_" + _mstr(vt) + "\", size: 512, align: 64, elements: !" + str(elid) + ")")
+    g.dbgty[key] = id
+    return id
+
 # Debug type DIE for a TIR type. Recursive aggregates stop at the pointer cell
 # (heap enums) or laid-out byte members, so no DI type cycle can occur.
 fn _dbg_type(g: inout G, t0: string) -> int:
@@ -1523,7 +1690,11 @@ fn _dbg_type(g: inout G, t0: string) -> int:
         return id
     h := _head(t)
     if h == "arr" or h == "fix" or h == "bnd":
-        p := _dbg_ptr(&g, "ptr:x", "ptr", _dbg_basic(&g, "u8"))
+        args := _targs(t)
+        et := _dbg_basic(&g, "u8")
+        if len(args) > 0:
+            et = _dbg_type(&g, args[0])
+        p := _dbg_ptr(&g, "ptr:arr:" + t, "ptr", et)
         i64t := _dbg_basic(&g, "i64")
         mids := []string
         push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"data\", baseType: !" +
@@ -1543,7 +1714,8 @@ fn _dbg_type(g: inout G, t0: string) -> int:
         id := _dbg_struct_die(&g, t0, t, sz, _tyalign(&g, t), mids)
         return id
     if h == "map":
-        p := _dbg_ptr(&g, "ptr:x", "ptr", _dbg_basic(&g, "u8"))
+        md := _dbg_map_data(&g, t)
+        p := _dbg_ptr(&g, "mapdptr:" + t, "ptr", md)
         i32t := _dbg_basic(&g, "i32")
         mids := []string
         push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"d\", baseType: !" +
@@ -1566,35 +1738,41 @@ fn _dbg_type(g: inout G, t0: string) -> int:
         id := _dbg_struct_die(&g, t0, t, 8, 8, mids)
         return id
     if h == "opt" or h == "res":
-        p := _dbg_ptr(&g, "ptr:x", "ptr", _dbg_basic(&g, "u8"))
-        mids := []string
-        push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"cell\", baseType: !" +
-            str(p) + ", size: 64, offset: 0)")))
-        id := _dbg_struct_die(&g, t0, t, 8, 8, mids)
+        cell := _dbg_enum_cell(&g, t, "E_" + t)
+        id := _dbg_ptr(&g, "enumptr:" + t, "ptr", cell)
+        g.dbgty[t0] = id
         return id
     if len(t) > 0 and t[0] == 64:
         nm := t[1:]
         if nm in g.sidx:
             s := g.m.structs[g.sidx[nm]]
+            id := _mnode(&g, "!DICompositeType(tag: DW_TAG_structure_type, name: \"" +
+                _mstr(nm) + "\", size: 0, align: 8)")
+            g.dbgty[t0] = id
+            g.dbgty[t] = id
             mids := []string
             for k := 0; k < len(s.fields); k += 1:
                 f := s.fields[k]
-                push(mids, str(_dbg_member(&g, f.name, f.ty, f.offset)))
-            id := _dbg_struct_die(&g, t0, nm, s.size, s.align, mids)
+                push(mids, str(_dbg_member(&g, "f_" + f.name, f.ty, f.offset)))
+            el := "!{"
+            for k := 0; k < len(mids); k += 1:
+                if k > 0:
+                    el = el + ", "
+                el = el + "!" + mids[k]
+            el = el + "}"
+            elid := _mnode(&g, el)
+            g.dbgnodes[id - 3] = "!" + str(id) +
+                " = !DICompositeType(tag: DW_TAG_structure_type, name: \"" + _mstr(nm) +
+                "\", size: " + str(s.size * 8) + ", align: " + str(s.align * 8) +
+                ", elements: !" + str(elid) + ")"
             return id
         if nm in g.eidx:
-            mids := []string
+            cell := _dbg_enum_cell(&g, t, "E_" + nm)
             if _enum_inline(&g, t):
-                mids = []string
-                tagt := _dbg_basic(&g, "u8")
-                push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"tag\", baseType: !" +
-                    str(tagt) + ", size: 8, offset: 0)")))
-                id := _dbg_struct_die(&g, t0, nm, _enum_size(&g, t), 1, mids)
-                return id
-            p := _dbg_ptr(&g, "ptr:x", "ptr", _dbg_basic(&g, "u8"))
-            push(mids, str(_mnode(&g, "!DIDerivedType(tag: DW_TAG_member, name: \"cell\", baseType: !" +
-                str(p) + ", size: 64, offset: 0)")))
-            id := _dbg_struct_die(&g, t0, nm, 8, 8, mids)
+                g.dbgty[t0] = cell
+                return cell
+            id := _dbg_ptr(&g, "enumptr:" + t, "ptr", cell)
+            g.dbgty[t0] = id
             return id
     id := _dbg_basic(&g, "i64")
     g.dbgty[t0] = id
@@ -1642,8 +1820,9 @@ fn _dbg_fn(g: inout G, fi: int, nm: string, file: string, line: int) -> int:
         fid = _mnode(&g, "!DIFile(filename: \"" + _mstr(file) + "\", directory: \".\")")
         g.dbgfilemap[file] = fid
     sub := _dbg_subr(&g, fi)
-    return _mnode(&g, "distinct !DISubprogram(name: \"" + _mstr(nm) +
-        "\", linkageName: \"fn_" + str(fi) + "\", scope: !" + str(fid) +
+    sym := g.fsyms[fi]
+    return _mnode(&g, "distinct !DISubprogram(name: \"" + _mstr(sym) +
+        "\", linkageName: \"" + _mstr(sym) + "\", scope: !" + str(fid) +
         ", file: !" + str(fid) + ", line: " + str(line) + ", type: !" +
         str(sub) + ", scopeLine: " + str(line) +
         ", spFlags: DISPFlagDefinition, unit: !" + str(g.dbgcu) + ")")
@@ -1745,7 +1924,7 @@ fn _dbg_local(g: inout G, name: string, file: string, line: int, ty: string,
     sc := g.dbgscope
     if slot in g.dbgslotscope:
         sc = g.dbgslotscope[slot]
-    lb := "!DILocalVariable(name: \"" + _mstr(name) + "\""
+    lb := "!DILocalVariable(name: \"h_" + _mstr(name) + "\""
     if argno > 0:
         lb = lb + ", arg: " + str(argno)
     lb = lb + ", scope: !" + str(sc) + ", file: !" + str(fid) +
@@ -4719,6 +4898,46 @@ fn _emit_requires(g: inout G, fi: int):
         _term(&g, "unreachable")
         _start(&g, okl)
 
+fn _fn_sig(g: inout G, fi: int) -> (string, string):
+    first_arg := 0
+    if g.m.funcs[fi].ncaps >= 0:
+        first_arg = g.m.funcs[fi].ncaps
+    params := ""
+    in_nla := _inout_noalias_ok(&g, fi)
+    if g.m.funcs[fi].ncaps >= 0:
+        params = "ptr %env"
+    for i := first_arg; i < g.m.funcs[fi].nparams; i += 1:
+        l := g.m.funcs[fi].locals[i]
+        is_roptr := not l.by_ref and _ro_ptr_param(&g, fi, i)
+        pt := "ptr"
+        if not l.by_ref and not is_roptr:
+            if l.ty == "void":
+                _err(&g, "llvm: void-typed parameter " + str(i) + " of '" + g.m.funcs[fi].name +
+                    "' is not in the LLVM backend subset (" + g.m.funcs[fi].file + ":" + str(g.m.funcs[fi].line) + ")")
+                pt = "i64"
+            else:
+                pt = _lty(&g, l.ty)
+        if len(params) > 0:
+            params = params + ", "
+        if l.by_ref:
+            at := "nonnull"
+            if in_nla:
+                at = "noalias " + at
+            if not (fi in g.fnmut):
+                at = at + " readonly"
+            params = params + pt + " " + at + " %arg" + str(i)
+        elif is_roptr:
+            params = params + "ptr readonly nonnull %arg" + str(i)
+        else:
+            rd := ""
+            if pt == "ptr" and _param_ro_ok(&g, fi, i):
+                rd = " readonly"
+            params = params + pt + rd + " %arg" + str(i)
+    rt := "void"
+    if g.m.funcs[fi].ret != "void":
+        rt = _lty(&g, g.m.funcs[fi].ret)
+    return (rt, params)
+
 fn _emit_fn(g: inout G, fi: int) -> string:
     g.tmp = 0
     g.lbl = 0
@@ -4926,40 +5145,7 @@ fn _emit_fn(g: inout G, fi: int) -> string:
         else:
             lt := _lty(&g, g.m.funcs[fi].ret)
             _term(&g, "ret " + lt + " zeroinitializer")
-    params := ""
-    in_nla := _inout_noalias_ok(&g, fi)
-    if g.m.funcs[fi].ncaps >= 0:
-        params = "ptr %env"
-    for i := first_arg; i < g.m.funcs[fi].nparams; i += 1:
-        l := g.m.funcs[fi].locals[i]
-        is_roptr := not l.by_ref and _ro_ptr_param(&g, fi, i)
-        pt := "ptr"
-        if not l.by_ref and not is_roptr:
-            if l.ty == "void":
-                _err(&g, "llvm: void-typed parameter " + str(i) + " of '" + g.m.funcs[fi].name +
-                    "' is not in the LLVM backend subset (" + g.m.funcs[fi].file + ":" + str(g.m.funcs[fi].line) + ")")
-                pt = "i64"
-            else:
-                pt = _lty(&g, l.ty)
-        if len(params) > 0:
-            params = params + ", "
-        if l.by_ref:
-            at := "nonnull"
-            if in_nla:
-                at = "noalias " + at
-            if not (fi in g.fnmut):
-                at = at + " readonly"
-            params = params + pt + " " + at + " %arg" + str(i)
-        elif is_roptr:
-            params = params + "ptr readonly nonnull %arg" + str(i)
-        else:
-            rd := ""
-            if pt == "ptr" and _param_ro_ok(&g, fi, i):
-                rd = " readonly"
-            params = params + pt + rd + " %arg" + str(i)
-    rt := "void"
-    if g.m.funcs[fi].ret != "void":
-        rt = _lty(&g, g.m.funcs[fi].ret)
+    rt, params := _fn_sig(&g, fi)
     dbfn := ""
     if g.dbgscope > 0:
         dbfn = " !dbg !" + str(g.dbgscope)
@@ -4975,7 +5161,10 @@ fn _emit_fn(g: inout G, fi: int) -> string:
         fh = " inlinehint"
     if g.m.funcs[fi].cold:
         fh = fh + " cold"
-    return "define internal " + rt + " @fn_" + str(fi) + "(" + params + ")" + fh +
+    link := "define internal "
+    if g.split:
+        link = "define "
+    return link + rt + " " + _fsym(&g, fi) + "(" + params + ")" + fh +
         al + _tgt_attr(&g) + dbfn + " {\n" + _fncode(&g) + "}\n"
 
 fn _tir_nodes_left(n: tir.Node, left: int) -> int:
@@ -7115,8 +7304,7 @@ fn _call(g: inout G, n: tir.Node) -> string:
             args = args + "ptr " + ap
         elif _ro_ptr_param(&g, fi, i):
             kid := n.kids[i]
-            ar := _place_root(kid)
-            esc_arg := wrap_esc and (ar < 0 or (ar in g.reg_locals)) and
+            esc_arg := wrap_esc and
                 _owns_heap(&g, l.ty, 0) and _esc_supported(&g, l.ty, 0) and
                 not _param_holder_read_ok(&g, g.m.funcs[fi].body, i, 0)
             if not esc_arg and _place_addr_ok(&g, kid):
@@ -7149,8 +7337,7 @@ fn _call(g: inout G, n: tir.Node) -> string:
                 v = _expr(&g, n.kids[i])
             if not l.sink:
                 v = _snap_acc_str(&g, l.ty, n.kids[i], v)
-            ar := _place_root(n.kids[i])
-            esc_arg := wrap_esc and (ar < 0 or (ar in g.reg_locals)) and
+            esc_arg := wrap_esc and
                 _owns_heap(&g, l.ty, 0) and _esc_supported(&g, l.ty, 0) and
                 not _param_holder_read_ok(&g, g.m.funcs[fi].body, i, 0)
             if esc_arg:
@@ -7176,7 +7363,7 @@ fn _call(g: inout G, n: tir.Node) -> string:
     if scratch:
         _line(&g, "call void @ty_ll_reg_push()")
     if rt == "void":
-        _line(&g, "call void @fn_" + str(fi) + "(" + args + ")")
+        _line(&g, "call void " + _fsym(&g, fi) + "(" + args + ")")
         if scratch:
             _line(&g, "call void @ty_ll_reg_pop()")
         for k := 0; k < len(t_vals); k += 1:
@@ -7185,7 +7372,7 @@ fn _call(g: inout G, n: tir.Node) -> string:
             _line(&g, "call void @ty_ll_esc_end()")
         return ""
     t := _newtmp(&g)
-    _line(&g, t + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
+    _line(&g, t + " = call " + rt + " " + _fsym(&g, fi) + "(" + args + ")")
     if scratch:
         _line(&g, "call void @ty_ll_reg_pop()")
     for k := 0; k < len(t_vals); k += 1:
@@ -7374,11 +7561,11 @@ fn _spawn_thunk(g: inout G, spid: string, fi: int, offs: [int], line: int):
             args = args + ", "
         args = args + lt + " " + v
     if g.m.funcs[fi].ret == "void":
-        _line(&g, "call void @fn_" + str(fi) + "(" + args + ")")
+        _line(&g, "call void " + _fsym(&g, fi) + "(" + args + ")")
     else:
         rt := _lty(&g, g.m.funcs[fi].ret)
         r := _newtmp(&g)
-        _line(&g, r + " = call " + rt + " @fn_" + str(fi) + "(" + args + ")")
+        _line(&g, r + " = call " + rt + " " + _fsym(&g, fi) + "(" + args + ")")
         rp := _newtmp(&g)
         _line(&g, rp + " = call ptr @ty_ll_task_set_ret(ptr " + t + ", i64 " +
             str(_sizeof(&g, g.m.funcs[fi].ret)) + ")")
@@ -10765,7 +10952,7 @@ fn _closure(g: inout G, n: tir.Node) -> string:
             return "zeroinitializer"
     if g.m.funcs[fi].ncaps == 0:
         t := _newtmp(&g)
-        _line(&g, t + " = insertvalue %tycho_fn zeroinitializer, ptr @fn_" + str(fi) + ", 0")
+        _line(&g, t + " = insertvalue %tycho_fn zeroinitializer, ptr " + _fsym(&g, fi) + ", 0")
         return t
     env := _newtmp(&g)
     _line(&g, env + " = call noalias ptr @ty_ll_alloc_env(i64 ptrtoint (ptr getelementptr (%Env_" +
@@ -10801,7 +10988,7 @@ fn _closure(g: inout G, n: tir.Node) -> string:
             _line(&g, "store " + _lty(&g, mty) + " zeroinitializer, ptr " + maddr +
                 ", align 8" + _tbaa(&g, mty))
     t1 := _newtmp(&g)
-    _line(&g, t1 + " = insertvalue %tycho_fn zeroinitializer, ptr @fn_" + str(fi) + ", 0")
+    _line(&g, t1 + " = insertvalue %tycho_fn zeroinitializer, ptr " + _fsym(&g, fi) + ", 0")
     ei := _newtmp(&g)
     _line(&g, ei + " = ptrtoint ptr " + env + " to i64")
     t2 := _newtmp(&g)
@@ -10943,10 +11130,10 @@ fn _emit_fnref(g: inout G, fi: int) -> string:
     g.dbgscope = _dbg_helper(&g, "fnref_" + str(fi), g.line)
     dbg := _dbg_loc(&g)
     if rt == "void":
-        return _tag_def(&g, "define void @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  call void @fn_" +
-            str(fi) + "(" + args + ")" + dbg + "\n  ret void" + dbg + "\n}\n")
+        return _tag_def(&g, "define void @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  call void " + _fsym(&g, fi) +
+            "(" + args + ")" + dbg + "\n  ret void" + dbg + "\n}\n")
     return _tag_def(&g, "define " + rt + " @fnref_" + str(fi) + "(" + params + ") {\nentry:\n  %r = call " + rt +
-        " @fn_" + str(fi) + "(" + args + ")" + dbg + "\n  ret " + rt + " %r" + dbg + "\n}\n")
+        " " + _fsym(&g, fi) + "(" + args + ")" + dbg + "\n  ret " + rt + " %r" + dbg + "\n}\n")
 
 fn _arr_has(xs: [string], s: string) -> bool:
     for x in xs:
@@ -13205,7 +13392,7 @@ fn _extern_call(g: inout G, n: tir.Node) -> string:
                 _err(&g, "llvm: extern '" + x.name + "' callback '" + kid.s +
                     "' does not match '" + p.ty + "' (" + g.file + ":" + str(n.line) + ")")
                 continue
-            push(pieces, "ptr @fn_" + str(cfi))
+            push(pieces, "ptr " + _fsym(&g, cfi))
         elif _is_handle_ty(&g, pt):
             v := _expr(&g, kid)
             push(pieces, "ptr " + v)
@@ -15322,7 +15509,7 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
     mloc := _dbg_loc(&g)
     out := "define i32 @main(i32 %argc, ptr %argv)" + _tgt_attr(&g) + mdbg + " {\nentry:\n"
     if g.m.funcs[mi].ret == "void":
-        return out + "  call void @fn_" + str(mi) + "()" + mloc + "\n  ret i32 0" + mloc + "\n}\n"
+        return out + "  call void " + _fsym(&g, mi) + "()" + mloc + "\n  ret i32 0" + mloc + "\n}\n"
     if _head(g.m.funcs[mi].ret) == "res":
         okp := _enum_pays(&g, g.m.funcs[mi].ret, 0)
         ep := _enum_pays(&g, g.m.funcs[mi].ret, 1)
@@ -15330,7 +15517,7 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
             _err(&g, "llvm: main return type '" + g.m.funcs[mi].ret +
                 "' is not in the LLVM backend subset (only Result(void, string) is)")
             return ""
-        out = out + "  %r = call ptr @fn_" + str(mi) + "()" + mloc + "\n" +
+        out = out + "  %r = call ptr " + _fsym(&g, mi) + "()" + mloc + "\n" +
             "  %tag = load i32, ptr %r, align 4" + mloc + "\n" +
             "  %iserr = icmp eq i32 %tag, 1" + mloc + "\n" +
             "  br i1 %iserr, label %err, label %ok" + mloc + "\n" +
@@ -15345,7 +15532,7 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
         return out
     if g.m.funcs[mi].ret == "int" or g.m.funcs[mi].ret == "i64" or g.m.funcs[mi].ret == "i32":
         lt := _lty(&g, g.m.funcs[mi].ret)
-        out = out + "  %r = call " + lt + " @fn_" + str(mi) + "()" + mloc + "\n"
+        out = out + "  %r = call " + lt + " " + _fsym(&g, mi) + "()" + mloc + "\n"
         if lt == "i64":
             out = out + "  %r32 = trunc i64 %r to i32" + mloc + "\n  ret i32 %r32" + mloc + "\n}\n"
             return out
@@ -15355,27 +15542,36 @@ fn _main_wrapper(g: inout G, mi: int) -> string:
     _err(&g, "llvm: main return type '" + g.m.funcs[mi].ret + "' is not in the LLVM backend subset")
     return ""
 
-fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -> (string, [string]):
-    g := _newg(m)
-    g.arm64_darwin = _is_arm64_darwin(target)
-    g.tgtcpu = cpu
-    g.tgtfeat = feat
-    _prep(&g)
-    types := _emit_structs(&g)
-    defparts := []string
-    for fi := 0; fi < len(m.funcs); fi += 1:
-        push(defparts, _emit_fn(&g, fi))
-    for nm in g.fnrefs:
-        if nm in g.fmap:
-            push(defparts, _emit_fnref(&g, g.fmap[nm]))
-    mi := -1
-    for i := 0; i < len(m.funcs); i += 1:
-        if m.funcs[i].name == "main":
-            mi = i
-    if mi < 0:
-        _err(&g, "llvm: no main function")
-    else:
-        push(defparts, _main_wrapper(&g, mi))
+fn _internalize_defs(s: string) -> string:
+    parts := []string
+    i := 0
+    last := 0
+    for i + 7 <= len(s):
+        if (i == 0 or s[i - 1] == 10) and s[i:i + 7] == "define ":
+            if i + 16 <= len(s) and s[i + 7:i + 16] == "internal ":
+                i += 16
+                continue
+            push(parts, s[last:i])
+            push(parts, "define internal ")
+            i += 7
+            last = i
+        else:
+            i += 1
+    push(parts, s[last:len(s)])
+    return _join_parts(parts)
+
+fn _hdef(g: inout G, s: string) -> string:
+    if g.split:
+        return _internalize_defs(s)
+    return s
+
+fn _reg_fnrefs_node(g: inout G, n: tir.Node):
+    if n.op == tir.FNVAL and len(n.s) > 0:
+        _add_fnref(&g, n.s)
+    for k in n.kids:
+        _reg_fnrefs_node(&g, k)
+
+fn _emit_helpers(g: inout G, defparts: inout [string], unit_funcs: [int: bool]):
     changed := true
     for changed:
         changed = false
@@ -15384,7 +15580,7 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -
             t := g.cltypes[ci]
             if not (t in g.cldone):
                 g.cldone[t] = 1
-                push(defparts, _emit_clone_helper(&g, ci, t))
+                push(defparts, _hdef(&g, _emit_clone_helper(&g, ci, t)))
                 changed = true
             ci += 1
         ei := 0
@@ -15393,7 +15589,7 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -
             if not (t in g.escdone):
                 g.escdone[t] = 1
                 g.esc_mode = true
-                push(defparts, _emit_clone_helper(&g, ei, t))
+                push(defparts, _hdef(&g, _emit_clone_helper(&g, ei, t)))
                 g.esc_mode = false
                 changed = true
             ei += 1
@@ -15402,7 +15598,7 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -
             t := g.eqtypes[ei]
             if t in g.eqused and not (t in g.eqdone):
                 g.eqdone[t] = 1
-                push(defparts, _emit_eq_enum(&g, ei, t))
+                push(defparts, _hdef(&g, _emit_eq_enum(&g, ei, t)))
                 changed = true
             ei += 1
         si := 0
@@ -15410,7 +15606,7 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -
             t := g.strtypes[si]
             if not (t in g.strdone):
                 g.strdone[t] = 1
-                push(defparts, _emit_str_helper(&g, si, t))
+                push(defparts, _hdef(&g, _emit_str_helper(&g, si, t)))
                 changed = true
             si += 1
         mi := 0
@@ -15425,17 +15621,17 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -
             if (bits & 1) == 0:
                 g.mapemit[t] = bits | 1
                 bits = bits | 1
-                push(defparts, _emit_map_core(&g, mi, t))
+                push(defparts, _hdef(&g, _emit_map_core(&g, mi, t)))
                 changed = true
             if (bits & 2) == 0 and (used & 1) != 0:
                 g.mapemit[t] = bits | 2
                 bits = bits | 2
-                push(defparts, _emit_map_eq(&g, mi, t))
+                push(defparts, _hdef(&g, _emit_map_eq(&g, mi, t)))
                 changed = true
             if (bits & 4) == 0 and (used & 2) != 0:
                 g.mapemit[t] = bits | 4
                 bits = bits | 4
-                push(defparts, _emit_map_str(&g, mi, t))
+                push(defparts, _hdef(&g, _emit_map_str(&g, mi, t)))
                 changed = true
             mi += 1
         di := 0
@@ -15443,16 +15639,21 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -
             t := g.dsttypes[di]
             if not (t in g.dstdone):
                 g.dstdone[t] = 1
-                push(defparts, _emit_destroy_fn(&g, di, t))
+                push(defparts, _hdef(&g, _emit_destroy_fn(&g, di, t)))
                 changed = true
             di += 1
         efi := 0
-        for efi < len(m.funcs):
-            if m.funcs[efi].ncaps > 0 and not (efi in g.envdone):
+        for efi < len(g.m.funcs):
+            if g.m.funcs[efi].ncaps > 0 and not (efi in g.envdone):
+                if g.split and not (efi in unit_funcs):
+                    efi += 1
+                    continue
                 g.envdone[efi] = true
-                push(defparts, _emit_env_destroy_fn(&g, efi))
+                push(defparts, _hdef(&g, _emit_env_destroy_fn(&g, efi)))
                 changed = true
             efi += 1
+
+fn _assemble(g: inout G, typetext: string, defparts: [string], src: string) -> (string, [string]):
     if len(g.errs) > 0:
         return ("", g.errs)
     xparts := []string
@@ -15490,6 +15691,92 @@ fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -
         sf = "tycho"
     head := "source_filename = \"" + _mstr(sf) + "\"\n" +
         "target datalayout = \"" + dl + "\"\ntarget triple = \"" + tr + "\"\n\n"
-    out := head + types + "\n" + _runtime_decls() + xdecls + "\n" + globs + "\n" +
+    out := head + typetext + "\n" + _runtime_decls() + xdecls + "\n" + globs + "\n" +
         _join_parts(g.defs) + _join_parts(defparts) + "\n" + meta + attrs
     return (out, []string)
+
+fn emit(m: tir.Module, target: string, cpu: string, feat: string, src: string) -> (string, [string]):
+    g := _newg(m)
+    g.arm64_darwin = _is_arm64_darwin(target)
+    g.tgtcpu = cpu
+    g.tgtfeat = feat
+    _prep(&g)
+    typetext := _emit_structs(&g)
+    defparts := []string
+    for fi := 0; fi < len(m.funcs); fi += 1:
+        push(defparts, _emit_fn(&g, fi))
+    for nm in g.fnrefs:
+        if nm in g.fmap:
+            push(defparts, _emit_fnref(&g, g.fmap[nm]))
+    mi := -1
+    for i := 0; i < len(m.funcs); i += 1:
+        if m.funcs[i].name == "main":
+            mi = i
+    if mi < 0:
+        _err(&g, "llvm: no main function")
+    else:
+        push(defparts, _main_wrapper(&g, mi))
+    _emit_helpers(&g, &defparts, []int: bool)
+    return _assemble(&g, typetext, defparts, src)
+
+fn emit_split(m: tir.Module, target: string, cpu: string, feat: string, src: string,
+              unit_paths: [string]) -> ([string], [string]):
+    out_irs := []string
+    if len(unit_paths) == 0:
+        return (out_irs, ["llvm: emit_split needs at least one unit"])
+    mi := -1
+    for i := 0; i < len(m.funcs); i += 1:
+        if m.funcs[i].name == "main":
+            mi = i
+    if mi < 0:
+        return (out_irs, ["llvm: no main function"])
+    unit_of := []int
+    for fi := 0; fi < len(m.funcs); fi += 1:
+        u := len(unit_paths) - 1
+        for j := 0; j < len(unit_paths); j += 1:
+            if m.funcs[fi].file == unit_paths[j]:
+                u = j
+                break
+        push(unit_of, u)
+    for u := 0; u < len(unit_paths); u += 1:
+        g := _newg(m)
+        g.split = true
+        g.arm64_darwin = _is_arm64_darwin(target)
+        g.tgtcpu = cpu
+        g.tgtfeat = feat
+        _prep(&g)
+        typetext := _emit_structs(&g)
+        g.fnrefs = []string
+        in_unit := []int: bool
+        for fi := 0; fi < len(m.funcs); fi += 1:
+            if unit_of[fi] == u:
+                in_unit[fi] = true
+                _reg_fnrefs_node(&g, m.funcs[fi].body)
+                for rq in m.funcs[fi].requires:
+                    _reg_fnrefs_node(&g, rq)
+        defparts := []string
+        for j := 0; j < len(m.funcs); j += 1:
+            if unit_of[j] == u:
+                continue
+            svf := g.file
+            svl := g.line
+            g.file = m.funcs[j].file
+            g.line = m.funcs[j].line
+            rt, params := _fn_sig(&g, j)
+            push(defparts, "declare " + rt + " " + _fsym(&g, j) + "(" + params + ")\n")
+            g.file = svf
+            g.line = svl
+        for fi := 0; fi < len(m.funcs); fi += 1:
+            if unit_of[fi] == u:
+                push(defparts, _emit_fn(&g, fi))
+        for nm in g.fnrefs:
+            if nm in g.fmap:
+                push(defparts, _hdef(&g, _emit_fnref(&g, g.fmap[nm])))
+        if unit_of[mi] == u:
+            push(defparts, _main_wrapper(&g, mi))
+        _emit_helpers(&g, &defparts, in_unit)
+        ir, errs := _assemble(&g, typetext, defparts, src)
+        if len(errs) > 0:
+            return ([]string, errs)
+        push(out_irs, ir)
+    return (out_irs, []string)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verifies `tychoc --cache <dir>` split per-package incremental build matches single-TU output.
+# Verifies `tychoc --cache <dir>` LLVM per-unit incremental build matches single-TU output.
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -31,7 +31,7 @@ fn main():
     println(f"{s} v={v} x7={xs[7]}")
 TY
 
-./tychoc --backend=c "$tmp/main.ty" -o "$tmp/single" >/dev/null
+./tychoc "$tmp/main.ty" -o "$tmp/single" >/dev/null
 ./tychoc --cache "$tmp/cache" "$tmp/main.ty" -o "$tmp/cached1" >/dev/null
 ./tychoc --cache "$tmp/cache" "$tmp/main.ty" -o "$tmp/cached2" >/dev/null
 w=$("$tmp/single")
@@ -42,7 +42,7 @@ g2=$("$tmp/cached2")
 [ "$g2" = "$w" ] || { echo "split-cache: cached2 got '$g2' want '$w'"; exit 1; }
 
 # Flag parity: log the real cc argv for single-TU vs cached compile/link.
-REAL_CC=$(command -v cc)
+REAL_CC=$(command -v clang)
 cat >"$tmp/ccwrap" <<'WRAP'
 #!/bin/sh
 printf '%s\n' "$*" >> "$CCLOG"
@@ -74,7 +74,7 @@ check_codegen_parity() { # label single.log cached.log single-basename cached-ba
 run_wrapped() { # logfile args...
     log=$1; shift
     : > "$log"
-    CCLOG="$log" REAL_CC="$REAL_CC" ./tychoc --backend=c --cc "$tmp/ccwrap" "$@"
+    CCLOG="$log" REAL_CC="$REAL_CC" ./tychoc --cc "$tmp/ccwrap" "$@"
 }
 
 run_wrapped "$tmp/single.log" "$tmp/main.ty" -o "$tmp/wsingle" >/dev/null
@@ -83,8 +83,8 @@ w=$("$tmp/wcached")
 [ "$w" = "OK v=7 x7=49" ] || { echo "split-cache: wrapped cached got '$w'"; exit 1; }
 check_codegen_parity "$tmp/single.log" "$tmp/cached.log" wsingle wcached "release"
 grep -Eq '(^| )-O3( |$)' "$tmp/cached.log" || { cat "$tmp/cached.log"; echo "split-cache: cached build not -O3"; exit 1; }
-grep -Eq '(-c .*)(support|pkg_).*' "$tmp/cached.log" && grep -Eq '^(.* )-c .* -o ' "$tmp/cached.log" ||
-    { cat "$tmp/cached.log"; echo "split-cache: no per-package compiles seen"; exit 1; }
+grep -Eq -- '-c .*pkg_.*\.ll' "$tmp/cached.log" ||
+    { cat "$tmp/cached.log"; echo "split-cache: no per-package LLVM IR compiles seen"; exit 1; }
 if "$REAL_CC" -flto=auto -E -x c /dev/null -o /dev/null 2>/dev/null; then
     lto_single=$(grep -E ' -o [^ ]*wsingle( |$)' "$tmp/single.log" | grep -c -- '-flto' || true)
     lto_compile=$(grep -E -- ' -c .* -o ' "$tmp/cached.log" | grep -c -- '-flto' || true)
@@ -114,6 +114,8 @@ run_wrapped "$tmp/dbg.log" --cache "$tmp/cache" -g "$tmp/main.ty" -o "$tmp/wdbg"
 check_codegen_parity "$tmp/dbg_single.log" "$tmp/dbg.log" wdbgsingle wdbg "debug"
 grep -E ' -o [^ ]*wdbg( |$)' "$tmp/dbg.log" | grep -q -- '-O0' ||
     { cat "$tmp/dbg.log"; echo "split-cache: debug link not -O0"; exit 1; }
+grep -E ' -o [^ ]*wdbg( |$)' "$tmp/dbg.log" | grep -q -- '-DTYCHO_DEBUG' ||
+    { cat "$tmp/dbg.log"; echo "split-cache: debug link not -DTYCHO_DEBUG"; exit 1; }
 # --native is the machine's actual -march flag and must reach the LTO link too.
 if "$REAL_CC" -march=native -E -x c /dev/null -o /dev/null 2>/dev/null; then
     run_wrapped "$tmp/nat_single.log" --native "$tmp/main.ty" -o "$tmp/wnatsingle" >/dev/null
