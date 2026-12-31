@@ -2,16 +2,17 @@
 
 `compiler/llvm` is the first slice of blood-roadmap Phase 3: the default
 backend that consumes the typed IR (`compiler/tir`) and its layout metadata and
-emits strict textual LLVM IR. The C backend stays the oracle and the fallback;
-`--emit-c` and `--backend=c` builds keep their behaviour (the C emitter's
-element-wise expressions are emitted on one physical line so their source-line
-traps agree with the TIR line; see Traps below). The LLVM runtime implements
-`TYCHO_MEMFS` (exercised by the stub/twin parity fixtures `tests/memfs_full.sh`
-and `tests/memfs_os.sh`) and emits `requires(...)` entry checks matching the C
-oracle's `tycho: precondition failed at <file>:<line>: requires(<source>)`
-first line; tuple destructuring moves owned fields rather than borrowing the
-hidden temporary. `--cache` still selects the C emitter for incremental engine
-builds, and the compiler itself is built with `--backend=c`.
+emits strict textual LLVM IR. The C emitter remains the differential oracle as
+an explicit legacy backend; `--emit-c` and `--backend=c` builds keep their
+behaviour (element-wise expressions are emitted on one physical line so their
+source-line traps agree with the TIR line; see Traps below). The LLVM runtime
+implements `TYCHO_MEMFS` (exercised by the stub/twin parity fixtures
+`tests/memfs_full.sh` and `tests/memfs_os.sh`) and emits `requires(...)` entry
+checks matching the oracle's `tycho: precondition failed at
+<file>:<line>: requires(<source>)` first line; tuple destructuring moves owned
+fields rather than borrowing the hidden temporary. `--cache` uses the LLVM
+split-object cache by default, and `make tychoc1` self-hosts the compiler
+through this backend in two stages.
 
 ## CLI
 
@@ -26,10 +27,10 @@ builds, and the compiler itself is built with `--backend=c`.
   probe as the C path and passed to clang. `--shim FILE.c` and the other link
   flags reach this clang command exactly as they reach the C build, so extern
   fixtures and companions link the same way through both backends.
-- `--backend=llvm` is the default; `--backend=c` selects the C emitter (also
-  selected by `--cache`, which refuses an explicit LLVM backend). Any other
-  `--backend=` value is refused; `--emit-c` combined with `--emit-llvm` is
-  refused.
+- `--backend=llvm` is the default; `--backend=c` selects the legacy C emitter.
+  `--cache DIR` works with either backend, using per-source LLVM split objects
+  by default. Any other `--backend=` value is refused; `--emit-c` combined with
+  `--emit-llvm` is refused.
 
 Unsupported constructs fail closed before writing anything, with
 `llvm: ... is not in the LLVM backend subset (file:line)` (or a `tir: ... is not

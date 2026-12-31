@@ -3535,31 +3535,28 @@ fn main():
         " " + str(gat(["aa", "bb"], 1)) + " " + str(rsum(4)))
 TY
 
-for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes parfor_hold parfor_own keys_own chan_own select_own chan_abandon optarr_own matchval_own map_struct_field map_tuple_field parchan_own sliceview_own temparg_own freshslice_own freshtup_own freshfield_own tuple_destructure_own requires_ok arrbind_own mapbind_own maparr_own mapmap_own spawn_own helper_dbg branch_weights fn_attrs_ll pgo_ident tbaa_struct tbaa_tuple tbaa_soa tbaa_struct_load tbaa_struct_nested_load tbaa_array_struct_load tbaa_helper_scalar tbaa_helper_extra tbaa_helper_more; do
+run_backend_case() {
+    f="$1"
     if ! "$TY" --backend=c "$T/$f.ty" -o "$T/${f}_c" >"$T/${f}_c.build" 2>&1; then
         echo "FAIL llvm-backend $f: C build failed" >&2
         cat "$T/${f}_c.build" >&2
-        bad=1
-        continue
+        return 1
     fi
     if ! "$TY" --backend=llvm "$T/$f.ty" -o "$T/${f}_ll" >"$T/${f}_ll.build" 2>&1; then
         echo "FAIL llvm-backend $f: LLVM build failed" >&2
         cat "$T/${f}_ll.build" >&2
-        bad=1
-        continue
+        return 1
     fi
     $RUN "$T/${f}_c" >"$T/${f}_c.out" 2>"$T/${f}_c.err"; rc_c=$?
     $RUN "$T/${f}_ll" >"$T/${f}_ll.out" 2>"$T/${f}_ll.err"; rc_ll=$?
     ok=1
     if [ "$rc_c" = 124 ] || [ "$rc_ll" = 124 ]; then
         echo "FAIL llvm-backend $f: timed out (C=$rc_c LLVM=$rc_ll)" >&2
-        bad=1
-        continue
+        return 1
     fi
     if [ "$rc_c" != "$rc_ll" ]; then
         echo "FAIL llvm-backend $f: exit C=$rc_c LLVM=$rc_ll" >&2
-        bad=1
-        continue
+        return 1
     fi
     if ! cmp -s "$T/${f}_c.out" "$T/${f}_ll.out"; then
         echo "FAIL llvm-backend $f: stdout differs" >&2
@@ -3572,9 +3569,23 @@ for f in basics control recursion formats logic aggregates traps_oob traps_str t
         ok=0
     fi
     if [ "$ok" = 1 ]; then
+        return 0
+    fi
+    return 1
+}
+nrun=0
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes parfor_hold parfor_own keys_own chan_own select_own chan_abandon optarr_own matchval_own map_struct_field map_tuple_field parchan_own sliceview_own temparg_own freshslice_own freshtup_own freshfield_own tuple_destructure_own requires_ok arrbind_own mapbind_own maparr_own mapmap_own spawn_own helper_dbg branch_weights fn_attrs_ll pgo_ident tbaa_struct tbaa_tuple tbaa_soa tbaa_struct_load tbaa_struct_nested_load tbaa_array_struct_load tbaa_helper_scalar tbaa_helper_extra tbaa_helper_more; do
+    ( if run_backend_case "$f"; then echo PASS; else echo FAIL; fi ) >"$T/$f.res" 2>&1 &
+    nrun=$((nrun + 1))
+    if [ "$nrun" -ge 4 ]; then wait; nrun=0; fi
+done
+wait
+for f in basics control recursion formats logic aggregates traps_oob traps_str traps_div traps_mod traps_pop traps_shift traps_chr traps_f2i stderr_case scalar_match enums_match tuples option_result generic_enum result_main result_main_ok closures_named closures_capture generic_fnval bounded_arrays traps_bnd_push vectors vectors_agg aggregate_edges str_aggregates array_slices traps_slice_lo traps_slice_order traps_slice_hi traps_vec_oob traps_vec_store_oob match_payload_mut copy_semantics closure_capture_copy soa_basic soa_heap soa_nested soa_slice soa_traps_index soa_traps_gather soa_traps_slice soa_traps_set soa_traps_pop map_basic map_int map_closure_edges map_value_enum map_soa_field map_null_fn map_int_hash enum_payload_place string_bytes_nul conc_chan conc_stream conc_spawn conc_select conc_parfor conc_parfor_live conc_parfor_chan conc_parfor_chan_multi conc_parfor_chan_bad_width conc_parfor_chan_out conc_chan_zero conc_chan_send_closed conc_chan_close_twice conc_double_wait conc_parfor_bad_width conc_parfor_bad_width65 str_escapes array_ops traps_aw_len place_order builtins_ext map_composite_keys hash_builtin packed_bytes traps_from_bytes_len traps_from_bytes_arr_len float_hooks closure_capture_recursive str_aggregate_ptr vectors_divmod traps_vec_div traps_vec_mod traps_vec_div_overflow traps_aw_div generic_builtin_breadth unroll_attrs repeat_arrays packed_fixed_arrays param_lines block_scopes parfor_hold parfor_own keys_own chan_own select_own chan_abandon optarr_own matchval_own map_struct_field map_tuple_field parchan_own sliceview_own temparg_own freshslice_own freshtup_own freshfield_own tuple_destructure_own requires_ok arrbind_own mapbind_own maparr_own mapmap_own spawn_own helper_dbg branch_weights fn_attrs_ll pgo_ident tbaa_struct tbaa_tuple tbaa_soa tbaa_struct_load tbaa_struct_nested_load tbaa_array_struct_load tbaa_helper_scalar tbaa_helper_extra tbaa_helper_more; do
+    if grep -qx 'PASS' "$T/$f.res" 2>/dev/null; then
         pass=$((pass + 1))
     else
         bad=1
+        grep -vx 'PASS' "$T/$f.res" 2>/dev/null | grep -vx 'FAIL' >&2 || true
     fi
 done
 

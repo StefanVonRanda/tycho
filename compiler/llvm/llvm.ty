@@ -7304,7 +7304,8 @@ fn _call(g: inout G, n: tir.Node) -> string:
             args = args + "ptr " + ap
         elif _ro_ptr_param(&g, fi, i):
             kid := n.kids[i]
-            esc_arg := wrap_esc and
+            ar := _place_root(kid)
+            esc_arg := wrap_esc and (ar < 0 or (ar in g.reg_locals)) and
                 _owns_heap(&g, l.ty, 0) and _esc_supported(&g, l.ty, 0) and
                 not _param_holder_read_ok(&g, g.m.funcs[fi].body, i, 0)
             if not esc_arg and _place_addr_ok(&g, kid):
@@ -7337,7 +7338,8 @@ fn _call(g: inout G, n: tir.Node) -> string:
                 v = _expr(&g, n.kids[i])
             if not l.sink:
                 v = _snap_acc_str(&g, l.ty, n.kids[i], v)
-            esc_arg := wrap_esc and
+            ar := _place_root(n.kids[i])
+            esc_arg := wrap_esc and (ar < 0 or (ar in g.reg_locals)) and
                 _owns_heap(&g, l.ty, 0) and _esc_supported(&g, l.ty, 0) and
                 not _param_holder_read_ok(&g, g.m.funcs[fi].body, i, 0)
             if esc_arg:
@@ -14432,21 +14434,28 @@ fn _push_esc_ok(g: inout G, target: tir.Node) -> bool:
         return false
     return _esc_supported(&g, et, 0)
 
-fn _promoted_place(g: inout G, lhs: tir.Node) -> bool:
-    if not g.in_reg and not g.areg:
+# Writes through a byref param can outlive the caller's region, and map/array
+# growth allocates from it: promote even in plain functions, not just regions.
+fn _promoted_root(g: inout G, r: int) -> bool:
+    if g.in_reg or g.areg:
+        return true
+    if r < 0 or g.cfi < 0 or g.cfi >= len(g.m.funcs):
         return false
+    if r >= g.m.funcs[g.cfi].nparams or r >= len(g.m.funcs[g.cfi].locals):
+        return false
+    return g.m.funcs[g.cfi].locals[r].by_ref
+
+fn _promoted_place(g: inout G, lhs: tir.Node) -> bool:
     r := _place_root(lhs)
-    if r < 0 or (r in g.reg_locals):
+    if r < 0 or (r in g.reg_locals) or not _promoted_root(&g, r):
         return false
     if _place_has_map(&g, lhs, 0) or _owns_heap(&g, lhs.ty, 0):
         return _place_esc_ok(&g, lhs, 0)
     return false
 
 fn _promoted_push(g: inout G, target: tir.Node) -> bool:
-    if not g.in_reg and not g.areg:
-        return false
     r := _place_root(target)
-    if r < 0 or (r in g.reg_locals):
+    if r < 0 or (r in g.reg_locals) or not _promoted_root(&g, r):
         return false
     if _place_has_map(&g, target, 0):
         return _place_esc_ok(&g, target, 0)

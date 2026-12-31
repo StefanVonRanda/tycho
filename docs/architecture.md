@@ -6,10 +6,10 @@ and what's a decided non-goal. The argument for the model is in
 
 ## The pieces
 
-**One compiler ships.** `compiler/` is 61,715 lines of Tycho across 33 files,
+**One compiler ships.** `compiler/` is 61,724 lines of Tycho across 33 files,
 built as `tychoc1` and installed as `tychoc`. Eight packages: `lex`, `parse`,
-`ast`, `tir`, `types`, `emit`, `llvm`, `driver`. The alternate LLVM IR
-prototype backend is described in
+`ast`, `tir`, `types`, `emit`, `llvm`, `driver`. The default LLVM backend is
+described in
 [internals/llvm-backend.md](internals/llvm-backend.md). The [spec](spec/) is normative; the compiler
 is the reference implementation in practice, and every suite here defaults to
 it (`tests/run.sh:183@TYCHOC`).
@@ -27,22 +27,23 @@ self-hosted compiler is the reference implementation.
 `make tychoc1` builds in two stages (`Makefile@tychoc1`):
 
 ```
-./bootstrap-tychoc  compiler/main.ty -o tychoc1-stage1
-./tychoc1-stage1    compiler/main.ty -o tychoc1
+./bootstrap-tychoc compiler/main.ty --backend=llvm --fast -o tychoc1-stage1
+./tychoc1-stage1   compiler/main.ty --backend=llvm -o tychoc1
 ```
 
 The first stage is built from the checked-in bootstrap C with `cc`; the shipped
-`tychoc1` is emitted by a compiler written in Tycho, so a defect in its own code
-generation reaches the binary you run instead of hiding one generation back.
-`make bootstrap-check` proves the checked-in C builds and emits itself
-byte-for-byte.
+`tychoc1` is emitted by a compiler written in Tycho through the LLVM backend,
+so a defect in its own code generation reaches the binary you run instead of
+hiding one generation back. `make bootstrap-check` proves the checked-in C
+builds and, through the LLVM backend, compiles the compiler and a fixture.
 
 The fixpoint is gated: `make fixpoint-check` (`scripts/fixpoint_check.sh`,
-step `[1e/13]` of `make ci`) has `tychoc1` emit the compiler's C, builds that
-generation `-O0`, has *it* emit the compiler again, and requires the two C files
-byte-identical — `f(f(x)) == f(x)`. It compares C rather than binaries, so it
-is free of link-time noise. The corelib is resolved relative to the running
-binary, so a generation built elsewhere must run from the repo root.
+step `[1e/13]` of `make ci`) has `tychoc1` emit the compiler's LLVM IR, builds
+that generation with clang, has *it* emit the compiler again, and requires the
+two LLVM IR files byte-identical — `f(f(x)) == f(x)`. It compares IR rather
+than binaries, so it is free of link-time noise. The corelib is resolved
+relative to the running binary, so a generation built elsewhere must run from
+the repo root.
 
 On Linux `TYCHOC1_CFLAGS` (`Makefile@TYCHOC1_CFLAGS`) links `-static-pie`, not
 `-static`: a plain static link leaves `.eh_frame` unsorted, so the first unwind

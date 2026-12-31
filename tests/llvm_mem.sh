@@ -27,6 +27,26 @@ T="${TMPDIR:-/tmp}/tycho-llvm-mem.$$"
 rm -rf "$T"
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT HUP INT TERM
+REAL_TY="$TY"
+TY_CACHE="$T/cache"
+TY="$T/tycho-test-wrapper"
+export REAL_TY TY_CACHE
+cat > "$TY" <<'TYWRAP'
+#!/bin/sh
+skip=0
+src=""
+for a in "$@"; do
+    case "$a" in
+        --emit-llvm|--emit-c|--emit-tir|--print-shims|--version|--help|--dump-*|--resolve*|--pgo*) skip=1 ;;
+        *.ty) src="$a" ;;
+    esac
+done
+if [ "$skip" = 0 ] && [ -n "$src" ] && [ -f "$src" ] && ! grep -q '^[[:space:]]*import' "$src"; then
+    exec "$REAL_TY" --cache "$TY_CACHE" "$@"
+fi
+exec "$REAL_TY" "$@"
+TYWRAP
+chmod +x "$TY"
 cat > "$T/temps.ty" <<'TY'
 fn main():
     acc := 0
